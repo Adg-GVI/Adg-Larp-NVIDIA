@@ -1,0 +1,300 @@
+# Core 3: our additions on larp
+
+What of ours runs on core 3 ([core3.md](core3.md)), how, and what the first run must show.
+Each of our edits in larp's files is marked with its line of work (`CGBJ C3...`).
+
+## Our input on core 3
+
+- Our input is in `crates/larp-hle/src/modules/vinput/` (the main tree's files, unchanged
+  but for paths) and `larp-formats/src/keyglyphs`: keyboard and mouse with our key map and
+  `keymap.txt`, mouse look and the vehicle camera's hold, the map cursor, key glyphs, DualShock 4
+  and DualSense over HID, the Z-ROX menu's shared page. It is the default; `VICTORY_INPUT=larp`
+  takes larp's own (Darner's `mnk.rs`, `menumouse.rs`, `mouselook.rs`, SDL pads), which stays
+  compiled. larp's files are switched at five places marked `CGBJ (C3INPUT)`; our hooks use
+  larp's detours. Details, keys and what is not there yet: [controls.md](controls.md) "Core 3: our
+  input is the default".
+
+## Our additions on core 3 (C3EXTRAS)
+
+Our modules are new files; larp's own files carry a few lines marked `C3EXTRAS`
+(`larp-hle` `lib.rs`, `settings.rs` `ui_layout`; `larp-gpu` `lib.rs`, `host.rs` `present` and
+`execute_flight`; `apps/larp` `run.rs`, `hooks.rs` `backbuffer_budget_for`).
+
+- **World clock** (`larp-hle` `gameclock.rs`): `VICTORY_CLOCK=HH:MM` as in cores 1-2
+  ([workflow.md](workflow.md) "A fixed game clock"); the setter and move hooked by
+  `larp_loader::detour`. larp sets no time of day.
+- **Game time** (`larp-hle` `gametime.rs`). larp's `frame_rate` (`LARP_FRAME_RATE`, 30/40/60)
+  is the title's `frameRateLimit`, from which the title makes its frame interval, the step's
+  floor and the front end's budget: larp keeps that job (larpplay3: frame_rate 60, interval
+  16.667 ms). Ours: `VICTORY_GAME_TIME` (on; `0` off) re-aims the 1/15 s ceiling at
+  `VICTORY_GAME_DT_MAX` (0.25 s), so a frame over 66.7 ms no longer slows the world
+  ([display.md](display.md) "Game time"); "game speed: ..." every 5 s. Not brought: `VICTORY_UNLOCKED`, `VICTORY_FPS_CAP` and the even
+  pacer: larp's frame waits tick at the title's interval.
+- **Widescreen** (`larp-hle` `widescreen.rs`). larp offers the title's five 16:9 modes and
+  stretches the picture over the window: larpplay3 ran 3840x2160 onto the 3440x1440 screen
+  ("ui layout output 3840x2160", "swap chain ... width=3840 height=2160").
+  `VICTORY_WIDE` (default `screen` on core 3: 4296x1800 on 3440x1440; `native`, `WxH`, `off`;
+  unset with `LARP_RESOLUTION` set: larp's size): the mode table's largest entry becomes that
+  size (byte-checked); the settings block gets it at every apply, no UI plane (`ui_layout`);
+  larp's back-buffer block holds two buffers of it (0x2A00000 for 3440x1440); the front end's
+  viewports read the current resolution (display.md "Presentation and window"). Not brought: `VICTORY_RENDER` (larp's `upscaler_mode` sets the render size under DLSS and
+  FSR) and our presenter's fit (larp stretches; 4296x1800 is the screen's shape within 0.1 %).
+- **Picture meters** (`larp-gpu` `meters.rs`, [picture-meters.md](picture-meters.md)): sampled
+  at larp's present in a list of our own sent as a flight, before the copy and before frame
+  generation's present, so frame generation on or off. The picture's layout is bracketed by
+  larp's `barriers::bracket`. An alarm is logged ("picture meters: alarm: ...").
+- **Left, and why:**
+  - the pixel watch: core 2's `core2/pixelwatch.rs` follows core 2's recorder (binds, passes,
+    `Recorder::around`); larp records lists its own way. larp's `passrec` (diagnostics:
+    chosen programs' textures before and after, a ring with a flash trigger, F8) does part of
+    that job;
+  - the frame recorder and replay (`victory-gpu` `replay`, `tcap`, `apps/victory` `replay.rs`,
+    `tplay.rs`; ~20,000 lines on core 1/2's lists, memory and descriptors): larp has no
+    whole-frame recorder; its `capture` saves presented frames and target dumps (F7), its
+    loader's `replay.rs` is another thing (title functions run again for added recording
+    threads). Bringing it means writing the recorder against larp's host.
+
+## Benchmark
+
+As on core 2: outputs in [benchmark.md](benchmark.md) "Core 3", the flight in [trainer.md](trainer.md).
+
+- **The trainer** is linked into the title by `apps/larp/src/zrox.rs` before larp's loader
+  prepares the image (`victory_zrox::link_with_config`; the cache key stays the original's hash):
+  with `VICTORY_BENCH` set, or as "Mod menu (C3MENU)" below says. Its marks arrive through the
+  title's `OutputDebugString` (`kernel.rs` hands them to `larp_hle::bench::title_line`).
+- **Recording threads:** with the trainer linked the title gets larp's 8 recording threads as in
+  play. Runs c3bench1-3 had 5: the array move refused on a field of the trainer's section
+  ([core3-sixty.md](core3-sixty.md) "The title's threads and where they wait"); since C3SIXTY
+  round 2 the move skips `.zrox`.
+- **Timing:** `larp-gpu/src/benchrun.rs` (from `victory-gpu`), called once per title frame from
+  `queue.rs` after the present. It times the title's frames; with frame generation the
+  `shown` column gives the swap chain's presents since the last title frame (generated ones
+  included), and `front` whether the game's window was in front.
+- **Input:** while a flight runs (`larp_hle::bench::holds_input`) the title gets nothing from the
+  pad or keys and the mouse is let go, with either input: ours (the default; `vinput/glue.rs`
+  `benchrun` answers from `crate::bench`, Esc held 2 s stops it) and larp's (`gameinput.rs`,
+  `mnk.rs`: no clip, no recentre, no raw mouse). `VICTORY_AUTOSTART` presses A briefly at the
+  title's menu (`larp-hle/src/bench.rs`, asked by both inputs' polls).
+- **The F10 menu's Benchmark page** (C3BENCHPICK): All, or the spots, phases and passes picked
+  (`bench::Pick::plan`, e.g. `downtown,beach/settle,look*2`); output in `<data dir>/bench/bench-<time>`
+  (a launch `VICTORY_BENCH_OUT` as given, then `-run<n>`), the result in a panel for 60 s and above
+  the picks. Esc or the page stops it. Any number of runs a session (the user, 2026-12-06): each is
+  numbered (`VICTORY_BENCH_RUN`), the one before put aside; a later run keeps the player's switches.
+  The picks take presses whenever no run flies or is being written (`bench::picking`; until
+  2026-12-06 a run's result held every key but Run).
+- **Unattended:** `probes\Run-Bench.ps1 -Core 3` builds with `Build.ps1` and launches with
+  `Run.ps1` (own cache and data copies, `VICTORY_WINDOW_FRONT=1`,
+  `VICTORY_NO_CRASH_DIALOG=1`, the NVIDIA profile checked, `VICTORY_CLOCK` passed for the world
+  clock line once it lands on core 3).
+
+## Mod menu (C3MENU)
+
+- **What it is:** the Z-ROX trainer's own menu ([trainer.md](trainer.md), [zrox.md](zrox.md)),
+  not our presenter's: the trainer, linked into the title, draws it with the title's Scaleform
+  (`zrox/crates/zrox/menu/menu.gfx`), reads the title's keyboard table and the pad through our
+  input's shared page (`vinput/gameinput.rs` `menu_share`). Its rows stay the trainer's: its
+  commands run only inside its hook (`Game` is lent per call).
+- **Linked when** (`larp_hle::modmenu::wanted`): `VICTORY_ZROX=1`/`0` wins; then `VICTORY_BENCH`;
+  then `mod_menu = on|off|default` in larp's `settings.ini` (section `[mods]`; read by
+  `apps/larp` before the image is prepared, skipped by larp's own reader); default **off**.
+  Linking is not inert (code): the cheat-input handler `0x141bae8b0` gets a 7-byte jump to the
+  trainer's dispatcher, which runs at every call; the trainer's start reads the player and learns
+  outfits with title commands every 5 s. Bytes at the hook and the keyboard table's read
+  (`0x1452399c1`) match `zrox-layout` (ghidra, 2026-12-06).
+- **F10 menu pages** (`larp-hle` `modmenu.rs`; larp's `settings/menu.rs` dispatches, marked
+  `C3MENU`): tabs **Game**, Picture, Untested, **Mods**, **Keys**, Benchmark.
+  - Game (`settings/menu.rs` `GameRow`): Enter game (at the start screen), Run benchmark,
+    Controller rumble (C3RUMBLE: 0-100 % in tens, Left/Right or A; at once through
+    `vinput/glue.rs` `settings::choose("VICTORY_RUMBLE")`, which every pad's motors are scaled by,
+    and written at once as `rumble` in `[game]` of `settings.ini`), Restart the game, Exit game
+    (C3EXIT: asks twice, then `lifecycle::end_title` as closing the window does).
+  - Mods: "Mod menu (Z-ROX trainer)" (A flips on/off, written to `settings.ini`, next start;
+    "environment" when `VICTORY_ZROX`/`VICTORY_BENCH` fix it), "Open the mod menu now" (counts
+    as the Xbox button; our input only), this run's state, where the trainer's keys are set.
+  - Keys: our key map's KEYS page (`kbm::KeysPage`): A on Map cycles the map, A on an action
+    waits for the next key or mouse button (Esc or B keep the old one, F10 refused; every key is
+    the page's until let go), Reset keys asks twice. Not with `VICTORY_INPUT=larp` or `VICTORY_KBM=0`.
+- **Keys, one menu each:** F10 (and our F1/F6) larp's settings menu; F4, the Xbox button or
+  RB + D-pad left the mod menu. The trainer's hotkeys are **off** (`apps/larp/zrox.toml`: `none`
+  but `menu`; the user, 2026-12-06), set in its own Settings > Key bindings, not in F10. Its clash
+  check names our key map's use of a key: page v6 carries our keys and what each does per map, and
+  larp's F3/F7/F10 (`kbm::taken_keys`, again at each Keys page change). Our map binds a key whatever
+  Shift does. `modmenu::tests` checks the file's keys against `keymap.example.txt` and larp's keys.
+  F10 over an open mod menu: the mod menu stays and gets no key until F10 closes. The menu's own
+  F3 (search) is also larp's panel key: both happen.
+- **The F3 panel and the menu** (C3OVERLAP, the user, 2026-12-06: the panel lower, under the HUD
+  row; the menu right of it): the panel 16 % down (`overlay::CORNER_TOP`); the host fills the
+  page's v3 panel edges (`overlay::corner_covers`) and the trainer moves its root right of them
+  (`clear_panel`; mouse hit tests by `root_shift`). An older trainer's span still moves the panel
+  (`beside_menu`). UI size: the widest 16:9 view, else the widest screen-like one of all views
+  (C3MENUSIZE: a 1024 x 1024 movie first left none, so the menu never moved; `pick_canvas`).
+- **Not brought:** our start-screen menu (START GAME, START BENCHMARK): F10 and its Benchmark
+  page are there at the start screen. No pad key opens F10 (larp has none either).
+- **Seen working** in the user's play (2026-12-06, `zrox.log`): F4, the menu, its keys, the D-pad.
+
+## Errors (C3ERRORS)
+
+WARN/ERROR kinds of larpplay3 (play-20261206-033728), c3bench2/3/5: cause, handling (`CGBJ C3ERRORS`).
+
+- **`regions` "window ... over a buffer the GPU owns" (2 ERRORs).** Both asks lie wholly outside
+  the taken buffers the lines list (measured): the check asked whether the 4 MiB *window* met one.
+  Now the ERROR is said when the *ask* meets a taken buffer; a window beside one is INFO. So at a
+  buffer's taking: WARN only if the window's asks met it (open: card-memory.md "Windows asked
+  before a take (C3REGIONS)"), else INFO "a buffer is taken under a window ... meet none of it".
+- **"buffer view: not on an element of its host copy" (stride 12).** Fed heap's first 128 KiB had no
+  64 KiB line below (inferred); now 2 front lines (`LARP_FED_FRONT_LINES`): INFO "made on a line".
+- **"unordered buffer view: the host would refuse it" (format 39, count 0).** FUN_14025ecc0
+  (0x14025ed33) via FUN_14511f150, count from the buffer object (+0x40): an empty buffer, which the
+  console reads as 0, writes dropped: INFO "the title's view has no elements"; other refusals
+  stay WARN. Frames: `larp-image-b99f876b74d4a77f.dll+offset` = Ghidra 0x140000000 + offset.
+- **"title slots past 606782 read a null slot".** Title heap = pool and blocks, then a ring read
+  through tables (0x145cabb00, 0x145eb2540); hook `view_heap_split`: c3bench10 INFO `indexed=...`.
+- **rpcrt4.dll** is served (`modules/rpcrt4.rs`); **SDL3.dll** not loaded: pads, C3INPUT's.
+- **Streamline at the start.** "Ignoring plugin 'sl.…'": it loads every `sl.*.dll` of its first
+  plugin folder (`pluginManager.cpp`); now `<LARP_CACHE_DIR or temp>\streamline-plugins`, the four
+  asked for, hard-linked. "slDLSSGGetState must be synchronized": `prepare` off the present thread;
+  the menu offers 3 until the first DLSS-G present asks. "sanitizeResourceExtent": now tagged each
+  present. "cloneResource ... alignment 65536": D3D12 reports 65536 for alignment 0 (card test): INFO.
+- **"Frame rate over 100.00ms"** (Streamline): a present gap over 100 ms, the symptom of long frames.
+  Graphics pipelines made ahead are released and loaded from their blob at the first draw, on the
+  title thread: mostly 5-10 ms (c3bench13 `pso_ms / pso_loaded`), some 450-880 ms. The play of
+  2026-12-06 13:06 (`stalls.log`): 50 world frames ≥ 500 ms, 41 with such loads, 6 more with a make.
+  C3HITCH: those an earlier run drew (`drawn-pipelines.txt`) are kept (`LARP_PIPELINES_KEEP_DRAWN=0`
+  off): 2 ≥ 500 ms frames in the 14:37 play. C3HITCH 2: a miss queues its vertex/mesh shader's group
+  (`make::siblings_of`, ≤ 12,000; `LARP_PIPELINES_SIBLINGS=0` off); WARN "long frame" from 150 ms.
+- **"Couldn't lock the mutex on sync present"** (larpplay3 at the quit, c3bench3 at a DLSS-G on).
+- **queues "a wait for a memory value was not met at a present"** (c3bench2/3/5/11, first world
+  second, direct queue, gate = reference − 1). The title's CPU gate ([title.md](title.md) "Queues"):
+  job FUN_142678250 stores the frame-pool counter after its write-backs; nothing on the CPU waits
+  for it. A present now waits ≤ 50 ms for a CPU-stored value (no list writes it, no held signal):
+  INFO "waited for the title's CPU to store"; WARN only if it never came. Forced passes: fences first.
+- **"Out of order frame - will skip the present"** (2 a run, ~4 s after DLSS-G on). sl.dlss_g's
+  `presentFrame` (0x180048a9f) skips a present whose frame's fence values passed. c3bench8 (74 s,
+  the bench's first teleport): both skips follow "on, reset" then "off: no inputs" (the title
+  showed a record again, no upscaler dispatch: no depth, vectors or camera); told off, it still
+  reached DLSS-G in on mode. Such a present while on now takes the last inputs, reset (counter
+  `held_over`; ring "on, the last inputs again"); `off_yet_generated` and INFO "DLSS-G showed".
+- **Stalls** ("no frame begun for 20 s"): every thread's stack (INFO "stall stack:", innermost first,
+  `module+rva`; also `stalls.log`), title waits, the sixty line every 5 s. c3bench2 88 s: the world's
+  start. **The hang** (C3HANG; c3bench5 357 s, the play of 2026-12-06 at 13:51): a job thread spins in
+  `FUN_1450eb750` (0x1450eb826 in both dumps), main waits on that job, then the title's watchdog
+  writes 0x0 at 0x142215c35 (30 s). The function looks an entity up in the frame's entity map
+  (0x14876fc48/4c/50) with no exit but the key. `titlefix.rs` stops at a missing key, writes nothing
+  for it, WARNs "title entity map" (key, pool, map); why it is missing is open. Play: `probe-play.log`.
+
+## DLSS 5 (C3DLSS5)
+
+DLSS 5 is NVIDIA's 3D-guided neural rendering for RTX 50 cards; NVIDIA's own name for the
+feature is DLSSNR. Core 3 runs it through NGX on DLSS's upscaled picture, off by default
+(`crates/larp-gpu/src/dlss5.rs`).
+
+### Where it comes from (sources checked 2026-12-06)
+
+- **Streamline has no plugin.** Streamline 2.14.16 (the newest public release, 16 Oct) declares
+  `kFeatureDLSS_NR` = 1004. Its changelog names a plugin `sl.dlss_nr` (2.14.0), but none ships,
+  and neither does an options header.
+- **NVIDIA has no public DLSS 5 SDK.** NVIDIA staff on the developer forum, 9 and 20 Nov: "not
+  available for public access yet", no evaluation or preview release; partners only. Community
+  tools (DLSS5ForUE5, OptiScaler DLSS-NR forks, DLSS5-Swapper) use an `nvngx_dlssnr.dll` taken
+  from elsewhere (310.8.0.0 is called "leaked" on that forum thread). We do not use any of them.
+- **NVIDIA's open-source RTX Remix runs it** (`src/dxvk/rtx_render/rtx_dlss_neural_rendering.*`,
+  `rtx_ngx_wrapper.cpp`). Its build takes NVIDIA's package `rtx-remix-ngx_sdk_dlnr` version 2
+  from NVIDIA's public package store (`packman-external.xml`). The package holds the NGX headers
+  of the feature (`nvsdk_ngx_defs_dlssnr.h`, a Vulkan helper and no D3D12 helper) and the runtime
+  `nvngx_dlssnr.dll` 310.9.16. We took that package. Its origin, hashes and signature (valid,
+  NVIDIA Corporation) are in `E:\CGBJ-deps\ngx-sdk-dlnr-2\SOURCE.txt`. NVIDIA's headers are not
+  copied into the repository. `dlss5.rs` names the parameters it sets.
+- **The feature in NGX:** feature number 18 (`NVSDK_NGX_Feature_Reserved18`).
+  - Capability parameters: `DLSSNR.Available`, `.NeedsUpdatedDriver`, `.MinDriverVersionMajor`
+    and `.MinDriverVersionMinor`, `.FeatureInitResult`.
+  - Creation parameters: `DLSSNR.Width` and `.Height` (the output size), and
+    `DLSSNR.Hint.Render.Preset` (Default, or A-G; RTX Remix uses B, "the lightweight network").
+  - Evaluation inputs: `Color` and `Output` (RTX Remix uses RGBA16F at the output size), `MVec`
+    and `Depth` (render size), and `ControlMask` (RGBA8: R intensity, G tone, B structure). Each
+    takes a sub-rectangle.
+  - Optional evaluation inputs, for evaluating at the end of the pipeline: `Backbuffer`,
+    `BidirectionalDistortionField`, `UI` and `UIAlpha`.
+  - Evaluation controls: `Intensity`, `LocalStructureStrength`, `LocalToneStrength`, `Style`
+    (models A, B and C), `UseAutoMask` and `MaskBlendMode` (none, mean, min or max), and
+    `SkinStructureStrength` (characters, with the auto mask).
+  - Further evaluation values: `Reset`, `DepthInverted`, `Enabled`, `UICorrection`,
+    `MVecScaleX` and `MVecScaleY`, and the optional `ScalingRatio`.
+  - RTX Remix's defaults: intensity 1, structure 0.7, tone 0.3, model A, auto mask on (min),
+    characters 0.5.
+  - The model works on SDR values. RTX Remix tone-maps the picture before the model and inverts
+    the tone map after it. It keeps the original HDR colour in the curve's shoulder (0.75-0.99)
+    and calls this highlight recovery.
+- **Cost (reported, not ours):** about 8 ms a frame on an RTX 5090 at 4K. That is NBA 2K27's
+  figure, and Hogwarts Legacy's 121 to 63 fps (Club386, as summarised; DLSS Performance, no
+  frame generation). Our own measurement is the card test below.
+
+### How core 3 runs it
+
+- **NGX:** the same NGX core and project as DLSS super resolution (`dlss.rs` `prepare`).
+  `LARP_DLSS5_PATH` is added to NGX's search paths at init. The capability parameters give the
+  line "DLSS 5: available ..." or "DLSS 5: not available: ...".
+- **Where it runs:** behind DLSS's evaluation in the title's list (`dlss.rs` `dispatch`, before
+  the sharpening). It runs only under DLSS; FSR and the title's own upscaler get none. It runs
+  at the output size, on DLSS's picture, with the depth and motion vectors DLSS took.
+- **The passes:**
+  - With FFX_HDR: a pass of ours maps the colour into [0, 1] with c·e / (1 + max(c·e)), where
+    e is the title's exposure texture over its pre-exposure, as FidelityFX takes them. The
+    same pass writes an all-ones control mask.
+  - NGX evaluates DLSSNR into a texture of ours.
+  - A second pass undoes the curve into the title's output. It keeps the title's own colour in
+    the curve's shoulder 0.75-0.99, as RTX Remix does.
+  - Our textures allow simultaneous access and stay in the common layout; global barriers
+    order the work.
+- **The feature:** made on the list for the output size, preset B. Its map comes from NGX's
+  capability parameters, as NVIDIA's helper asks. A refused creation is not retried for that
+  size; 30 failed evaluations in a row give it up for the run. History is reset where the title
+  resets it, and after any frame it did not run.
+- **Settings** (the file and the F10 menu, page Picture): `dlss5` off/on (`LARP_DLSS5`),
+  `dlss5_intensity`, `dlss5_structure`, `dlss5_tone` (0-1 in tenths), `dlss5_model` (A, B, C)
+  and `dlss5_characters` (off, or 0-1; off is no auto mask). The variables are
+  `LARP_DLSS5_INTENSITY`, `_STRUCTURE`, `_TONE`, `_MODEL` and `_CHARACTERS`. The menu line
+  says whether it runs or why not.
+- **Log:**
+  - always: "DLSS 5: textures made", "DLSS 5: feature made", "DLSS 5: first evaluation
+    recorded", and "DLSS 5: given up" with the reason;
+  - in diagnostics builds, the report line "DLSS 5 ... per frame";
+  - the panel's VRAM pool "DLSS 5".
+- **Not known yet** (needs a run):
+  - whether the title's exposure texture and pre-exposure put its colour where the curve
+    expects it (a scene's mid-grey near 0.2-0.5 before the curve);
+  - whether the title's motion-vector scale is the one DLSSNR wants (RTX Remix passes render
+    pixels; we pass DLSS's `MV.Scale`).
+
+### Card test
+
+`dlss5::tests::dlss5_answers_and_runs_on_the_card` (`--ignored`, `--test-threads 1`, with
+`LARP_DLSS_PATH` and `LARP_DLSS5_PATH`): NGX answers, the feature is made at 3840x2160 from
+1920x1080 inputs and runs with our passes on a test picture, the picture read back is finite
+and changed, and the card's times are printed. Result (RTX 5090, 2026-12-06): available, driver at least 615.0; the model 5.35 ms
+at 3840x2160 from 1920x1080 (preset B), with our two passes 4.83 ms (separate loops, clocks
+differ); every sampled texel finite, mean change 0.0070. Reported in-game cost elsewhere: about
+8 ms a frame at 4K on an RTX 5090 (see Sources above).
+
+## Frame generation waits for steady frames (`fgsettle.rs`, from the C3LESSONS audit)
+
+- Frame generation (DLSS through Streamline, or FSR) switches on only after 2 s of presents.
+  Each must come under 100 ms after the one before and carry frame generation's inputs (no
+  menu or loading screen). No host pipeline may be made or queued during them. The gate then
+  stays open until the layer switches generation off itself: DLSS-G showing one frame a present
+  for 90 presents (Darner's unsticking). After that it waits for steady frames again.
+  `LARP_FG_SETTLE=0` leaves it open.
+- Lines:
+  - "frame generation: the frames are steady ... it may switch on from now";
+  - then "DLSS frame generation: on, n generated ...", said where Streamline is first told so;
+  - "DLSS frame generation: asked for n ..." when the setting is taken;
+  - "frame generation: held off until the frames are steady again (...)".
+  The menu line adds "Held off until the frames are steady (last: why)".
+- **Why** (larpplay3 = play-20261206-033728, measured): "frame generation: on" at 01:37:40,
+  1 s into the run, during the pipeline load. The first window in the world had a present
+  8,740 ms long (01:39:16, "1 being made").
+- Streamline's "Frame rate over 100.00ms" and "Couldn't lock the mutex" lines: "Errors (C3ERRORS)"
+  above.
+- **Larp's three switch-offs** (01:53:10-19): DLSS-G showed one frame a present for 90
+  presents, at a steady 18-20 fps (presents 42-181 ms apart). These were not one long frame
+  each: the unsticking switched it off, and the next frame switched it on again. Now each
+  waits 2 s of steady frames.

@@ -1,0 +1,39 @@
+# (ours, C3BENCH, C3MENU) The Z-ROX trainer's settings as core 3 links them into the title
+# (core3/apps/larp/src/zrox.rs). Core 2's are crates/victory-zrox/zrox.toml; these differ only
+# where a key is taken on core 3. The trainer reads the title's keyboard table, which gets no key
+# while larp's settings menu has the input, so a trainer key on a key of ours or larp's opens that
+# instead (a modifier does not help: our key map binds a key whatever Shift does). Taken: F10
+# larp's settings menu, F3 its performance panel, F7 its frame capture (diagnostics builds); F1
+# and F6 our key map's Settings (larp's menu), F8 the free mouse, F9 camera look. larp-hle's
+# `modmenu::tests` checks every key here against keymap.example.txt and larp's keys.
+# zrox/mods/trainer/zrox.toml shows every setting.
+
+[zrox]
+log_file = true
+# How long an action may wait for a model to stream in.
+model_wait_ms = 5000
+
+[keys]
+# The trainer menu (the Xbox button and RB + D-pad left open and close it too).
+menu = "F4"
+# The user's choice (2026-12-06): the trainer's hotkeys are off by default. Each is set, with a
+# warning when its key is taken, in the mod menu's own Settings > Key bindings (Z-ROX's page; it
+# keeps them in the player's store). Not in the F10 menu. Its clash list knows the PC game's keys,
+# not our key map's: keymap.example.txt says which keys ours takes.
+spawn_vehicle = "none"
+give_weapons = "none"
+clear_wanted = "none"
+never_wanted = "none"
+invincible = "none"
+spawn_companion = "none"
+spawn_prop = "none"
+inspect = "none"
+look = "none"
+free_camera = "none"
+swap_character = "none"
+teleport_waypoint = "none"
+# The free camera's own steps (Numpad 1-9, + and -) act only while it is out, and stay: while it
+# flies, T F G H move it, I J K L look, PageUp and PageDown raise and lower it, Shift is faster.
+
+[mod]
+ammo = 250

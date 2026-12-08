@@ -1,0 +1,372 @@
+0:=Camera & screen
+0:=Camera & screen/53:=ESP & X-ray
+0:=Camera & screen/53:=First person
+0:=Camera & screen/53:=First person (game's own)
+0:=Camera & screen/53:=Free camera
+0:=Camera & screen/53:=Hide HUD
+0:=Camera & screen/53:=No black bars
+0:=Camera & screen/53:=No vignette
+0:=Camera & screen/53:=Picture
+0:=Camera & screen/53:=Picture/71:=Bloom
+0:=Camera & screen/53:=Picture/71:=Brightness
+0:=Camera & screen/53:=Picture/71:=Contrast
+0:=Camera & screen/53:=Picture/71:=Looks
+0:=Camera & screen/53:=Picture/71:=Looks/72:=Black and white
+0:=Camera & screen/53:=Picture/71:=Looks/72:=Dreamy
+0:=Camera & screen/53:=Picture/71:=Looks/72:=Drone camera
+0:=Camera & screen/53:=Picture/71:=Looks/72:=Film noir
+0:=Camera & screen/53:=Picture/71:=Looks/72:=Game's own
+0:=Camera & screen/53:=Picture/71:=Looks/72:=Night vision
+0:=Camera & screen/53:=Picture/71:=Looks/72:=Old film
+0:=Camera & screen/53:=Picture/71:=Looks/72:=Security camera
+0:=Camera & screen/53:=Picture/71:=Looks/72:=Thermal view
+0:=Camera & screen/53:=Picture/71:=Looks/72:=Vivid
+0:=Camera & screen/53:=Picture/71:=No blur
+0:=Camera & screen/53:=Picture/71:=No film grain
+0:=Camera & screen/53:=Picture/71:=Reset picture
+0:=Camera & screen/53:=Picture/71:=Saturation
+0:=Camera & screen/53:=Picture/71:=Sharpness
+0:=Camera & screen/53:=Picture/71:=Warmth
+0:=Camera & screen/53:=Position and FPS
+0:=Camera & screen/53:=Speedometer
+0:=Camera & screen/53:=Values
+0:=Camera & screen/53:=Values/90:=ESP markers at most
+0:=Camera & screen/53:=Values/90:=ESP range
+0:=Camera & screen/53:=Values/90:=Free camera speed
+0:=Camera & screen/53:=Values/90:=What am I looking at: reach
+0:=Character & body
+0:=Character & body/42:=Body shape
+0:=Character & body/42:=Clean blood and dirt
+0:=Character & body/42:=Clothes
+0:=Character & body/42:=Criminal status
+0:=Character & body/42:=Jiggle
+0:=Character & body/42:=Jiggle/74:=Breast jiggle
+0:=Character & body/42:=Jiggle/74:=Breast jiggle: fine tune
+0:=Character & body/42:=Jiggle/74:=Butt jiggle
+0:=Character & body/42:=Jiggle/74:=Butt jiggle: fine tune
+0:=Character & body/42:=Play as an animal
+0:=Character & body/42:=Play as the nearest
+0:=Character & body/42:=Relationship status
+0:=Character & body/42:=Reset this character
+0:=Character & body/42:=Saved NPCs
+0:=Character & body/42:=Switch character
+0:=Character & body/42:=Switch character/7:=Jason
+0:=Character & body/42:=Switch character/7:=Lucia
+0:=Character & body/42:=Switch character/7:=Mandy
+0:=Character & body/42:=Switch character/7:=Swap Jason %2F Lucia
+0:=Character & body/42:=Switch character/7:=Vicki
+0:=Character & body/42:=Switch character/7:=Yourself
+0:=Character & body/42:=Values
+0:=Character & body/42:=Values/90:=Appearance: details at once
+0:=Character & body/42:=Values/90:=Save nearest NPC: search
+0:=Character & body/42:=Values/90:=Wardrobe: wardrobes held
+0:=Key bindings
+0:=Money & police
+0:=Money & police/47:=Bank balance
+0:=Money & police/47:=Clear wanted level
+0:=Money & police/47:=Fill the wallet
+0:=Money & police/47:=Give cash
+0:=Money & police/47:=Ignored by police
+0:=Money & police/47:=Keep wallet full
+0:=Money & police/47:=Never wanted
+0:=Money & police/47:=No wallet limit
+0:=Money & police/47:=Show wallet and bank
+0:=Money & police/47:=Values
+0:=Money & police/47:=Values/90:=Fill wallet (no limit)
+0:=Money & police/47:=Values/90:=Give cash amount
+0:=Money & police/47:=Wanted stars
+0:=Money & police/47:=Wanted stars/20:=1 star
+0:=Money & police/47:=Wanted stars/20:=2 stars
+0:=Money & police/47:=Wanted stars/20:=3 stars
+0:=Money & police/47:=Wanted stars/20:=4 stars
+0:=Money & police/47:=Wanted stars/20:=5 stars
+0:=Money & police/47:=Wanted stars/20:=6 stars
+0:=Money & police/47:=Wanted stars/20:=Hold the level
+0:=Money & police/47:=Wanted stars/20:=Most stars possible
+0:=Money & police/47:=Wanted stars/20:=No car trackers
+0:=Money & police/47:=Wanted stars/20:=No stars
+0:=NPCs around you
+0:=NPCs around you/52:=Anyone can die
+0:=NPCs around you/52:=Bodyguards
+0:=NPCs around you/52:=Bodyguards/78:=Call a bodyguard
+0:=NPCs around you/52:=Bodyguards/78:=Guards attack nearest
+0:=NPCs around you/52:=Bodyguards/78:=Send bodyguards away
+0:=NPCs around you/52:=Everyone hostile and armed
+0:=NPCs around you/52:=Kill everyone near
+0:=NPCs around you/52:=NPCs ignore me
+0:=NPCs around you/52:=NPCs near me
+0:=NPCs around you/52:=Remove NPCs clothes
+0:=NPCs around you/52:=Spawn a copy of the nearest
+0:=NPCs around you/52:=Values
+0:=NPCs around you/52:=Values/90:=Anyone can die: radius
+0:=NPCs around you/52:=Values/90:=Bodyguards at most
+0:=NPCs around you/52:=Values/90:=Bodyguards attack within
+0:=NPCs around you/52:=Values/90:=Bodyguards defend within
+0:=NPCs around you/52:=Values/90:=Bodyguards' rounds
+0:=NPCs around you/52:=Values/90:=Copies appear ahead
+0:=NPCs around you/52:=Values/90:=Everyone hostile: at most
+0:=NPCs around you/52:=Values/90:=Everyone hostile: radius
+0:=NPCs around you/52:=Values/90:=Everyone hostile: rounds
+0:=NPCs around you/52:=Values/90:=Hostile NPCs per second
+0:=NPCs around you/52:=Values/90:=Kill everyone near: radius
+0:=NPCs around you/52:=Values/90:=NPCs near me: listed
+0:=NPCs around you/52:=Values/90:=NPCs near: radius
+0:=NPCs around you/52:=Values/90:=Nearest NPC: search
+0:=NPCs around you/52:=Values/90:=New bodyguard: search
+0:=Player
+0:=Player/2:=Crouch
+0:=Player/2:=Damage proofs
+0:=Player/2:=Damage proofs/41:=Bulletproof
+0:=Player/2:=Damage proofs/41:=Explosion-proof
+0:=Player/2:=Damage proofs/41:=Fireproof
+0:=Player/2:=Damage proofs/41:=No fall damage
+0:=Player/2:=Fast run
+0:=Player/2:=Fly (jetpack)
+0:=Player/2:=Fly also in vehicles
+0:=Player/2:=Heal
+0:=Player/2:=Health regeneration
+0:=Player/2:=Infinite special ability
+0:=Player/2:=Infinite stamina
+0:=Player/2:=Invincible
+0:=Player/2:=Never tired
+0:=Player/2:=No ragdoll
+0:=Player/2:=Noclip
+0:=Player/2:=Super strength
+0:=Player/2:=Values
+0:=Player/2:=Values/90:=Fast run speed
+0:=Player/2:=Values/90:=Fly speed
+0:=Player/2:=Values/90:=Fly sprint speed
+0:=Player/2:=Values/90:=Fly up and down speed
+0:=Player/2:=Values/90:=Health regeneration
+0:=Player/2:=Values/90:=Noclip speed
+0:=Player/2:=Values/90:=Noclip sprint speed
+0:=Player/2:=Values/90:=Super jump: forward
+0:=Player/2:=Values/90:=Super jump: up
+0:=Player/2:=Values/90:=Super strength sprint
+0:=Reset everything
+0:=Settings
+0:=Settings/23:=All values
+0:=Settings/23:=Controller in the menu
+0:=Settings/23:=Game input with menu open
+0:=Settings/23:=Key bindings
+0:=Settings/23:=Menu keys and mouse
+0:=Settings/23:=Menu without the mouse
+0:=Settings/23:=Remember the page
+0:=Settings/23:=Save current settings
+0:=Settings/23:=Settings window
+0:=Settings/23:=Unload Z-ROX
+0:=Settings/23:=Values
+0:=Settings/23:=Values/90:=Hotkey model search
+0:=Settings/23:=Values/90:=Inspector radius
+0:=Settings/23:=Values/90:=Inspector: of each kind
+0:=Settings/23:=Values/90:=Menu: controller repeat after
+0:=Settings/23:=Values/90:=Menu: same press within
+0:=Skip
+0:=Skip/57:=Auto-skip cutscenes
+0:=Skip/57:=Fast-forward opening
+0:=Skip/57:=Skip checkpoint on fail
+0:=Skip/57:=Skip cutscene
+0:=Skip/57:=Skip intro movies
+0:=Skip/57:=Skip intros (runtime)
+0:=Skip/57:=Skip mission
+0:=Skip/57:=Ultimate Edition
+0:=Skip/57:=Ultimate Edition content
+0:=Teleport
+0:=Teleport/48:=Go back to where I was
+0:=Teleport/48:=Into the nearest train
+0:=Teleport/48:=Saved places
+0:=Teleport/48:=Teleport to waypoint
+0:=Teleport/48:=Values
+0:=Teleport/48:=Values/90:=Train search
+0:=Vehicles
+0:=Vehicles/3:=Boost
+0:=Vehicles/3:=Customise
+0:=Vehicles/3:=Customise any vehicle
+0:=Vehicles/3:=Engine
+0:=Vehicles/3:=Flip upright
+0:=Vehicles/3:=Get in and out
+0:=Vehicles/3:=Get in and out/75:=Get into the nearest vehicle
+0:=Vehicles/3:=Get in and out/75:=Jump out at once
+0:=Vehicles/3:=Get in and out/75:=Leave the vehicle
+0:=Vehicles/3:=Invincible vehicle
+0:=Vehicles/3:=Looks & parts
+0:=Vehicles/3:=Looks & parts/58:=Customs
+0:=Vehicles/3:=Looks & parts/58:=Neon underglow
+0:=Vehicles/3:=Looks & parts/58:=Tyres can't burst
+0:=Vehicles/3:=Make this vehicle mine
+0:=Vehicles/3:=More power
+0:=Vehicles/3:=My music
+0:=Vehicles/3:=My music/76:=Also on foot
+0:=Vehicles/3:=My music/76:=Folder
+0:=Vehicles/3:=My music/76:=Mode
+0:=Vehicles/3:=My music/76:=My music
+0:=Vehicles/3:=My music/76:=Next track
+0:=Vehicles/3:=My music/76:=Now playing
+0:=Vehicles/3:=My music/76:=Previous track
+0:=Vehicles/3:=My music/76:=Rescan folder
+0:=Vehicles/3:=My music/76:=Shuffle
+0:=Vehicles/3:=My music/76:=Volume
+0:=Vehicles/3:=No dents or fires
+0:=Vehicles/3:=No height limit
+0:=Vehicles/3:=Personal car
+0:=Vehicles/3:=Personal car/45:=Bring it to me
+0:=Vehicles/3:=Personal car/45:=Mark my vehicle on the map
+0:=Vehicles/3:=Personal car/45:=Remember this car
+0:=Vehicles/3:=Personal car/45:=Remove mark
+0:=Vehicles/3:=Personal car/45:=Send it to the waypoint
+0:=Vehicles/3:=Repair & clean
+0:=Vehicles/3:=Sit in spawned vehicles
+0:=Vehicles/3:=Spawn aircraft in the air
+0:=Vehicles/3:=Spawn vehicle
+0:=Vehicles/3:=Values
+0:=Vehicles/3:=Values/90:=Air spawn height
+0:=Vehicles/3:=Values/90:=Air spawn speed
+0:=Vehicles/3:=Values/90:=Boost speed
+0:=Vehicles/3:=Values/90:=Get in: reach
+0:=Vehicles/3:=Values/90:=More power
+0:=Vehicles/3:=Values/90:=Personal car brought to
+0:=Vehicles/3:=Values/90:=Repair: reach
+0:=Vehicles/3:=Values/90:=Spawn distance
+0:=Weapons
+0:=Weapons/46:=Carry every weapon
+0:=Weapons/46:=Clean weapon
+0:=Weapons/46:=Explosive bullets
+0:=Weapons/46:=Fun guns
+0:=Weapons/46:=Give back saved weapons
+0:=Weapons/46:=Infinite ammo
+0:=Weapons/46:=No bullet spread
+0:=Weapons/46:=No weapon wear
+0:=Weapons/46:=Nuke bullets
+0:=Weapons/46:=Nuke size
+0:=Weapons/46:=Pick a weapon
+0:=Weapons/46:=Refill all ammo
+0:=Weapons/46:=Remove all weapons
+0:=Weapons/46:=Save my weapons
+0:=Weapons/46:=Teleport gun
+0:=Weapons/46:=Values
+0:=Weapons/46:=Values/90:=Blast harmless within
+0:=Weapons/46:=Values/90:=Bullet blast shake
+0:=Weapons/46:=Values/90:=Explosive shots: reach
+0:=Weapons/46:=Values/90:=Fun guns: gap
+0:=Weapons/46:=Values/90:=Fun guns: not within
+0:=Weapons/46:=Values/90:=Nuke bullets: gap
+0:=Weapons/46:=Values/90:=Nuke size
+0:=Weapons/46:=Values/90:=Nuke: most blasts
+0:=Weapons/46:=Values/90:=Rounds per weapon
+0:=Weapons/46:=Weapons anywhere
+0:=Wipe all settings
+0:=World
+0:=World/5:=Aggressive traffic
+0:=World/5:=Chaos
+0:=World/5:=Clear area
+0:=World/5:=Interiors
+0:=World/5:=Minigame maps
+0:=World/5:=Missions & cutscenes
+0:=World/5:=Missions & cutscenes/50:=Auto-skip cutscenes
+0:=World/5:=Missions & cutscenes/50:=Cutscenes playing now
+0:=World/5:=Missions & cutscenes/50:=End the active mission
+0:=World/5:=Missions & cutscenes/50:=Skip checkpoint on fail
+0:=World/5:=Missions & cutscenes/50:=Skip cutscene
+0:=World/5:=Missions & cutscenes/50:=Skip mission
+0:=World/5:=No NPCs
+0:=World/5:=No boats
+0:=World/5:=No random police
+0:=World/5:=No trains
+0:=World/5:=Nuke the waypoint
+0:=World/5:=Props
+0:=World/5:=Props/51:=Copy nearest prop
+0:=World/5:=Props/51:=Place copied prop
+0:=World/5:=Props/51:=Remove last prop
+0:=World/5:=Slow motion
+0:=World/5:=Time of day
+0:=World/5:=Time of day/49:=Date: day
+0:=World/5:=Time of day/49:=Date: month
+0:=World/5:=Time of day/49:=Date: year
+0:=World/5:=Time of day/49:=Evening
+0:=World/5:=Time of day/49:=Fast clock
+0:=World/5:=Time of day/49:=Freeze time
+0:=World/5:=Time of day/49:=Morning
+0:=World/5:=Time of day/49:=Night
+0:=World/5:=Time of day/49:=Noon
+0:=World/5:=Time of day/49:=Put the old date back
+0:=World/5:=Time of day/49:=Set the date
+0:=World/5:=Traffic & NPC density
+0:=World/5:=Traffic speed
+0:=World/5:=Values
+0:=World/5:=Values/90:=Aggressive drivers at most
+0:=World/5:=Values/90:=Aggressive traffic: reach
+0:=World/5:=Values/90:=Calm drivers' speed
+0:=World/5:=Values/90:=Chaos vehicles appear at
+0:=World/5:=Values/90:=Chaos vehicles at most
+0:=World/5:=Values/90:=Chaos weapons: radius
+0:=World/5:=Values/90:=Chaos: a vehicle every
+0:=World/5:=Values/90:=Chasing drivers' speed
+0:=World/5:=Values/90:=Clear area radius
+0:=World/5:=Values/90:=Clear area: most passes
+0:=World/5:=Values/90:=Copy prop: search
+0:=World/5:=Values/90:=Date: day
+0:=World/5:=Values/90:=Date: month
+0:=World/5:=Values/90:=Date: year
+0:=World/5:=Values/90:=Fast clock: one game hour
+0:=World/5:=Values/90:=NPC density
+0:=World/5:=Values/90:=No NPCs radius
+0:=World/5:=Values/90:=Parked car density
+0:=World/5:=Values/90:=Place prop: ahead
+0:=World/5:=Values/90:=Racing drivers' speed
+0:=World/5:=Values/90:=Rain level
+0:=World/5:=Values/90:=Slow motion speed
+0:=World/5:=Values/90:=Traffic chases within
+0:=World/5:=Values/90:=Traffic density
+0:=World/5:=Values/90:=Traffic speed
+0:=World/5:=Values/90:=Waypoint ahead
+0:=World/5:=Values/90:=Wind speed
+0:=World/5:=Waypoint ahead
+0:=World/5:=Weather
+0:=World/5:=Weather effects
+0:=World/5:=Weather effects/77:=Hail (white ground)
+0:=World/5:=Weather effects/77:=Heavy rain
+0:=World/5:=Weather effects/77:=Lightning flash
+0:=World/5:=Weather effects/77:=Rain & wind levels
+sw:player.1
+sw:player.13
+sw:player.14
+sw:player.2
+sw:player.3
+sw:player.4
+sw:player.5
+sw:player.6
+sw:player.7
+sw:player.8
+sw:player.9
+sw:sw.air_spawn
+sw:sw.density
+sw:sw.fast_opening
+sw:sw.first_person
+sw:sw.fly_vehicles
+sw:sw.hud
+sw:sw.ignored
+sw:sw.killable
+sw:sw.last_page
+sw:sw.mouse_off
+sw:sw.move
+sw:sw.never_tired
+sw:sw.no_height_limit
+sw:sw.no_spread
+sw:sw.no_trackers
+sw:sw.no_wear
+sw:sw.pad_menu
+sw:sw.pic_no_blur
+sw:sw.pic_no_grain
+sw:sw.police
+sw:sw.readout
+sw:sw.seat
+sw:sw.speedo
+sw:sw.strength
+sw:sw.ultimate_edition
+sw:sw.vignette
+sw:sw.wallet
+sw:sw.weapons
+sw:world.0
+sw:world.1
+sw:world.2
+sw:world.3

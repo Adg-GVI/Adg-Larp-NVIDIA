@@ -1,0 +1,236 @@
+# Keyboard and mouse map. Copy to keymap.txt (next to GTA6_PC_CGBJ.bat):
+# the launcher then sets VICTORY_KEYMAP to it. Only the lines you change are
+# needed; everything else keeps the default below. VICTORY_KBM=0 turns
+# keyboard-and-mouse play off (back to the old I/J/K/L stand-in pad).
+#
+# The title only reads a pad, so keys and the mouse are turned into one,
+# laid out as on the series' PC releases: each of the title's actions (its
+# pad as TheGamer's GTA 6 controls guide lists it) is on the key GTA V on PC
+# has for the same action. Where the two differ:
+#   Caps Lock  Focus (L3 + R3; GTA V's special ability)
+#   Alt        partner menu (hold D-pad right; GTA V's character wheel);
+#              Alt + X switches character (D-pad right + RB)
+#   P, M       map (View; GTA V's P opens the pause menu's map)
+#   1          holster (a tap of LB; GTA V's unarmed slot)
+#   wheel      swap the equipped weapons while aiming (Y)
+#   R          reload and melee (X) on foot; in a vehicle the car door's
+#              attack and a motorbike's side kick (X)
+#   H, X       in a vehicle: headlights (tap B), duck (hold B)
+#   Q          in a vehicle: the radio menu (hold D-pad left; double tap:
+#              radio off and on)
+#   Tab        weapon wheel on foot, item wheel in a vehicle (hold LB)
+#   left/right arrows   in a vehicle: the turn signals (D-pad left/right)
+#   mouse      in a vehicle: right button aims from the vehicle (LB), left
+#              shoots (RB)
+#
+# A pad does not tell walking from driving or flying, so there are six maps:
+#   foot   on foot
+#   car    cars
+#   bike   motorbikes
+#   boat   boats
+#   heli   helicopters
+#   plane  planes
+# and groups of them: air (heli and plane), vehicle (all five vehicles),
+# all (every map). The map follows what the title's player is in (read from
+# the title's memory), once the title has seated the player or let them out:
+#   F (EnterExit)          presses get-in/get-out; it switches the map only
+#                          when there is no reading (VICTORY_VEHICLE_DETECT=0),
+#                          between on foot and the vehicle map used last;
+#   End (ToggleMode)       goes on to the next vehicle map (car, motorbike,
+#                          boat, helicopter, plane), or from on foot into the
+#                          last one; it stays until the reading changes.
+# A box at the top right shows the map's keys for a few seconds after each
+# switch, while keyboard and mouse are what you play with; KEY HINTS in the
+# settings menu (F1) turns it off and on (a key bound to Hints does too).
+#
+# Lines are   <map> <key> = <outputs>   (several outputs: all at once;
+# nothing after "=" unbinds the key in that map).
+#
+# Keys: A-Z, 0-9, F1-F24, Numpad0-Numpad9, Space, Enter, Esc, Tab, Back,
+#   CapsLock, Shift LShift RShift, Ctrl LCtrl RCtrl, Alt LAlt RAlt, Up Down
+#   Left Right, Insert Delete Home End PageUp PageDown Pause, Grave Minus
+#   Equals LBracket RBracket Semicolon Quote Comma Period Slash Backslash,
+#   Mouse1 (left) Mouse2 (right) Mouse3 (middle) Mouse4 Mouse5,
+#   WheelUp WheelDown (one press per notch).
+# Outputs: A B X Y LB RB LT RT LS RS (stick clicks) Menu View
+#   DpadUp DpadDown DpadLeft DpadRight
+#   MoveUp MoveDown MoveLeft MoveRight (left stick)
+#   LookUp LookDown LookLeft LookRight (right stick; the mouse wins over them)
+#   EnterExit ToggleMode FreeMouse Hints DirectMouse StickHold Settings
+#   SwapWeapon (Y, only while a key aims: LT held)
+#   Attack (RT with a gun in hand, else the melee button: X, Square, or B
+#   with VICTORY_MELEE_BUTTON=B)
+#
+# The mouse moves the right stick (the camera, in every map). While the
+# game's window has the focus the cursor is held inside it and hidden;
+# FreeMouse (F8) lets it go and takes it again (Alt+Tab lets it go too).
+#   sensitivity  how fast the camera turns for a given hand movement
+#   full         mouse counts a second that push the stick all the way at
+#                sensitivity 1 (raw counts: depends on the mouse's DPI)
+#   deadzone     where any movement starts on the stick (the title's own
+#                radial dead zone is 0.25 and it scales the rest to 0..1, so
+#                0.25 makes its stick the speed exactly)
+#   carry        milliseconds of full turning that movement past full may
+#                still give after the hand stops (a fast flick turns its whole
+#                way, a little later); 0: past full is lost
+#   curve        the stick's push for a speed is speed^curve: 1 in
+#                proportion; below 1 slow movements turn faster, above 1
+#                slower (to undo a curve of the game's own)
+#   invert       1: mouse up looks down
+#   hold         counts that push the held stick all the way. The mouse is
+#                the right stick held like a knob that stays where it is
+#                pushed while a StickHold key is held (the wheels' keys hold
+#                it with their button: Tab, Alt on foot, Q in a vehicle) and
+#                while a prompt shows a right-stick icon (hot-wiring's "drag
+#                left": move the mouse that way and it stays held); then it
+#                is centred
+#   degrees      mouse look (on unless VICTORY_CAMERA_LOOK=0; F9 switches):
+#                degrees the camera turns a count, at sensitivity 1, in the
+#                camera's own look input, so the camera does not pull back
+#                behind the player while the mouse turns it
+#   aim          the turn while aiming (right button) is this much of the
+#                turn otherwise (1: the same)
+#   map          1: while the game's map is up (opened with P, M or V; the
+#                game paused) the mouse moves the map's cursor, which follows
+#                the left stick; Esc, Backspace or P again back out of it.
+#                0: the mouse stays the right stick there, as in other menus
+# Where mouse look is not on (no camera takes it, as in menus and whenever the
+# game is paused), the game reads a stick: its own stick dead zone and look
+# acceleration apply there.
+
+mouse sensitivity = 1.0
+mouse full = 2500
+mouse deadzone = 0.25
+mouse carry = 100
+mouse curve = 1.0
+mouse invert = 0
+mouse degrees = 0.025
+mouse hold = 400
+mouse aim = 1.0
+mouse map = 1
+
+# Every map
+all Esc = Menu
+all P = View
+all M = View
+all V = View
+all Enter = A
+all Back = B
+all Up = DpadUp
+all Down = DpadDown
+all Left = DpadLeft
+all Right = DpadRight
+all T = DpadUp
+all Z = DpadDown
+all F = EnterExit
+all C = RS
+all Mouse3 = RS
+all End = ToggleMode
+all F1 = Settings
+all F8 = FreeMouse
+all F9 = DirectMouse
+# The settings menu (F1 or F6: display, picture, controls, key bindings, game switches; on the
+# start screen it opens by itself); a pad opens it with RB + D-pad right.
+all F6 = Settings
+
+# On foot
+foot W = MoveUp
+foot S = MoveDown
+foot A = MoveLeft
+foot D = MoveRight
+foot Space = A
+foot Shift = LS
+# The left button attacks: RT with a gun in hand, the melee attack (X,
+# Square; VICTORY_MELEE_BUTTON=B: B) unarmed or with a melee weapon. H is RT always:
+# unarmed, the grab.
+foot Mouse1 = Attack
+foot Mouse2 = LT
+foot H = RT
+foot R = X
+foot Ctrl = B
+foot Q = B
+foot E = DpadRight
+foot Tab = LB StickHold
+foot 1 = LB
+foot CapsLock = LS RS
+foot Alt = DpadRight StickHold
+foot WheelUp = SwapWeapon
+foot WheelDown = SwapWeapon
+foot G = DpadLeft
+foot X = RB
+
+# Cars, motorbikes and boats (on a motorbike Shift and Ctrl lean). Shift
+# presses A and Ctrl LS, so that every button has a key.
+car W = RT
+car S = LT
+car A = MoveLeft
+car D = MoveRight
+car Space = RB
+car E = LS
+car H = B
+car X = B
+car Q = DpadLeft StickHold
+car Tab = LB StickHold
+car Mouse2 = LB
+car Mouse1 = RB
+car R = X
+car Left = DpadLeft
+car Right = DpadRight
+car Shift = A
+car Ctrl = LS
+bike W = RT
+bike S = LT
+bike A = MoveLeft
+bike D = MoveRight
+bike Space = RB
+bike E = LS
+bike H = B
+bike X = B
+bike Q = DpadLeft StickHold
+bike Tab = LB StickHold
+bike Mouse2 = LB
+bike Mouse1 = RB
+bike R = X
+bike Left = DpadLeft
+bike Right = DpadRight
+bike Shift = MoveUp
+bike Ctrl = MoveDown
+boat W = RT
+boat S = LT
+boat A = MoveLeft
+boat D = MoveRight
+boat Space = RB
+boat E = LS
+boat H = B
+boat X = B
+boat Q = DpadLeft StickHold
+boat Tab = LB StickHold
+boat Mouse2 = LB
+boat Mouse1 = RB
+boat R = X
+boat Left = DpadLeft
+boat Right = DpadRight
+boat Shift = A
+boat Ctrl = LS
+
+# Helicopters and planes: throttle on W/S, yaw on A/D, pitch and roll on
+# the number pad or I/J/K/L
+air W = RT
+air S = LT
+air A = LB
+air D = RB
+air Numpad8 = MoveUp
+air Numpad5 = MoveDown
+air Numpad4 = MoveLeft
+air Numpad6 = MoveRight
+air I = MoveUp
+air K = MoveDown
+air J = MoveLeft
+air L = MoveRight
+air Space = A
+air E = DpadRight
+air R = X
+air Ctrl = B
+air Shift = LS
+air Tab = LB
+plane G = LS
