@@ -1,0 +1,94 @@
+# ---------------------------------------------------------------------------
+# RULE #1: nothing from the game (or any other proprietary source) is ever
+# committed.
+# Everything is built from files the user supplies at runtime.
+# This file is the first line of defence; `cargo xtask policy` (also run by
+# the pre-commit hook in .githooks/) is the second and is authoritative.
+# See docs/topics/asset-policy.md.
+# ---------------------------------------------------------------------------
+
+# The project's own output folders: everything a build, a run or an agent
+# writes lives in one of these, never anywhere else in the tree
+# (docs/topics/workflow.md "Where things live").
+/Cache/
+/Data/
+/Logs/
+/Work/
+
+# Build output
+/target/
+/zrox/target/
+/zrox/mods/*/target/
+# What zrox/crates/zrox/menu/build.sh leaves beside menu.gfx (a preview copy).
+/zrox/crates/zrox/menu/menu.swf
+
+# Local launchers (they hold paths to YOUR files: the game's folder).
+/*.bat
+
+# Places people tend to drop game data into. The game stays outside the repo.
+/game/
+/games/
+/assets/
+/dump/
+/dumps/
+/extracted/
+/out/
+
+# Executables, libraries, symbols
+*.exe
+*.dll
+*.pdb
+*.lib
+*.sys
+*.obj
+*.exp
+*.ilk
+
+# Console packages and containers
+*.xvd
+*.xvc
+*.msixvc
+*.xsp
+*.cab
+*.msi
+
+# Typical game data (non-exhaustive on purpose; the policy check is an allowlist)
+*.bin
+# The one exception (docs/topics/asset-policy.md): the BCPack format's constant tables.
+!/crates/larp-formats/src/bcpack-tables.bin
+# Z-ROX plus5's translation tables (made by its own lang tools; owner's decision 2026-12-06).
+!/zrox/crates/zrox/src/lang_tables.bin
+*.dat
+*.pak
+*.rpf
+*.dds
+*.ktx
+*.ktx2
+*.dxbc
+*.dxil
+*.cso
+*.spv
+*.wav
+*.xma
+*.ogg
+*.opus
+*.mp3
+*.mp4
+*.bik
+*.bk2
+*.awc
+*.zip
+*.7z
+*.rar
+
+# Editor / OS noise
+.vs/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store
+
+# Python's caches of the probes' scripts.
+__pycache__/
+# Your own keyboard and mouse map (keymap.example.txt shows the format).
+/keymap.txt

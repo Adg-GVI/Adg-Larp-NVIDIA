@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<timecycle_modifier_data version="1.000000">
+  <modifier
+    name="zrox_no_vignette"
+    description=""
+    groupApplyTag="final"
+    localApplyIndex="0"
+    userFlags="0"
+  >
+    <postfx_vignette_intensity>0.000000 0.000000</postfx_vignette_intensity>
+  </modifier>
+</timecycle_modifier_data>

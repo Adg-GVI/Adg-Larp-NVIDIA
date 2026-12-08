@@ -1,0 +1,16 @@
+[package]
+name = "victory-zrox"
+description = "The Z-ROX mod menu in VIctory: its trainer (zrox/, GPL-3.0-or-later), built for the title by the build script and linked into the title's image at load."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The game's layout tables and the runtime's config and key parsing, used on the host.
+zrox-layout = { path = "../../zrox/crates/zrox-layout" }
+zrox-rt = { path = "../../zrox/crates/zrox-rt" }
+
+[lints]
+workspace = true

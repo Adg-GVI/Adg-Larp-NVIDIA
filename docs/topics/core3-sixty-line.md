@@ -1,0 +1,130 @@
+# Core 3's measurement line (`LARP_SIXTY`, C3SIXTY)
+
+The line that maps where a frame goes, for [core3-sixty.md](core3-sixty.md).
+
+## The line
+
+`crates/larp-gpu/src/sixty.rs`, `apps/larp/src/sixty.rs`, marked hooks in `larp-hle`
+`waits.rs`, `larp-gpu` `submitzones.rs` and `framewaits.rs`. Off by default. `LARP_SIXTY=1`: the
+line; `=2`: with the sampler (stops each sampled thread every 2 ms for its instruction pointer:
+costs frame time). One INFO line every 5 s, target `larp_gpu::sixty`, `key=value` fields, all
+`ms` per frame of the window unless named:
+
+```
+sixty: window_s= frames= frame_ms= pres_p50= pres_p95= pres_p99= pres_max= pres_sum_s= pres_check=
+ | render= render_work= throttle= throttle_render= throttle_n= update= tick= reflex_sleep= submit= execute=
+ present_call= rec_n= rec_sum= rec_max= jobs_n= jobs_sum= jobs_max= title_other= title_other_top=+0x..
+ sleep_render= sleep_rec= sleep_update= sleep_submit= sleep_jobs= sleep_other= top_sleep=
+ | wait_render= wait_rec= wait_submit= wait_update= wait_jobs= wait_other= frame_wait= render_rest=
+ update_rest= submit_rest= wait_check= top_render= top_update= top_submit= top_rec=
+ | rec_items= rec_item_wall= rec_item_cpu= rec_off= rec_active= rec_par= rec_check= cuts=
+ rec_spans= rec_span_items= rec_long= rec_long_share= rec_long_rank= rec_long_start= rec_solo= rec_tail=
+ rec_even= span_check= marks= marks_skipped= feed_n= feed_held= feed_mb= rec_long_by=<key>:<ms>,...
+ rec_bind_by=<key>:<ms>,... rec_bind= rec_long_bind=
+ rec_last_by= rec_items_by= rec_keys= by_check= heap_pass_*= (n, ms, parts, slots by why, copies, ...)
+ heap_pass_by=<key>:<ms>,...,none:<ms> heap_pass_mirror_made= made_same= made_seen= off= slices= moves=
+ wait= max= sys_busy= sys_other= sys_cpus= heap_pass_check=
+ | sub=<place>:<ms>,... sub_sum= sub_queue= sub_check= sub_host= sub_other=
+ | prep= card_waits= relay= land= pipelines= larp_other= host= host_top= host_by=<name>:<ms>,...
+ prio=<role>:<priority>x<n>,... jobs_low= jobs_again= d3dbg= d3dbg_n= bg=
+ | process= seen= unseen_pct= cpu_check= hw_threads=
+ | card_idle= card_busy= card_behind= card_stood= card_span_s= card_check= card_title= rec_span_share=
+ | pso_title= pso_loaded= pso_made= pso_here= pso_ms=
+ [| split_render=a/b/c/d/e/f/g/h/i split_rec= split_submit= split_update= split_d3dbg= park_render=
+  park_rec= park_submit= park_update= split_cov= kern=a/b/c/d/e park_check=
+  | hot_render=<fn>:<ms>,... hot_rec= hot_submit= hot_update= hot_d3dbg=
+  | parks_render=<i|o>/<stub><<caller><...:<ms>,... parks_rec= parks_submit= parks_update= line_rec=larp+0x..:<ms>,...
+  line_fn=larp+<fn>/larp+<block>:<ms>,... sysc_rec=<dll>+0x..<<caller><...:<ms>,...]
+ | bound=<part|chain> largest= bound_share= flights= flights2_share=
+```
+(one line in the log; broken here for reading). Read it with `python probes\runlog.py sixty
+<tag> [--exe <larp.exe>]` or the runlog MCP's `run_sixty`: medians per state of the in-run
+switches, checks that are off, the submit split, the wait places, the sampler's split and hot
+functions (`--exe` names `larp+0x..` from the build's PDB).
+
+- **Threads** (`QueryThreadCycleTime` at each line, cycles over the window's TSC rate): the
+  title's by the function they run (at its `CreateThread`), the update thread by its tick,
+  larp's by name, D3D12's background threads (`d3dbg`), the rest host. `*_max`: the busiest one.
+- **Waits:** `throttle` = FUN_142474740's calls; `tick` the hooked game tick; `reflex_sleep`;
+  `execute`/`present_call` the title's calls into larp; `sleep_*` the title's `Sleep` loops (call
+  plus gaps under 100 µs), `top_sleep` their three heaviest places (Ghidra addresses).
+  `wait_*`: the title's blocking waits (`WaitForSingleObject(Ex)`, `WaitForMultipleObjects`,
+  served by `waits.rs` only while `LARP_SIXTY` is set) by role, `wait_rec` and `wait_jobs` summed
+  over their threads; `top_render`/`top_update`/`top_submit`/`top_rec`: each role's three
+  longest waiting places (the first title frame outside the wait wrappers FUN_1400569f0,
+  FUN_144e7f340, FUN_140006180, FUN_1401784d0; waits of 20 µs or more). `frame_wait`: larp's
+  frame event waits (`frame::wait`). `*_rest` = frame − busy − waits − sleeps − frame_wait for
+  the one-thread roles: ready but not running (cores taken), or blocked inside larp.
+- **Recording items** (FUN_1443c4370 hooked): `rec_items` a frame, their wall time summed
+  (`rec_item_wall`), their processor time (`rec_item_cpu`), `rec_off` = wall − processor (an
+  item stood: preempted, or a lock or wait inside larp or the driver), `rec_active` how long at
+  least one item ran (the recording's span of the frame), `rec_par` = wall / active (threads at
+  work at once).
+- **Spans** (round 4; a span is a stretch with at least one item running): `rec_spans` a frame,
+  `rec_span_items` items a span; `rec_long` each span's longest item (wall) a frame and
+  `rec_long_share` = `rec_long` / `rec_active`; `rec_long_rank` its order among the span's
+  items and `rec_long_start` its start in the span (0 first, 1 last; means over spans);
+  `rec_solo` the time one item alone ran, `rec_tail` the span's last such stretch;
+  `rec_even` = `rec_item_wall` / `rec_n` (the span if the items spread evenly).
+- **By draw list** (round 5): an item's key is `title@<function>/<int>/<slot>`, read from the
+  ring item's list (`*item`: +8 the function `FUN_1443c3890` calls, +0x18 its int, +0x1c the
+  slot); `rec_long_by` the spans' longest items (sums to `rec_long`), `rec_last_by` the items
+  that ended a span alone (sums to `rec_tail`), `rec_items_by` every item's wall (sums to
+  `rec_item_wall`), heaviest 4/4/6, ms a frame; `rec_keys` (≤256, more under `/*/*`).
+- **The bind inside items** (C3PATHS): `draw.rs`'s `BindTimer` adds its cycles to the item that
+  runs on the thread; `rec_bind` all items' bind ms a frame, `rec_long_bind` the bind inside the
+  spans' longest items (part of `rec_long`), `rec_bind_by` by item key, heaviest first.
+- **Cuts** (round 4): `cuts=` the cuts on through the window (`none` or `marks`, `feed`, `jobs`, `defer`, `runs`, `close`, `long`, `pace`
+  joined by `+`; `mixed` if a pass began inside); `jobs_low`/`jobs_again` workers lowered/re-lowered; `marks` / `marks_skipped` program markers set and passed over a frame;
+  `feed_n` the fed heap's lock sections a frame, `feed_held` ms they held it, `feed_mb` MB copied.
+- **Submission** (`submitzones`' places, exclusive): `sub` the submit thread's places over 0.05
+  ms; `sub_sum` all; `sub_queue` inside the title's `ExecuteCommandLists`; `sub_host` larp's own
+  D3D12 calls in them; `sub_other` places on other threads (relay, land).
+- **larp and card:** `prep`/`card_waits` the frame line's preparing and waits for the card;
+  `card_idle` nothing of ours queued (the card clock), `card_busy = frame_ms × (1 − idle / span)`,
+  `card_behind` idle while we prepared, `card_stood` we waited for the card, `card_title` = idle −
+  behind. `rec_span_share` = `rec_active` / frame.
+- **Pipelines** (`pipeline::sixty_counts`): `pso_title`, `pso_loaded`, `pso_made`, `pso_here`, `pso_ms`.
+- **Sampler** (`=2`): render, recording, submit, update, D3D12 background and job workers (`hot_jobs`
+  12 functions); each sample's cycles go to the module its instruction pointer is in, `split_*` = title / larp /
+  system DLLs / `D3D12Core`+`d3d12`+`dxgi` / NVIDIA's driver `nvwgf2umx` / NVIDIA's compiler
+  `nvgpucomp64` / Streamline and NGX / other, as ms of the role's busy time; `split_cov` sampled
+  cycles over the census's (≈1). `hot_*`: the six heaviest functions per role (the module's
+  function table; `~` marks code outside every entry, by 256-byte block): `title@0x14...`
+  (Ghidra), `larp+0x..` (named offline), `<dll>+0x..`.
+  - **Parked** (round 3, the 9th class of `split_*`): a sample whose instruction pointer is right
+    after a `syscall` (bytes 0F 05) stands in a system call; its cycles since the last look ran
+    before it parked, place unknown, so they go to `parked`, not to the stub (nor `hot_*`).
+  - **Where the frame threads stand** (`park_<slot>` ms a frame summed over the slot's threads,
+    `parks_<slot>` its six heaviest places): render, recording, submit and update threads are
+    looked at every 2 ms also when they did not run. Parked: the stub (`ntdll+0x..`) and its
+    first three title or larp callers, unwound (x64 unwind codes, `RtlLookupFunctionEntry` after
+    the thread runs again) from an 8 KB copy of its stack taken while it was stopped; title
+    frames inside the wait wrappers are skipped. Not running and not in a system call: `ready`
+    (preempted, or a page in; since round 4 a thread counts as not running when its cycles did
+    not grow while it was stopped). `i/` inside a recording item (FUN_1443c4370), `o/` outside.
+    runlog names larp frames from the PDB (`--exe`), at the call before each return address.
+    The unwinder applies only the prolog codes that ran at the stopped instruction.
+  - `sysc_rec` (round 4): a recording thread running in a system DLL, by its function and its
+    first three title or larp callers (as `parks_*`): who calls `RtlAllocateHeap`.
+  - `kern`: kernel time per slot (render/rec/submit/update/d3dbg, ms of its busy time;
+    `GetThreadTimes` every 50 ms). `line_rec`: the recording threads' ten heaviest 32-byte blocks
+    of larp's code, named to function and source line by runlog (`--exe`; keep the run's exe:
+    a rebuild into the same folder renames every offset). A block starts no earlier than its
+    function (round 6). `line_fn` (round 6): the three (round 7) heaviest functions' eight heaviest blocks.
+- **Checks:** `pres_check` the presents' intervals sum to the window (±2 % or two frames);
+  `cpu_check` the threads' cycles match the process's (unseen ≤ 3 %); `card_check` the card
+  clock's seconds span the window and its idle fits in it; `wait_check` a one-thread role's
+  busy + waits + sleeps + frame_wait fit in its window (+5 %, 0.5 ms); `rec_check` the items'
+  processor time fits in the recording threads' and their span in the window; `sub_check`
+  `sub_queue` matches `execute` (±3 %, 0.3 ms); `park_check` a slot's standing fits in its
+  threads' windows (+5 %, 1 ms); `span_check` the longest item and the lone time lie inside the
+  span, the tail inside the lone time, and the spans' items match `rec_items` (±5 %, 1);
+  `by_check` each by-list table sums to its figure (±1 %, 0.1 ms); `heap_pass_check` the pass's parts,
+  processor time and items fit in it, its slots by why cover its slots, off and waits fit in the look. A figure whose check reads
+  `off` is not reported.
+- **`bound`** (inferred): of render_work, update, submit, rec_max, card_busy, the part at 0.85
+  of the frame or more holds it (`bound=<part>`); under that `bound=chain`, the frame is the
+  chain of waits between them (read the `wait_*`/`top_*`, `rest`, `card_title`,
+  `rec_span_share`). `largest=` names the largest part either way, `bound_share` its share.
+

@@ -1,0 +1,47 @@
+[package]
+name = "larp"
+description = "Command-line front end: inspect, census, convert, run."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+larp-core.workspace = true
+larp-pe.workspace = true
+larp-loader.workspace = true
+larp-hle.workspace = true
+larp-shader = { workspace = true, features = ["host"] }
+larp-game.workspace = true
+anyhow.workspace = true
+blake3.workspace = true
+memchr.workspace = true
+clap.workspace = true
+walkdir.workspace = true
+larp-tracy.workspace = true
+tracing.workspace = true
+# (ours, C3BENCH) The Z-ROX trainer, linked into the title for the benchmark (src/zrox.rs).
+victory-zrox = { path = "../../crates/victory-zrox" }
+# (ours, C3RELEASE) The first start's folder picker (src/play.rs).
+windows = { workspace = true, features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+
+[features]
+# Debug-level logs and the debugging switches (frame capture, stack dumps,
+# the host debug layer, scripted keys). Off in a plain release build.
+diagnostics = [
+    "larp-core/diagnostics",
+    "larp-hle/diagnostics",
+    "larp-loader/diagnostics",
+    "larp-shader/diagnostics",
+]
+# A Tracy profiler client (`larp-tracy`): zones, frame marks, plots and
+# thread names for `tracy-profiler` or `tracy-capture` to read. Off in the
+# release and diag builds.
+tracy = ["larp-tracy/tracy"]
+# NVIDIA's Aftermath on Windows (`larp-gpu` `aftermath.rs`, `LARP_AFTERMATH`): built only
+# when asked for (`--features aftermath`).
+aftermath = ["larp-hle/aftermath"]
+
+[lints]
+workspace = true

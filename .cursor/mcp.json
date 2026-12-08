@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "rea": {
+      "command": "C:\\Tools\\node-v24.22.3-win-x64\\node.exe",
+      "args": [
+        "C:\\Tools\\rea\\node_modules\\rea-agents\\scripts\\rea.mjs",
+        "mcp"
+      ],
+      "env": {
+        "GHIDRA_INSTALL_DIR": "C:\\Tools\\ghidra_12.2_PUBLIC",
+        "JAVA_HOME": "C:\\Program Files\\Java\\jdk-25.0.2"
+      }
+    }
+  }
+}

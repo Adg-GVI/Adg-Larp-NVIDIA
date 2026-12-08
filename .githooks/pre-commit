@@ -1,0 +1,5 @@
+#!/bin/sh
+# Enforces the asset policy on every commit. Install with: cargo xtask install-hooks
+# The docs check only warns: it never blocks a commit (docs/INDEX.md "Update rules").
+python probes/doccheck.py >&2 || echo "doccheck: the problems above are a warning; the commit goes on" >&2
+exec cargo xtask policy --staged
