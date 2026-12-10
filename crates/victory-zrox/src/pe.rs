@@ -1,4 +1,4 @@
-// Ported from Z-ROX's `zrox-patch` (GPL-3.0-or-later, `zrox/README.md`), unchanged.
+// Ported from Z-ROX's `zrox-patch` (GPL-3.0-or-later, `mods/zrox/README.md`), unchanged.
 //! The PE32+ reading and writing the patcher needs. Every read is bounds-checked and returns an
 //! error rather than panicking: the input is a file from the user's disk.
 

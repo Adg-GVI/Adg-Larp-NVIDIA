@@ -1124,7 +1124,7 @@ the sizes are, is in [docs/topics/display.md](../topics/display.md) "Output and 
 
 ## Mod menu (Z-ROX)
 
-The **Z-ROX** trainer (GPL-3.0-or-later; its source is in [zrox/](../../zrox/README.md))
+The **Z-ROX** trainer (GPL-3.0-or-later; its source is in [zrox/](../../mods/zrox/README.md))
 is built into victory.exe. When the title loads, its trainer is linked into the
 title's image and runs inside the title's own cheat-input handler; no
 `Z-ROX.exe` injector and no patched copy of the game file are needed. Only the
@@ -2483,7 +2483,7 @@ with a description of what the switch does; `cargo test -p xtask` runs the same 
 | [docs/runs.md](../runs.md) | every game run: build, settings, figures, verdict |
 | [docs/topics/](../topics/) | how each part works now: core 2, core 1's memory and submission, descriptors, shaders, ray tracing, display, controls, replay and captures, the workflow |
 | [docs/history/](../history/) | what was tried, measured and dropped, newest first (the old perf, handoff and design docs are folded in here) |
-| [zrox/README.md](../../zrox/README.md) | the Z-ROX mod menu: what is vendored, how it is built and linked, the shared page, what changed from upstream |
+| [zrox/README.md](../../mods/zrox/README.md) | the Z-ROX mod menu: what is vendored, how it is built and linked, the shared page, what changed from upstream |
 | [docs/topics/hle.md](../topics/hle.md) | how the layer is put together |
 | [docs/topics/upstream.md](../topics/upstream.md) | the upstream line, the forks it carries, and their credits |
 

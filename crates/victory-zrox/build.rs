@@ -1,4 +1,4 @@
-//! Builds the Z-ROX trainer (`zrox/mods/trainer`) for the title, for `lib.rs` to carry.
+//! Builds the Z-ROX trainer (`mods/zrox/mods/trainer`) for the title, for `lib.rs` to carry.
 //!
 //! The trainer is a freestanding x86-64 Windows DLL: `no_std`, no entry point, no default
 //! libraries, no imports. Its own `.cargo/config.toml` sets the target and those link flags, so it
@@ -18,7 +18,7 @@ fn main() {
     println!("cargo::rerun-if-env-changed=VICTORY_ZROX_DLL");
     println!("cargo::rerun-if-env-changed=VICTORY_ZROX_BUILD");
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("set by cargo"));
-    let zrox = manifest.join("../../zrox");
+    let zrox = manifest.join("../../mods/zrox");
     let dll = match std::env::var_os("VICTORY_ZROX_DLL") {
         Some(path) => {
             // Not for our own build's output: written while this script runs,
@@ -68,11 +68,13 @@ fn build_trainer(zrox: &Path) -> Option<PathBuf> {
     ] {
         println!("cargo::rerun-if-changed={}", zrox.join(part).display());
     }
+    // The benchmark's list of places, which its Teleport page takes in.
+    println!("cargo::rerun-if-changed={}", zrox.join("../benchmark/src/spots.rs").display());
     let movie = zrox.join("crates/zrox/menu/menu.gfx");
     if !movie.is_file() {
         warn(&format!(
             "built without the Z-ROX mod menu: {} is missing. It is the menu's compiled movie, in \
-             the repository (zrox/crates/zrox/menu/README.md says where it comes from)",
+             the repository (mods/zrox/crates/zrox/menu/README.md says where it comes from)",
             movie.display()
         ));
         return None;

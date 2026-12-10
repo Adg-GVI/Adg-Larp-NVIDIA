@@ -2,6 +2,109 @@
 
 Newest first. One entry per item. Grep before trying something.
 
+## 2026-12-10 C3DLSS5: DLSS 5 on the picture; native (DLAA) whole at any size
+- The user: DLSS 5 "seems not applied". It was not: Streamline starts NGX first and was not given the
+  folder of `nvngx_dlssnr.dll`. Now given; what it changes is metered (core3-additions.md "DLSS 5").
+- Asked to try RHI (rankftw/rhi): a GPL installer of ReShade add-ons; nothing of it fits or is used.
+- Native was broken (dlss5fix1: white road, black tiles). Two causes: indirect dispatches ran in two
+  parts at most, so the final gather stopped at 8,191 tiles once it asked over 131,070 groups
+  (218,008 at 4096x1712, 154,800 at 3440x1440), now as many parts as the size needs; and the title's
+  8-bit tile columns end at 4096 pixels, so no side renders past that (display.md).
+- Runs dlss5fix2, dlss5fix3: white area 25 % to 0, every group runs. DLAA, Quality, Balanced: preset K.
+- `Run-Bench -Shots` hid the benchmark's panel; only `-NoPanel` does now.
+
+## 2026-12-10 C3PCINFO: the F3 panel names the build, GPU, CPU and RAM
+- Asked by the user, who saw it in another build: those four at the top, in that order, read from
+  whatever PC it runs on (core3.md "The F3 panel's first rows"). The build's day stands beside its
+  name: the crates' version is 0.1.0 in every build.
+- The panel is five rows higher: one that did not fit the output was not drawn at all; now smaller.
+
+## 2026-12-10 C3OWNED: the GTA+ boosts on
+- Asked: the toggleable boosts on by default with GTA+. One switch, on by the title's own default; but the
+  first version missed the record's fourth reader (0x1457fa5e0), without which the GTA+ licence reads
+  "unknown" (ultimate.md "GTA+"; from the code, not measured before the fix). Now answered.
+- Run c3owned3: switch on=true, unlock unlocked=true; the title's menu shows "GTA+ Boosts On".
+
+## 2026-12-10 C3OWNED: GTA+ for a user who subscribes
+- Asked by the user, who has GTA+; the build is offline. No store licence: a membership record Rockstar's
+  service fills (ultimate.md "GTA+"). `gtaplus` in `owned_addons` (asked at the first start, default no)
+  answers the record's three readers (`gtaplus.rs`); without the word nothing is hooked.
+- Run c3owned2: all three asked and answered. The Elegy it gives was not looked for.
+
+## 2026-12-10 C3OWNED: the add-ons the user owns, natively; the trainer's stand-in removed
+- Asked by the user, who owns both add-ons. `owned_addons` in `settings.ini` (`[game]`; `LARP_OWNED`
+  wins) names the store ids whose durable licences are valid: the title then gives the content itself
+  (ghidra image+0x3db57a0: it takes the store's answer). Default none; the first start asks, No
+  unless the user says yes.
+- Not done: both owned by default in the repository: it would give paid content to who has not bought it.
+- Removed: the trainer's "Ultimate Edition" switch and page (`lab_ultimate.rs`: three base weapons at
+  each start, five vehicles by name).
+- Run c3owned1 (a copy of the user's save): both licences owned=true. The content was not looked for.
+
+## 2026-12-10 C3BENCHEMPTY: the deterministic world is empty, and everything comes back after it
+- The user: "the remaining trucks look very low quality": the game's flat far models of parked vehicles it
+  has not made. The people left: scenes'. Both now gone (benchmark-world.md "Real and clean").
+- Tried, no use: the game's own full clear (c3benchclear1: trucks stay). Removing the far models crashed the
+  game (c3benchclear3: its pool for their parts ran out); hiding them does it (c3benchclear4).
+- The user: "after the benchmark everything is retoggled to spawn": 293 people and 464 vehicles 10 s
+  after the end (c3benchclear7), also after Esc and a fault of its own (by the code, not run).
+- Seen on the way: 969 far models still hidden after the end (c3benchclear4: a freed place keeps its
+  reason), a container in the air (c3benchclear5: loads are apart), 0.4-0.8 % sweeps (c3benchclear6).
+
+## 2026-12-10 C3BENCHMOD: the benchmark a module of its own, without the mod menu
+- Asked by the user: detached from the mod menu, baked into the build, not under `zrox`, "ideally no zrox
+  dependency". New `mods/` folder: `mods/zrox` (moved from `zrox/`) and `mods/benchmark`, a std crate in
+  every larp.exe with its own hook and its own game calls (ported from Z-ROX). `VICTORY_BENCH` no longer
+  links the mod menu; its Teleport page compiles the benchmark's list of spots in.
+- Mended on the way: after an F10 benchmark the player stayed invincible and never wanted.
+- Test flights (probe views, teleport tour, story dump) stayed with the mod menu.
+
+## 2026-12-10 C3BENCHEND: the benchmark's end screen says more
+- Asked by the user. `benchend.rs`: world and settings, the frame rate in large, the share of time under
+  30, 30-60 and over 60, a graph of the flight, spots and phases, the change against the last run of the
+  same plan and settings (`bench-history.txt` beside the run's files; only runs that went as planned).
+- Seen in run c3benchend1, the first in that history, so its change column is not yet seen in the game.
+
+## 2026-12-10 C3BENCHDET: a deterministic world for the benchmark, from F10
+- Asked by the user: people and traffic the same in each run, none if not possible. None: F10 > Benchmark >
+  *Deterministic world* (`VICTORY_BENCH_WORLD`) holds the five densities at 0 and removes who comes.
+- Density 0 alone does not stop them (run c3benchhud1: 225-346 people, 7-178 vehicles a segment). The
+  game's own two switches do (people 0x14926abec, vehicles 0x146ab4ce5), found from its population-off
+  routine 0x142643280: run c3benchend1 at most 25 and 2, sweeps 0.003-0.006 % of a segment.
+- The low-detail trucks and the 25 people it left: C3BENCHEMPTY.
+
+## 2026-12-10 C3BENCHHUD: the benchmark's progress on the picture
+- Asked by the user ("show the progress of benchmark 1/x spots, display something when switching spots").
+  A strip in flight, a card during travel, the waiting before the start. Two overlay places more (`Low`,
+  `Card`). "Super compact": the strip is a line and a bar, the card three rows, the result about eight
+  (spots in two columns from new `summary spot=` lines, phases in one line); the table is in the CSV.
+- A panel in the middle that does not fit the output at scale 1 is drawn smaller; before, it did not show.
+- Its cost a frame (one more copy into the back buffer) is not measured. Seen in runs c3benchhud1 and c3benchend1.
+
+## 2026-12-10 C3BENCHSETUP: no benchmark from the F10 menu before the game's first-time setup
+- The user: at a first launch the benchmark gets stuck in the game's setup (agreements, settings): its
+  A presses cannot pass them and it holds the input. The menu now refuses and says why, on both pages.
+- Signal: a story save and the settings profile on disk, or play begun in this session. The title's own
+  record of accepted agreements was not found (profile fields are joaat of case-sensitive names; the
+  group `general` 0x6b34fe60 has three unnamed 1s and a 2 that could be versions).
+- Also: a benchmark stopped with Esc and asked for again gets its own 150 s of A presses.
+- Not yet seen in a run with fresh data.
+
+## 2026-12-10 C3SPOTS: the benchmark's spots in the Z-ROX Teleport menu
+- Asked by the user. New page Teleport > Benchmark spots: all ten entries of the trainer's `SPOTS`,
+  appended after *Go back to where I was* (no row moves, so key bindings stay).
+- On foot the benchmark's fixed landing, in a vehicle the move of Saved places. Not yet used in a run.
+
+## 2026-12-10 C3COLD: every pipeline on the first launch; the menu waits for compiles only
+- The seed (hashes and states of 84,035 creations; programs read from the player's game) queues all
+  102,843 at the menu of a first launch. c3cold2, empty cache: hold 38 min 13 s, none compiled after.
+- Warm: an index of what is on disk, loads behind the loading screen. Input after 3.8 s (c3warm4)
+  against 19.4 (c3nort14); the world at 42.0 s against 45.0: the title's own start and its 25.4 s
+  of loading are what is left.
+- Tried and left: `ID3D12ApplicationIdentity` (does not share the driver's cache between programs);
+  a part of the list queued at the loading screen (the user: all at the menu).
+- WARNs of c3warm3/4: Streamline frame-rate notice 11x/10x, window watch 1x/1x, long frame 1x/0.
+
 ## 2026-12-10 C3NORT: ray tracing off by itself on a card without it
 - The launch reads the card's ray-tracing tier from `larp rt-tier` (a process of its own); below 1.1
   it writes `ray_tracing = off` and runs off. The F10 menu refuses On there with a warning.

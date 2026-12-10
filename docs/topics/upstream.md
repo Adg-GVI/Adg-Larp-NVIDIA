@@ -57,7 +57,7 @@ from elsewhere name the commit and its author.
   build this tree merges from.
 - **XCL** (ivall/xcl, GPL-2.0-only) was read for how the same title behaves under another layer;
   no code of it is here.
-- Z-ROX (`zrox/`): its own README and attribution headers ([zrox.md](zrox.md)).
+- Z-ROX (`mods/zrox/`): its own README and attribution headers ([zrox.md](zrox.md)).
 - Changes were made with Claude Code.
 
 License: GPL-3.0-or-later, as VIctory (`LICENSE`); the files not covered are named in

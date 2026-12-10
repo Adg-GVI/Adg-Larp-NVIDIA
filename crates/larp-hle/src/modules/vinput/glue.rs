@@ -4,14 +4,12 @@
 //! core 3"):
 //!
 //! * [`menu`]: larp's F10 settings menu takes the place of ours. F10, and
-//!   our F1 and F6 (`Settings` in the keymap), open and close it; while it is
-//!   open it has every key and button. Our menu's KEYS page is its Keys page
-//!   (C3MENU, `crate::modmenu`: [`menu::key_bindings`], and the key wait in
-//!   [`menu::input`]); its Mods page can open the Z-ROX menu
+//!   our F1 and F6, open and close it; while it is
+//!   open it has every key and button. Its Keys page waits for keys in
+//!   [`menu::input`] (C3MENU, `crate::modmenu`); its Mods page can open the Z-ROX menu
 //!   ([`ask_mod_menu`]). The start-screen rows are not brought: F10 and its
 //!   Benchmark page are there at the start screen.
-//! * F3 shows and hides larp's performance panel (our stats panel's key;
-//!   larp's own F9 is our camera look).
+//! * F3 shows and hides larp's performance panel.
 //! * While larp makes the title's pipelines the title gets no input
 //!   (`larp_gpu::pipeline::holding_input`), as larp's own input has it.
 //! * [`benchrun`]: the benchmark's input block (C3BENCH wires it).
@@ -22,47 +20,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Our settings menu, served by larp's F10 menu.
 pub(crate) mod menu {
-    use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Instant;
 
     use crate::settings as larp;
 
-    /// The keys page of a settings menu: the keymap's actions and their
-    /// keys, and rebinding them (`kbm::KeysPage`); the F10 menu's Keys page
-    /// shows it (`crate::modmenu`).
-    pub(crate) trait KeyBindings: Send + Sync {
-        /// The maps' names (on foot, car, ...).
-        fn maps(&self) -> &'static [&'static str];
-        /// Map `map`'s actions: what each does, and the keys that do it now.
-        fn actions(&self, map: usize) -> Vec<(String, String)>;
-        /// Puts action `action` of map `map` on virtual key `vk`.
-        fn bind(&self, map: usize, action: usize, vk: u8) -> Result<String, String>;
-        /// Every key back to the defaults.
-        fn reset(&self) -> Result<(), String>;
-    }
-
-    static KEYS: OnceLock<Box<dyn KeyBindings>> = OnceLock::new();
-
-    /// Keeps the keys page's bindings for the menu that shows them.
-    pub(crate) fn set_key_bindings(keys: Box<dyn KeyBindings>) {
-        let _ = KEYS.set(keys);
-    }
-
-    /// The keys page's bindings: none with larp's input (C3MENU).
-    pub(crate) fn key_bindings() -> Option<&'static dyn KeyBindings> {
-        KEYS.get().map(|k| &**k)
-    }
-
-    /// The keymap's `Settings` key (F1, F6) was pressed: the next poll
-    /// toggles the menu.
-    static TOGGLE_ASKED: AtomicBool = AtomicBool::new(false);
     /// The menu, or larp's pipeline hold, took the last poll's input.
     static TAKEN: AtomicBool = AtomicBool::new(false);
-
-    pub(crate) fn toggle() {
-        TOGGLE_ASKED.store(true, Ordering::Relaxed);
-    }
 
     /// Whether the menu (or larp's hold at the title's menu) has the input.
     pub(crate) fn open() -> bool {
@@ -81,12 +45,14 @@ pub(crate) mod menu {
     const RB: u32 = 0x800;
 
     /// The actions `buttons` and the virtual keys `keys` hold in larp's
-    /// menu (its own table: F10, the arrows, Enter, Escape, Tab, Page Up and
+    /// menu (its own table: F10 (and our F1 and F6), the arrows, Enter, Escape, Tab, Page Up and
     /// Down; the pad's d-pad, A, B and the shoulders).
     pub(crate) fn held(buttons: u32, keys: &[u8]) -> u32 {
         // CGBJ C3MENU2: Space picks as Enter does; F applies (the user, 2026-12-06).
-        const KEYS: [(u8, u32); 12] = [
+        const KEYS: [(u8, u32); 14] = [
             (0x79, larp::TOGGLE),
+            (0x70, larp::TOGGLE),
+            (0x75, larp::TOGGLE),
             (0x26, larp::UP),
             (0x28, larp::DOWN),
             (0x25, larp::LEFT),
@@ -120,7 +86,6 @@ pub(crate) mod menu {
         // The Keys page waits for a key (C3MENU, `crate::modmenu::capture`):
         // every key and button is its, F3 and F10 included, until let go.
         if crate::modmenu::capturing() {
-            TOGGLE_ASKED.store(false, Ordering::Relaxed);
             let mut down = keys.to_vec();
             down.extend(mouse_buttons());
             if crate::modmenu::capture(&down, buttons & B != 0) {
@@ -130,10 +95,7 @@ pub(crate) mod menu {
             return true;
         }
         super::function_keys(keys);
-        let mut held = held(buttons, keys);
-        if TOGGLE_ASKED.swap(false, Ordering::Relaxed) {
-            held |= larp::TOGGLE;
-        }
+        let held = held(buttons, keys);
         let anything = !keys.is_empty() || buttons != 0;
         let taken = larp::input(held, anything);
         // While larp makes the title's pipelines the title stands at its
@@ -239,55 +201,6 @@ pub(crate) fn panel_covers() -> Option<((u32, u32), (u32, u32))> {
     larp_gpu::overlay::corner_covers()
 }
 
-/// The stats panel's lines: the input line goes to the log when it
-/// changes (larp's panel has no line for it).
-pub(crate) mod status {
-    pub(crate) fn set(name: &'static str, text: impl Into<String>) {
-        let text = text.into();
-        if name == "input" {
-            tracing::info!(input = %text, "input: in use");
-        }
-    }
-}
-
-/// The camera recorder's input clock: not on core 3.
-pub(crate) mod camera {
-    pub(crate) fn input_started() {}
-}
-
-/// The title's frames begun so far, larp's count (the main tree's
-/// `victory_gpu::frame::current`). `larp_gpu::queue::on_present` is left
-/// free: it takes one handler only.
-pub(crate) mod frame {
-    #[cfg_attr(test, allow(dead_code))] // kbm's stillness check, not built in tests
-    pub(crate) fn current() -> u64 {
-        larp_gpu::frame::current()
-    }
-}
-
-/// Reads title memory without faulting: false where it is not there.
-pub(crate) fn read_title_memory(at: usize, buf: &mut [u8]) -> bool {
-    use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-    use windows_sys::Win32::System::Threading::GetCurrentProcess;
-    let mut got = 0;
-    // SAFETY: the system copies from our own address space or fails.
-    let ok = unsafe { ReadProcessMemory(GetCurrentProcess(), at as *const _, buf.as_mut_ptr().cast(), buf.len(), &mut got) };
-    ok != 0 && got == buf.len()
-}
-
-/// The cursor is held in the title's window (the main tree's loader frees
-/// it when the process ends; larp's loader has no such hook, and the system
-/// lets go of a clip when another window comes forward).
-static CURSOR_HELD: AtomicBool = AtomicBool::new(false);
-
-pub(crate) fn cursor_held(held: bool) -> bool {
-    CURSOR_HELD.store(held, Ordering::Relaxed);
-    true
-}
-
-/// Our launcher's focus handling for unattended runs: not on core 3.
-pub(crate) fn allow_activation_when_due() {}
-
 /// The switches our input reads (`VICTORY_...`): the environment, with the
 /// values of `settings.toml` in the data folder over it (as `victory run`
 /// put them there in the main tree; only our input's switches are taken).
@@ -298,21 +211,10 @@ pub(crate) mod settings {
 
     /// Our input's switches a `settings.toml` may hold.
     pub(crate) const INPUT_SWITCHES: &[&str] = &[
-        "VICTORY_KBM",
-        "VICTORY_CAMERA_LOOK",
-        "VICTORY_MOUSE_SENS",
-        "VICTORY_MOUSE_INVERT",
-        "VICTORY_MOUSE_AIM",
-        "VICTORY_VEHICLE_AUTO_CENTER",
-        "VICTORY_MAP_CURSOR",
-        "VICTORY_MAP_CURSOR_SPEED",
-        "VICTORY_KEY_HINTS",
         "VICTORY_KEY_GLYPHS",
         "VICTORY_PAD_GLYPHS",
         "VICTORY_SONY_PAD",
         "VICTORY_RUMBLE",
-        "VICTORY_VEHICLE_DETECT",
-        "VICTORY_MELEE_BUTTON",
     ];
 
     static SAVED: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
@@ -406,15 +308,16 @@ mod tests {
         // CGBJ C3MENU2: Space picks, F and the pad's X apply.
         assert_eq!(menu::held(0, &[0x20]), larp::CONFIRM);
         assert_eq!(menu::held(0x10, &[b'F']), larp::APPLY);
-        assert_eq!(menu::held(0, &[b'W', 0x70]), 0, "the game's keys are none of the menu's");
+        assert_eq!(menu::held(0, &[0x70]) & menu::held(0, &[0x75]), larp::TOGGLE, "F1 and F6 too");
+        assert_eq!(menu::held(0, &[b'W', 0x72]), 0, "the game's keys are none of the menu's");
     }
 
     #[test]
     fn only_our_input_switches_are_read_from_the_settings_file() {
-        let text = "# Written by VIctory's settings menu (F6).\n[switches]\nVICTORY_MOUSE_SENS = \"1.5\"\nVICTORY_WIDE = \"native\"\nVICTORY_KEY_GLYPHS = \"0\"\n[other]\nVICTORY_KBM = \"0\"\n";
+        let text = "# Written by VIctory's settings menu (F6).\n[switches]\nVICTORY_PAD_GLYPHS = \"xbox\"\nVICTORY_WIDE = \"native\"\nVICTORY_KEY_GLYPHS = \"0\"\n[other]\nVICTORY_RUMBLE = \"0\"\n";
         let got = settings::parse(text);
         assert_eq!(got.len(), 2);
-        assert_eq!(got["VICTORY_MOUSE_SENS"], "1.5");
+        assert_eq!(got["VICTORY_PAD_GLYPHS"], "xbox");
         assert_eq!(got["VICTORY_KEY_GLYPHS"], "0");
     }
 }

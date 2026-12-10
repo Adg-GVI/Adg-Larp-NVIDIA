@@ -6990,7 +6990,7 @@ impl State {
         let parts = based
             .filter(|_| exempt.is_none())
             .zip(host_signature(DISPATCH, crate::indirect::PART_BYTES as u32));
-        let (bounded, at) = {
+        let (bounded, at, split) = {
             args.refresh(list, arguments, len, Ask::sized(Who::Indirect, len));
             if let Some((s, at)) = &counter {
                 s.refresh(list, *at, 4, Ask::sized(Who::Indirect, 4));
@@ -7011,8 +7011,12 @@ impl State {
             // (`crate::ported` "mesh rows"); as the title made them if it cannot.
             let mesh_rows = kind == MESH && parts.is_none() && crate::ported::mesh_rows_clamped();
             let unclamped = parts.is_none() && !mesh_rows;
+            let mut split = 0;
             let bounded = if parts.is_some() {
-                crate::indirect::bound_split(list, (&args.buffer, offset))
+                crate::indirect::bound_split(list, (&args.buffer, offset)).map(|(buffer, at, parts)| {
+                    split = parts;
+                    (buffer, at)
+                })
             } else if mesh_rows {
                 let hash = p.stages.first().map_or("", |s| s.shader.hash.as_str());
                 let count = counter.as_ref().map(|(s, at)| (&s.buffer, s.offset(*at)));
@@ -7043,7 +7047,7 @@ impl State {
             }
             // Where the record is in what the execution reads: in the
             // scratch buffer, or in the host copy itself.
-            (bounded, at)
+            (bounded, at, split)
         };
         let ran = match kind {
             DRAW | INDEXED => self.prepare(list, kind == INDEXED),
@@ -7085,14 +7089,9 @@ impl State {
         // SAFETY: an open list with everything set; the scratch buffer and
         // host copies are kept alive by the list, and the signature is cached.
         unsafe {
-            if let Some(((param, dword), signature)) = &parts {
-                for part in 0..crate::indirect::SPLIT {
-                    list.list.SetComputeRoot32BitConstant(*param, part * crate::indirect::PART, *dword);
-                    let at = at + u64::from(part) * crate::indirect::PART_BYTES;
-                    list.list.ExecuteIndirect(signature, 1, &bounded, at, None, 0);
-                }
-                list.list.SetComputeRoot32BitConstant(*param, 0, *dword);
-                self.sent.forget(true, *param);
+            if let Some((base, signature)) = &parts {
+                crate::indirect::execute_parts(&list.list, signature, *base, (&bounded, at, split));
+                self.sent.forget(true, base.0);
             } else {
                 list.list.ExecuteIndirect(
                     &signature,
@@ -7178,7 +7177,7 @@ fn split_report(frames: f64) {
         "  indirect dispatches of programs that take their first group's number, per frame: {:.1} executed as the \
          title made them ({cpu:.1} bounded by the CPU's caps, {writer:.1} by their writer's groups, {screen:.1} by \
          the screen's tiles, {unread:.1} with no bound read and nothing read that passes the limit); {split:.1} \
-         executed in two parts through our clamp pass ({} programs), by program, most first: {}",
+         executed in parts through our clamp pass ({} programs), by program, most first: {}",
         cpu + writer + screen + unread,
         by.len(),
         most.join(", "),

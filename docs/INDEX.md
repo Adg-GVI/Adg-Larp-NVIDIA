@@ -31,6 +31,7 @@ The docs before this tree (2026-12-02) are archived in
 | [topics/core3-views.md](topics/core3-views.md) | How does core 3 key views of placed memory, which of the title's view words are junk, and which line shows shapes reused (C3VIEWS)? |
 | [topics/descriptors.md](topics/descriptors.md) | How are views, records, tables and heaps translated (core 2 records, core 1 heap and tables)? |
 | [topics/shaders.md](topics/shaders.md) | How are programs translated, checked and made into pipelines; the cache, warm and library? |
+| [topics/pipelines.md](topics/pipelines.md) | How are all of the title's pipelines made before its world, on a first launch (the seed) and a warm one (the index), what does the driver's cache do, how is it measured (C3COLD)? |
 | [topics/shader-census.md](topics/shader-census.md) | Which of the title's programs translate (the census over the book), and which descriptor and address forms does the tracker follow? |
 | [topics/ray-tracing.md](topics/ray-tracing.md) | How does the title's ray tracing run here (builder, structures, RT cores, the stand-in)? |
 | [topics/ray-tracing-off.md](topics/ray-tracing-off.md) | What runs with the F10 menu's Ray tracing off (C3NORT): the switch, the replacement set without rays, each trace program's stand-in? |
@@ -38,8 +39,9 @@ The docs before this tree (2026-12-02) are archived in
 | [topics/hdr.md](topics/hdr.md) | How does the title ask for HDR, and how does larp present HDR10 (the F10 `hdr` switch, off by default)? |
 | [topics/controls.md](topics/controls.md) | How do keyboard, mouse, prompts and the settings menu work? |
 | [topics/trainer.md](topics/trainer.md) | How do heat, money and the trainer's commands work in the title? The free camera and the teleport spots? |
-| [topics/ultimate.md](topics/ultimate.md) | What gates the Ultimate Edition benefits (the title's store licences, `LARP_OWNED`), and what does the trainer give? |
+| [topics/ultimate.md](topics/ultimate.md) | What gates the Ultimate Edition and pre-order content (the title's store licences) and GTA+ (its membership record), and how do I name the add-ons I own (`owned_addons`, `LARP_OWNED`)? |
 | [topics/benchmark.md](topics/benchmark.md) | How do I run the benchmark flight, what does it hold fixed, what does it log, how do I compare two runs? |
+| [topics/benchmark-flight.md](topics/benchmark-flight.md) | Where is the benchmark's code, how does it run in the game without the mod menu, what path does it fly, and where do its spots come from? |
 | [topics/benchmark-world.md](topics/benchmark-world.md) | Does the benchmark fly through real traffic and people or a cleared world, how do I compare real runs, and how is the camera kept out of parked vehicles? |
 | [topics/picture-faults.md](topics/picture-faults.md) | Which core 2 picture faults are open (water-edge mosaic, black road patch, orange line across the Key Lento road), what the title's programs do there, and what measures each? |
 | [topics/picture-meters.md](topics/picture-meters.md) | How does a run measure its picture (meters), which title calls wrote a point (pixel watch), and how do two bench runs' shots compare (FLIP A/B)? |

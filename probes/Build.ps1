@@ -6,7 +6,7 @@
 # running"). E:\CGBJ\target is the play build's folder (the user's warm exe); an agent's line
 # builds into E:\CGBJ\Work\target-<line>.
 #
-# The Z-ROX trainer (the benchmark's flight) is built into larp.exe by crates/victory-zrox's build
+# The Z-ROX trainer (the mod menu) is built into larp.exe by crates/victory-zrox's build
 # script; a build without it says "built without the Z-ROX mod menu" (shown here).
 #
 #   powershell -NoProfile -File probes\Build.ps1 -TargetDir E:\CGBJ\Work\target-c3bench

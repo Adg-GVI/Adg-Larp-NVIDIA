@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/*", "xtask"]
-# zrox/ is the Z-ROX mod menu's own workspace (crates/victory-zrox builds it).
-exclude = ["zrox"]
+members = ["crates/*", "apps/*", "mods/benchmark", "xtask"]
+# mods/zrox/ is the Z-ROX mod menu's own workspace (crates/victory-zrox builds it).
+exclude = ["mods/zrox"]
 
 [workspace.package]
 version = "0.1.0"
@@ -19,10 +19,12 @@ larp-loader = { path = "crates/larp-loader" }
 larp-hle = { path = "crates/larp-hle" }
 larp-gpu = { path = "crates/larp-gpu" }
 larp-shader = { path = "crates/larp-shader" }
+larp-controls = { path = "crates/larp-controls" }
 larp-formats = { path = "crates/larp-formats" }
 larp-pipeline = { path = "crates/larp-pipeline" }
 larp-game = { path = "crates/larp-game" }
 larp-tracy = { path = "crates/larp-tracy" }
+larp-benchmark = { path = "mods/benchmark" }
 
 # External crates
 anyhow = "1.0.104"

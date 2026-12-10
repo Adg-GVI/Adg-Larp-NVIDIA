@@ -148,8 +148,8 @@ try {
     if (Select-String -Path $log -Pattern 'host GPU device removed|device removed: |host device was removed' -Quiet -ErrorAction SilentlyContinue) {
       $why = 'the host device was removed'; $code = 4; Start-Sleep 5; break
     }
-    if ($Bench -and (Select-String -Path "$log.out" -Pattern '^mod menu +(off|not linked)' -Quiet -ErrorAction SilentlyContinue)) {
-      $why = 'the Z-ROX trainer is not linked: no benchmark flight'; $code = 6; break
+    if ($Bench -and (Select-String -Path "$log.out" -Pattern '^benchmark +not available' -Quiet -ErrorAction SilentlyContinue)) {
+      $why = 'the benchmark is not available in this run (its line in the output says why)'; $code = 6; break
     }
     if (((Get-Date) - $grewAt).TotalSeconds -gt $Stall) { $why = "the log did not grow for $Stall s (a hang?)"; $code = 5; break }
     if ($t -gt $Wait) { $why = "the wait of $Wait s ran out"; $code = 8; break }

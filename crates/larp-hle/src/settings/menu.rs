@@ -12,7 +12,7 @@
 //!   then it is written to the file and given to the title as before ([`change`]). Apply and
 //!   restart applies and starts the game again (`lifecycle::restart_from_menu`); Discard drops
 //!   them. Closing with changes not applied asks once more, then drops them. The Mods page's
-//!   switch waits the same way; the Keys page writes each key at once (the keymap is read live).
+//!   switch waits the same way; the Keys page writes each key at once (`controls.txt`, read live).
 //! - The Game page comes first. Once larp's pipeline load has let the title's start screen go
 //!   ([`start_tick`]), the menu opens there by itself with Enter game picked: A, Space or Enter
 //!   closes it and the title gets A once everything is let go. Not with `VICTORY_START_MENU=0`,
@@ -424,9 +424,10 @@ fn act_on(s: &mut State, act: u32) {
     // (ours, C3MENU) Mods and Keys: the rest of what is pressed is crate::modmenu's.
     if options_page(page).is_none() {
         s.menu.note = None;
-        if act & LEFT != 0 {
+        let turns = our_page(page).is_none_or(|p| !crate::modmenu::takes_sideways(p));
+        if act & LEFT != 0 && turns {
             s.menu.page = (page + PAGE_COUNT - 1) % PAGE_COUNT;
-        } else if act & RIGHT != 0 {
+        } else if act & RIGHT != 0 && turns {
             s.menu.page = (page + 1) % PAGE_COUNT;
         } else if page == MODS_PAGE
             && ((act & DOWN != 0 && crate::modmenu::mods_row() + 1 == crate::modmenu::MODS_ROWS)
@@ -663,7 +664,7 @@ fn act_game(s: &mut State, act: u32) {
     }
 }
 
-/// The title's start screen came up (its button icons were read, `keyglyphs`).
+/// The title's start screen came up (it asked for its button icons, `larp_controls`).
 static START_SEEN: AtomicBool = AtomicBool::new(false);
 /// larp's pipeline hold was seen (the title stood at its start screen meanwhile).
 static HOLD_SEEN: AtomicBool = AtomicBool::new(false);
@@ -675,7 +676,7 @@ static START_PENDING: AtomicBool = AtomicBool::new(false);
 static START_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 const START_PRESS: Duration = Duration::from_millis(250);
 
-/// The title's start screen is up (`glue::menu::open_at_start`, from `keyglyphs`).
+/// The title's start screen is up (`glue::menu::open_at_start`, from `larp_controls`).
 pub(crate) fn start_screen() {
     START_SEEN.store(true, Relaxed);
 }
@@ -839,7 +840,7 @@ fn show_game(s: &State) {
         let selected = i == at;
         let (label, value) = match r {
             GameRow::Enter => ("Enter game", "A / Space / Enter"),
-            GameRow::Bench => ("Run benchmark", "page Benchmark"),
+            GameRow::Bench => ("Run benchmark", if crate::bench::waits_for_setup() { "after the game's setup" } else { "page Benchmark" }),
             GameRow::Restart => ("Restart the game", if s.menu.restart_armed && selected { "A again" } else { "" }),
             GameRow::Rumble => ("Controller rumble", ""),
             GameRow::Exit => ("Exit game", if s.menu.exit_armed && selected { "A again" } else { "" }),
@@ -862,6 +863,7 @@ fn show_game(s: &State) {
     rows.push(rule());
     let about = match list[at] {
         GameRow::Enter => "Closes this menu; the title gets A, as if you had pressed it at its start screen.",
+        GameRow::Bench if crate::bench::waits_for_setup() => "The benchmark flight: not before you have finished the game's own setup (agreements, settings) and started playing once.",
         GameRow::Bench => "The benchmark flight (page Benchmark says more); from the start screen the game is started for you.",
         GameRow::Restart => "Ends the game and starts it again with the same command line; changes waiting are applied first.",
         GameRow::Rumble => "How strongly the controller rumbles, of what the game asks for: Left/Right 10 % steps (A: up). At once, and kept.",

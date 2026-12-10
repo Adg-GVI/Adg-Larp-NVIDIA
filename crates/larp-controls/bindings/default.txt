@@ -1,0 +1,537 @@
+# The default keyboard and mouse bindings (from truekeys, MIT). Keys drive the title's own control
+# actions, per what the player is doing; no key pretends to be a controller but the vehicle lean.
+#
+# The player's changes are in controls.txt of the data folder (the F10 menu's Keys page writes its
+# [keys] and [mouse] there), in this same format, over these lines. It is read live.
+#
+#   [keys]         moves a function to another key: `foot Space = J` (everything these defaults
+#                  have on Space on foot is on J). Groups: every, foot, vehicle, wheel, menu.
+#   [native GROUP] Key = ACTIONS the title reads itself on that key (its own keyboard device); one
+#                  key per action. Mouse buttons work too.
+#   [labels GROUP] Key = what the Keys page calls the function on that key.
+#   [foot] ...     Key = TARGETS while the player is in that state:
+#     ACTION       the title's INPUT_ name without INPUT_ (value 1 while the key is down)
+#     ACTION*v     another value, e.g. MOVE_UD*-1 (stick up). Keys on one action add up.
+#     @GROUP       a list from [groups]
+#     as:ACTION    acts as the key ACTION has in [native]; key:K as key K (F13-F15, below)
+#     tap:X        X for tap_ms from the press; tap(a-b):X from a to b ms after it
+#     toggle:X     on with one press, off with the next
+#     weapon:N     equips weapon slot N (1 unarmed, 2 melee, 3 sidearms, 4 gadgets, 5 long guns,
+#                  6 other firearms and throwables; again: that slot's next item); weapon:next and
+#                  weapon:prev: the next and previous weapon (gadgets left out)
+#     layer:NAME   the section [NAME] goes first while the key is held
+#     pad:X        presses pad input X (A B X Y LB RB LS RS UP DOWN LEFT RIGHT MENU VIEW LT RT
+#                  LS_UP LS_DOWN LS_LEFT LS_RIGHT RS_UP RS_DOWN RS_LEFT RS_RIGHT)
+#     (nothing)    nothing here: the parent section is not asked
+# States: foot, menu (the title took the pad: pause, map, cutscene), passenger, car, motorbike,
+# bicycle, boat, heli, plane, vehicle (other kinds). [aim] goes first while aim_key is held on foot,
+# [wheel] while the weapon wheel's key is, [map] on the world map, [minigame] in a lockpick minigame.
+
+[options]
+# Held on foot: [aim] goes first.
+aim_key = Mouse2
+tap_ms = 120
+# The trigger pressure meter. A tap of pressure_key opens it and the mouse's up and down sets how
+# hard the triggers press (0-100 %); another tap closes it, or hold the key to set it only while
+# held. The level stays where it is left (100 % to begin with). It sets the throttle (the *level
+# actions below) and the analog value of pressure_actions, whichever key presses them: minigames
+# read how hard a trigger is held (the gym's lift: both mouse buttons). At the safe drill the meter
+# is split: up and down the left trigger, sideways the right one; elsewhere both mouse buttons held
+# and the mouse moved sideways split it.
+# pressure_counts: mouse counts from empty to full. pressure_key empty: no meter. pressure_note: a
+# short in-game note about the key at each load into the world.
+pressure_key = LAlt
+pressure_note = on
+pressure_counts = 500
+pressure_actions = SCRIPT_LT SCRIPT_RT CONTEXT_LT CONTEXT_RT
+# The world map: W A S D's fastest pan (screen pixels a second), how far (mouse counts) the left
+# button may move and still be a click, drags and the wheel the other way round.
+map_pan_speed = 300
+map_click_slop = 30
+map_drag_invert = off
+map_wheel_invert = off
+wheel_ms = 120
+# Vehicle kind byte (vehicle+0xFA) -> section. 9 (boat) is a guess.
+kind.0 = car
+kind.1 = plane
+kind.5 = heli
+kind.7 = motorbike
+kind.8 = bicycle
+kind.9 = boat
+
+[mouse]
+# native: the mouse goes straight into the cameras' own look input, inside their update (no stick,
+# no lag); direct: camera heading and pitch requests; look: through the look actions as a stick
+# would; off.
+camera = native
+sensitivity = 1.0
+# On top of it while aiming, and in vehicles.
+aim_sensitivity = 0.7
+vehicle_sensitivity = 1.0
+invert_y = false
+# Up and down relative to sideways.
+vertical_sensitivity = 1.0
+# Scopes and zoomed aim turn slower, by the field of view.
+zoom_scale = true
+# The pointer in the weapon wheel, the lockpick and the cable at the safe.
+wheel_sensitivity = 1.0
+# off: a vehicle's camera stays where the mouse leaves it; on: it swings back behind the vehicle (the
+# title's own); auto: 1.5 s after the mouse last moved.
+vehicle_auto_center = off
+# Menus: the item under the mouse gets the focus, a left click counts only over an item, and the
+# Windows cursor is shown.
+menu_hover = true
+menu_click_on_item = true
+menu_cursor = true
+menu_pointer_speed = 1.0
+# The phone: mouse movement as focus steps (0: none).
+phone_navigation_sensitivity = 0
+
+# --- Keys the title reads itself --------------------------------------------------------------
+# The title's own keyboard device is attached to the player's controls, and each action below gets a
+# source list of its own with the key, in place of its pad button while the keyboard is in use. The
+# title decides which actions count when, as with a pad.
+
+[native every]
+Tab = OPEN_WHEEL_MENU ID_34B   # ID_34B: an unnamed LB action the wheel may need held to stay open
+N = PHONE
+Z = SELECT_RADAR_MODE MAINTAIN_RADAR_MODE REVEAL_HUD   # tap: the minimap; hold: nearby locations
+C = LOOK_BEHIND
+V = NEXT_CAMERA
+M = MAP
+Esc = FRONTEND_PAUSE
+# Focus: the pad's L3 + R3 together. One key in both of its entries fires once but never counts as
+# held, so the second one is F14, a key no keyboard has, held along by [common] CapsLock.
+CapsLock = SPECIAL_ABILITY
+F14 = SPECIAL_ABILITY
+Tab = PREV_CAMERA TOGGLE_HOLSTER OPEN_VEHICLE_TRUNK_MENU EMOTE_GROUP_LINK PARACHUTE_TOGGLE_HOLSTER QUICK_EQUIP_ITEM SCRIPT_LB DANCE_MOVE_D
+Tab = MINIGAME_PUZZLE_LB MINIGAME_ARCADE_BEAT_EM_UP_PICKUP MINIGAME_ARCADE_BEAT_EM_UP_DROP MINIGAME_ARCADE_HUNTER_WEAPON_PREV MINIGAME_ARCADE_TWINSHOOTER_WEAPON_NEXT INTERACT_LOCKON_STUDY_BINOCULARS_ALT POI_CYCLE_PREV
+M = MULTIPLAYER_INFO PLAYER_TASKLOG REGULAR_RADAR ID_2AF SCRIPT_SELECT MINIGAME_ARCADE_PAUSE RACE_RESPAWN
+C = AMBIENT_INSPECT PING_SP FOCUS_CAM FOCUS_CAM_HOLD CINEMATIC_CAM_HOLD CINEMATIC_CAM_CHANGE_SHOT LOCKPICK_R3 STUNT_JUMP_CANCEL_CINEMATIC_CAMERA
+C = INTERACT_LOCKON_NEG_ALTERNATE CONSUMABLE_INFO_CARD SCRIPT_RS MINIGAME_USE_PLUNGER
+Esc = CINEMATIC_CAM
+Tab = VEH_TOGGLE_HOLSTER
+M = VEHICLE_RESET
+
+[native foot]
+Space = JUMP
+LCtrl = DUCK DIVE
+Backspace = DYNAMIC_REST_SCENARIO   # its own key, so crouching never starts the timed rest prompt
+LShift = SPRINT ACCURATE_AIM
+F = ENTER QUICK_SWAP_WEAPON PARACHUTE_DETACH
+E = CONTEXT CONTEXT_Y LOOT TALK INTERACT_LOCKON_Y DYNAMIC_SCENARIO PICKUP
+Q = COVER
+R = RELOAD MELEE_FIRE MELEE_FIRE_HOLD_ON MELEE_GRAPPLE MELEE_GRAPPLE_HOLD_ON MELEE_GRAPPLE_AUTO_GRAB MELEE_GRAPPLE_RELEASE
+G = QUICK_THROW QUICK_THROW_AIM
+T = DETONATE
+B = PING
+Mouse1 = ATTACK DRAW_WEAPON MELEE_ATTACK MELEE_ATTACK_HOLD_ON MELEE_ATTACK_LIGHT MELEE_ATTACK_HEAVY MELEE_ATTACK_COMBO
+Mouse1 = MELEE_GRAPPLE_ATTACK MELEE_GRAPPLE_ATTACK_HOLD_ON MELEE_GRAPPLE_ATTACK_LIGHT MELEE_GRAPPLE_ATTACK_HEAVY
+Mouse2 = AIM INTERACT_LOCKON MELEE_STRAFE
+# Every other action of each pad button, on that button's key on foot:
+E = SWITCH_CAMERA IGNITE THROWABLE_INCREASE_THROW_SPEED PARACHUTE_BRAKE_RIGHT INTERACT_LOCKON_ROB EMOTE_DANCE LOOT2 MINIGAME_FISHING_QUICK_EQUIP
+E = ID_2A5 ID_2A8 ID_2B6 ID_2B8 SCRIPT_RUP MINIGAME_BARBECUE_FLOURISH MINIGAME_POOL_RESET_SPIN RACE_QUIT
+E = ROBBERY_INSPECT
+Right = OPEN_PHOTO_MODE SHOW_SWITCH_CHARACTER TAG_TARGET SWITCH_FIRING_MODE WEAPON_SPECIAL_TWO QUICK_USE_ITEM SPORTS_DETAIL_SIGHT_ALT_POS SCRIPT_PAD_RIGHT
+Right = OPEN_POCKET_MENU ID_2D3 ACTIVITY_SHOW_SCOREBOARD
+Space = SKIP_SEQUENCE COVER_TRANSITION THROWABLE_DECREASE_THROW_SPEED CONTEXT_A MELEE_BLOCK MELEE_COUNTER PARACHUTE_DEPLOY PARACHUTE_SMOKE
+Space = EMOTE_COMM DROP PICKUP_CARRIABLE PICKUP_CARRIABLE2 REVIVE LOOT3 CATCH CATCH_HOLD
+Space = MINIGAME_FISHING_KEEP_FISH MINIGAME_FISHING_MANUAL_REEL_OUT_MODIFER ID_2A6 ID_2A9 ID_2AA ID_2B0 ID_2B3 SCRIPT_RDOWN
+Space = DIVE_ASCEND MINIGAME_ARCADE_BEAT_EM_UP_DEFEND MINIGAME_BARBECUE_FLIP MINIGAME_POOL_SET_CUE_BALL_POSITION MINIGAME_ACTION BUDDY_WEAPON_HANDOVER MINIGAME_ARCADE_SURVIVOR_PICKUP CONTEXT_ACTION_ALT
+Q = SWITCH_CHARACTER CONCEAL_WEAPON SPECIAL_ABILITY_ACTION COVER_AIM WEAPON_SUB_ACTION OPEN_EMOTE_WHEEL PARACHUTE_BRAKE_LEFT
+Q = SURRENDER PARACHUTE_ATTACK INTERACT_LOCKON_TARGET_INFO INTERACT_LOCKON_STUDY_BINOCULARS INTERACT_MIDDLE_FINGER SPORTS_ALTERNATE_ATTACK ID_2B4 ID_2B5
+Q = SCRIPT_RB ID_2D1 MINIGAME_PUZZLE_RB MINIGAME_ARCADE_HUNTER_WEAPON_NEXT MINIGAME_ARCADE_TWINSHOOTER_RELOAD POI_CYCLE_NEXT
+Mouse2 = VIEWFINDER_ENTER CONTEXT_LT EMOTE_ACTION MINIGAME_FISHING_LEAN_LEFT ID_2AC ID_2B2 SCRIPT_LT
+Mouse2 = SCRIPTED_FLY_ZUP DANCE_STRAFE MINIGAME_PUZZLE_LT MINIGAME_LEFT_ACTION MINIGAME_ARCADE_HUNTER_RELOAD MINIGAME_ARCADE_TWINSHOOTER_POWER AMBIENT_INFO_INSPECT
+Mouse1 = VIEWFINDER_TAKE_PHOTO INSPECT_ZOOM ITEM_INSPECT_ZOOM TOGGLE_HAND_HOLD CONTEXT_RT MINIGAME_FISHING_HOOK
+Mouse1 = MINIGAME_FISHING_LEAN_RIGHT ID_2B1 SCRIPT_RT SCRIPTED_FLY_ZDOWN DANCE DANCE_MOVE_B MINIGAME_PUZZLE_RT MINIGAME_USE_WRENCH
+Mouse1 = MINIGAME_RIGHT_ACTION MINIGAME_ARCADE_HUNTER_SHOOT MINIGAME_POOL_SET_POWER AMBIENT_INFO_INSPECT_ZOOM
+Up = PHONE_RESPOND PHONE_CAMERA_TAP TOGGLE_WEAPON_SCOPE WEAPON_SPECIAL INTERACT_OPTION1 SPORTS_DETAIL_SIGHT SCRIPT_PAD_UP
+LCtrl = PING_REMOVE_OBJECTIVE DROP_AMMO THROWABLE_TOGGLE_OVER_UNDER THROWABLE_ACTION CONTEXT_B CONTEXT_ACTION MELEE_GRAPPLE_TURN QUIT
+LCtrl = INTERACT_LOCKON_A INTERACT_LOCKON_TRACK_ANIMAL EMOTE_TAUNT INTERACT_HIT_CARRIABLE MINIGAME_QUIT MINIGAME_FISHING_RESET_CAST MINIGAME_FISHING_RELEASE_FISH SCRIPT_RRIGHT
+LCtrl = DANCE_MOVE_E MINIGAME_BARBECUE_SERVE LADDER_SLIDE ROBBERY_INSPECT_EXIT
+Left = SWITCH_SHOULDER ITEM_HAND_SWAP CONTEXT_SECONDARY PLAYER_MENU QUICK_USE_ITEM_ALT SPORTS_DETAIL_SIGHT_ALT_NEG SCRIPT_PAD_LEFT ID_2D2
+Left = WEAPON_SPECIAL_THREE WEAPON_HOMING_NEW_TARGET SCOPED_DETONATE ON_FOOT_NEXT_RADIO ON_FOOT_RADIO_ON_OFF
+Down = DROP_WEAPON CINEMATIC_CAM_EXIT INTERACT_OPTION2 SCRIPT_PAD_DOWN
+R = THROW_CANCEL CONTEXT_X
+R = STUNT_JUMP_RETRY STUNT_JUMP_AUTO_START EMOTE_GREET MINIGAME_RETRY MINIGAME_FISHING_MANUAL_REEL_IN MINIGAME_FISHING_CHANGE_LURE
+R = ID_2A7 ID_2AB ID_2B7 SCRIPT_RLEFT DANCE_TOGGLE_INTIMATE DANCE_FLOURISH DANCE_MOVE_C MINIGAME_BARBECUE_PRESS
+R = SHOVE
+LShift = LOCKPICK_L3 SCRIPT_LS DANCE_LOCK_STATE DANCE_MOVE_A MINIGAME_ARCADE_SURVIVOR_SPRINT MINIGAME_ARCADE_SURVIVOR_MEDKIT
+
+[native vehicle]
+F = VEH_EXIT
+E = INTERACT_LOCKON_VEH VEH_FLY_VERTICAL_FLIGHT_MODE
+G = VEH_HORN
+H = VEH_HEADLIGHT_NEXT VEH_SHUFFLE VEH_PUSHBIKE_BELL
+X = VEH_DUCK
+Space = VEH_HANDBRAKE VEH_HANDBRAKE_ALT VEH_PUSHBIKE_JUMP
+B = VEH_CAR_BOOST
+LShift = VEH_PUSHBIKE_SPRINT_ALT
+Mouse1 = VEH_ATTACK VEH_CAR_ATTACK VEH_PASSENGER_ATTACK VEH_FLY_ATTACK VEH_PLANE_ATTACK VEH_BOAT_ATTACK VEH_ARTICULATED_ARM_ATTACHMENT
+Mouse2 = VEH_AIM VEH_CAR_AIM VEH_PASSENGER_AIM VEH_BOAT_AIM VEH_PLANE_AIM
+W = VEH_BOAT_ACCELERATE VEH_OAR_DRIVEN_BOAT_ACCELERATE VEH_FLY_THROTTLE_UP VEH_PLANE_THROTTLE_UP   # VEH_ACCELERATE and VEH_CAR_ACCELERATE: [vehicle] W (the throttle level)
+S = VEH_BRAKE VEH_CAR_BRAKE VEH_BOAT_BRAKE VEH_PUSHBIKE_FRONT_BRAKE VEH_FLY_THROTTLE_DOWN VEH_PLANE_THROTTLE_DOWN
+Q = VEH_PUSHBIKE_REAR_BRAKE
+A = VEH_FLY_YAW_LEFT VEH_PLANE_YAW_LEFT
+D = VEH_FLY_YAW_RIGHT VEH_PLANE_YAW_RIGHT
+Num7 = VEH_FLY_SELECT_TARGET_LEFT
+Num9 = VEH_FLY_SELECT_TARGET_RIGHT
+R = VEHICLE_MELEE VEH_RELOAD
+R = VEHICLE_CALLOUT VEH_TRANSITION VEH_SMASH_WINDOW VEH_DOCK VEH_UNDOCK VEH_BOAT_STRAFE VEH_BOAT_STRAFE_LEFT VEH_COUNTER_JACKING
+R = VEH_WHEELCHAIR_HANDBRAKE VEH_ARTICULATED_ARM_STICK
+X = VEH_AUTODRIVE_TOGGLE VEH_DETACH VEH_SLIM_JIM_ABORT VEH_ABORT VEH_PUBLIC_TRANSPORT_EMERGENCY_STOP_ON_DOOR VEH_BOAT_STRAFE_RIGHT
+Right = VEH_ROOF VEH_GRAPPLING_HOOK VEH_TOGGLE_HOOK_ATTACH VEH_TRAIN_DECOUPLE VEH_INDICATOR_RIGHT VEH_HEADLIGHT
+Space = VEH_JUMP VEH_TRAVERSAL VEH_DROP_PROJECTILE VEH_HELI_STRAFE VEH_OAR_DRIVEN_BOAT_SPRINT VEH_WHEELCHAIR_ACCELERATE
+Left = VEH_TOGGLE_EXTERIOR VEH_DRIVE_ASSIST VEH_RADIO_ON_OFF VEH_INDICATOR_LEFT
+G = VEH_QUICK_ABILITY_TAP VEH_QUICK_ABILITY_HOLD VEH_QUICK_ABILITY_HOLD_DELAYED VEH_QUICK_ABILITY_HOLD_TRIGGER
+F = VEH_RAPPEL VEH_PUBLIC_TRANSPORT_PRY_OPEN_ON_DOOR
+W = VEH_UNDOCK_FROM_ACCELERATE
+S = VEH_UNDOCK_FROM_REVERSE
+
+[native menu]
+# The left stick's one-direction actions. The analog axes would need both halves in one source
+# list, which the title's list sizes don't allow: worldmap.rs pans the map instead.
+W = GAME_MENU_STICK_UP FRONTEND_NAV_UP
+S = GAME_MENU_STICK_DOWN FRONTEND_NAV_DOWN
+A = GAME_MENU_STICK_LEFT FRONTEND_NAV_LEFT SHOP_MENU_STICK_LEFT SHOP_MENU_LEFT
+D = GAME_MENU_STICK_RIGHT FRONTEND_NAV_RIGHT SHOP_MENU_STICK_RIGHT SHOP_MENU_RIGHT
+Enter = FRONTEND_ACCEPT GAME_MENU_ACCEPT FRONTEND_RDOWN SKIP_CUTSCENE
+LCtrl = FRONTEND_CANCEL GAME_MENU_CANCEL FRONTEND_RRIGHT
+# F13, a key no keyboard has: pressed along with the wheel's key (the wheel stays open only while the
+# previous-tab action is held too) and by [menu] Q.
+F13 = FRONTEND_LB GAME_MENU_TAB_LEFT
+E = FRONTEND_RB GAME_MENU_TAB_RIGHT
+R = FRONTEND_X FRONTEND_RLEFT GAME_MENU_OPTION
+Delete = FRONTEND_DELETE
+Left = FRONTEND_LEFT FRONTEND_LEADERBOARD FRONTEND_MAP_NAV_LEFT GAME_MENU_LEFT GAME_MENU_DECREASE_AMOUNT GAME_MENU_DECREASE_SLIDER DOCUMENT_PAGE_NEXT
+Left = MAP_MENU_LEFT GAME_MENU_LEFT_ALT
+Right = FRONTEND_RIGHT FRONTEND_MAP_NAV_RIGHT GAME_MENU_RIGHT GAME_MENU_INCREASE_AMOUNT GAME_MENU_INCREASE_SLIDER DOCUMENT_PAGE_PREV MAP_MENU_RIGHT
+Right = SHOP_SELL GAME_MENU_RIGHT_ALT HUD_CARD_NEXT
+Down = FRONTEND_DOWN FRONTEND_MAP_NAV_DOWN GAME_MENU_DOWN GAME_MENU_DOWN_ALT
+Up = FRONTEND_UP FRONTEND_MAP_NAV_UP GAME_MENU_UP GAME_MENU_UP_ALT
+Y = FRONTEND_RUP FRONTEND_Y GAME_MENU_EXTRA_OPTION MAP_MENU_EXTRA_OPTION MAP_POI POI_CARD_CONTEXTUAL SHOP_BUY FEED_MESSAGE_Y
+PageUp = FRONTEND_LT GAME_MENU_TAB_LEFT_SECONDARY
+PageDown = FRONTEND_RT GAME_MENU_TAB_RIGHT_SECONDARY SHOP_CHANGE_CURRENCY
+C = FRONTEND_LS GAME_MENU_LS MAP_MENU_LS
+V = FRONTEND_RS GAME_MENU_RS MAP_MENU_RS HUD_STATS_PAGE_NEXT
+M = FRONTEND_SOCIAL_CLUB FRONTEND_SELECT GAME_MENU_SELECT MAP_MENU_SELECT FEED_INTERACT
+E = FRONTEND_SOCIAL_CLUB_SECONDARY GAME_MENU_TAB_RIGHT_ALT PROMPT_PAGE_NEXT
+R = FRONTEND_PHOTO_MODE MAP_MENU_OPTION SHOP_SPECIAL FEED_MESSAGE_X POI_CARD_SWAP
+F13 = GAME_MENU_TAB_LEFT_ALT
+Enter = MAP_MENU_ACCEPT FEED_MESSAGE_ACCEPT PHONE_NOTIFICATION_ACCEPT
+LCtrl = MAP_MENU_CANCEL SHOP_BOUNTY FEED_MESSAGE_BACK PHONE_NOTIFICATION_REJECT
+Esc = FEED_MESSAGE_START
+
+[native wheel]
+# SELECT_NEXT_WHEEL and SELECT_ITEM_WHEEL (the pad's RB) are left out: a native key holds them
+# everywhere, so the right button would whenever it aims. [wheel] Mouse2 turns the pages.
+E = RADIAL_MENU_SLOT_NAV_NEXT HUD_QUICK_SELECT_AUDIO_TRACK_SKIP
+Q = RADIAL_MENU_SLOT_NAV_PREV HUD_QUICK_SELECT_AUDIO_TRACK_REVERSE
+F = RADIAL_MENU_SHORTCUT_RUP HUD_QUICK_SELECT_AUDIO_VOLUME_CYCLE
+Mouse1 = RADIAL_MENU_SHORTCUT_RDOWN HUD_QUICK_SELECT_ENTER_MODIFY_MODE HUD_QUICK_SELECT_CHANGE_AMMO
+R = RADIAL_MENU_SHORTCUT_RLEFT HUD_QUICK_SELECT_STOW_TARGET
+LCtrl = RADIAL_MENU_SHORTCUT_RRIGHT HUD_QUICK_SELECT_QUICK_USE_RRIGHT HUD_QUICK_SELECT_EXIT_MODIFY_MODE HUD_QUICK_SELECT_DROP_TARGET HUD_QUICK_SELECT_DROP_TARGET_LOOT
+Mouse2 = HUD_QUICK_SELECT_AUDIO_VOLUME_INCREASE
+Up = HUD_QUICK_SELECT_TOGGLE_FLASHLIGHT HUD_QUICK_SELECT_AUDIO_UP
+LShift = HUD_QUICK_SELECT_TOGGLE_STATS
+Left = HUD_QUICK_SELECT_TRAY_LEFT
+Right = HUD_QUICK_SELECT_TRAY_RIGHT
+Down = HUD_QUICK_SELECT_AUDIO_DOWN
+C = HUD_QUICK_SELECT_AUDIO_PLAY_PAUSE HUD_QUICK_SELECT_TOGGLE_STATS_ALT
+Tab = HUD_QUICK_SELECT_AUDIO_VOLUME_DECREASE
+
+[groups]
+# Left stick directions (the title's axes: up = -1 on *_UD; *_ONLY are 0..1), the minigames' and the
+# item inspection's W A S D with them. VEH_MOVE_UD on foot: the control lift's prompt.
+@LS_UP = PARACHUTE_PITCH_UD*-1 PARACHUTE_PITCH_UP_ONLY LOCKPICK_LEFT_UD*-1 MOVE_UD*-1 MOVE_UP_ONLY SCRIPT_LEFT_AXIS_Y*-1 FRONTEND_AXIS_Y*-1 SPORTS_LEFT_AXIS_Y*-1 FRONTEND_NAV_UP GAME_MENU_STICK_UP SCRIPTED_FLY_UD*-1 MINIGAME_MOVE_UD*-1 MINIGAME_ROTATE_LEFT_STICK_Y*-1 INSPECT_UD*-1 VEH_MOVE_UD*-1
+@LS_DOWN = PARACHUTE_PITCH_UD PARACHUTE_PITCH_DOWN_ONLY LOCKPICK_LEFT_UD MOVE_UD MOVE_DOWN_ONLY SCRIPT_LEFT_AXIS_Y FRONTEND_AXIS_Y SPORTS_LEFT_AXIS_Y FRONTEND_NAV_DOWN GAME_MENU_STICK_DOWN SCRIPTED_FLY_UD MINIGAME_MOVE_UD MINIGAME_ROTATE_LEFT_STICK_Y INSPECT_UD VEH_MOVE_UD
+@LS_LEFT = PARACHUTE_TURN_LR*-1 PARACHUTE_TURN_LEFT_ONLY LOCKPICK_LEFT_LR*-1 MOVE_LR*-1 MOVE_LEFT_ONLY SCRIPT_LEFT_AXIS_X*-1 FRONTEND_AXIS_X*-1 SPORTS_LEFT_AXIS_X*-1 FRONTEND_NAV_LEFT GAME_MENU_STICK_LEFT SCRIPTED_FLY_LR*-1 MINIGAME_MOVE_LR*-1 MINIGAME_ROTATE_LEFT_STICK_X*-1 INSPECT_LR*-1
+@LS_RIGHT = PARACHUTE_TURN_LR PARACHUTE_TURN_RIGHT_ONLY LOCKPICK_LEFT_LR MOVE_LR MOVE_RIGHT_ONLY SCRIPT_LEFT_AXIS_X FRONTEND_AXIS_X SPORTS_LEFT_AXIS_X FRONTEND_NAV_RIGHT GAME_MENU_STICK_RIGHT SCRIPTED_FLY_LR MINIGAME_MOVE_LR MINIGAME_ROTATE_LEFT_STICK_X INSPECT_LR
+@STEER_LEFT = LOCKPICK_LEFT_LR*-1 VEH_MOVE_LR*-1 VEH_MOVE_LEFT_ONLY VEH_CAR_TURN_LR*-1 VEH_CAR_TURN_LEFT_ONLY VEH_BOAT_TURN_LR*-1 MOVE_LR*-1 MOVE_LEFT_ONLY
+@STEER_RIGHT = LOCKPICK_LEFT_LR VEH_MOVE_LR VEH_MOVE_RIGHT_ONLY VEH_CAR_TURN_LR VEH_CAR_TURN_RIGHT_ONLY VEH_BOAT_TURN_LR MOVE_LR MOVE_RIGHT_ONLY
+@LEAN_FORWARD = VEH_MOVE_UD*-1 VEH_MOVE_UP_ONLY MOVE_UD*-1 MOVE_UP_ONLY
+@LEAN_BACK = VEH_MOVE_UD VEH_MOVE_DOWN_ONLY MOVE_UD MOVE_DOWN_ONLY
+@PITCH_DOWN = VEH_FLY_PITCH_UD*-1 VEH_FLY_PITCH_DOWN_ONLY VEH_PLANE_PITCH_UD*-1 VEH_PLANE_PITCH_DOWN_ONLY VEH_MOVE_UD*-1 MOVE_UD*-1
+@PITCH_UP = VEH_FLY_PITCH_UD VEH_FLY_PITCH_UP_ONLY VEH_PLANE_PITCH_UD VEH_PLANE_PITCH_UP_ONLY VEH_MOVE_UD MOVE_UD
+@ROLL_LEFT = VEH_FLY_ROLL_LR*-1 VEH_FLY_ROLL_LEFT_ONLY VEH_PLANE_ROLL_LR*-1 VEH_PLANE_ROLL_LEFT_ONLY VEH_MOVE_LR*-1 MOVE_LR*-1
+@ROLL_RIGHT = VEH_FLY_ROLL_LR VEH_FLY_ROLL_RIGHT_ONLY VEH_PLANE_ROLL_LR VEH_PLANE_ROLL_RIGHT_ONLY VEH_MOVE_LR MOVE_LR
+
+# --- Per state ---------------------------------------------------------------------------------
+
+[common]
+# Every state but [menu] ends up here. The arrow keys are the pad's D-pad ([native ...]).
+P = as:FRONTEND_PAUSE
+Tab = key:F13        # with the wheel's native key (F13 above)
+CapsLock = key:F14   # focus's second key (F14 above)
+
+[foot]
+W = @LS_UP
+S = @LS_DOWN
+A = @LS_LEFT
+D = @LS_RIGHT
+X = tap:as:TOGGLE_HOLSTER
+Mouse3 = as:LOOK_BEHIND
+# The melee actions are natively on the left button, where ATTACK comes with them and stops a door
+# from being kicked in. R sends them too, as the pad's X does: doors, a weapon's hit when armed.
+R = MELEE_ATTACK MELEE_ATTACK_HOLD_ON MELEE_ATTACK_LIGHT MELEE_ATTACK_HEAVY MELEE_ATTACK_COMBO
+# The pad's A and X for people and the prompts that ask for them, the right button held or not.
+G = INTERACT_LOCKON_POS INTERACT_POS
+H = INTERACT_LOCKON_NEG INTERACT_NEG
+WheelUp = weapon:prev
+WheelDown = weapon:next
+1 = weapon:1
+2 = weapon:2
+3 = weapon:3
+4 = weapon:4
+5 = weapon:5
+6 = weapon:6
+7 = weapon:7
+8 = weapon:8
+9 = weapon:9
+
+[aim : -]
+# Keys not named here fall through to [foot].
+WheelUp = SNIPER_ZOOM_IN_SECONDARY SNIPER_ZOOM_IN_ONLY     # scope and binoculars
+WheelDown = SNIPER_ZOOM_OUT_SECONDARY SNIPER_ZOOM_OUT_ONLY
+X = as:SWITCH_SHOULDER
+
+[wheel : -]
+# The mouse moves the wheel's pointer; keys not named here fall through.
+Q = tap:HUD_QUICK_SELECT_PREV_ITEM   # the hovered slot's previous item (LT)
+E = tap:HUD_QUICK_SELECT_NEXT_ITEM   # its next item (RT)
+Mouse1 = tap:HUD_QUICK_SELECT_QUICK_USE_RDOWN          # equip the hovered item (A); no shooting
+R = tap:HUD_QUICK_SELECT_QUICK_USE_PRIMARY tap:HUD_QUICK_SELECT_TOGGLE_SUPPRESSOR   # pills (X; a pistol: its suppressor)
+F = tap:HUD_QUICK_SELECT_QUICK_USE_SECONDARY           # adrenaline (Y)
+Mouse2 = tap:HUD_QUICK_SELECT_NEXT_WHEEL               # Equipment and Items (RB)
+WheelUp = tap:as:HUD_QUICK_SELECT_AUDIO_UP             # how a worn item is worn (D-pad up, down)
+WheelDown = tap:as:HUD_QUICK_SELECT_AUDIO_DOWN
+
+[vehicle]
+# Any vehicle as its driver; the kinds below change what differs. LOCKPICK_LEFT_*: hotwiring.
+W = LOCKPICK_LEFT_UD*-1 VEH_ACCELERATE*level VEH_CAR_ACCELERATE*level
+S = LOCKPICK_LEFT_UD
+A = @STEER_LEFT
+D = @STEER_RIGHT
+# A motorbike's and a bicycle's lean: the stick itself (the lean actions alone don't lean).
+Num8 = pad:LS_UP
+Num5 = pad:LS_DOWN
+WheelUp = VEH_SELECT_PREV_WEAPON
+WheelDown = VEH_SELECT_NEXT_WEAPON
+# The vehicle and radio menu: opens and closes with Q (getting out closes it too). It is the hold of
+# the D-pad's left, kept on as F15, which its hidden mappings are put on; the mouse works it ([radio]).
+Q = toggle:key:F15 toggle:layer:radio
+# E held locks on to the person in view (natively); meanwhile the mouse buttons reply ([talk]).
+E = layer:talk
+# The radio's previous and next station: the menu opened for a moment.
+Comma = tap(0-650):key:F15 tap(350-470):HUD_QUICK_SELECT_AUDIO_SELECTION_PREV
+Period = tap(0-650):key:F15 tap(350-470):HUD_QUICK_SELECT_AUDIO_SELECTION_NEXT
+# The pad's X prompts where the title counts the player as in a car (the hospital's wheelchair).
+H = as:VEH_HEADLIGHT_NEXT INTERACT_LOCKON_NEG INTERACT_NEG
+
+[radio : -]
+# While the vehicle and radio menu is open; keys not named here fall through (W A S D drive on).
+WheelUp = HUD_QUICK_SELECT_AUDIO_SELECTION_PREV     # previous station
+WheelDown = HUD_QUICK_SELECT_AUDIO_SELECTION_NEXT   # next station
+Mouse1 = tap:HUD_QUICK_SELECT_QUICK_USE_RDOWN       # the radio on and off (A)
+Mouse2 = layer:radio_tabs                           # held: the wheel moves the left rail
+
+[talk : -]
+# While E is held in a vehicle: the replies, as on foot with G and H.
+Mouse1 = tap:INTERACT_LOCKON_POS tap:INTERACT_POS
+Mouse2 = tap:INTERACT_LOCKON_NEG tap:INTERACT_NEG
+
+[radio_tabs : -]
+WheelUp = tap:HUD_QUICK_SELECT_STICK_UP tap:HUD_QUICK_SELECT_RIGHT_AXIS_Y*-1
+WheelDown = tap:HUD_QUICK_SELECT_STICK_DOWN tap:HUD_QUICK_SELECT_RIGHT_AXIS_Y
+
+[car : vehicle]
+
+[motorbike : vehicle]
+
+[bicycle : vehicle]
+W = VEH_PUSHBIKE_PEDAL VEH_PUSHBIKE_PEDAL_ALT
+Q = VEH_PUSHBIKE_REAR_BRAKE
+
+[boat : vehicle]
+A = LOCKPICK_LEFT_LR*-1 VEH_BOAT_TURN_LR*-1 VEH_BOAT_TURN_LEFT_ONLY VEH_MOVE_LR*-1
+D = LOCKPICK_LEFT_LR VEH_BOAT_TURN_LR VEH_BOAT_TURN_RIGHT_ONLY VEH_MOVE_LR
+
+[heli : vehicle]
+A =
+D =
+E =
+Num8 = @PITCH_DOWN
+Num5 = @PITCH_UP
+Num4 = @ROLL_LEFT
+Num6 = @ROLL_RIGHT
+WheelUp = VEH_FLY_SELECT_PREV_WEAPON
+WheelDown = VEH_FLY_SELECT_NEXT_WEAPON
+
+[plane : vehicle]
+A =
+D =
+E =
+Num8 = @PITCH_DOWN
+Num5 = @PITCH_UP
+Num4 = @ROLL_LEFT
+Num6 = @ROLL_RIGHT
+WheelUp = VEH_FLY_SELECT_PREV_WEAPON
+WheelDown = VEH_FLY_SELECT_NEXT_WEAPON
+
+[passenger : vehicle]
+A =
+D =
+
+[menu : -]
+# The title's menus read none of the actions sent by value: native keys, or others acting as them.
+Tab = as:FRONTEND_Y
+Q = key:F13             # previous tab (LB)
+Esc = as:FRONTEND_CANCEL
+Backspace = as:FRONTEND_CANCEL
+Mouse2 = as:FRONTEND_CANCEL
+Space = as:FRONTEND_ACCEPT
+Mouse1 = as:FRONTEND_ACCEPT   # over an item (menu_click_on_item)
+WheelUp = as:FRONTEND_UP
+WheelDown = as:FRONTEND_DOWN
+
+[map : -]
+# The world map; keys not named here fall through to [menu]. A left click sets a waypoint, a drag
+# pans, the wheel zooms about the pointer.
+WheelUp =
+WheelDown =
+Mouse3 = as:FRONTEND_X     # add a marker
+Mouse4 = key:F13           # previous tab
+Mouse5 = as:FRONTEND_RB    # next tab
+
+# --- What the F10 menu's Keys page calls each key's function ----------------------------------
+
+[labels every]
+Tab = Weapon wheel (hold), holster (tap)
+CapsLock = Focus
+C = Look behind
+V = Camera
+M = Map
+N = Phone
+Z = Minimap (tap), nearby places (hold)
+Esc = Pause
+P = Pause, second key
+LAlt = Trigger pressure meter
+
+[labels foot]
+W = Move forward
+S = Move back
+A = Move left
+D = Move right
+LShift = Sprint
+Space = Jump, climb, pick up
+LCtrl = Crouch, dive, put down
+Q = Cover, conceal, emotes
+Mouse1 = Attack
+Mouse2 = Aim, lock on to a person
+R = Reload, grab, kick doors
+E = Interact, talk, loot
+F = Get in, swap weapon
+G = Throw, greet or agree
+H = Taunt or refuse
+X = Holster, switch shoulder (aiming)
+T = Detonate
+B = Ping
+Backspace = Rest
+Mouse3 = Look behind, second key
+Up = Scope, answer the phone
+Down = Drop weapon
+Left = Switch shoulder, swap hands
+Right = Firing mode, use item
+WheelUp = Previous weapon, zoom in
+WheelDown = Next weapon, zoom out
+1 = Unarmed
+2 = Melee weapons
+3 = Sidearms
+4 = Gadgets
+5 = Long guns
+6 = Other guns and throwables
+7 = Weapon slot 7
+8 = Weapon slot 8
+9 = Weapon slot 9
+
+[labels vehicle]
+W = Accelerate, throttle up
+S = Brake and reverse, throttle down
+A = Steer left, rudder left
+D = Steer right, rudder right
+Space = Handbrake, jump
+F = Get out
+Mouse1 = Attack
+Mouse2 = Aim
+R = Reload, melee
+E = Lock on to a person (hold)
+G = Horn, quick ability
+H = Headlights, switch seat
+X = Duck, detach
+B = Boost
+LShift = Sprint (bicycle)
+Q = Vehicle and radio menu
+Comma = Previous station
+Period = Next station
+Left = Left indicator
+Right = Right indicator, roof
+Num8 = Lean forward, pitch down
+Num5 = Lean back, pitch up
+Num4 = Roll left
+Num6 = Roll right
+Num7 = Previous target
+Num9 = Next target
+WheelUp = Previous weapon
+WheelDown = Next weapon
+
+[labels wheel]
+Mouse1 = Equip the item
+Mouse2 = Next page
+Q = Previous item in the slot
+E = Next item in the slot
+R = Pills, suppressor, stow
+F = Adrenaline
+LCtrl = Drop, use
+LShift = Show stats
+C = Play and pause, stats
+Up = Flashlight, wear differently
+Down = Wear differently
+Left = Tray left
+Right = Tray right
+Tab = Volume down
+WheelUp = Wear differently, up
+WheelDown = Wear differently, down
+
+[labels menu]
+Enter = Accept
+Space = Accept, second key
+Mouse1 = Accept, map waypoint
+LCtrl = Back
+Esc = Back, second key
+Backspace = Back, third key
+Mouse2 = Back, mouse
+Up = Up
+Down = Down
+Left = Left
+Right = Right
+W = Up, map pan up
+S = Down, map pan down
+A = Left, map pan left
+D = Right, map pan right
+Q = Previous tab
+E = Next tab
+Mouse4 = Previous tab (map)
+Mouse5 = Next tab (map)
+R = Option, map marker
+Mouse3 = Map marker
+Y = Extra option, buy
+Tab = Extra option, second key
+C = Recentre (map legend)
+V = 2D view (map legend)
+M = Select
+PageUp = Previous subtab
+PageDown = Next subtab
+Delete = Delete
+WheelUp = Up, map zoom in
+WheelDown = Down, map zoom out

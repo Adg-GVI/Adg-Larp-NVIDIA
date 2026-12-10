@@ -113,6 +113,19 @@ fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
         .clone()
 }
 
+/// CGBJ C3COLD: a container of its own, its translation not shared with earlier ones
+/// (`coldbench`).
+#[cfg(test)]
+fn fresh_shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
+    Arc::new(Shader {
+        stage,
+        hash: blake3::hash(bytes).to_hex()[..16].to_owned(),
+        container: bytes.to_vec(),
+        translated: OnceLock::new(),
+        quad: OnceLock::new(),
+    })
+}
+
 /// A translated shader and the console resources its code reads.
 pub(crate) struct Translated {
     pub(crate) host: larp_shader::emit::HostShader,
@@ -933,9 +946,13 @@ static FUNCTIONS: Table<24> = {
 };
 
 mod blobs;
+#[cfg(test)]
+mod coldbench;
 mod created;
 pub(crate) mod host;
 mod make;
+mod ready;
+mod seed;
 
 /// Has the blobs' writer append to the lists of the title's creations
 /// (`blobs::save_soon`); called by the host's sweep.
@@ -960,6 +977,12 @@ pub fn stacks_at_stall(dump: fn() -> Vec<String>) {
 /// creates, in `dir` (a folder of the cache) across runs.
 pub fn use_pipeline_cache(dir: std::path::PathBuf) {
     blobs::use_pipeline_cache(dir);
+}
+
+/// CGBJ C3COLD: the title's executable is `exe`; its folder has the programs of the pipelines made
+/// before the title creates them (`seed`).
+pub fn use_game(exe: std::path::PathBuf) {
+    seed::use_game(exe);
 }
 
 /// The title's watchdog heartbeat is at `at` (`larp_loader::watchdog_heartbeat`):
@@ -989,8 +1012,9 @@ pub(crate) fn prepare_host() {
 /// (`blobs::end`), and the title's creations the lists on disk lack
 /// (`created::save`).
 pub fn save_pipeline_cache() {
-    blobs::end();
+    // The lists first: they are small, and the blobs can take seconds.
     blobs::save_created();
+    blobs::end();
 }
 
 /// The diagnostics report's line of the pipeline blobs (`blobs::report`).

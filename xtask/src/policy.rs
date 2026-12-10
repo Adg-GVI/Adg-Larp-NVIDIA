@@ -16,7 +16,7 @@ const MAX_ENCODED_RUN: usize = 512;
 
 const ALLOWED_EXTENSIONS: &[&str] = &[
     "rs", "toml", "md", "txt", "lock", "yml", "yaml", "json", "hlsl", "hlsli", "ps1", "cmd", "sh",
-    // The Z-ROX menu's sources (zrox/crates/zrox/menu): Haxe and the movie's converter.
+    // The Z-ROX menu's sources (mods/zrox/crates/zrox/menu): Haxe and the movie's converter.
     "hx", "py",
 ];
 const ALLOWED_NAMES: &[&str] = &[
@@ -45,43 +45,43 @@ const EXCEPTIONS: &[(&str, &str)] = &[
         "the BCPack format's constant tables: nothing decodes without them and they cannot be derived (owner's decision, 2026-11-23; docs/topics/asset-policy.md)",
     ),
     (
-        "zrox/crates/zrox/menu/menu.gfx",
+        "mods/zrox/crates/zrox/menu/menu.gfx",
         "the Z-ROX mod menu's movie (GPL, compiled by Z-ROX from its own Haxe sources, nothing of the game's): the trainer is built with it (owner's decision, 2026-11-30; docs/topics/asset-policy.md)",
     ),
     (
-        "zrox/crates/zrox/menu/DejaVuSans.ttf",
+        "mods/zrox/crates/zrox/menu/DejaVuSans.ttf",
         "DejaVu Sans, the font the Z-ROX menu's movie embeds; needed to rebuild it (free licence beside it; owner's decision, 2026-11-30; docs/topics/asset-policy.md)",
     ),
     (
-        "zrox/crates/zrox/src/lang_tables.bin",
+        "mods/zrox/crates/zrox/src/lang_tables.bin",
         "the Z-ROX menu's translation tables, made by Z-ROX's own lang tools from its texts; Z-ROX plus5 (GPL, KLVS and Z-ROX): the trainer is built with it as Z-ROX ships it (owner's decision, 2026-12-06: their whole tree in the repository with exceptions; docs/topics/asset-policy.md)",
     ),
     (
-        "zrox/mods/trainer/src/esp/esp.gfx",
+        "mods/zrox/mods/trainer/src/esp/esp.gfx",
         "the trainer's ESP overlay movie (642 bytes), compiled by Z-ROX; Z-ROX plus5 (GPL, KLVS and Z-ROX): the trainer is built with it as Z-ROX ships it (owner's decision, 2026-12-06: their whole tree in the repository with exceptions; docs/topics/asset-policy.md)",
     ),
     (
-        "zrox/mods/trainer/src/vignette.xml",
+        "mods/zrox/mods/trainer/src/vignette.xml",
         "the trainer's vignette description (XML text); Z-ROX plus5 (GPL, KLVS and Z-ROX): the trainer is built with it as Z-ROX ships it (owner's decision, 2026-12-06: their whole tree in the repository with exceptions; docs/topics/asset-policy.md)",
     ),
     (
-        "zrox/mods/trainer/src/props_data.rs",
+        "mods/zrox/mods/trainer/src/props_data.rs",
         "the trainer's prop tables (1.6 MB: prop names recovered from the levels archive index, with their hashes); Z-ROX plus5 (GPL, KLVS and Z-ROX): the trainer is built with it as Z-ROX ships it (owner's decision, 2026-12-06: their whole tree in the repository with exceptions; docs/topics/asset-policy.md)",
     ),
     (
-        "zrox/mods/trainer/src/appearance_data.rs",
+        "mods/zrox/mods/trainer/src/appearance_data.rs",
         "the trainer's appearance tables (hashes of the game's wardrobe data); Z-ROX plus5 (GPL, KLVS and Z-ROX): the trainer is built with it as Z-ROX ships it (owner's decision, 2026-12-06: their whole tree in the repository with exceptions; docs/topics/asset-policy.md)",
     ),
     (
-        "zrox/mods/trainer/src/people_data.rs",
+        "mods/zrox/mods/trainer/src/people_data.rs",
         "the trainer's people tables (hashes of the game's wardrobe data); Z-ROX plus5 (GPL, KLVS and Z-ROX): the trainer is built with it as Z-ROX ships it (owner's decision, 2026-12-06: their whole tree in the repository with exceptions; docs/topics/asset-policy.md)",
     ),
     (
-        "zrox/mods/trainer/src/wardrobe_data.rs",
+        "mods/zrox/mods/trainer/src/wardrobe_data.rs",
         "the trainer's wardrobe tables (hashes of the game's wardrobe data); Z-ROX plus5 (GPL, KLVS and Z-ROX): the trainer is built with it as Z-ROX ships it (owner's decision, 2026-12-06: their whole tree in the repository with exceptions; docs/topics/asset-policy.md)",
     ),
     (
-        "zrox/crates/zrox/menu/DejaVuSans-Bold.ttf",
+        "mods/zrox/crates/zrox/menu/DejaVuSans-Bold.ttf",
         "DejaVu Sans Bold, the font the Z-ROX menu's movie embeds; needed to rebuild it (free licence beside it; owner's decision, 2026-11-30; docs/topics/asset-policy.md)",
     ),
 ];

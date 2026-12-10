@@ -22,7 +22,7 @@ pub fn run(
     larp_hle::modules::lifecycle::wait_for_previous();
     let cfg = larp_core::Config::load()?;
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
-    // (ours, C3BENCH, C3MENU) The Z-ROX trainer linked in when asked (src/zrox.rs: the
+    // (ours, C3MENU) The Z-ROX trainer linked in when asked (src/zrox.rs: the
     // environment, else settings.ini's mod_menu); the build is still known by the file's own hash.
     let linked = crate::zrox::link(&original, &cfg.data_dir, exe);
     let mut prepared = larp_loader::prepare(linked.as_deref().unwrap_or(&original))?;
@@ -36,6 +36,7 @@ pub fn run(
 
     let images = cfg.cache_subdir("images")?;
     larp_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
+    larp_hle::modules::d3d12x::use_game(exe.to_path_buf());
     // Our replacement shaders, before the title starts.
     larp_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
     // DirectStorage's decoded results, beside the translations.
@@ -184,7 +185,7 @@ pub fn run(
     crate::hooks::stream_pager(&hash, image.base(), stream_budget.map(|mb| mb << 20)).map_err(anyhow::Error::msg)?;
     crate::mips::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     crate::hooks::streamed_final(&hash, image.base());
-    // CGBJ (C3INPUT): our input's hooks (camera look, map cursor, key glyphs); larp's mouse
+    // CGBJ (C3INPUT): our input's hooks (keys, mouse, map, button prompts); larp's mouse
     // look only with VICTORY_INPUT=larp.
     if larp_hle::modules::vinput::ours() {
         larp_hle::modules::vinput::install(image.base());
@@ -196,6 +197,19 @@ pub fn run(
     crate::hooks::reflex(&hash, image.base());
     crate::sixty::install(&hash, image.base()); // CGBJ C3SIXTY
     crate::titlefix::install(&hash, image.base()); // CGBJ C3HANG
+    crate::gtaplus::install(&hash, image.base()); // CGBJ C3OWNED
+    // CGBJ C3BENCHMOD: the built-in benchmark, in every run (before or in front of the mod menu's hook).
+    // SAFETY: the title's mapped image, none of whose code runs yet.
+    match unsafe { benchmark::install(image.base(), larp_hle::bench::benchmark_says) } {
+        Ok(()) => {
+            larp_hle::bench::set_available();
+            println!("benchmark      ready (F10, page Benchmark)");
+        }
+        Err(e) => {
+            println!("benchmark      not available: {e}");
+            tracing::warn!("bench: not available in this run: {e}");
+        }
+    }
     crate::hooks::global_tables(&hash, image.base());
     crate::hooks::descriptor_tables(&hash, image.base());
     crate::hooks::wcheap_final(&hash, image.base());

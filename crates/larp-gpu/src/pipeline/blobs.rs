@@ -66,7 +66,7 @@ pub(crate) fn dir() -> Option<&'static PathBuf> {
 /// the process, which the host takes no other run's pipelines with
 /// (`crate::pix`), and under vkd3d-proton one for each host the blobs are
 /// made for ([`vkd3d_host`]).
-fn entries() -> Option<PathBuf> {
+pub(super) fn entries() -> Option<PathBuf> {
     static ENTRIES: OnceLock<PathBuf> = OnceLock::new();
     let dir = DIR.get()?;
     Some(
@@ -150,6 +150,7 @@ pub(crate) fn save_created() {
         Some(Err(e)) => tracing::warn!(error = %e, "pipeline creations: the list for the next start is not saved"),
         _ => {}
     }
+    super::ready::save();
 }
 
 /// The option of vkd3d-proton's `VKD3D_CONFIG` that has it keep compiled
@@ -289,7 +290,7 @@ fn path_of(dir: &Path, name: &str) -> PathBuf {
 /// An entry's header: [`TAG`], the blob's length (u64, little-endian) and
 /// the first 16 bytes of its blake3 hash; the blob follows.
 const TAG: &[u8; 8] = b"VICBLOB1";
-const HEADER: usize = 8 + 8 + 16;
+pub(super) const HEADER: usize = 8 + 8 + 16;
 
 fn header(blob: &[u8]) -> [u8; HEADER] {
     let mut header = [0u8; HEADER];
@@ -303,6 +304,13 @@ thread_local! {
     /// This thread makes a pipeline only for its blob ([`unless_on_disk`]),
     /// and whether [`pipeline`] passed one over because it had one.
     static WARMING: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, false)) };
+    /// CGBJ C3COLD: the name [`pipeline`] was last asked for on this thread.
+    static NAMED: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// CGBJ C3COLD: the name [`pipeline`] was last asked for on this thread (`super::ready`).
+pub(super) fn last_name() -> String {
+    NAMED.with(|n| n.borrow().clone())
 }
 
 /// `make`'s result and whether it was passed over: with `warming`, a
@@ -326,12 +334,17 @@ pub(crate) fn passed_over() -> bool {
 }
 
 /// Whether the entry named `name` is queued for the writer or on disk at
-/// its full header's length (a damaged one is found when it is read).
+/// its full header's length (a damaged one is found when it is read), and not
+/// of another host (CGBJ C3COLD, `super::ready::since`).
 fn on_disk(name: &str) -> bool {
     if QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|q| q.contains_key(name)) {
         return true;
     }
-    entries().is_some_and(|dir| std::fs::metadata(path_of(&dir, name)).is_ok_and(|m| m.len() > HEADER as u64))
+    let since = super::ready::since();
+    entries().is_some_and(|dir| {
+        std::fs::metadata(path_of(&dir, name))
+            .is_ok_and(|m| m.len() > HEADER as u64 && m.modified().is_ok_and(|at| at >= since))
+    })
 }
 
 /// What [`read`] found for a pipeline.
@@ -511,6 +524,7 @@ pub(crate) fn pipeline(
     kind: &str,
     create: impl Fn(Option<&[u8]>) -> windows::core::Result<ID3D12PipelineState>,
 ) -> windows::core::Result<ID3D12PipelineState> {
+    NAMED.with(|n| name.clone_into(&mut n.borrow_mut()));
     if WARMING.get().0 && kind != "compute" && on_disk(name) {
         WARMING.set((true, true));
         PASSED_OVER.fetch_add(1, Relaxed);
@@ -531,6 +545,9 @@ pub(crate) fn pipeline(
                     slow("loaded from its blob", kind, created.elapsed(), blob.len(), name);
                     COUNTS.blob_bytes[kind].fetch_add(blob.len() as u64, Relaxed);
                     LOADED.fetch_add(1, Relaxed);
+                    if let Some(dir) = entries() {
+                        super::ready::accepted(&path_of(&dir, name));
+                    }
                     crate::host::trail(|| {
                         format!(
                             "pipeline blobs: created {} from its blob in {:.1} ms",
@@ -640,19 +657,27 @@ fn forget(name: &str) {
     COUNTS.queue.fetch_sub(1, Relaxed);
 }
 
-/// Sends `job` to the writer, started on first use; whether it went.
+/// CGBJ C3COLD: the writers. One wrote an entry in 2.9 ms while the workers compiled, 340 a
+/// second, where a first launch makes its first 50,000 in half a minute: 37,884 were still
+/// queued when they were made (c3release1), and 28,792 were lost with the run's end.
+const WRITERS: usize = 4;
+
+/// Sends `job` to the writers, started on first use; whether it went.
 fn send(job: Job) -> bool {
     static WRITER: OnceLock<Option<Mutex<Sender<Job>>>> = OnceLock::new();
     let writer = WRITER.get_or_init(|| {
         let (sender, jobs) = channel::<Job>();
-        let spawned = std::thread::Builder::new().name("larp-pipeline-blobs".into()).spawn(move || {
+        let jobs = Arc::new(Mutex::new(jobs));
+        let write_all = move |jobs: Arc<Mutex<std::sync::mpsc::Receiver<Job>>>| {
             // Below the title's threads and ours that it waits for.
             // SAFETY: a plain call on our own thread.
             unsafe {
                 use windows::Win32::System::Threading::*;
                 let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
             }
-            for job in jobs {
+            loop {
+                // Held while it waits for a job: one writer waits here, the others for it.
+                let Ok(job) = jobs.lock().unwrap_or_else(|e| e.into_inner()).recv() else { return };
                 match job {
                     Job::Entry { name, blob, replace } => {
                         write(&name, &blob, replace);
@@ -664,14 +689,16 @@ fn send(job: Job) -> bool {
                     }
                 }
             }
-        });
-        match spawned {
-            Ok(_) => Some(Mutex::new(sender)),
-            Err(e) => {
-                tracing::warn!(error = %e, "pipeline blobs: no thread to write them, pipelines are not kept");
-                None
+        };
+        let mut running = 0;
+        for i in 0..WRITERS {
+            let jobs = jobs.clone();
+            match std::thread::Builder::new().name(format!("larp-pipeline-blobs-{i}")).spawn(move || write_all(jobs)) {
+                Ok(_) => running += 1,
+                Err(e) => tracing::warn!(error = %e, running, "pipeline blobs: a thread to write them not started"),
             }
         }
+        (running > 0).then(|| Mutex::new(sender))
     });
     writer
         .as_ref()
@@ -688,7 +715,9 @@ fn write(name: &str, blob: &[u8], replace: bool) {
         return;
     }
     let began = Instant::now();
-    let tmp = path.with_extension("tmp");
+    // (Two writers can have the same name: two title pipelines of one host description.)
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let tmp = path.with_extension(format!("tmp{}", COUNT.fetch_add(1, Relaxed)));
     let written = path
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
@@ -726,7 +755,7 @@ pub(crate) fn save_soon() {
         return;
     }
     let written = COUNTS.written.load(Relaxed);
-    if !super::created::waiting() && WRITTEN.load(Relaxed) == written {
+    if !super::created::waiting() && !super::ready::waiting() && WRITTEN.load(Relaxed) == written {
         return;
     }
     LAST.store(now, Relaxed);
@@ -734,12 +763,24 @@ pub(crate) fn save_soon() {
     send(Job::Created);
 }
 
-/// At the end (`end_title`): waits up to 2 s for the
-/// writer's queue to be written, then says the counts.
+/// At the end (`end_title`): waits for the writers' queue to be written, then says the counts.
+/// CGBJ C3COLD: for as long as they get on with it (a first launch can have tens of thousands
+/// queued), up to [`END_MOST`]: `larp` started again waits 30 s for this process to be gone
+/// (`larp-hle` `lifecycle::wait_for_previous`).
 pub(crate) fn end() {
+    const END_MOST: Duration = Duration::from_secs(25);
     let began = Instant::now();
-    while COUNTS.queue.load(Relaxed) > 0 && began.elapsed() < Duration::from_secs(2) {
+    let left = || COUNTS.queue.load(Relaxed);
+    let queued = left();
+    let mut moved = (queued, Instant::now());
+    while left() > 0 && began.elapsed() < END_MOST && moved.1.elapsed() < Duration::from_secs(2) {
         std::thread::sleep(Duration::from_millis(10));
+        if left() != moved.0 {
+            moved = (left(), Instant::now());
+        }
+    }
+    if queued > 0 {
+        tracing::info!(queued, not_written = left(), ms = began.elapsed().as_millis() as u64, "pipeline blobs: the queued ones are written before the end");
     }
     say("the end");
 }

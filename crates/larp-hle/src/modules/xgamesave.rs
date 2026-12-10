@@ -321,6 +321,34 @@ fn used_bytes(root: &Path) -> u64 {
         .sum()
 }
 
+/// Whether the title's saves under `saves` show it was played before: a story save (`SARC<slot>`,
+/// which the title writes only from play) and its settings profile beside it, both committed, in one
+/// configuration's folder. Only reads: nothing is converted or tidied here.
+pub(crate) fn played(saves: &Path) -> bool {
+    let _saves = saves_lock();
+    let user = saves.join(format!("{:016X}", xuser::XUID));
+    let committed = |dir: &Path| {
+        std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+            e.file_name().to_str().and_then(|n| n.strip_prefix('v')).is_some_and(|n| n.parse::<u64>().is_ok())
+                && e.path().join(MANIFEST).is_file()
+        })
+    };
+    std::fs::read_dir(user).into_iter().flatten().flatten().any(|config| {
+        let (mut story, mut profile) = (false, false);
+        for e in std::fs::read_dir(config.path()).into_iter().flatten().flatten() {
+            let file = e.file_name();
+            let Some((name, _)) = file.to_str().and_then(|n| n.split_once('~')) else { continue };
+            let slot = name.strip_prefix("SARC").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+            if slot && !story {
+                story = committed(&e.path());
+            } else if name == "SettingsProfileSettings" {
+                profile = committed(&e.path());
+            }
+        }
+        story && profile
+    })
+}
+
 struct Provider {
     root: PathBuf,
 }
@@ -922,3 +950,31 @@ static VTABLE: Methods<30> = Methods([
     submit_async as *const (),         // 0xe0
     submit_result as *const (),        // 0xe8
 ]);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_story_save_and_the_settings_profile_show_the_title_was_played() {
+        let saves = std::env::temp_dir().join(format!("larp-played-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&saves);
+        assert!(!played(&saves), "no saves folder");
+        let root = Provider::open(&saves, Some("config")).ok().expect("a provider").root;
+        assert!(!played(&saves), "the first launch: no container");
+        let save = |name: &str| commit(&container_dir(&root, name), 1, name, "", &[("data", Source::Data(b"x"))]).unwrap();
+        // What the first-time setup may write by itself is not enough.
+        save("SettingsProfileSettings");
+        save("Player");
+        assert!(!played(&saves), "a settings profile and no story save");
+        // A save a crash left half written is none.
+        std::fs::create_dir_all(container_dir(&root, "SARC0015").join("v1.new")).unwrap();
+        assert!(!played(&saves), "an unfinished story save");
+        save("SARC0015");
+        assert!(played(&saves));
+        // A story save brought in alone: the title still shows its setup.
+        std::fs::remove_dir_all(container_dir(&root, "SettingsProfileSettings")).unwrap();
+        assert!(!played(&saves), "a story save without the profile");
+        std::fs::remove_dir_all(&saves).unwrap();
+    }
+}

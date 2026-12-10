@@ -496,6 +496,7 @@ pub(crate) fn report() {
     }
     LAST.store(now, Relaxed);
     mesh_line();
+    crate::indirect::parts_line();
     xor_line();
     tiles_line();
     roots_line(); // CGBJ C3FPS

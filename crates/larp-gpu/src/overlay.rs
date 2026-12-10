@@ -15,6 +15,7 @@
 //! on the recording threads.
 
 mod font;
+mod pc;
 pub mod perf;
 
 use std::sync::Mutex;
@@ -89,15 +90,20 @@ pub struct Panel {
 
 /// A place a panel is drawn at, each with a panel of its own: the middle
 /// of the output (the menu's, [`show`]), its top left corner
-/// ([`show_in_corner`]) and the middle of its top ([`show_at_top`]).
+/// ([`show_in_corner`]), the middle of its top ([`show_at_top`]), and
+/// (ours, C3BENCHHUD) the benchmark's progress in the middle of its bottom
+/// ([`show_low`]) and its card in the middle ([`show_card`]), under the menu's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Middle = 0,
     Corner = 1,
     Top = 2,
+    Low = 3,
+    Card = 4,
 }
 
-const PLACES: [Place; 3] = [Place::Middle, Place::Corner, Place::Top];
+/// In the order they are drawn: a later one covers an earlier one.
+const PLACES: [Place; 5] = [Place::Card, Place::Low, Place::Middle, Place::Corner, Place::Top];
 
 /// A place's panel: whether it shows, and the panel with its number (one
 /// more at each show, over all places).
@@ -106,7 +112,7 @@ struct Slot {
     panel: Mutex<Option<(u64, Panel)>>,
 }
 
-static SLOTS: [Slot; 3] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 3];
+static SLOTS: [Slot; PLACES.len()] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; PLACES.len()];
 /// Whether any panel shows: the one thing the present reads while none does.
 static SHOWN: AtomicBool = AtomicBool::new(false);
 /// Held while a place's flag and [`SHOWN`] change together, so that one
@@ -161,6 +167,29 @@ pub(crate) fn show_at_top(panel: Panel) {
 /// Shows no panel at the top from the next present on.
 pub(crate) fn hide_top() {
     take_away(Place::Top);
+}
+
+/// (ours, C3BENCHHUD) Shows `panel` in the middle of the bottom from the next present on.
+pub(crate) fn show_low(panel: Panel) {
+    put(Place::Low, panel);
+}
+
+pub(crate) fn hide_low() {
+    take_away(Place::Low);
+}
+
+/// (ours, C3BENCHHUD) Shows `panel` in the middle, under the menu's, from the next present on.
+pub(crate) fn show_card(panel: Panel) {
+    put(Place::Card, panel);
+}
+
+pub(crate) fn hide_card() {
+    take_away(Place::Card);
+}
+
+/// Whether a panel shows in the middle (the settings menu, a benchmark's result).
+pub(crate) fn middle_shown() -> bool {
+    SLOTS[Place::Middle as usize].shown.load(Ordering::Acquire)
 }
 
 /// CGBJ C3OVERLAP (the user, 2026-12-06: "make sure the f3 menu and mod menu are not overlapping
@@ -355,6 +384,33 @@ fn scale(panel: &Panel, width: u32, height: u32) -> u32 {
         s -= 1;
     }
     s
+}
+
+/// (ours, C3BENCHHUD) The look a panel in the middle is drawn with: at [`scale`], or smaller where
+/// it does not fit at 1 (the benchmark's result over ten spots on a 720-row output), down to half.
+fn middle_look(panel: &Panel, width: u32, height: u32) -> Option<Look> {
+    let s = scale(panel, width, height);
+    if s > 0 {
+        return Some(Look::menu(s));
+    }
+    let (w, h) = size(panel, &Look::menu(1));
+    let fits = (width as f32 / w as f32).min(height as f32 / h as f32);
+    (fits >= 0.5).then(|| Look { scale: fits, ..Look::menu(1) })
+}
+
+/// (ours, C3PCINFO) The corner's panel at `scale`, or as much smaller as an output `height` high
+/// needs to hold it with `inset` above and below (in eighths, down to half): a small output at a
+/// large DPI shows it smaller rather than not at all.
+fn corner_look(panel: &Panel, scale: f32, inset: u32, height: u32) -> Look {
+    let (_, h) = size(panel, &Look::corner(1.0));
+    let fits = (height as f32 / (h + 2 * inset) as f32 * 8.0).floor() / 8.0;
+    Look::corner(scale.min(fits.max(0.5)))
+}
+
+/// Whether a panel in the middle shows at its full size on an output.
+#[cfg(test)]
+pub(crate) fn fits_whole(panel: &Panel, width: u32, height: u32) -> bool {
+    scale(panel, width, height) > 0
 }
 
 /// A panel drawn: `width` x `height` pixels, RGB, rows top to bottom.
@@ -608,7 +664,7 @@ mod copy {
     use windows::Win32::Graphics::Dxgi::Common::*;
 
     use super::{
-        Look, PLACES, Panel, Place, SLOTS, Texel, beside_menu, corner_top, encode, menu_columns, mod_menu, picture, scale, set_corner_edge, size,
+        Look, PLACES, Panel, Place, SLOTS, Texel, beside_menu, corner_look, corner_top, encode, menu_columns, middle_look, mod_menu, picture, set_corner_edge, size,
     };
 
     /// A place's drawn panel: an upload buffer laid out as a texture of the
@@ -642,7 +698,7 @@ mod copy {
         ((dpi as f32 / 96.0 * AT_96_DPI * stretch * 8.0).round() / 8.0).clamp(0.5, 4.0)
     }
 
-    static DRAWN: [Mutex<Option<Drawn>>; 3] = [const { Mutex::new(None) }; 3];
+    static DRAWN: [Mutex<Option<Drawn>>; PLACES.len()] = [const { Mutex::new(None) }; PLACES.len()];
 
     fn texel(format: DXGI_FORMAT) -> Option<Texel> {
         Some(match format {
@@ -719,12 +775,13 @@ mod copy {
         };
         let redraw = if share != d.share { u64::MAX } else { d.number };
         let look_of = |panel: &Panel| match place {
-            Place::Middle => {
-                let s = scale(panel, width, height);
-                (s > 0).then(|| Look::menu(s))
-            }
-            Place::Corner | Place::Top => {
-                let look = Look::corner(corner_scale(height) * if place == Place::Corner { share } else { 1.0 });
+            Place::Middle | Place::Card => middle_look(panel, width, height),
+            Place::Corner | Place::Top | Place::Low => {
+                let look = if place == Place::Corner {
+                    corner_look(panel, corner_scale(height) * share, CORNER_INSET, height)
+                } else {
+                    Look::corner(corner_scale(height))
+                };
                 let (w, h) = size(panel, &look);
                 (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height).then_some(look)
             }
@@ -748,7 +805,7 @@ mod copy {
             unsafe { encode(&picture, texel, data, pitch as usize) };
             d.buffer = Some((resource, footprint));
             d.number = number;
-            d.inset = if place == Place::Middle { 0 } else { look.px(CORNER_INSET) };
+            d.inset = if matches!(place, Place::Middle | Place::Card) { 0 } else { look.px(CORNER_INSET) };
             d.share = share;
         }
         let (buffer, footprint) = d.buffer.as_ref()?;
@@ -758,7 +815,7 @@ mod copy {
             return None;
         }
         let (x, y) = match place {
-            Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
+            Place::Middle | Place::Card => ((width - f.Width) / 2, (height - f.Height) / 2),
             // (C3OVERLAP) Under the title's top HUD row; beside the mod menu while it is open, if it
             // reaches the corner (a Z-ROX menu that reads the page stands right of the panel instead).
             Place::Corner => {
@@ -767,6 +824,7 @@ mod copy {
                 (beside.min(width - f.Width), y)
             }
             Place::Top => ((width - f.Width) / 2, inset),
+            Place::Low => ((width - f.Width) / 2, height - f.Height - inset),
         };
         let from = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: a borrowed pointer the location never releases.
@@ -800,6 +858,33 @@ mod overlap_tests {
         assert_eq!(corner_top(720, 700, 12), 12, "too tall to move down: its inset");
         assert_eq!(corner_top(720, 680, 12), 28, "as far down as fits");
         assert_eq!(corner_top(720, 600, 12), 108, "as far down as fits, again");
+    }
+
+    /// (C3BENCHHUD) A panel too tall for the output at scale 1 is drawn smaller, inside it.
+    #[test]
+    fn a_tall_panel_is_drawn_smaller() {
+        let row = || super::Row { band: super::Band::Plain, spans: Vec::new() };
+        let panel = |n: usize| super::Panel { columns: 76, rows: (0..n).map(|_| row()).collect() };
+        assert_eq!(super::middle_look(&panel(10), 1280, 720).unwrap().scale, 1.0);
+        let tall = panel(36);
+        assert_eq!(super::scale(&tall, 1280, 720), 0);
+        let drawn = super::raster(&tall, super::middle_look(&tall, 1280, 720).unwrap());
+        assert!(drawn.width <= 1280 && (718..=720).contains(&drawn.height), "{} x {}", drawn.width, drawn.height);
+        assert!(super::middle_look(&panel(100), 1280, 720).is_none());
+    }
+
+    /// (C3PCINFO) The corner's panel keeps its size where the output has room, and is made smaller
+    /// where it has not.
+    #[test]
+    fn a_tall_corner_panel_is_drawn_smaller() {
+        let row = || super::Row { band: super::Band::Plain, spans: Vec::new() };
+        let panel = super::Panel { columns: 30, rows: (0..40).map(|_| row()).collect() };
+        assert_eq!(super::corner_look(&panel, 0.75, 16, 1440).scale, 0.75);
+        for (scale, height) in [(1.5, 1080), (1.125, 720), (0.75, 600)] {
+            let look = super::corner_look(&panel, scale, 16, height);
+            let (_, h) = super::size(&panel, &look);
+            assert!(look.scale < scale && look.px(h + 32) <= height, "{height}: {}", look.scale);
+        }
     }
 
     /// The page's edges round up, so the menu never lands a pixel inside the panel's gap.

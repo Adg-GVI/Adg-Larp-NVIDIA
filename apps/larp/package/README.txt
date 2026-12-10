@@ -33,6 +33,9 @@ Starting
    A folder picker opens for each; Cancel keeps the folder shown. They are written to
    larp-folders.ini beside larp.exe. To choose again: run  larp.exe setup  from a console,
    or delete larp-folders.ini.
+   It also asks which add-ons you own (the Ultimate Edition, the Vintage Vice City Pack, GTA+):
+   say yes only to what you have on your own console account. No is the default. The answer is
+   owned_addons in settings.ini, in the data folder;  larp.exe setup  asks again.
 3. Once, Windows asks for administrator rights to put one setting into NVIDIA's driver
    profile for larp.exe (its shader heap). Allow it: without it the card can be lost.
 4. The game starts. Keep larp.exe's name: NVIDIA's driver keeps its profile and its own
@@ -44,7 +47,7 @@ Keys
 F10    settings (Picture, Game, Mods, Keys, Benchmark); changes wait for Apply
 F3     performance panel
 F4     the Z-ROX trainer (turn it on first: F10 > Mods), also the Xbox button or RB + D-pad left
-Keyboard and mouse are laid out as on the series' PC releases; F10 > Keys changes them.
+Keyboard and mouse (from truekeys) drive the game directly; F10 > Keys lists and changes them.
 PlayStation and Xbox pads work as they are.
 
 

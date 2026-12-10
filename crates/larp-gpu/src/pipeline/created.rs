@@ -63,7 +63,7 @@ const QUADS_FILE: &str = "quad-pipelines.txt";
 const DRAWN_FILE: &str = "drawn-pipelines.txt";
 
 /// The stages a record names, by their number in it.
-const STAGES: [&str; 8] = ["vertex", "pixel", "domain", "hull", "geometry", "compute", "amplification", "mesh"];
+pub(super) const STAGES: [&str; 8] = ["vertex", "pixel", "domain", "hull", "geometry", "compute", "amplification", "mesh"];
 
 /// The input layout's subobject type: the one whose data is pointers.
 const INPUT_LAYOUT: u32 = 12;
@@ -404,43 +404,54 @@ pub(crate) struct Listed {
 }
 
 impl Listed {
+    /// CGBJ C3COLD: its subobjects, type and data.
+    #[cfg(test)]
+    pub(super) fn state(&self) -> Option<&[(u32, Vec<u8>)]> {
+        self.state.as_deref()
+    }
+
     /// The graphics state the title's call made of these subobjects.
     pub(crate) fn graphics(&self) -> Option<Box<GraphicsState>> {
-        let mut graphics = Box::new(GraphicsState::default());
-        for (kind, data) in self.state.as_ref()? {
-            if *kind == INPUT_LAYOUT {
-                let Some((names, elements)) = input_layout(data) else { continue };
-                let layout =
-                    D3D12_INPUT_LAYOUT_DESC { pInputElementDescs: elements.as_ptr(), NumElements: elements.len() as u32 };
-                let mut subobject = [0u64; 3];
-                subobject[0] = u64::from(*kind);
-                // SAFETY: the layout fits at +8 of the 24 bytes; the state
-                // copies the elements and their names (`names` and
-                // `elements` live until after the call).
-                unsafe {
-                    subobject.as_mut_ptr().cast::<u8>().add(8).cast::<D3D12_INPUT_LAYOUT_DESC>().write_unaligned(layout);
-                    graphics.read(*kind, subobject.as_ptr().cast());
-                }
-                drop(names);
-            } else {
-                // The type, then the data as the title had it at +4; the
-                // room of the largest subobject, so a short record reads
-                // zeros.
-                let mut subobject = [0u8; 4 + 336];
-                subobject[..4].copy_from_slice(&kind.to_le_bytes());
-                let len = data.len().min(336);
-                subobject[4..4 + len].copy_from_slice(&data[..len]);
-                // SAFETY: a whole subobject of any type the state reads.
-                unsafe { graphics.read(*kind, subobject.as_ptr()) };
-            }
-        }
-        Some(graphics)
+        Some(graphics_of(self.state.as_ref()?))
     }
 
     /// The key the title pipeline has across runs (`make::key_of`).
     pub(crate) fn key(&self) -> String {
         super::make::key_of(self.shaders.iter().map(|(stage, hash)| (*stage, hash.as_str())), self.graphics().as_deref())
     }
+}
+
+/// The graphics state of a stream's subobjects, type and data.
+pub(super) fn graphics_of(state: &[(u32, Vec<u8>)]) -> Box<GraphicsState> {
+    let mut graphics = Box::new(GraphicsState::default());
+    for (kind, data) in state {
+        if *kind == INPUT_LAYOUT {
+            let Some((names, elements)) = input_layout(data) else { continue };
+            let layout =
+                D3D12_INPUT_LAYOUT_DESC { pInputElementDescs: elements.as_ptr(), NumElements: elements.len() as u32 };
+            let mut subobject = [0u64; 3];
+            subobject[0] = u64::from(*kind);
+            // SAFETY: the layout fits at +8 of the 24 bytes; the state
+            // copies the elements and their names (`names` and
+            // `elements` live until after the call).
+            unsafe {
+                subobject.as_mut_ptr().cast::<u8>().add(8).cast::<D3D12_INPUT_LAYOUT_DESC>().write_unaligned(layout);
+                graphics.read(*kind, subobject.as_ptr().cast());
+            }
+            drop(names);
+        } else {
+            // The type, then the data as the title had it at +4; the
+            // room of the largest subobject, so a short record reads
+            // zeros.
+            let mut subobject = [0u8; 4 + 336];
+            subobject[..4].copy_from_slice(&kind.to_le_bytes());
+            let len = data.len().min(336);
+            subobject[4..4 + len].copy_from_slice(&data[..len]);
+            // SAFETY: a whole subobject of any type the state reads.
+            unsafe { graphics.read(*kind, subobject.as_ptr()) };
+        }
+    }
+    graphics
 }
 
 /// An input layout's names and elements from a record's data.
@@ -538,6 +549,17 @@ fn parse(bytes: &[u8]) -> (Vec<Listed>, u64) {
 pub(crate) fn list() -> Vec<Listed> {
     let Some(dir) = super::blobs::dir() else { return Vec::new() };
     parse(&std::fs::read(dir.join(FILE)).unwrap_or_default()).0
+}
+
+/// CGBJ C3COLD: the creations and the containers of a cache's `pipelines` folder
+/// (`super::coldbench`).
+#[cfg(test)]
+pub(crate) fn list_of(dir: &Path) -> Vec<Listed> {
+    parse(&std::fs::read(dir.join(FILE)).unwrap_or_default()).0
+}
+#[cfg(test)]
+pub(crate) fn containers_of(dir: &Path) -> HashMap<String, Vec<u8>> {
+    parse_shaders(&std::fs::read(dir.join(SHADERS_FILE)).unwrap_or_default()).0
 }
 
 /// CGBJ C3HITCH 2: which released pipelines share a shader with drawn ones, over the user's own

@@ -1,4 +1,4 @@
-# One benchmark run (docs/topics/benchmark.md): the Z-ROX trainer flies the same path through the
+# One benchmark run (docs/topics/benchmark.md): the built-in benchmark (mods/benchmark) flies the same path through the
 # chosen spots (VICTORY_BENCH), the host times every segment and logs `bench: result` lines, writes
 # Logs\bench-<tag>-segments.csv and -frames.csv, and ends the game 3 s after the benchmark ends
 # (VICTORY_BENCH_EXIT=1). Built by Build.ps1 and run by Run.ps1 (its own cache and data copies in
@@ -15,17 +15,18 @@
 # -Phases: some of settle, look, route, climb, circle, dash, or all (by default the world's: street level in the real one,
 #   all in the clean one; flown in that order).
 # -Passes: the whole plan this many times (1-20).
-# -Clock HH:MM / -Weather <name>: what the trainer holds (VICTORY_BENCH_CLOCK, default 13:00;
+# -Clock HH:MM / -Weather <name>: what the benchmark holds (VICTORY_BENCH_CLOCK, default 13:00;
 #   VICTORY_BENCH_WEATHER, default clear). The loaded save's clock (VICTORY_CLOCK) is set to
-#   the same time, so the host's hold after a load does not undo the trainer's.
+#   the same time, so the host's hold after a load does not undo the benchmark's.
 # -Shots: a picture of the window's own content (PrintWindow, no focus needed) at about the middle
 #   of each segment but travel, in Logs\bench-<tag>-shots\bench-<seq>-<spot>-<phase>.png. The
 #   host cannot save frames in a release build (its capture is diagnostics-only); these shots are
 #   timed from the log as it is read (to ~1 s), for looking, not for measuring.
+# -NoPanel: without the benchmark's own panel on the picture (benchhud.rs), for pictures compared pixel by pixel.
 # -Extra: more switches ('A=1;B=2'), passed on.
 # -World real|clean (VICTORY_BENCH_WORLD, C3BENCH 2026-12-06): real (the default) leaves traffic,
 #   parked vehicles and people to the game and flies the street-level phases (settle, look, route)
-#   unless -Phases names others; clean is the plan before: no traffic, the spots cleared every 2 s,
+#   unless -Phases names others; clean is the deterministic one: no traffic, parked cars or people,
 #   all phases. Runs of the two worlds are not compared (docs/topics/benchmark.md "Real and clean").
 # -TargetDir (default E:\CGBJ\target, the play build) holds release\larp.exe, which needs the NVIDIA
 #   profile's setting for its path (Run.ps1 refuses without it); -NoBuild runs the exe as it is.
@@ -38,7 +39,7 @@
 #   default 1) tracy-capture (E:\CGBJ-deps\tracy-0.14.1) records that many seconds into
 #   Work\tmp\<tag>.tracy; read with tracy-csvexport (docs/topics/core3-sixty.md "The frame's map").
 param([Parameter(Mandatory = $true)][string]$Tag, [string]$Spots = 'all', [string]$Phases = '', [int]$Passes = 1,
-      [string]$Clock = '', [string]$Weather = '', [switch]$Shots, [string]$Extra = '',
+      [string]$Clock = '', [string]$Weather = '', [switch]$Shots, [switch]$NoPanel, [string]$Extra = '',
       [ValidateSet('real', 'clean')][string]$World = 'real',
       [string]$TargetDir = '', [switch]$NoBuild, [string]$Cuts = '',
       [ValidateSet('release', 'tracy')][string]$Flavor = 'release', [string]$Tracy = '', [switch]$PresentMon)
@@ -49,8 +50,8 @@ $plan = $Spots.Trim()
 if ($Phases.Trim()) { $plan = "$plan/$($Phases.Trim())" }
 if ($Passes -gt 1) { $plan = "$plan*$Passes" }
 if ($plan -match '[;="]') { Write-Host "the plan '$plan' may not hold ; = or `""; exit 1 }
-# The wait (a ceiling: the run ends itself after the benchmark): 300 s to load and start (the trainer starts on the host's go: in play and no pipeline building for 2 s; 180 s after its own start at most), per stop the flight (90 s at most) plus 30 s for the teleport and the landing's 5 s check, 30 s spare.
-# Phase lengths from the trainer (bench.rs); route depends on the spot: its most, 25 s.
+# The wait (a ceiling: the run ends itself after the benchmark): 300 s to load and start (the benchmark starts on the host's go: in play and no pipeline building for 2 s; 180 s after its own start at most), per stop the flight (90 s at most) plus 30 s for the teleport and the landing's 5 s check, 30 s spare.
+# Phase lengths from the benchmark (bench.rs); route depends on the spot: its most, 25 s.
 $secs = @{ settle = 5; look = 10; route = 25; climb = 12; circle = 28; dash = 10 }
 # (The real world's default: the street-level phases; bench.rs World::default_phases.)
 $names = if ($Phases.Trim()) { @($Phases -split ',' | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ }) } elseif ($World -eq 'real') { @('settle', 'look', 'route') } else { @($secs.Keys) }
@@ -66,6 +67,8 @@ $wait = 300 + ($flight + 30) * $stops * $Passes + 30
 $wait += 600
 $out = "E:\CGBJ\Logs\bench-$Tag"
 $set = "VICTORY_BENCH=$plan;VICTORY_BENCH_EXIT=1;VICTORY_AUTOSTART=1;VICTORY_BENCH_OUT=$out;VICTORY_BENCH_WORLD=$World"
+# The benchmark's panel on the picture (benchhud.rs) shows in every run, with -Shots too (the user, 2026-12-10).
+if ($NoPanel) { $set = "$set;VICTORY_BENCH_HUD=0" }
 if ($Clock) { $set = "$set;VICTORY_BENCH_CLOCK=$Clock" }
 if ($Weather) { $set = "$set;VICTORY_BENCH_WEATHER=$Weather" }
 if ($Cuts) {
@@ -195,7 +198,7 @@ public static class BenchShot {
   }
 }
 # The loaded save's clock (VICTORY_CLOCK) is the benchmark's own: the host holds far moves of the
-# clock for 30 s after a load, and in run benchs1 (VICTORY_CLOCK 17:30) it held the trainer's
+# clock for 30 s after a load, and in run benchs1 (VICTORY_CLOCK 17:30) it held the benchmark's
 # 13:00 ("clock: setter 13:00:00 at 14.7 s after the load ... held"); the world stayed 17:31.
 $benchClock = if ($Clock) { $Clock } else { '13:00' }
 try {

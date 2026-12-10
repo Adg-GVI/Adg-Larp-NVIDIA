@@ -15,34 +15,35 @@ orchestrating session folds it in here. Figures name their run; anything else is
 - **The real-world bench runs on core 3** (runs c3bench1-7 in runs.md; widescreen, traffic,
   people). The mesh clamp path cost ~80 ms of card a frame (c3bench2): off. Play: `GTA6_Larp.bat` or `probes\Play.ps1` (the play build `E:\CGBJ\target\release\larp.exe`, the cache `E:\CGBJ\Cache`).
 - **Round 1 of the C3 lines is merged into main (2026-12-06), built and tested; in the bench runs
-  so far** ([core3-additions.md](topics/core3-additions.md)): our input (default), key glyphs,
-  clock, game time ceiling, widescreen 4296x1800, meters; the bench (trainer under larp, real
-  world, F10 Benchmark page, Run-Bench `-Core 3`); larpplay3's errors fixed from causes (regions
-  check on the ask, fed heap front lines, rpcrt4); DLSS 5 through NGX DLSSNR (off; card test 5.35
-  ms at 4K) and frame generation after steady frames; C3PORT's switches and `LARP_SIXTY` (off). Topics core3*.md.
+  so far** ([core3-additions.md](topics/core3-additions.md)): clock, game time ceiling, widescreen
+  4296x1800, meters; the bench (real world, F10 Benchmark page, Run-Bench `-Core 3`); larpplay3's errors
+  fixed from causes; DLSS 5 through NGX DLSSNR (off by default; in the game since dlss5fix2) and frame generation after
+  steady frames; C3PORT's switches and `LARP_SIXTY` (off). Topics core3*.md.
 - The frame is a chain at the recording's pace, the processor full (13 of 16 busy). C3SIXTY r10-11:
   XMA cut; the title's job workers below its recording threads (cut `jobs`, on: c3bench15 -3.35 ms
   on all 9 segments); C3RUNS on; `defer` off; C3LONG + C3BEAT on (`long+pace`: items of 8 ms+
   deferred, the flip wait on an even beat): c3beat2 (play path) -5.6..-6.7 ms a phase, over 100
   ms 9 against 15. Next: Streamline's frame-timer resets, frame generation's switch-offs.
+- **Native (DLAA) is whole (dlss5fix2-3), at most 4096 a side ([display.md](topics/display.md));** 20-22 fps.
 - Mod menu: Z-ROX plus5 (their free camera, Key bindings; ours the money rows, the benchmark, the
   Xbox button); hotkeys off but F4, its clash check names our F10 keys (page v6); the F3 panel goes
-  beside it (v5). F10 Benchmark: parts or all, any number of runs. Tests only, not seen in a run.
-- The hang (c3bench5, the user's play 2026-12-06 13:51): a title lookup with no exit (C3HANG guard
-  in, unconfirmed). Open: pixel watch; frame recorder; DLSS 5's look.
+  beside it (v5). F10 Benchmark: parts or all, any number of runs. Tests only.
+- The hang (c3bench5): a title lookup with no exit (C3HANG guard in, unconfirmed). Open: pixel watch; frame recorder.
+- **Input (C3TRUEKEYS, 2026-12-10, [controls.md](topics/controls.md)):** truekeys' native keys and mouse, its
+  keybinds, F10 > Keys (truekeys3-6); driving, shooting and a real pad not seen in a run.
 - **RT off (C3NORT, 2026-12-10, [ray-tracing-off.md](topics/ray-tracing-off.md)):** F10 switch, off by
   itself below tier 1.1 (c3nort14); screen-space GI and reflections (c3nort11); card +0.18 ms (c3nort13).
+- **Pipelines (C3COLD, [pipelines.md](topics/pipelines.md)):** all 102,843 at a first launch's menu (38 min);
+  warm: input after 3.8 s, world at 42.0 (before 19.4, 45.0). Next: the title's own 25.4 s of loading.
 
 ## Core 2 when paused (2026-12-06; agents C2PIPE, C2FRAME, C2PIC)
 
 - **Warnings**: rb9 none (C2WARN 6 in). **rb9 lost the HUD and minimap** in all shots (v20
   suspected, C2PIPE). Wedges: rb9's census named far wider mesh calls with unreadable p4 root
   views (C2PIC 3). `VICTORY_CORE2_EARLY_SPLIT` gave nothing (rb9 on/off windows): stays off.
-- **Real play** (play1206a): frames doubled after minute 21, the card the limit (C2FRAME 4).
 - **Frame (rb8a/rb8b, two flights)**: bench p50 30.7/30.2 ms, avg 33.8/33.4; card busy 23.6, idle
   for work ~10 a frame. Early read-backs (C2FRAME, on with two flights) cut p1_rb_wait_ms 57 -> 48
   without a frame gain; what the card waits for is C2FRAME 3. One flight: p50 33.5 (rb1a).
-- **Loading**: stage 1 kept compiled (check29); START GAME freeze 1.5 s (parked).
 - **Picture faults** (check24-36 shots; the ranked list against the Xbox picture is in
   topics/picture-faults.md):
   - Key Lento near tree as floating sticks: pixel variant 6539386a whose leaf texture is shown at
@@ -131,7 +132,6 @@ since 2026-12-06; core 2's design: [core2-sixty.md](topics/core2-sixty.md).
 4. **RT under core 2, soundness**: stages 1 and 2 off under core 2 in code (decisions.md).
 
 Parked: C2C's queue hazard, stale buffer records, the 166 ms streaming hitch, DLSS. No PIX.
-
 Core 2's unconfirmed assumptions: each core2 topic's "Unconfirmed" section (paused with core 2).
 
 ## Active branches and agents

@@ -220,7 +220,6 @@ pub extern "system" fn OutputDebugStringA(text: *const u8) {
     if !text.is_null() {
         let text = narrow(text);
         host::note_title_output(text.trim());
-        crate::bench::title_line(text.trim()); // (ours, C3BENCH) the benchmark's marks
         tracing::info!(target: "title", "{}", text.trim_end());
     }
 }
@@ -230,7 +229,6 @@ pub extern "system" fn OutputDebugStringW(text: *const u16) {
     if !text.is_null() {
         let text = wide(text);
         host::note_title_output(text.trim());
-        crate::bench::title_line(text.trim()); // (ours, C3BENCH) the benchmark's marks
         tracing::info!(target: "title", "{}", text.trim_end());
     }
 }

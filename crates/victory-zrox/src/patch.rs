@@ -1,5 +1,5 @@
 //! Linking a Z-ROX mod into the title's executable: ported from Z-ROX's `zrox-patch`
-//! (GPL-3.0-or-later, `zrox/README.md`), its linking core only (no updater, store or launcher).
+//! (GPL-3.0-or-later, `mods/zrox/README.md`), its linking core only (no updater, store or launcher).
 //!
 //! [`patch_mods`] does, in order:
 //! 1. Checks the executable is the supported build: headers, the signature bytes at every game

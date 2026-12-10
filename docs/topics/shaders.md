@@ -28,14 +28,13 @@ warmed and loaded. Descriptor lowering: [descriptors.md](descriptors.md).
   `emit::lower` `group_x`, the counted-threads prologue included); 0 when a dispatch runs whole. (test wide_dispatches_run_in_pieces_of_every_group)
 - Core 1: direct dispatches up to 2^20 groups run as several `Dispatch` calls (`draw.rs`
   `dispatch_pieces`); indirect records of such programs become jobs "in pieces" of the batched
-  clamp (`indirect::batch`, `in_pieces`, `pieces_signature`: one `ExecuteIndirect` of ≤ 17
-  commands, a root constant plus a dispatch). AMD cards run them whole.
-  `VICTORY_INDIRECT_PIECES=0` cuts at 65,535 as before (an AB switch). Core 2 does the same in its
-  patch pass ([core2-recording.md](core2-recording.md) "Indirect"). (test warp_wide_dispatches_run_in_pieces)
+  clamp (`indirect::batch`, `in_pieces`: one `ExecuteIndirect` of ≤ 17 commands). AMD cards run
+  them whole. Core 2 does the same in its patch pass ([core2-recording.md](core2-recording.md) "Indirect"). (test warp_wide_dispatches_run_in_pieces)
+- Core 3: indirect ones of the programs in `indirect.rs` `OVER` run in as many parts as the render
+  size can need (`parts_for`: 8 groups a 16x16 tile; 3 at 3440x1440, 4 at 3840x2160); groups left
+  out are a WARN. (test a_dispatch_in_parts_runs_every_group_once)
 - Without it the screen probes' final gather (`CS_FinalGather_0_1_1_0` asks 86,152 groups) lost
-  2,578 tiles: the blocky band near the ground. Tests `indirect::tests::warp_wide_dispatches_run_in_pieces`,
-  `batch_tables_place_pieces`, `draw::thread_tests::wide_dispatches_run_in_pieces_of_every_group`,
-  `wave64_tests::a_piece_of_a_dispatch_numbers_its_groups_from_its_first`,
+  2,578 tiles: the blocky band near the ground. Tests `batch_tables_place_pieces`, `wave64_tests::a_piece_of_a_dispatch_numbers_its_groups_from_its_first`,
   `a_count_of_threads_holds_across_the_pieces_of_a_dispatch`. (unverified)
 
 ### Wave64 programs on 32-lane hosts: the forms and the twin form

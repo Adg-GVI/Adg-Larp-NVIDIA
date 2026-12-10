@@ -56,7 +56,7 @@ Everything of the project is under `E:\CGBJ` (the user, 2026-12-06). The four ou
   stood `-Stall` s, or a removed device. (code Run.ps1)
 - **The benchmark:** `probes\Run-Bench.ps1 -Tag <t> [-TargetDir dir] [-NoBuild] [-Spots ..]
   [-Shots] [-Cuts ..]` ([benchmark.md](benchmark.md)): builds (unless `-NoBuild`), then `Run.ps1`
-  with the trainer's flight; `Logs\bench-<t>-segments.csv`, `-frames.csv`, `-shots\`.
+  with the benchmark's flight; `Logs\bench-<t>-segments.csv`, `-frames.csv`, `-shots\`.
 - **Play:** the user starts `E:\CGBJ\GTA6_Larp.bat` (gitignored, like every root `.bat`): the
   play build with `Cache\` and `Data\`, in its own console, holding the lock until no larp runs;
   its log is `Logs\probe-play.log` (the one before, `probe-play-prev.log`). `probes\Play.ps1`

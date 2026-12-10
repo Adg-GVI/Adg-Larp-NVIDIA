@@ -1,6 +1,6 @@
 //! The Z-ROX mod menu in VIctory.
 //!
-//! `zrox/` holds the Z-ROX trainer's source (GPL-3.0-or-later): the runtime that runs inside the
+//! `mods/zrox/` holds the Z-ROX trainer's source (GPL-3.0-or-later): the runtime that runs inside the
 //! title, the SDK, the game's layout tables and the trainer itself. The build script builds the
 //! trainer for the title (a freestanding x86-64 Windows DLL with no imports); [`link`] links it
 //! into the title's executable before the loader maps it, as Z-ROX's own patcher does into a copy
@@ -16,7 +16,7 @@ pub mod pe;
 use zrox_rt::config::Config;
 
 /// The trainer DLL this build carries: `None` when the build script could not build it (it said
-/// why in a build warning; `zrox/README.md`).
+/// why in a build warning; `mods/zrox/README.md`).
 pub fn trainer() -> Option<&'static [u8]> {
     #[cfg(zrox_trainer)]
     return Some(include_bytes!(env!("ZROX_TRAINER_PATH")));
@@ -51,7 +51,7 @@ pub struct Linked {
 /// executable that already carries Z-ROX, a victory.exe built without the trainer).
 pub fn link(exe: &[u8]) -> Result<Linked, String> {
     let dll = trainer().ok_or(
-        "this victory.exe was built without the trainer (its build warnings say why; zrox/README.md)",
+        "this victory.exe was built without the trainer (its build warnings say why; mods/zrox/README.md)",
     )?;
     link_with(exe, dll, &zrox_layout::game::SUPPORTED)
 }

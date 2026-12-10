@@ -25,7 +25,9 @@
 //! ([`crate::dlss`]) then finds its model only there: with Streamline up and
 //! `nvngx_dlss.dll` in `LARP_DLSS_PATH` alone, NGX answers "feature not
 //! found" (0xBAD00004). So `LARP_DLSS_PATH` is Streamline's second plugin
-//! folder, after its own.
+//! folder, after its own, and DLSS 5's runtime folder (`LARP_DLSS5_PATH`,
+//! [`crate::dlss5`]) its third: until 2026-12-10 it was not, and DLSS 5 was
+//! "not available" in every run with Streamline up.
 //!
 //! Per frame of the title, at its present (`crate::dlssfg`): its camera as
 //! Streamline's constants, its depth and motion vectors (the layer's copies
@@ -463,6 +465,19 @@ fn plugin_folder_in(dir: &std::path::Path, base: &std::path::Path) -> Option<std
     Some(ours)
 }
 
+/// The folders NGX looks for its models in for the whole process, as
+/// Streamline hands them on (the module's comment): the plugins' own first,
+/// then DLSS's, then DLSS 5's, each once.
+fn ngx_folders(plugins: &std::path::Path, dlss: Option<std::ffi::OsString>, dlss5: Option<String>) -> Vec<std::ffi::OsString> {
+    let mut folders = vec![plugins.as_os_str().to_owned()];
+    for folder in dlss.into_iter().chain(dlss5.map(Into::into)) {
+        if !folder.is_empty() && !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    folders
+}
+
 fn load(device: &ID3D12Device) -> Result<Api, String> {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     let dir = folder().ok_or("no folder for its files")?;
@@ -512,10 +527,9 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
     // CGBJ C3ERRORS: its own folder as one holding only the plugins asked for
     // ([`plugin_folder`]), where that can be made.
     let plugins = plugin_folder(&dir).unwrap_or_else(|| dir.clone());
-    let dlss = std::env::var_os("LARP_DLSS_PATH").filter(|p| !p.is_empty());
     let paths: &'static [*const u16] = Box::leak(
-        std::iter::once(plugins.as_os_str())
-            .chain(dlss.as_deref())
+        ngx_folders(&plugins, std::env::var_os("LARP_DLSS_PATH"), crate::dlss5::runtime_folder())
+            .iter()
             .map(|p| Box::leak(wide(p).into_boxed_slice()).as_ptr())
             .collect::<Vec<_>>()
             .into_boxed_slice(),
@@ -990,6 +1004,19 @@ mod tests {
         assert!(alignment_note(note));
         assert!(!alignment_note("[cloneResource] One or more tagged resources use unsupported clone flags"));
         assert!(!alignment_note("dlfgPresent.cpp:1323[presentCommon] Frame rate over 100.00ms, reseting frame timer"));
+    }
+
+    /// NGX's folders: DLSS's and DLSS 5's after the plugins', none twice,
+    /// none empty.
+    #[test]
+    fn ngx_is_given_the_folders_of_dlss_and_dlss_5() {
+        let plugins = std::path::Path::new(r"C:\sl");
+        assert_eq!(
+            ngx_folders(plugins, Some(r"C:\dlss".into()), Some(r"C:\dlss5".into())),
+            [r"C:\sl", r"C:\dlss", r"C:\dlss5"]
+        );
+        assert_eq!(ngx_folders(plugins, Some(r"C:\sl".into()), Some(String::new())), [r"C:\sl"]);
+        assert_eq!(ngx_folders(plugins, None, Some(r"C:\dlss5".into())), [r"C:\sl", r"C:\dlss5"]);
     }
 
     /// The folder holds the plugins asked for and every other file, and an

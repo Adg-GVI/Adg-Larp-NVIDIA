@@ -38,6 +38,8 @@ mod byteviews;
 pub mod nvprofile;
 // (ours, C3BENCH) The benchmark's host side: the trainer's marks, the title's presents between
 // them (docs/topics/benchmark.md).
+pub mod benchend;
+pub mod benchhud;
 pub mod benchrun;
 mod pix;
 mod made;

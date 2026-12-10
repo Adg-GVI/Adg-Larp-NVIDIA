@@ -20,9 +20,10 @@ docs stay as records, [INDEX.md](../INDEX.md) "Cores 1-2"). Decision: [decisions
   native DXR structures (`rt.rs`, `bvh.rs`).
 - **Replacement shaders:** 85 rewritten title programs (`shaders/replace`), and patches of title
   programs by hash (`larp-shader` `emit/by_hash`).
-- **Pipelines load before the game starts.** Every creation of earlier runs is queued at
-  launch, and draws wait for them while the title's watchdog is fed. Each compiled pipeline is
-  its own blob file (`pipeline/blobs.rs`), named by a hash of its description.
+- **Pipelines load before the game starts** ([pipelines.md](pipelines.md)). Every creation of
+  earlier runs, and on a first launch every one the title is known to make, is queued at launch;
+  draws wait for them while the title's watchdog is fed. Each compiled pipeline is its own blob
+  file (`pipeline/blobs.rs`), named by a hash of its description.
 - **Settings:** `settings.ini` in the data folder, the F10 menu, and `LARP_*` variables.
 - **NVIDIA driver profile** (`nvprofile.rs`): it sets the shader heap setting 0x001abc0f, bit
   0x40000000 (needs administrator rights once). The driver matches the profile by file name,
@@ -110,10 +111,10 @@ Where every file lives: [workflow.md](workflow.md) "Where things live".
 |---|---|
 | Mod menu and trainer, through Z-ROX mods | on core 3 (C3MENU): the trainer's own menu, linked by `mod_menu`/`VICTORY_ZROX`; F10's Mods and Keys pages ([core3-additions.md](core3-additions.md) "Mod menu (C3MENU)") |
 | Benchmark flight | brought over (C3BENCH): "Benchmark" below |
-| Key glyphs (button prompts) | `victory-formats/src/keyglyphs`, `victory-hle` `keyglyphs.rs` |
+| Key glyphs (button prompts) | on core 3: `larp-controls` ([controls.md](controls.md) "Button prompts") |
 | Game clock and game time | on core 3: `larp-hle` `gameclock.rs`, `gametime.rs` (below, "Our additions on core 3") |
 | Widescreen | on core 3: `larp-hle` `widescreen.rs` (below) |
-| Map cursor, vehicle | `victory-hle` `mapcursor.rs`, `vehicle.rs` (C3INPUT) |
+| Map cursor | on core 3: `larp-controls` `worldmap.rs`, `mapview.rs` |
 | Picture meters | on core 3: `larp-gpu` `meters.rs` (below); pixel watch left |
 | Frame recorder and replay | left: `victory-gpu/src/replay`, `tcap`, [replay.md](replay.md) (below) |
 
@@ -129,6 +130,19 @@ Where every file lives: [workflow.md](workflow.md) "Where things live".
 What came over and how it runs on core 3 (input, clock, game time, widescreen, meters, the
 benchmark, larpplay3's errors, DLSS 5, the frame generation gate):
 [core3-additions.md](core3-additions.md).
+
+**The F3 panel's first rows** (C3PCINFO; `larp-gpu` `overlay/pc.rs`, `perf.rs` `Sampler::pc`), from
+the top, each asked of the PC it runs on:
+
+- the build's name and the day larp.exe was linked (UTC, its PE header);
+- GPU: the name of the adapter the device is on; its busy share (the frame line's), the game's
+  memory on it;
+- CPU: Windows' name of it; the whole PC's busy share over the last second (`GetSystemTimes`);
+- RAM: the memory installed; the share and size in use by everything that runs (the `RAM` row
+  further down is the game's own).
+
+Names lose the maker and trademark signs (`pc::short`); one too long to stand beside its figures has
+a row of its own. A panel higher than the output is drawn smaller (`overlay::corner_look`).
 
 ### Lessons of cores 1-2 to check against larp (candidates, not confirmed)
 

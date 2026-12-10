@@ -1,9 +1,8 @@
 # The benchmark: the same flight every run, timed segment by segment
 
-A benchmark run flies the Z-ROX trainer's fixed path through chosen spots (the flight, the world
-it holds and the marks: [trainer.md](trainer.md) "Free camera and teleports", the **Benchmark**
-item; code `zrox/mods/trainer/src/bench.rs`), and the host times every present between the
-trainer's marks (`crates/victory-gpu/src/benchrun.rs`). Two runs of the same plan have the same
+A benchmark run flies a fixed path through chosen spots (the built-in module, the flight, what it holds
+and the marks: [benchmark-flight.md](benchmark-flight.md); code `mods/benchmark`), and the host times
+every present between its marks (`crates/larp-gpu/src/benchrun.rs`). Two runs of the same plan have the same
 inputs, so their segments can be compared one to one: frame times, hitches, memory, the card's
 time. Status (runs benchab3-6, 2026-12-04): the flight is the same every run (every segment as
 planned but Key Lento's route, whose line passes through the map 0.5 s in; the work per frame
@@ -32,8 +31,8 @@ Run-Bench or larp's F10 menu: "Core 3" below (no core 3 run yet).
 - The run needs neither the window in front nor OS input: the start screen is passed by
   `VICTORY_AUTOSTART`, and the input layer keeps the user's keys, mouse and pad from the game
   while `benchrun::blocking()` (from launch until the benchmark ends; [controls.md](controls.md)).
-  Esc asks the trainer to stop (`VICTORY_BENCH_ABORT`, set by `benchrun::request_abort`).
-- `VICTORY_BENCH_EXIT=1`: 3 s after `bench: done` or `bench: aborted` (the files written), the
+  Esc asks the flight to stop (`VICTORY_BENCH_ABORT`, set by `benchrun::request_abort`).
+- `VICTORY_BENCH_EXIT=1` (a larger number: so many s): 3 s after `bench: done` or `bench: aborted` (the files written), the
   process ends the way a closed window ends it (victory-hle `lifecycle::end_title`: the title
   suspended, the pipeline cache saved). Probe-Save then reports "game exited", which Bench-AB
   counts as a failed run (exit 1): Run-Bench judges the run by the log's `summary run` line.
@@ -54,14 +53,14 @@ with a `travel` segment (the teleport and the ground's load: 3-20 s, not part of
 
 ## What is held fixed
 
-The trainer holds the clock (13:00 by default) and date (2026-06-15), the weather (clear), the
+The flight holds the clock (13:00 by default) and date (2026-06-15), the weather (clear), the
 traffic and people as the world says ("Real and clean"), the player invincible and never wanted,
 the camera's every pose a function of the spot and the time into the phase, the field of view 50°. The host holds the input (none reaches the game). Run-Core2
 holds the build (the warm exe), the user's play switches (Run-Bench takes Play-VIctory.cmd's defaults but paths, logs and window: 1080p render, refresh refits, ...; `-NoPlay` leaves them out; runs before 2026-12-04 evening had none, not comparable), core 2's switches (ray tracing on, DLSS and frame generation
 off, the settings file off), and the save's clock at load (`VICTORY_CLOCK`, set by Run-Bench to the
-benchmark's own clock, so the host's hold after a load does not undo it). The start: the host gives the trainer
-its go (`VICTORY_BENCH_GO=1`, `bench: go ... s after the trainer said it is in play`) once the
-trainer is in play and, for 2 s, no pipeline has been building and the world was drawn (at
+benchmark's own clock, so the host's hold after a load does not undo it). The start: the host gives the flight
+its go (`VICTORY_BENCH_GO=1`, `bench: go ... s after the flight said it is in play`) once it
+is in play and, for 2 s, no pipeline has been building and the world was drawn (at
 least 1,000 draws a frame, `benchrun::WORLD_DRAWS`, averaged over the last second's presents,
 `benchrun::DrawWindow`; `benchrun::go_when_quiet`), so the first segment does not begin while
 the load's pipelines are being made or the loading screen is up (run benchshot1, main c9a9cb3:
@@ -108,8 +107,8 @@ bench: result seq=3 pass=1 spot=downtown phase=look secs=12.0 frames=512 span_ms
   the end, `vram_delta_gb` over the segment; `ram_gb` the process's committed memory (the
   panel's RAM GAME), `ram_delta_gb`; `pipelines_building` the pipelines queued and not made at
   start/end.
-- `plan=`: `as_planned` / `differs` (the trainer's end mark: a camera bump, frames drawn off the
-  path or over 0.75 s behind on it, or the camera left standing between glides: trainer.md, the
+- `plan=`: `as_planned` / `differs` (the flight's end mark: a camera bump, frames drawn off the
+  path or over 0.75 s behind on it, or the camera left standing between glides: benchmark-flight.md, the
   **Benchmark** item), `travel`, `cut` (no end mark: the run ended or another segment began),
   `unknown` (an end mark with no verdict), `loading` (over a tenth of the frames under 1,000
   draws a frame over their last second; `loading_frames=` counts them in every segment).
@@ -180,7 +179,7 @@ window to the front once; if the floor is the background's, `front_pct` goes to 
 ## Real and clean
 
 `VICTORY_BENCH_WORLD` (Run-Bench `-World`): `real` (the default since 2026-12-06: the game's own
-traffic, parked vehicles and people) or `clean` (none, the spot cleared every 2 s); how to compare
+traffic, parked vehicles and people) or `clean` (deterministic: none); how to compare
 real runs, and the camera kept out of vehicles (C3BENCH round 2, `in_vehicle_*` in the results):
 [benchmark-world.md](benchmark-world.md). Never compare runs of the two worlds.
 
@@ -203,7 +202,7 @@ real runs, and the camera kept out of vehicles (C3BENCH round 2, `in_vehicle_*` 
 ## Core 3
 
 Core 3 (larp; C3BENCH, 2026-12-06) has the same flight, marks, result lines, files and report
-tools; how larp links the trainer, holds the input and offers the F10 page: [core3-additions.md](core3-additions.md)
+tools; how larp holds the input and offers the F10 page: [core3-additions.md](core3-additions.md)
 "Benchmark". Not yet run: nothing here is measured.
 - **Timing** (`crates/larp-gpu/src/benchrun.rs`): one present per title frame (`queue.rs`).
   With frame generation the swap chain shows more: `shown_per_frame` (result) and `shown`
@@ -215,16 +214,26 @@ tools; how larp links the trainer, holds the input and offers the F10 page: [cor
   cache) and data (`Work\data-bench`, put back before each run from `Work\data-bench-base`),
   `VICTORY_NO_CRASH_DIALOG=1`, `VICTORY_WINDOW_FRONT=1`, the log `Logs\probe-<t>.log`. It
   refuses an exe path without the NVIDIA profile's setting (run `larp.exe nvprofile` once as
-  administrator for it), stops a run whose trainer is not linked, and waits 600 s more.
+  administrator for it), stops a run that has no benchmark (`not available`), and waits 600 s more.
 - **From the game:** F10, page Benchmark: All, or the spots and phases picked and the passes (the
-  plan text the trainer reads), a panel with each phase's percentiles and the files' place at the
-  end. Any number of runs a session, one after another: each request has its own number
-  (`VICTORY_BENCH_RUN`), its own files and its own result; the trainer waits for the next number
-  after each run. A run asked for later in a session flies with the player's trainer switches as
+  plan text the flight reads), *Deterministic world* (`clean`, benchmark-world.md), a small panel with the
+  run's, each spot's and each phase's frame rate and the CSV at the end. Any number of runs a session, one after another: each request has its own number
+  (`VICTORY_BENCH_RUN`), its own files and its own result; the flight waits for the next number
+  after each run. With the mod menu linked too, a run asked for later in a session flies with its switches as
   they are (a run asked for at start restores none), so compare runs of one kind. No shots
   (Run-Bench `-Shots` takes them).
+  - **Not before the game's first-time setup** (`larp-hle` `bench.rs` `setup_done`): the menu refuses until
+    a story save (`SARC<slot>`) and the settings profile are on disk (`xgamesave::played`), or play has begun
+    in this session (`bench: play has begun`). `VICTORY_BENCH` at launch is not checked.
 - **The performance panel (F3) shows through every benchmark**, from launch (`VICTORY_BENCH`) or
   the menu (`benchrun::request`); the input is held, so F3 cannot hide it (from c3bench14 on).
+- **On the picture** (`larp-gpu` `benchhud.rs`, from the start mark's plan and the segments): in flight a
+  strip at the bottom (spot n/m, phase, frame rate, time left, the run's bar), during `travel` a card
+  naming the next spot, before it what the start waits for. `VICTORY_BENCH_HUD=0` (`-NoPanel`) shows none.
+- **The end screen** (`benchend.rs`, 60 s): the settings flown with, the rate over the flight as a graph
+  (the shares under 30, 30 to 60 and over 60 fps are its slices'), a row a spot (`bench: summary
+  spot=<slug>`), each phase, the change against the last run as planned of the same world, spots, phases
+  and passes (`bench-history.txt` beside the run's files; dim under 3 %: runs drift by that much).
 - **Full rate without the focus:** a window behind others is presented at 33.3 ms ("The 33.3 ms
   floor"; not measured on core 3). Leave the game in front and work on the other screen or a
   window beside it: the game takes no mouse or keys during the run. Leave segments with a low
@@ -279,12 +288,12 @@ Which program draws a picture fault, in one run of every build (`core2/turns.rs`
 ## Code
 
 - `benchrun.rs`: the marks (`mark_text`, `parse_mark`), the figures (`stats`), the run
-  (`Run::note` on title threads through `kernel.rs`'s `OutputDebugStringA/W`, `Run::present` on the
+  (`Run::note` on title threads through `larp-hle` `bench.rs` `benchmark_says`, `Run::present` on the
   render thread from `host.rs`'s present, cheap while no benchmark runs: one atomic load),
   `sample` (the panel's sources: `Host::video_memory`, `panel::process_memory`,
   `pipeline::making`, `core2::list::panel_totals`, `core2::gputime::busy_us`), the end thread
-  (summary, files, exit). Tests `benchrun::tests`: marks from the trainer's lines, the figures of
+  (summary, files, exit). Tests `benchrun::tests`: marks from the flight's lines, the figures of
   known intervals, segments taking their presents and passing the check, a lost present failing
   it, the files.
-- Core 3: `larp-gpu/src/benchrun.rs`, `larp-hle/src/bench.rs`, `apps/larp/src/zrox.rs` (each with
+- Core 3: `mods/benchmark`, `larp-gpu/src/benchrun.rs`, `larp-hle/src/bench.rs` (each with
   its tests).

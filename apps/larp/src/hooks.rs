@@ -1496,8 +1496,7 @@ extern "system" fn reset_sizes() {
 /// a render size of ours over its results. On a device that is not a
 /// Series S the function gives the output size, which no state of the
 /// title renders at (its own upscaler renders at 0.6667 of the output on
-/// both consoles, its Series S branch here too) and whose render targets
-/// the title's write-combined heap has no room for.
+/// both consoles, its Series S branch here too).
 /// The render size on the path DLSS or FSR answers is the part of the output size
 /// the settings ask for, on the title's grid (`larp_gpu::dlss`
 /// `render_size`); the title's own on its consoles is 0.6667, DLSS Quality.

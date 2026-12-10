@@ -26,6 +26,10 @@ runtime into `fsr\`. The Visual C++ 2015-2022 runtime (larp.exe imports `MSVCP14
   (Cancel keeps the folder shown: the earlier choice, else `%LOCALAPPDATA%\larp\data|cache`),
   the game folder checked for `game_scarlett_master.exe`, data and cache apart from each other
   and from the game, then Enter to keep. `larp setup` asks again and plays.
+- Then it asks, for each of the title's two add-ons and GTA+, whether the user has it (`ask_owned`; No unless
+  the user says yes) and writes `owned_addons` into the title's `settings.ini`
+  ([ultimate.md](ultimate.md)). Also once when the folders are there but that line is not (chosen
+  with an earlier larp.exe), and again at `larp setup`; not while `LARP_OWNED` is set.
 - Each variable already set wins: `LARP_GAME_DIR`, `LARP_DATA_DIR`, `LARP_CACHE_DIR`; then
   `LARP_STREAMLINE_DIR` and `LARP_DLSS_PATH` = `streamline\`, `LARP_DLSS5_PATH` = `dlss5\` and
   `LARP_FSR_PATH` = `fsr\` where those folders exist beside the program.
@@ -52,8 +56,12 @@ runtime into `fsr\`. The Visual C++ 2015-2022 runtime (larp.exe imports `MSVCP14
 - The release: `probes\Package.ps1 -Commit <the pushed commit>`, then
   `gh release create v<date> <zip> --repo Adg-GVI/Adg-Larp-NVIDIA --target <commit>`. The first,
   v2026.12.08 on dabeb2e (sign-in: `gh auth login` as Adg-GVI, done by the user).
+- **Pushing:** git's own saved sign-in is another account (403); push with gh's:
+  `git -c credential.helper= -c "credential.helper=!gh auth git-credential" push github <commit>:refs/heads/main`.
+  Second push: e9cc23a on dabeb2e (main ae94703, C3NORT), 2026-12-10.
 
 ## Tests
 
 `play::tests`: the folders file reads back what it wrote; data and cache apart, not in the game
-folder; the replacements carried (at least 80 compiled).
+folder; the replacements carried (at least 80 compiled); only a yes makes an add-on owned, and the
+answer written to a new and to an older `settings.ini`.
