@@ -1567,6 +1567,24 @@ pub(crate) fn view(handle: u64) -> Option<View> {
     view_at(i, generation)
 }
 
+/// CGBJ C3NORT: the record of the view at `handle` (its words `i` and `generation`), if one is
+/// there: what a replacement's input keeps of its source's table
+/// (`crate::shader_replace::source_bound`), found again by [`view_of_record`] at the reader's
+/// dispatch, ended by then if the title released the view's resource.
+pub(crate) fn view_record(handle: u64) -> Option<(u32, u32)> {
+    if handle == 0 {
+        return None;
+    }
+    let [tag, i, generation] = read_record::<3>(handle);
+    (tag == VIEW_TAG).then_some((i, generation))
+}
+
+/// CGBJ C3NORT: the view the record words `i` and `generation` name, if it lives
+/// ([`view_record`]).
+pub(crate) fn view_of_record(i: u32, generation: u32) -> Option<View> {
+    view_at(i, generation)
+}
+
 /// The address in the record words `i` and `generation`, if they name a
 /// view of placed memory whole ([`placed_words`]).
 pub(crate) fn placed_address(i: u32, generation: u32) -> Option<u64> {

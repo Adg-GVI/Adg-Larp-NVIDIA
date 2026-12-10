@@ -22,6 +22,8 @@ $env:LARP_CACHE_DIR = 'E:\CGBJ\Cache'
 $env:LARP_DATA_DIR = 'E:\CGBJ\Data'
 # The replacement shaders larp's build compiles into its source tree's target\shader-replace.
 $env:LARP_SHADER_REPLACE = 'E:\CGBJ-deps\ref-src-20261206b\target\shader-replace'
+# CGBJ C3NORT: the set without ray tracing, as this checkout's build compiled it (apps/larp/build.rs).
+$env:LARP_SHADER_REPLACE_NORT = Join-Path (Split-Path $PSScriptRoot) 'target\shader-replace-nort'
 # DLSS (upscaling and frame generation): NVIDIA's model DLLs, from the Streamline SDK core 1 uses.
 $env:LARP_DLSS_PATH = 'E:\CGBJ-deps\streamline-v2.14.16\bin\x64'
 # Frame generation goes through Streamline from src (1).zip on: sl.interposer and its plugins.

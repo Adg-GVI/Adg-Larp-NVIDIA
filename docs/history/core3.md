@@ -2,6 +2,95 @@
 
 Newest first. One entry per item. Grep before trying something.
 
+## 2026-12-10 C3NORT: ray tracing off by itself on a card without it
+- The launch reads the card's ray-tracing tier from `larp rt-tier` (a process of its own); below 1.1
+  it writes `ray_tracing = off` and runs off. The F10 menu refuses On there with a warning.
+- Asked by the user: "if NOT, then raytracing = off automatically in settings".
+- Run c3nort14 (5090, no LARP_RAY_TRACING): `card rt tier 1.2` in 525 ms, ray tracing on, host ray
+  tracing on, settings file not written; WARNs Streamline frame-rate notice 14x, window watch 1x.
+
+## 2026-12-10 C3NORT: runs c3nort13a/b: the card's time by program, ray tracing on and off
+- Graphics queue 25.84 (on) against 26.02 ms a frame (off): the marches (b48d48f8304e5bd3 2.18 ms)
+  replace the structures' builds (0.90) and trace programs (about 0.8); net +0.18 ms.
+- c3nort12's 4-7 ms read as ray tracing's cost was the world step's drift (42.4 / 58.5 / 51.3 ms
+  in c3nort12a/b/c), not the card's work.
+
+## 2026-12-10 C3NORT: runs c3nort12a/b/c: frame time with ray tracing on, off, on (suburbs-south)
+- p50 over settle, look and route: 42.4 / 48.7 / 44.5 ms (23.6 / 20.6 / 22.5 fps); route 47.6 / 55.1 / 47.8.
+- Off costs 4-7 ms on the 5090 against both on runs (they differ by 0.2-2 ms). c3nort12c-on's 1.9 s
+  frame at 126 s was three pipeline loads (5.7 s), not ray tracing.
+
+## 2026-12-10 C3NORT: run c3nort11: bounce light and reflections without ray tracing, shade lit
+- Counters: CS_ScreenProbe_RayMiss threads_with_ray 216.7 M of 216.7 M, marched 207 M, hits 9.3 M;
+  CS_RayMiss 18.0 M of 18.0 M, hits 3.6 M; both checks passed (c3nort10: 0 with a ray).
+- Dark 0-4.9 % per window (c3nort7 without the passes: 0.1-4.7 %; c3nort4-10: about 13 %).
+- Settle p50 42.8 ms against c3nort7's 39.1 ms: within run-to-run drift, not a measured cost.
+
+## 2026-12-10 C3NORT: run c3nort10; the miss passes' heap view at slot 1
+- c3nort10 (`views as the translation`): both passes logged the mode; still about 13 % dark,
+  `threads_with_ray 0`: that was not the cause (the line stays: right for translation-made files).
+- Cause found by comparing with the run's own translation (the cache entry with the same PSV0): the
+  offline translation had the heap view at slot 1 and no clamps; the run's at 606783, clamps 606782
+  and 999999. Ported site by site (676 and 528 heap sites paired) into both files and `gi.hlsli`.
+
+## 2026-12-10 C3NORT: run c3nort9: the replacement path darkened the miss passes
+- c3nort9: the translation's own containers as the two files: about 13 % dark, as c3nort8.
+- Cause read from the code: `apply` shows a replacement every table entry as a view; the translation
+  reads the entries it does not name raw by place. `views as the translation` in `.inputs` keeps
+  the translation's slots, bytes and twins; the two miss passes declare it. Unconfirmed until a run.
+
+## 2026-12-10 C3NORT: runs c3nort7/8: the dark shade is the restored miss passes
+- c3nort7 (set without b48d48f8304e5bd3/06bb6e728c7c99bf): dark 0.1-4.7 %, shade lit; window
+  borderless at once (the title's window chosen).
+- c3nort8 (the two as the plain restored translation, `GI_PLAIN`): about 13 % dark again, blotches:
+  the restoration itself darkens, not the march, inputs or counters.
+- c3nort3's dark was the title's no-RT path (`rtscene`, on in that run only).
+
+## 2026-12-09 C3NORT: run c3nort6: no ray reaches the miss passes; the inputs are not the dark; the picture's window
+- Counters: CS_ScreenProbe_RayMiss 165 M threads, CS_RayMiss 19 M, threads_with_ray 0 in both: the
+  set's traces give every ray its miss light, so the march in the miss passes never runs.
+- LARP_REPLACE_INPUTS=alternate:20: dark % per 5 s window 0.2-13.3 with the inputs on, 13.0-49.5 off:
+  no pattern. The ~13 % dark since c3nort3 (c3nort1/2 ~1 %) is not this line's march or inputs.
+- The window watch named two visible windows (the title's and a PseudoConsoleWindow); `title_window`
+  took the first; it now takes the title's (the hook's mark), the white window of c3nort5.
+
+## 2026-12-09 C3NORT round 3: measurements for run c3nort6 (no launch: the user stopped them)
+- c3nort5: counters bound, every sum 0 (no thread reached the miss passes' store); dark ~13 % as in
+  c3nort3/4; the title's window answered no message all run.
+- The miss passes count `threads` and `threads_with_ray` at their top (06bb's block now at 0x80),
+  the counters line names `binds`; `LARP_REPLACE_INPUTS=0|alternate:<s>` switches the inputs by
+  window for an in-run A/B; the window watch (`windowwatch.rs`) names the swap chain's window and
+  says when its thread stops answering, with its stack (topics/ray-tracing-off.md "The window watch").
+
+## 2026-12-09 C3NORT: counters for replacements (`counts` in `.inputs`, u252 space1)
+- For the miss passes' march: a `counts byte <hex> u64 <names>` line and `check` lines in `.inputs`;
+  the build defines `LARP_COUNTS`, the layer binds a 4 KiB mapped buffer of its own at u252 (with or
+  without host ray tracing) and logs the sums by name every 30 s with each check passed/FAILED
+  (topics/ray-tracing-off.md "Counters"). Card test: 64-bit wave adds land in the sums. Not yet run.
+
+## 2026-12-09 C3NORT: the title's own paths without rays tried; a screen-space march in the miss passes
+- `rt_scene_ready` (0x144fd8550) patched to false (`LARP_TITLE_NO_RT=1`, opt-in): run c3nort3 ran the
+  title's ScreenProbes_TraceRays_Fallback, but shade went nearly black (dark 13.8 % against 0.9 %).
+- CS_ScreenProbe_RayMiss and CS_RayMiss restored from their translations (dxil-spirv, SPIRV-Cross) and
+  given a 16-step screen-space march over the radiance cache and the depth (`.inputs`): run c3nort4
+  as dark (14.0 %) with blocks on glass; cause open.
+
+## 2026-12-09 C3NORT: replacement inputs, views another program bound (`.inputs`, t240..t243)
+- For the miss passes' screen march (the radiance cache, the depth): `<hash>.<stage>.inputs` names a
+  source program's table place; each source bind keeps the view's record, each reader dispatch
+  makes a shader view of it (an unordered view's texture as a shader view) in a single slot of its
+  list, held until the list ran; null 2D view otherwise (topics/ray-tracing-off.md "Inputs from
+  other programs").
+- Counted every 30 s (`replacement inputs since the start`); a known non-read layout in the
+  reader's list gives null. Not yet run in the game.
+
+## 2026-12-09 C3NORT: the F10 switch for ray tracing, the replacement set without rays
+- The user, 2026-12-09: ray tracing off in the F10 menu, every trace replaced by shaders that trace
+  no rays (not software ray tracing), for cards without RT cores (topics/ray-tracing-off.md).
+- `ray_tracing` (Picture page, `LARP_RAY_TRACING`): off takes the path of a card without DXR 1.1;
+  `shaders/replace-nort` is read before the first set and its files lose the structure views.
+- First file: laser shadows as a miss. Not yet run in the game.
+
 ## 2026-12-08 C3RELEASE: the release package; larp.exe with no arguments plays
 - The user, 2026-12-08: a release package, "if possible only the exe", the tooling in it or
   linked, the data and cache folders chosen at the first start. `probes\Package.ps1`; ours (the

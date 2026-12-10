@@ -201,7 +201,9 @@ fn ready() -> Option<&'static Ready> {
     READY
         .get_or_init(|| {
             let r = make_ready();
-            if r.is_none() {
+            // CGBJ C3NORT: off by the setting is the run's choice, said by `crate::nort::set`; a
+            // program it leaves without a replacement is still told, at its first drop.
+            if r.is_none() && !crate::nort::off() {
                 tracing::warn!(
                     "host ray tracing: off, the title's build, rehydrate and copy calls make no structures, and the \
                      dispatches of the programs translated with host queries are dropped"
@@ -219,6 +221,10 @@ fn made() -> Option<&'static Ready> {
 
 fn make_ready() -> Option<Ready> {
     let _zone = larp_tracy::zone!("ray tracing: set-up");
+    // CGBJ C3NORT: off by the setting: as on a card below tier 1.1 (`crate::nort`).
+    if crate::nort::off() {
+        return None;
+    }
     let host = host()?;
     let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
     // SAFETY: a plain query into a struct of its size.
@@ -607,6 +613,12 @@ fn buffer(size: u64, state: D3D12_RESOURCE_STATES, what: &'static str) -> Option
 // ---- counts ----
 
 static TIER: AtomicU64 = AtomicU64::new(0);
+
+/// CGBJ C3NORT: the device's ray-tracing tier as D3D12 numbers it (11 for 1.1), once the set-up
+/// asked; 0 before, or with the setting off (`crate::nort`).
+pub(crate) fn tier() -> u64 {
+    TIER.load(Ordering::Relaxed)
+}
 
 const C_BUILDS: usize = 0;
 const C_UPDATES: usize = 1;
@@ -1151,6 +1163,11 @@ pub(crate) fn structure(list: &HostList, title: Option<u64>, hash: &str, view: u
     let ready = made();
     let Some(ready) = ready else {
         count(hash, P_DROPPED);
+        // CGBJ C3NORT: with ray tracing off, each program still to replace is named once.
+        if crate::nort::off() {
+            crate::nort::dropped(hash);
+            return None;
+        }
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             tracing::warn!(
@@ -1795,6 +1812,10 @@ impl Drop for Remake {
 pub(crate) fn heap_structures(list: &HostList, hash: &str) -> bool {
     if made().is_none() {
         count(hash, P_DROPPED);
+        // CGBJ C3NORT: as in [`structure`].
+        if crate::nort::off() {
+            crate::nort::dropped(hash);
+        }
         return false;
     }
     H[H_DISPATCHES].fetch_add(1, Ordering::Relaxed);

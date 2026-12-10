@@ -97,6 +97,27 @@ pub fn run(
         larp_hle::console::Console::SeriesX
     });
     println!("console        {}", larp_hle::console::current().name());
+    // CGBJ C3NORT: the title's ray tracing on or off for the run (the F10 menu's Ray tracing),
+    // before any program is translated or structure built. A card without ray tracing (below tier
+    // 1.1) has the file's value written off (the user, 2026-12-10); the environment still wins.
+    let tier = card_tier();
+    larp_hle::nort::set_card_tier(tier);
+    match tier {
+        Some(t) => println!("card rt tier   {}", larp_hle::nort::tier_name(t)),
+        None => println!("card rt tier   not read"),
+    }
+    if larp_hle::nort::card_lacks() {
+        larp_hle::settings::ray_tracing_off_for_card();
+        if larp_hle::settings::ray_tracing_env() == Some(true) {
+            tracing::warn!(
+                "ray tracing: LARP_RAY_TRACING=1 on a card without ray-tracing tier 1.1: the trace programs' dispatches \
+                 are dropped"
+            );
+        }
+    }
+    let ray_tracing = larp_hle::settings::ray_tracing_choice().unwrap_or(true);
+    larp_hle::nort::set(ray_tracing);
+    println!("ray tracing    {}", if ray_tracing { "on" } else { "off (replacement shaders without ray tracing)" });
     larp_hle::cardmem::ask(card_budget.map(|mb| mb << 20));
     let dlls = larp_loader::load_title_dlls(image.info(), title_dir, &images, &wanted)?;
     for (name, dll) in &dlls {
@@ -155,6 +176,8 @@ pub fn run(
     larp_hle::widescreen::patch(image.base());
     larp_hle::gameclock::install(image.base());
     larp_hle::gametime::install(image.base());
+    // CGBJ C3NORT: with ray tracing off, the title's own passes without it.
+    larp_hle::rtscene::install(image.base());
     crate::hooks::constant_uploads(&hash, image.base());
     crate::hooks::capacities(&hash, image.base());
     crate::pieces::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
@@ -445,5 +468,75 @@ impl LoaderLock {
             self.free.notify_one();
         }
         result
+    }
+}
+
+/// CGBJ C3NORT: what `larp rt-tier` prints before the tier.
+pub(crate) const TIER_LINE: &str = "rt-tier ";
+
+/// CGBJ C3NORT: the card's ray-tracing tier in tenths, asked of `larp rt-tier` in a process of its
+/// own (`larp_hle::nort::probe_tier` says why); `None` if it gave none in 20 s.
+fn card_tier() -> Option<u32> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let started = std::time::Instant::now();
+    let exe = std::env::current_exe().ok()?;
+    let mut child = match Command::new(exe)
+        .arg("rt-tier")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(e) => {
+            tracing::warn!("ray tracing: the card's tier not read ({e}): the setting is left as it is");
+            return None;
+        }
+    };
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() < std::time::Duration::from_secs(20) => {
+                std::thread::sleep(std::time::Duration::from_millis(10))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                tracing::warn!("ray tracing: the card's tier not read in 20 s: the setting is left as it is");
+                return None;
+            }
+        }
+    }
+    let mut out = String::new();
+    use std::io::Read;
+    let _ = child.stdout.take()?.read_to_string(&mut out);
+    let tier = parse_tier(&out);
+    tracing::info!(
+        tier = tier.map(larp_hle::nort::tier_name).as_deref().unwrap_or("not read"),
+        ms = started.elapsed().as_millis() as u64,
+        "ray tracing: the card's DirectX ray-tracing tier (larp rt-tier)"
+    );
+    if tier.is_none() {
+        tracing::warn!("ray tracing: larp rt-tier gave no tier: the setting is left as it is");
+    }
+    tier
+}
+
+/// The tier in `larp rt-tier`'s output.
+fn parse_tier(out: &str) -> Option<u32> {
+    out.lines().find_map(|l| l.trim().strip_prefix(TIER_LINE)).and_then(|t| t.trim().parse().ok())
+}
+
+#[cfg(test)]
+mod tier_tests {
+    #[test]
+    fn the_tier_line_is_read() {
+        assert_eq!(super::parse_tier("rt-tier 11\r\n"), Some(11));
+        assert_eq!(super::parse_tier("something\nrt-tier 0\n"), Some(0));
+        assert_eq!(super::parse_tier(""), None);
+        assert_eq!(super::parse_tier("rt-tier x"), None);
     }
 }

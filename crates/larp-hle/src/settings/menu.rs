@@ -22,7 +22,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-use larp_game::settings::{Page, When};
+use larp_game::settings::{Page, Target, When};
 use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
 
 use super::{Pick, QUEUED, State, file, save, state};
@@ -254,6 +254,15 @@ fn say(s: &mut State, note: String) {
     }
 }
 
+/// CGBJ C3NORT (the user, 2026-12-10: "add a warning in the f10 menu if the card does not support
+/// RT ... when user with that card tries to turn RT on"): the warning that refuses option `target`
+/// set to `value` (`None`: its default, on), given the card's warning (`larp_gpu::nort::card_warning`,
+/// `None` for a card with ray tracing or not read). The launch writes the file's value off on such a
+/// card anyway (`apps/larp` `run`), so on would not last.
+fn card_refuses(target: Target, value: Option<f64>, warning: Option<String>) -> Option<String> {
+    (target == Target::RayTracing && value.is_none_or(|v| v != 0.0)).then_some(warning).flatten()
+}
+
 /// (ours, C3MENU2) A value picked for option `o`: it waits for Apply (none waits when it is the
 /// file's value again).
 fn stage(s: &mut State, o: usize, to: Pick) {
@@ -461,7 +470,15 @@ fn act_on(s: &mut State, act: u32) {
             s.menu.edit = Some((e + 1) % n);
         } else if act & CONFIRM != 0 {
             s.menu.edit = None;
-            stage(s, o, pick(e));
+            let value = pick(e).map(|i| s.opts[o].def.choices[i].value);
+            // CGBJ C3NORT: ray tracing on for a card without it is refused, with the warning.
+            match card_refuses(s.opts[o].def.target, value, larp_gpu::nort::card_warning()) {
+                Some(warning) => {
+                    println!("settings       menu: {} on refused: the card has no ray tracing", s.opts[o].def.key);
+                    s.menu.note = Some(warning);
+                }
+                None => stage(s, o, pick(e)),
+            }
         } else if act & BACK != 0 {
             s.menu.edit = None;
         }
@@ -1022,7 +1039,9 @@ fn show(s: &State) {
         rows.push(row(Band::Plain, vec![span(1, line, effect_tone)]));
     }
     let line = s.menu.note.clone().unwrap_or(state_line);
-    rows.push(row(Band::Plain, vec![span(1, line, Tone::Later)]));
+    // CGBJ C3NORT: a warning (`card_refuses`) in the warning's colour.
+    let tone = if line.starts_with("Warning:") { Tone::Fixed } else { Tone::Later };
+    rows.push(row(Band::Plain, vec![span(1, line, tone)]));
     if s.manager.is_none() && selected.is_some_and(|o| o.def.target.in_block()) {
         let last = rows.len() - 1;
         rows[last] = row(
@@ -1083,6 +1102,18 @@ pub(crate) mod tests {
 
     pub(crate) fn exited() -> bool {
         EXITED.swap(false, Relaxed)
+    }
+
+    /// (C3NORT) Ray tracing on (or its default, on) is refused with the warning on a card without
+    /// it; off, other options, and a card with ray tracing are not.
+    #[test]
+    fn ray_tracing_on_is_refused_with_a_warning_on_a_card_without_it() {
+        let warning = || Some("Warning: no ray tracing".to_owned());
+        assert_eq!(card_refuses(Target::RayTracing, Some(1.0), warning()), warning());
+        assert_eq!(card_refuses(Target::RayTracing, None, warning()), warning());
+        assert_eq!(card_refuses(Target::RayTracing, Some(0.0), warning()), None);
+        assert_eq!(card_refuses(Target::Hdr, Some(1.0), warning()), None);
+        assert_eq!(card_refuses(Target::RayTracing, Some(1.0), None), None);
     }
 
     /// (C3RUMBLE) Steps land on the tens, from 0 to 100.

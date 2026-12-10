@@ -1,4 +1,4 @@
-# Status (edited in place by the orchestrating session; last 2026-12-06)
+# Status (edited in place by the orchestrating session; last 2026-12-10)
 
 What is true now. History of how it got here: `docs/history/`. Runs: [runs.md](runs.md).
 Decisions in force: [decisions.md](decisions.md). Agents put status text in their reports; the
@@ -30,6 +30,8 @@ orchestrating session folds it in here. Figures name their run; anything else is
   beside it (v5). F10 Benchmark: parts or all, any number of runs. Tests only, not seen in a run.
 - The hang (c3bench5, the user's play 2026-12-06 13:51): a title lookup with no exit (C3HANG guard
   in, unconfirmed). Open: pixel watch; frame recorder; DLSS 5's look.
+- **RT off (C3NORT, 2026-12-10, [ray-tracing-off.md](topics/ray-tracing-off.md)):** F10 switch, off by
+  itself below tier 1.1 (c3nort14); screen-space GI and reflections (c3nort11); card +0.18 ms (c3nort13).
 
 ## Core 2 when paused (2026-12-06; agents C2PIPE, C2FRAME, C2PIC)
 
@@ -137,10 +139,8 @@ Core 2's unconfirmed assumptions: each core2 topic's "Unconfirmed" section (paus
 Core 3 lines ([core3.md](topics/core3.md) "Lines of work"): round 1 of C3BENCH, C3DLSS5, C3INPUT,
 C3EXTRAS, C3ERRORS, C3SIXTY, C3PORT, C3LESSONS and C3MENU merged 2026-12-06. Rounds 2-5 of
 C3SIXTY and C3ERRORS merged through r9 (c3bench13 read). After the play's crash (2026-12-06):
-C3VIEWS (placed views' junk words zeroed; line "placed views (C3VIEWS)") and C3FPS (no core 1-2
-gain left to port but core 1's early heap mirroring, a C3SIXTY lever) merged; no agent running.
-Core 2's unmerged WIP stays on branches (C2PIPE, C2FRAME, C2PIC: worktree-agent-a61adf..,
--acc64c.., -ab0e3f..); its worktrees went with the cleanup. Older agents: docs/history/.
+C3VIEWS and C3FPS merged; C3NORT merged 2026-12-10. Core 2's unmerged WIP stays on branches
+(C2PIPE, C2FRAME, C2PIC); its worktrees went with the cleanup. Older agents: docs/history/.
 
 ## Next steps
 

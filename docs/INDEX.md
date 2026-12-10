@@ -33,6 +33,7 @@ The docs before this tree (2026-12-02) are archived in
 | [topics/shaders.md](topics/shaders.md) | How are programs translated, checked and made into pipelines; the cache, warm and library? |
 | [topics/shader-census.md](topics/shader-census.md) | Which of the title's programs translate (the census over the book), and which descriptor and address forms does the tracker follow? |
 | [topics/ray-tracing.md](topics/ray-tracing.md) | How does the title's ray tracing run here (builder, structures, RT cores, the stand-in)? |
+| [topics/ray-tracing-off.md](topics/ray-tracing-off.md) | What runs with the F10 menu's Ray tracing off (C3NORT): the switch, the replacement set without rays, each trace program's stand-in? |
 | [topics/display.md](topics/display.md) | Game time, frame limiters, window, render size, DLSS and frame generation? |
 | [topics/hdr.md](topics/hdr.md) | How does the title ask for HDR, and how does larp present HDR10 (the F10 `hdr` switch, off by default)? |
 | [topics/controls.md](topics/controls.md) | How do keyboard, mouse, prompts and the settings menu work? |

@@ -563,6 +563,12 @@ pub(crate) fn bound(this: This) {
     let frame = crate::frame::current();
     for shader in &p.shaders {
         tracing::trace!(pipeline = ?this, frame, stage = shader.stage, size = shader.container.len(), hash = %shader.hash, "pipeline: first bind");
+        // CGBJ C3NORT: with ray tracing off, every compute program the title runs is named once,
+        // so a run shows which of its passes without ray tracing it chose
+        // (`docs/topics/ray-tracing-off.md` "What a run must show").
+        if crate::nort::off() && shader.stage == "compute" {
+            tracing::info!(frame, hash = %shader.hash, "ray tracing off: a compute program's first dispatch");
+        }
     }
 }
 

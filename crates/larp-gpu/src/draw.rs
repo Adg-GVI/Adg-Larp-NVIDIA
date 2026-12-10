@@ -3307,8 +3307,25 @@ impl State {
             if plan.memory || plan.structures {
                 crate::bvh::walker_bound(&stage.shader.hash);
             }
-            if stage.walks_listed {
+            // CGBJ C3NORT: a program from the set without ray tracing has no walks left.
+            let nort = crate::shader_replace::without_ray_tracing(&stage.shader.hash, stage.shader.stage);
+            if nort {
+                crate::shader_replace::nort_dispatched(&stage.shader.hash);
+            }
+            if stage.walks_listed && !nort {
                 crate::rt::walks_bound(&stage.shader.hash);
+            }
+            // CGBJ C3NORT: the views of its tables that replacements read as inputs, as this bind
+            // has them (`docs/topics/ray-tracing-off.md` "Inputs from other programs"); none kept
+            // while the inputs are switched off (`LARP_REPLACE_INPUTS`).
+            let sources: &[(u8, u32, u32)] =
+                if crate::shader_replace::inputs_on() { &stage.input_sources } else { &[] };
+            for &(slot, table, byte) in sources {
+                let record = match self.roots_ref(compute).get(usize::from(slot)) {
+                    Some(&Root::Table(handle)) => crate::descriptor::view_record(handle + u64::from(byte)),
+                    _ => None,
+                };
+                crate::shader_replace::source_bound(&stage.shader.hash, stage.shader.stage, table, byte, record);
             }
             // Structures it picks from the view heap: kept for the list, or the dispatch is
             // dropped before the host side is ready.
@@ -3317,7 +3334,7 @@ impl State {
             }
             // A program that reads title memory by address and traces no host structure walks
             // the console's structures, which nothing builds.
-            if plan.memory && !plan.structures {
+            if plan.memory && !plan.structures && !nort {
                 crate::rt::walks_unbuilt(&stage.shader.hash);
             }
             STORES.set(t.stores);
@@ -3409,6 +3426,13 @@ impl State {
             let mut arrays = [None; larp_shader::emit::sites::RTAS_VIEWS as usize];
             for (views, srv) in [(&stage.root_cbvs, false), (&stage.root_srvs, true)] {
                 for &(slot, param) in views {
+                    if srv && crate::shader_replace::is_input_slot(slot) {
+                        // CGBJ C3NORT: a replacement's input, a view another program bound.
+                        if !self.replacement_input(list, stage, slot, param, compute) {
+                            return false;
+                        }
+                        continue;
+                    }
                     if srv && slot == larp_shader::emit::SLOT_MEMORY {
                         // Ours: the directory of title memory by address.
                         if let Some(m) = &memory {
@@ -3518,8 +3542,14 @@ impl State {
                     continue;
                 }
                 if slot == larp_shader::emit::sites::SLOT_RT_COUNTS {
-                    // Ours: comparison mode's counters (`crate::rt`).
-                    let Some(gpu) = crate::rt::counters() else { return false };
+                    // Ours: comparison mode's counters (`crate::rt`); CGBJ C3NORT: a counting
+                    // replacement's, the layer's counters' buffer
+                    // (`docs/topics/ray-tracing-off.md` "Counters").
+                    let gpu = if stage.counts { crate::shader_replace::counts_address() } else { crate::rt::counters() };
+                    let Some(gpu) = gpu else { return false };
+                    if stage.counts {
+                        crate::shader_replace::counts_bound(&stage.shader.hash);
+                    }
                     // SAFETY: an open list; the buffer lives as long as the process.
                     unsafe { self.sent.set(list, compute, param, Arg::Uav, gpu) };
                     continue;
@@ -3637,6 +3667,127 @@ impl State {
         let handle = host.gpu_handle(index);
         // SAFETY: an open list; the slot is in the bound view heap.
         unsafe { self.sent.set(list, compute, param, Arg::Table, handle.ptr) };
+        true
+    }
+
+    /// CGBJ C3NORT (`docs/topics/ray-tracing-off.md` "Inputs from other programs"): binds input
+    /// `t<slot> space1` of `stage`'s replacement at root parameter `param`, a one-view table. Its
+    /// view: a single slot of the list's own, made a shader view of the texture its source's
+    /// table held at the source's last bind (`crate::shader_replace::source_seen`; an unordered
+    /// view's texture in that view's format), and made readable as a table's shader view is
+    /// ([`readable`]); or the null 2D view (no source dispatch yet, the view ended, not a
+    /// texture's, not made, or a layout this list's barriers left that holds no shader read). The
+    /// slot and the texture are the list's until its submission has run, as every single slot and
+    /// view it makes: nothing reuses them while the card may read them. Counted for the inputs'
+    /// line. False if the dispatch must be dropped (no view heap, no free slot).
+    fn replacement_input(
+        &mut self,
+        list: &HostList,
+        stage: &crate::pipeline::host::Stage,
+        slot: u8,
+        param: u32,
+        compute: bool,
+    ) -> bool {
+        use crate::shader_replace::{self as replace, InputGot};
+        let heap = match self.heaps[0] {
+            0 => None,
+            h => Some(crate::descriptor::heap(h as This)),
+        };
+        let Some((heap, host)) = heap.and_then(|h| Some((h, h.host()?))) else {
+            once!("draw: dropped, a replacement's input without a bound view heap");
+            return false;
+        };
+        let heap_key = std::ptr::from_ref(heap) as usize;
+        let Some(index) = self.single(heap_key, host) else {
+            return false;
+        };
+        let k = slot - replace::SLOT_INPUTS;
+        replace::input_counted(InputGot::Total);
+        let input = stage.inputs.iter().find(|i| i.k == k);
+        // The source's view, as a texture's shader view, and whether its dispatch was of an
+        // earlier frame; or why the input is null. Switched off (`LARP_REPLACE_INPUTS`, round 3):
+        // the null view, nothing looked up and nothing noted as read.
+        let found = (|| -> Result<(View, bool, bool), InputGot> {
+            if !replace::inputs_on() {
+                return Err(InputGot::Off);
+            }
+            let input = input.ok_or(InputGot::NoSource)?;
+            let seen = replace::source_seen(input).ok_or(InputGot::NoSource)?;
+            let (i, generation) = seen.record.ok_or(InputGot::NoSource)?;
+            let view = crate::descriptor::view_of_record(i, generation).ok_or(InputGot::Ended)?;
+            let view = input_texture_view(view).ok_or(InputGot::NotTexture)?;
+            // The layout the reader's list left the texture in, where its barriers named it: a
+            // layout that holds no shader read is not read (the title moves it for its own
+            // uses only). Where they did not, the layout is the lists' before it, unknown here.
+            const SHADER_READ: u32 = 0x40 | 0x80;
+            let placed = crate::descriptor::host::placed_texture(&view);
+            let copy = match placed.as_ref().unwrap_or(&view) {
+                View::Shader(resource, _) => crate::resource::host_side(*resource as This).map(|(copy, _)| copy),
+                _ => None,
+            };
+            let stated = copy.as_ref().and_then(|c| list.stated_here(c));
+            if let Some(layout) = stated
+                && crate::barriers::layout_holds(layout) & SHADER_READ != SHADER_READ
+            {
+                return Err(InputGot::Layout);
+            }
+            Ok((view, seen.frame < crate::frame::current(), stated.is_none()))
+        })();
+        let made = found.and_then(|(view, earlier, unstated)| match host.make_held(index, &view) {
+            Some(resource) => Ok((view, resource, earlier, unstated)),
+            None => Err(InputGot::NotMade),
+        });
+        let consumer = stage.shader.hash.as_str();
+        match made {
+            Ok((view, resource, earlier, unstated)) => {
+                readable(list, ResourceType::Srv, &view, None);
+                replace::input_counted(InputGot::Bound);
+                if earlier {
+                    replace::input_counted(InputGot::Earlier);
+                }
+                if unstated {
+                    replace::input_counted(InputGot::Unstated);
+                }
+                if let Some(input) = input {
+                    replace::input_said(consumer, k, input, InputGot::Bound, || {
+                        // SAFETY: a live resource.
+                        let d = unsafe { resource.GetDesc() };
+                        let dimension = match &view {
+                            View::Shader(_, Some(w)) => w[1],
+                            _ => 0,
+                        };
+                        format!(
+                            "format {} {}x{}, view dimension {dimension}{}",
+                            d.Format.0,
+                            d.Width,
+                            d.Height,
+                            if earlier { ", the source's dispatch of an earlier frame" } else { "" }
+                        )
+                    });
+                }
+                self.held.push(HeldResource(resource));
+            }
+            Err(why) => {
+                host.null_texture_at(index);
+                replace::input_counted(why);
+                match input {
+                    Some(input) => replace::input_said(consumer, k, input, why, || {
+                        let text = match why {
+                            InputGot::NoSource => "the source has not dispatched yet, or its table held no view there",
+                            InputGot::Ended => "the view the source's table held has ended",
+                            InputGot::NotTexture => "the source's view is no texture's",
+                            InputGot::NotMade => "the host did not make the view",
+                            InputGot::Off => "the inputs are switched off (LARP_REPLACE_INPUTS)",
+                            _ => "the reader's list left the texture in a layout that holds no shader read",
+                        };
+                        text.to_owned()
+                    }),
+                    None => once!(consumer, k, "replacement input: a register with no declared input, the null view"),
+                }
+            }
+        }
+        // SAFETY: an open list; the slot is in the bound view heap and held by the list.
+        unsafe { self.sent.set(list, compute, param, Arg::Table, host.gpu_handle(index).ptr) };
         true
     }
 
@@ -4215,7 +4366,7 @@ impl State {
             let t = stage.translated();
             stores |= t.stores || t.stores_images;
             for &(slot, _) in &stage.root_uavs {
-                if slot >= larp_shader::emit::sites::SLOT_RTAS {
+                if slot >= larp_shader::emit::sites::SLOT_RTAS || crate::shader_replace::is_input_slot(slot) {
                     continue;
                 }
                 if let Some(&Root::View(address, size)) = roots.get(usize::from(slot)) {
@@ -4493,7 +4644,7 @@ impl State {
         let mut base: Vec<(String, u64, Option<u64>, Host)> = Vec::new();
         for (views, what) in [(&stage.root_cbvs, "cbv"), (&stage.root_srvs, "srv"), (&stage.root_uavs, "uav")] {
             for &(slot, _) in views {
-                if slot >= larp_shader::emit::sites::SLOT_RTAS {
+                if slot >= larp_shader::emit::sites::SLOT_RTAS || crate::shader_replace::is_input_slot(slot) {
                     continue;
                 }
                 let name = format!("root{slot} {what}");
@@ -4968,7 +5119,7 @@ impl State {
             }
             for (views, what) in [(&stage.root_cbvs, "cbv"), (&stage.root_srvs, "srv"), (&stage.root_uavs, "uav (written)")] {
                 for &(slot, _) in views {
-                    if slot >= larp_shader::emit::sites::SLOT_RTAS {
+                    if slot >= larp_shader::emit::sites::SLOT_RTAS || crate::shader_replace::is_input_slot(slot) {
                         continue;
                     }
                     match self.roots_ref(compute).get(usize::from(slot)) {
@@ -7255,6 +7406,29 @@ fn depth_state(texture: &ID3D12Resource, desc: Option<&D3D12_DEPTH_STENCIL_VIEW_
 /// gets its refresh step, which stands until the list's refreshes are
 /// emptied. Shaders' writes through a copy whose writes do not stay are
 /// declared at every use.
+/// CGBJ C3NORT: `view` as a replacement's input reads it ([`State::replacement_input`]): a shader
+/// view of a texture as it is; an unordered view of a texture as the shader view of the same
+/// texture, format, mip, slices and plane (`crate::descriptor::host::srv_of_unordered`); None for
+/// a view of a buffer or constants.
+fn input_texture_view(view: View) -> Option<View> {
+    let view = match view {
+        View::Unordered(resource, _, desc) => {
+            let words = match desc {
+                Some(d) => Some(crate::descriptor::host::srv_of_unordered(&d)?),
+                None => None,
+            };
+            View::Shader(resource, words)
+        }
+        View::Placed(true, resource, mut desc) => {
+            let words: [u32; 10] = desc[..10].try_into().ok()?;
+            desc[..10].copy_from_slice(&crate::descriptor::host::srv_of_unordered(&words)?);
+            View::Placed(false, resource, desc)
+        }
+        view => view,
+    };
+    crate::descriptor::host::is_texture_view(&view).then_some(view)
+}
+
 fn readable(
     list: &HostList,
     kind: ResourceType,

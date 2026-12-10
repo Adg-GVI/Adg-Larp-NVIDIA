@@ -45,7 +45,9 @@ In any form (files, string literals, fixtures, snapshots, docs):
 - Larp's tree (the user, 2026-12-06): besides the list below the repository may hold
   `.cpp`/`.h` (D3D12 Memory Allocator, NIS, licences beside them), `.interface`/`.views` (the
   replacement shaders' text interfaces) and `.larp-root`; files in `shaders/replace` may
-  be up to 4 MiB. (code policy.rs `EXTRA_EXTENSIONS`, `SHADERS`)
+  be up to 4 MiB, and so may those of the set without ray tracing, `shaders/replace-nort` (C3NORT,
+  2026-12-09: the same kind of file, the user's request). (code policy.rs `EXTRA_EXTENSIONS`,
+  `SHADERS`)
 
 ## Where data lives
 

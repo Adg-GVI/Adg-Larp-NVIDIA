@@ -32,9 +32,10 @@ const ALLOWED_NAMES: &[&str] = &[
 
 /// D3D12 Memory Allocator and NIS (C++, their licences beside them) and the replacement
 /// shaders' interface and view files (text).
-const EXTRA_EXTENSIONS: &[&str] = &["cpp", "h", "interface", "views"];
-/// The replacement shaders (`shaders/replace`): rewritten title programs, up to 3 MB each.
-const SHADERS: &str = "shaders/replace/";
+const EXTRA_EXTENSIONS: &[&str] = &["cpp", "h", "interface", "views", "inputs"];
+/// The replacement shaders (`shaders/replace`, and CGBJ C3NORT's set without ray tracing,
+/// `shaders/replace-nort`, whose prefix this is too): rewritten title programs, up to 3 MB each.
+const SHADERS: &str = "shaders/replace";
 const SHADER_MAX: usize = 4 * 1024 * 1024;
 
 /// Paths explicitly exempted, with a reason. Keep this empty if at all possible.

@@ -1,0 +1,15 @@
+# The pass is the translation's code: its tables' entries as the translation reads them (slots, bytes by
+# place, twins), not every entry as a view (docs/topics/ray-tracing-off.md "The dark shade").
+views as the translation
+# CS_ScreenProbe_RayMiss without ray tracing (CGBJ C3NORT, gi.hlsli): the views its march reads.
+# The lit picture at half the render size: CS_CacheScreenSpaceRadiance's output (a UAV there), the last frame's.
+t240 from e6d8226a6870f577 compute table 5 byte 0x40
+# The scene's device depth, as the depth pyramid's first pass reads it (the title runs one variant by size).
+t241 from 57e22fc89b753d80 compute table 5 byte 0x20
+t242 from 3102e95d21de2555 compute table 5 byte 0x20
+# Its march's counters (gi.hlsli gi_count, GI_COUNTS_AT 0): ten 64-bit sums at u252 space1, logged every 30 s.
+# Luma sums are in stored units x1024. The march's own check: hits and refusals are among the rays marched.
+counts byte 0x0 u64 marched hits refused_facing refused_off hit_luma_x1024 title_luma_hits_x1024 title_luma_marched_x1024 not_marched threads threads_with_ray
+check hits + refused_facing + refused_off <= marched
+# Round 3: every thread and those with a ray, counted at the top of the pass (gi_count_entry).
+check threads_with_ray <= threads

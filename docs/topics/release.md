@@ -37,6 +37,22 @@ runtime into `fsr\`. The Visual C++ 2015-2022 runtime (larp.exe imports `MSVCP14
   with no arguments: the same folders. An error before the game waits for Enter, so a double
   click's window can be read.
 
+## Publishing on GitHub (github.com/Adg-GVI/Adg-Larp-NVIDIA)
+
+- **Identity (the user, 2026-12-08):** commits there are made as `Adg
+  <366408438+Adg-GVI@users.noreply.github.com>` (author and committer, `GIT_AUTHOR_*` and
+  `GIT_COMMITTER_*`), never with this tree's configured address, which names another account.
+  The first push (7d70d29) did and was replaced by dabeb2e.
+
+- The user, 2026-12-08: a fresh commit, without this tree's history. Remote `github`; the local
+  branch `github-release` holds what was pushed: commits made with `git commit-tree` from main's
+  tree (a temporary index), each on the last one pushed, so main's history never goes there.
+- Left out of that tree: `.github/workflows/ci.yml` (larp's CI: it would need dxc 1.10 on the
+  runner, and the sign-in has no `workflow` scope). The user's choice, 2026-12-08.
+- The release: `probes\Package.ps1 -Commit <the pushed commit>`, then
+  `gh release create v<date> <zip> --repo Adg-GVI/Adg-Larp-NVIDIA --target <commit>`. The first,
+  v2026.12.08 on dabeb2e (sign-in: `gh auth login` as Adg-GVI, done by the user).
+
 ## Tests
 
 `play::tests`: the folders file reads back what it wrote; data and cache apart, not in the game
