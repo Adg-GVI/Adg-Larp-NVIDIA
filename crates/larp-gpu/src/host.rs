@@ -113,7 +113,7 @@ pub(crate) struct Host {
     presenter: Mutex<Option<Presenter>>,
     /// The adapter the device is on, for its memory budget
     /// ([`Host::video_memory`]); `None` if the system does not name it.
-    adapter: Option<IDXGIAdapter3>,
+    pub(crate) adapter: Option<IDXGIAdapter3>,
 }
 
 // SAFETY: D3D12 devices, queues, fences and descriptor heaps are
@@ -524,15 +524,21 @@ pub(crate) fn long_ago(moment: u64, ms: u64, frames: u64) -> bool {
     (now >> 32).saturating_sub(moment >> 32) >= frames && tenths * 100 >= ms
 }
 
-/// Available physical RAM on the host in bytes, from `GlobalMemoryStatusEx`.
+/// Available physical RAM on the host in bytes.
 pub(crate) fn available_physical_ram() -> Option<u64> {
+    physical_ram().map(|(_, available)| available)
+}
+
+/// The host's physical RAM in bytes, all of it and what is available, from
+/// `GlobalMemoryStatusEx`.
+pub(crate) fn physical_ram() -> Option<(u64, u64)> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     // SAFETY: plain data the call fills in.
     let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
     m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
     // SAFETY: a sized structure.
     let ok = unsafe { GlobalMemoryStatusEx(&mut m) } != 0;
-    ok.then_some(m.ullAvailPhys)
+    ok.then_some((m.ullTotalPhys, m.ullAvailPhys))
 }
 
 /// Effective idle timeout (in milliseconds) for system-RAM caches (loose
@@ -10691,7 +10697,7 @@ impl HostList {
                 // copy, as the list's end copied it here).
                 let spent = u64::from(words.read_volatile());
                 BUDGET_SPENT[0].fetch_max(spent, Ordering::Relaxed);
-                if spent >= 1 << 27 {
+                if spent >= u64::from(crate::indirect::BUDGET) {
                     BUDGET_SPENT[1].fetch_add(1, Ordering::Relaxed);
                 }
                 for (k, note) in CLAMP_NOTES.iter().enumerate() {
@@ -10699,6 +10705,7 @@ impl HostList {
                 }
                 // C3PORT: the mesh records' words (`crate::ported` "mesh rows").
                 crate::ported::mesh_words(words);
+                crate::indirect::parts_words(words);
                 // Words 7 and 8: the check of records executed as made
                 // (`crate::indirect::record_check`).
                 #[cfg(feature = "diagnostics")]
@@ -12286,7 +12293,7 @@ impl Meter {
             "indirect mesh dispatches: the largest group count asked for {mesh_largest} (run: at most 65535), {mesh_groups:.0} groups asked per frame \
              by records clamped for their own draw (alone or replayed); the most of a list's indirect budget one run spent {:.2}%, \
              {full} runs spent all of it (their later records ran empty)",
-            spent as f64 * 100.0 / f64::from(1u32 << 27),
+            spent as f64 * 100.0 / f64::from(crate::indirect::BUDGET),
         );
         {
             let n = CLAMP_NOTES.each_ref().map(|c| c.swap(0, Ordering::Relaxed) as f64 / frames);

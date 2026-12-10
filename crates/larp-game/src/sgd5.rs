@@ -90,6 +90,16 @@ pub fn records(file: &[u8]) -> impl Iterator<Item = Record<'_>> {
     memchr::memmem::find_iter(file, &MARKER).filter_map(|at| record(file, at))
 }
 
+/// Every container a file holds as it is (the executable has a few), by its magic and its header:
+/// four words of hash, a version word of 1, then its size.
+pub fn stored(file: &[u8]) -> impl Iterator<Item = &[u8]> {
+    memchr::memmem::find_iter(file, b"DXBC").filter_map(|at| {
+        let word = |o: usize| Some(u32::from_le_bytes(file.get(at + o..at + o + 4)?.try_into().ok()?));
+        let size = word(24)? as usize;
+        (word(20)? == 1 && (32..=MAX_UNPACKED).contains(&size)).then(|| file.get(at..at + size))?
+    })
+}
+
 fn record(file: &[u8], at: usize) -> Option<Record<'_>> {
     let u32_at = |o: usize| {
         file.get(o..o + 4)

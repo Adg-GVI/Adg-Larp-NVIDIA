@@ -1,5 +1,5 @@
 # The Z-ROX trainer's settings as VIctory links them into the title (crates/victory-zrox). A
-# zrox.toml next to the game's executable overrides any of them (zrox/mods/trainer/zrox.toml shows
+# zrox.toml next to the game's executable overrides any of them (mods/zrox/mods/trainer/zrox.toml shows
 # every setting).
 
 [zrox]
@@ -12,11 +12,11 @@ model_wait_ms = 5000
 # title never sees that button), and so does RB + D-pad left.
 menu = "F4"
 spawn_vehicle = "F5"
-# F6 is VIctory's settings menu (keymap.example.txt), so this one takes Shift.
+# F6 is VIctory's settings menu, so this one takes Shift.
 give_weapons = "Shift+F6"
 clear_wanted = "F7"
 # The trainer's own F8 and F9 are taken in VIctory's keyboard-and-mouse play (F8 frees the mouse,
-# F9 switches mouse look; keymap.example.txt), so these two sit on keys nothing else uses.
+# F9 switches mouse look), so these two sit on keys nothing else uses.
 never_wanted = "F2"
 invincible = "Insert"
 spawn_companion = "F10"

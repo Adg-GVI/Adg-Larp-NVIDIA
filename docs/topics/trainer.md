@@ -97,12 +97,14 @@ it; every command is verified by the patcher (`zrox-layout`).
 Since Z-ROX plus5 (2026-12-06) the menu's free camera is theirs (`mods/trainer/src/freecam.rs`:
 Camera & screen > Free camera, the `free_camera` hotkey, off on core 3 until set in their Key
 bindings page; the sticks, or T F G H to fly, I J K L to look, PageUp/PageDown up and down; close-up
-shots, speed, zoom, follow, hold). The camera described here is the **benchmark's**
-(`mods/trainer/src/benchcam.rs`, our free camera of 2026-12-01), flown by `bench.rs` and `tour.rs`
-only; the Teleports page of ours went with their pages, its spots and fixed landings are the
-benchmark's.
+shots, speed, zoom, follow, hold). The camera described here is the **test tour's**
+(`mods/trainer/src/benchcam.rs`, our free camera of 2026-12-01), flown by `tour.rs` only. The benchmark is
+not the trainer's since 2026-12-10 ([benchmark-flight.md](benchmark-flight.md)). The menu's **Teleport >
+Benchmark spots** (`spots.rs` `rows`, `selected`) goes to each of its places, whose list it takes from
+`mods/benchmark/src/spots.rs`: on foot by the fixed landing, in a vehicle as Saved places does
+(`more::go`). (test the_menu_page_lists_every_spot_and_its_texts_fit; not yet used in a run)
 
-- **The benchmark's camera** (`mods/trainer/src/benchcam.rs`; until 2026-12-06 the menu's free camera):
+- **The tour's camera** (`mods/trainer/src/benchcam.rs`; until 2026-12-06 the menu's free camera):
   a script camera (`Game::create_camera`) at the gameplay camera's view, shown at once
   (`render_cameras`, no blend). A timer on every hook call moves it: movement controls
   (`INPUT_MOVE_UD`/`_LR`) along where it looks and level to its right, jump up, crouch down,
@@ -128,7 +130,7 @@ benchmark's.
   (`HEIGHTMAP_HEIGHT`, roofs included, known everywhere). Each stopped move counts as a bump
   (`benchcam::take_bumps`). (code benchcam.rs `clear_step`; run tour1d flew through the ground to
   z -52 before it)
-- **Spots** (`mods/trainer/src/spots.rs`; the Teleports page until 2026-12-06): ten spots, heaviest first. Each is a **fixed
+- **Spots** (the table: [benchmark-flight.md](benchmark-flight.md) "The spots"): ten, heaviest first. Each is a **fixed
   landing** (x, y, the player's z, a heading), so a teleport there puts the player in the same
   place facing the same way every time (`Player::teleport_exact`): the player is held above the
   height map (+10 m) while the collision streams in, then put at exactly that point once the
@@ -148,115 +150,6 @@ benchmark's.
   out of water or from under something: the nearest free point. (test
   a_teleport_steps_off_roofs_out_of_water_and_away_from_vehicles_but_stays_on_raised_roads)
 
-| Spot (slug) | Kind | x, y, z | From |
-|---|---|---|---|
-| Downtown (south) (`downtown`) | City | -1351.9, -1888.5, 3.8 | a roadside stop (vehicle scenarios) |
-| Industrial (`industrial`) | City | -2455.2, 740.6, 3.6 | a roadside stop |
-| Airport runway (middle) (`airport`) | Airport | -3017.0, -122.0, 4.8 | inferred: between the runway's end zones |
-| Suburbs North (`suburbs-north`) | Suburbs | -869.0, 1427.2, 3.7 | a roadside stop |
-| Suburbs South (`suburbs-south`) | Suburbs | -1067.6, 139.8, 2.9 | a node of the road network, on the street (the roadside stop 32 m east, used until runs benchab1-2, lies in a walled lot: the route's camera stuck at the wall) |
-| Key Lento (Jason's street) (`key-lento`) | Suburbs | -2368.5, -5512.8, 2.3 | measured: run tour1c's landing 30 m off the house's roof |
-| Hamlet (`hamlet`) | Town | -2808.5, -3540.7, 5.9 | a roadside stop |
-| Marsh (highway) (`marsh`) | Wilderness | -2384.8, -2935.5, 16.4 | a roadside stop |
-| Stone Hills (highway) (`stone-hills`) | Wilderness | -2344.0, 8023.2, 5.8 | a roadside stop |
-| North Beach (sand) (`beach`) | Beach | 2165.0, 1600.0, 4.8 | inferred: North Beach's scenario outline |
-
-The heights are where the landing rule put the player on open ground in run tour1d (tour1c for
-Key Lento; Suburbs South's is its road node's height plus 1 m); the shots of tour1d show open
-ground at all but Suburbs South (a walled lot, now moved) and Key Lento (the house's roof, now
-moved). Roadside stops are where the game parks scenario vehicles by
-a road (`scenario/vehicle_scenario_layouts_{trucks,highways_roadstop}_streamed_<area>.zmt`).
-
-- **Benchmark** (`VICTORY_BENCH=<plan>`; `mods/trainer/src/bench.rs`; the host's side, the
-  outputs and comparing runs: [benchmark.md](benchmark.md)): the same flight through chosen
-  spots every run, with no user input reaching the game. Plan: `all` or spots by slug or number,
-  then `/phases`, then `*passes` (`downtown,beach/circle*2`).
-  - **Start.** As soon as the host says go (`VICTORY_BENCH_GO=1`: the trainer said `in play` and
-    no pipeline has been building for 2 s; `bench: go ...` in the host's log) and the player has
-    stood still 1 s (`bench: starting ... s after the trainer's start: the host's go`; without the
-    go, 180 s after the trainer's start), the world is held (`bench: the world before: date ...,
-    clock ...` and `bench: the player at the setup: at (...), interior N` log what it was), and
-    2 s later the first teleport (history: controls.md).
-  - **Held:** clock stopped at `VICTORY_BENCH_CLOCK` (13:00) on 2026-06-15, weather
-    `VICTORY_BENCH_WEATHER` (clear), nobody wanted, the player invincible, no slow motion; all
-    put back at the end. `VICTORY_BENCH_WORLD` (benchmark.md "Real and clean"): `real` (default)
-    resets both density caps (`RESET_RANDOM_VEHICLE_DENSITY_MULTIPLIER`, the parked one), clears
-    nothing; `clean` sets `SET_RANDOM_VEHICLE_DENSITY`/`SET_PARKED_VEHICLE_DENSITY` 0 and clears
-    the ambient people and vehicles within 500 m at each landing and every 2 s. The clock: the
-    run's loaded save is applied at the same time (Run-Bench passes it as `VICTORY_CLOCK`): the
-    host holds far moves of the clock for 30 s after a load (it held 13:00 off in run benchs1).
-  - **Landing.** Per spot the fixed landing (a `travel` segment). The player must stay within
-    2 m of the point for 5 s, looked at every call, else the player's tasks are cleared and it
-    lands again, at most 40 times (`landing again (n of 40)`). The run's first landing, from the
-    save's house, comes undone: the player is drawn back to the house, and landings in that time
-    are undone too, the interior 0 throughout; the cause is not known. How long depends on how
-    soon after the load the benchmark starts: about 11 s with the old 90 s start (runs benchs5-6,
-    benchab2: the fourth or fifth try held), about 48 s with the go 3 s after play began (runs
-    benchab3-4: the 16th and 14th try). A single look 2 s after the landing missed it in run
-    benchab1 (back at the house, 3769 m off, when the settle began). Later landings hold at once.
-  - **The flight.** The free camera out at a 50° field of view, waiting (at most 3 s) until the
-    game draws from it, then the phases, each pose a function of the spot's constants and the
-    time into the phase only, 90 s a stop at most (the user's limit: 1-1.5 min a stop): *settle*
-    5 s (4 m behind the player, 2 m up, looking at them), *look* 10 s (a full turn 2 m over the
-    point), *route* (the spot's low route, `routes.rs`: points on the game's vehicle path network
-    about 4 m over the road, or the shoreline at the beach, flown at 20 m/s looking 30 m ahead
-    along it, its first 25 s at most: 374 to 500 m), *climb* 12 s (from the route's end up and out
-    to the circle's start on one smooth curve: a quadratic Bézier through a point at the flight
-    height over the route's end), *circle* 28 s (300 m round the point at the flight height,
-    67 m/s, looking at it, from the heading towards the route's end), *dash* 10 s (700 m on out
-    from the point along the same heading). The flight heights are constants (300 m downtown,
-    150 m elsewhere); the travel's end mark logs their clearance over the height map along the
-    whole high path, and the route's.
-  - **How the camera moves.** The hook the trainer runs in (`Cheat_ProcessPadInput`) acts only on
-    a thread that keeps changing, so its tasks run about every 0.45-0.7 s, unevenly; setting the
-    camera's pose at each call made it jump (run benchs1). The camera instead flies on the game's
-    own glide (`SET_CAM_ACTIVE_WITH_INTERP` between two cameras, linear), which moves it every
-    frame. Each glide runs from where the previous one has the camera now (the phase's own pose
-    for its first) to the path's pose up to 2.5 s on, shortened where its straight line would run
-    over 1.5 m (plus 0.05 s of travel) from the path; high up (the circle, the dash, the climb
-    40 m over the route's end) 1.5 m plus 0.25 s of travel, 8 m at most. The next glide starts only once less than 0.9 s is left, so the game's glide runs
-    untouched in between. Glides restarted at every call, from the plan's pose while the camera
-    sat on a chord, snapped it back and forth: the user saw the camera move choppily at good frame
-    rates (runs benchs4-5). The time is the game's timer (`GET_GAME_TIMER`). The camera flies the
-    plan whatever is in the way: a glide's line is only tried against the map (`Hits::MAP`) and
-    counted. Stopping at the map made the runs differ (Key Lento's route bumped 2, 1 and 1 times in
-    runs benchab1, 2 and 4, as the collision around it had loaded or not). The free camera flown by
-    hand still stops at the map.
-  - **Marks** in `zrox.log` (and the run's log): `bench: start ...`, `bench: in play`,
-    `bench: segment <seq> <pass> <slug> <phase> <secs>`, `bench: end <seq> bumps=<n>
-    off=<n>/<checks> far=<m> lag_s=<mean>/<most> glides=<n> rested=<n> ... as planned|DIFFERS
-    from the plan`. Off: checks every 250 ms where the frame was
-    drawn over 2 m plus 0.5 s of travel off the path, or over 0.75 s behind or ahead on it.
-    `lag_s=`: the time behind on the path. `glides=`: glides started. `rested=`: calls that found
-    the last glide over (the camera standing still). `bumps=`: glides whose line passed through
-    the map. As planned: no bumps, none off, none rested. A segment's first bump is logged where it
-    happened, for mending the route there: `bench: bump <seq> <phase> at <t> s: the line from (..)
-    to (..) passes through the map`.
-    Then `bench: done` / `bench: aborted <why>` (`VICTORY_BENCH_ABORT`, the host's).
-  - Tests (`bench::tests`): the plan parser; poses identical on every call and continuous from
-    phase to phase; the circle's geometry; no stretch over 100 m/s; glides from calls 0.2-0.8 s
-    apart follow on without a jump, never run out, and stay within 2 m plus 0.5 s of travel of
-    the path, high up too; the lag search. victory-gpu `benchrun::tests`: the go waits until no
-    pipeline has been building for 2 s.
-
-- **Where the positions come from:** the game's own data, read with vicerpf (an RPF9 reader,
-  `E:\CGBJ-deps\tools\vicerpf`, also the `vicerpf` MCP server in `.mcp.json`) from `levels.rpf` >
-  `levels/americas/gameshapes/americascommon.rpf` > `americascommon/default/stream_focus_<area>.zmt`:
-  each map area's streaming focus shape, a polygon in world coordinates (`vicerpf convert` gives
-  XML); a spot is its bounding box's centre. 18 of the 61 areas have one in that layout (the rest
-  hold time-of-day schedules: airport, downtown_north, sb1 among them).
-- **Check:** Key Lento's box (x -2330..-2310, y -5544..-5512) is 25 m from where the game put
-  Jason in run freecam1 (-2347.3, -5534.0, 7.0; indoors in the house, shot 06). The areas lie as
-  the names say: Virginia Key east of downtown, the beach strip (534 x 1081 m, north-south) to the
-  north-east, the marsh and the Keys south-west, the airport (outline x -3765..-1622,
-  y -1803..293) north-west. The fan map tried before (libertycity.net/map/gta6) is not in the
-  game's numbers: its downtown came out 2 km off.
-- **Runway (inferred, not seen in a run):** `airport_pedresponse_layer/all.zmt` (decoded with
-  `vicerpf cat`; its XML shows only the first object) has two small zones 1265 m apart on one
-  east-west line, around (-2400, -124) and (-3634, -121), 280 m inside the airport's north edge;
-  taken as the ends of the northern runway, the spot is their middle. A parallel 1276 m strip at
-  y 362 (scenario regions) lies outside the airport outline (a road). If the spot lands off the
-  tarmac, *Show my position* on the runway gives the value to put in.
 - **Test tour** (`VICTORY_TELEPORT_TOUR=<seconds per spot>`, 16 unless set; `mods/trainer/src/tour.rs`):
   once play has settled (10 s after the trainer's start, the player still 5 s), the free camera
   goes out by its switch (`benchcam::toggle`), its position logged each second (`tour:

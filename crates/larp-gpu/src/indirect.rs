@@ -20,7 +20,7 @@
 //!
 //! When a count buffer is given, threads at or past `min(max, count)` return
 //! immediately without charging the list's budget or reading uninitialized
-//! tail slots. Each list has a budget (2^27 vertex instances or threads,
+//! tail slots. Each list has a budget (2^28 vertex instances or threads,
 //! groups counted as 64 threads, mesh groups as 128): active records past it
 //! run empty, saturating without 32-bit wraparound so a list of thousands of
 //! garbage records cannot run for seconds either.
@@ -48,8 +48,9 @@ cbuffer Record : register(b0) {
     uint records;
     uint args_offset;
     // Bit 0: a count buffer bounds the records. Bit 2: one dispatch,
-    // written as SPLIT records of at most 65,535 groups in x each. Bit 3:
-    // the check below. C3PORT: bit 4 and bits 8-15, mesh records (below).
+    // written as bits 16-19 records of at most 65,535 groups in x each.
+    // Bit 3: the check below. C3PORT: bit 4 and bits 8-15, mesh records
+    // (below).
     uint has_count;
     // (In the check: the program's tag.)
     uint count_offset;
@@ -60,10 +61,9 @@ RWStructuredBuffer<uint> dst_args : register(u0);
 // The list's work so far (vertex instances, threads): past the budget,
 // records run empty.
 RWStructuredBuffer<uint> budget : register(u1);
-static const uint BUDGET = 1u << 27;
+static const uint BUDGET = 1u << 28;
 // Groups of one dispatch; more run empty.
 static const uint GROUPS = 1u << 20;
-static const uint SPLIT = 2;
 // Each group charges the budget once: the costs of its records go here,
 // one thread charges their sum, saturating as each record would in lane
 // order, and every thread then reads whether its own record fitted. A
@@ -96,6 +96,7 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
         eff_count = 0;
     }
     bool split = (has_count & 4u) != 0;
+    uint parts = (has_count >> 16) & 15u;
     if ((has_count & 1u) != 0) {
         eff_count = min(eff_count, count_buf[count_offset / 4u]);
     }
@@ -126,8 +127,12 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
         uint3 g = min(given, uint3(65535u, 65535u, 65535u));
         // In parts: one dimension, and not the garbage of an argument
         // nothing wrote.
-        if (split && g.y <= 1u && g.z <= 1u && given.x <= SPLIT * 65535u) {
+        if (split && g.y <= 1u && g.z <= 1u && given.x <= parts * 65535u) {
             g.x = given.x;
+        }
+        if (split) {
+            uint was;
+            InterlockedMax(budget[14], given.x, was);
         }
         // x * y fits 32 bits; the whole count may not.
         if (g.z != 0 && g.x * g.y > GROUPS / g.z) {
@@ -260,7 +265,12 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
             groups = uint3(0, 0, 0);
         }
         if (split) {
-            for (uint part = 0; part < SPLIT; part++) {
+            // Budget word 15: the dispatches of which groups do not run.
+            if (groups.x < src_args[src_at]) {
+                uint noted;
+                InterlockedAdd(budget[15], 1u, noted);
+            }
+            for (uint part = 0; part < parts; part++) {
                 uint before = part * 65535u;
                 uint x = groups.x > before ? min(groups.x - before, 65535u) : 0u;
                 dst_args[dst_at + part * 3u] = x;
@@ -410,30 +420,118 @@ fn validate_layout(
     (bytes <= u64::from(u32::MAX)).then_some(bytes)
 }
 
-/// The parts [`bound_split`] makes of a dispatch, the most groups of each,
-/// and the bytes between them.
-pub(crate) const SPLIT: u32 = 2;
+/// The most groups of a part of a dispatch, and the bytes between the
+/// parts' records.
 pub(crate) const PART: u32 = 65_535;
 pub(crate) const PART_BYTES: u64 = 12;
+/// What a list's runs may charge (`BUDGET` of the source).
+pub(crate) const BUDGET: u32 = 1 << 28;
+/// The most groups a program of [`OVER`] asks for a 16x16 tile of the
+/// screen (the final gather's).
+const GROUPS_A_TILE: u64 = 8;
+
+/// The parts [`bound_split`] makes of a dispatch when the title renders
+/// `tiles` tiles of 16x16 pixels: as many as hold [`GROUPS_A_TILE`] groups
+/// for each, and two at least.
+pub(crate) fn parts_for(tiles: u64) -> u32 {
+    (tiles * GROUPS_A_TILE).div_ceil(u64::from(PART)).clamp(2, 15) as u32
+}
+
+/// [`parts_for`] the sizes the title rendered at in this run.
+fn parts() -> u32 {
+    parts_for(crate::dlss::most_tiles())
+}
+
+/// What the clamp noted of the dispatches executed in parts since the last
+/// report (budget words 14 and 15): the most groups one asked for, and how
+/// many did not run whole.
+static PARTS_ASKED: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// Takes a list's last run's words on dispatches in parts.
+///
+/// # Safety
+/// `words` points at the list's budget words (`crate::ported::BUDGET_WORDS`).
+pub(crate) unsafe fn parts_words(words: *const u32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    // SAFETY: inside the caller's words.
+    let [most, cut] = [14, 15].map(|k| u64::from(unsafe { words.add(k).read_volatile() }));
+    PARTS_ASKED[0].fetch_max(most, Relaxed);
+    PARTS_ASKED[1].fetch_add(cut, Relaxed);
+}
+
+/// The line on dispatches in parts (`crate::ported::report`, every 5 s):
+/// when what they ask for doubled, or groups of one did not run.
+pub(crate) fn parts_line() {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    static SAID: AtomicU64 = AtomicU64::new(0);
+    let [most, cut] = PARTS_ASKED.each_ref().map(|a| a.swap(0, Relaxed));
+    let (parts, tiles) = (parts(), crate::dlss::most_tiles());
+    if cut > 0 {
+        tracing::warn!(
+            most_groups = most,
+            dispatches = cut,
+            parts,
+            tiles,
+            "indirect dispatches in parts: groups asked for did not run (5 s): tiles of the screen keep what they showed"
+        );
+    } else if most > u64::from(PART) && most >= SAID.load(Relaxed) * 5 / 4 {
+        SAID.store(most, Relaxed);
+        tracing::info!(
+            most_groups = most,
+            needs = most.div_ceil(u64::from(PART)),
+            parts,
+            tiles,
+            "indirect dispatches in parts: the most groups one asked for, all run"
+        );
+    }
+}
 
 /// Records, in `list`, the non-destructive clamp of the record at `src` of
 /// one dispatch that a program with a group base runs
 /// (`larp_shader::emit::USER_GROUP_BASE`), one of [`OVER`], into a
-/// device-local scratch buffer ([`record_clamp_at`]): [`SPLIT`]
-/// records follow each
+/// device-local scratch buffer ([`record_clamp_at`]): as many records as
+/// the render size can need ([`parts_for`]) follow each
 /// other in the scratch buffer, of which the first has the first [`PART`]
-/// groups in x and the next the ones after (empty if there are none). The
+/// groups in x and each next one the ones after (empty if there are none).
+/// The
 /// console runs 115,200 groups in one dispatch (the title's final
 /// gather of indirect light: 8 for each 16x16 tile of 2560x1440); clamped
 /// to what the host runs, the tiles at the bottom of the screen kept what
-/// they showed before. The scratch buffer, and where in it the records are.
-pub(crate) fn bound_split(list: &HostList, src: (&ID3D12Resource, u64)) -> Option<(ID3D12Resource, u64)> {
+/// they showed before. Always two parts, as until 2026-12-10, did the same
+/// to any render of more than 16,383 tiles. The scratch buffer, where in it
+/// the records are, and how many.
+pub(crate) fn bound_split(list: &HostList, src: (&ID3D12Resource, u64)) -> Option<(ID3D12Resource, u64, u32)> {
     let spec = (2, 12, 1);
     validate_layout(spec, src.1, None)?;
     let (c, budget) = (clamp()?, list.budget()?);
-    let bytes = u64::from(SPLIT) * PART_BYTES;
-    let (dst, at) = list.indirect_slot(bytes)?;
-    clamp_into_at(list, c, (&dst, at), budget, src, None, spec, IN_PARTS).then_some((dst, at))
+    let parts = parts();
+    let (dst, at) = list.indirect_slot(u64::from(parts) * PART_BYTES)?;
+    let how = IN_PARTS | parts << PARTS_SHIFT;
+    clamp_into_at(list, c, (&dst, at), budget, src, None, spec, how).then_some((dst, at, parts))
+}
+
+/// Records, in `l`, the execution of the `parts` records at `at` in
+/// `records` ([`bound_split`]), each after the number of its first group in
+/// `dword` of the root constants `param`, which is 0 again after the last.
+///
+/// # Safety
+/// An open list with everything else set, the root signature with those
+/// constants; `records` in a state an indirect execution reads.
+pub(crate) unsafe fn execute_parts(
+    l: &ID3D12GraphicsCommandList,
+    signature: &ID3D12CommandSignature,
+    (param, dword): (u32, u32),
+    (records, at, parts): (&ID3D12Resource, u64, u32),
+) {
+    for part in 0..parts {
+        // SAFETY: the caller's.
+        unsafe {
+            l.SetComputeRoot32BitConstant(param, part * PART, dword);
+            l.ExecuteIndirect(signature, 1, records, at + u64::from(part) * PART_BYTES, None, 0);
+        }
+    }
+    // SAFETY: the caller's.
+    unsafe { l.SetComputeRoot32BitConstant(param, 0, dword) };
 }
 
 /// C3PORT (`crate::ported` "mesh rows"): records, in `list`, the clamp of `max` indirect mesh
@@ -458,6 +556,8 @@ pub(crate) fn bound_mesh(
 
 /// Bits of the clamp's `has_count`.
 const IN_PARTS: u32 = 4;
+/// Where the number of parts is in it.
+const PARTS_SHIFT: u32 = 16;
 /// The check of a record executed as made ([`record_check`]).
 #[cfg(feature = "diagnostics")]
 const CHECK: u32 = 8;
@@ -465,7 +565,8 @@ const CHECK: u32 = 8;
 /// Why an indirect dispatch of a program with a group base is executed as
 /// the title made it, not in parts ([`bounded`]): what keeps its record at
 /// or below [`PART`] groups in x at every render size the layer gives (at
-/// most 3840x2160: 240 x 136 tiles of 16 pixels), or that nothing read
+/// most 4096 pixels a side, `crate::dlss::render_size`: 65,536 tiles of
+/// 16 pixels in a square, 36,864 at 16:9), or that nothing read
 /// says it can pass them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Bound {
@@ -476,7 +577,7 @@ pub(crate) enum Bound {
     /// own (the classified gathers, at most 9,180 at 2160p; the
     /// reconstruction, 1,170 at 1080p; the water simulation, 1,024).
     Writer = 1,
-    /// The writer adds once per 16x16 tile of the screen (at most 32,640).
+    /// The writer adds once per 16x16 tile of the screen.
     Screen = 2,
     /// No bound is read for it, and nothing read says its record can pass
     /// the limit (it is not one of [`OVER`]); a diagnostics build checks
@@ -831,6 +932,105 @@ mod tests {
             }
             // Mesh records charge no budget (larp ran them unclamped).
             assert_eq!(word(budget_data, 0), 0, "budget spent, fix {fix}");
+        }
+    }
+    /// Every tile of the screen gets the groups it asks for at the sizes the layer gives.
+    #[test]
+    fn the_parts_hold_eight_groups_for_every_tile() {
+        for (width, height, parts) in [
+            (1280u64, 720u64, 2),
+            (2576, 1088, 2),
+            (2560, 1440, 2),
+            (3440, 1440, 3),
+            (3840, 2160, 4),
+            (4096, 2304, 5),
+            (4096, 4096, 9),
+        ] {
+            let tiles = width.div_ceil(16) * height.div_ceil(16);
+            assert_eq!(parts_for(tiles), parts, "{width}x{height}");
+            assert!(u64::from(parts) * u64::from(PART) >= 8 * tiles);
+        }
+    }
+
+    /// On the card: each group of a dispatch runs once, at its own number, whatever the render
+    /// size asks for (the final gather's 8 groups a tile), and one past the parts is counted.
+    #[test]
+    fn a_dispatch_in_parts_runs_every_group_once() {
+        let mut card = Card::new();
+        let c = make_from(&card.device, SOURCE).expect("the clamp compiles");
+        let code = crate::ported::testcard::compute_program(
+            "cbuffer B : register(b0) { uint first; };\n\
+             RWStructuredBuffer<uint> seen : register(u0);\n\
+             [numthreads(1, 1, 1)] void main(uint3 g : SV_GroupID) {\n\
+                 uint was; InterlockedAdd(seen[g.x + first], 1u, was);\n\
+             }",
+        );
+        let root = crate::host::root_signature_from_params(
+            &card.device,
+            &[
+                crate::host::root_param_constants(0, 1),
+                crate::host::root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 0),
+            ],
+        )
+        .expect("a root signature");
+        let argument = D3D12_INDIRECT_ARGUMENT_DESC { Type: D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH, ..Default::default() };
+        let mut signature: Option<ID3D12CommandSignature> = None;
+        // SAFETY: descriptions that live through the calls.
+        let pso: ID3D12PipelineState = unsafe {
+            card.device
+                .CreateCommandSignature(
+                    &D3D12_COMMAND_SIGNATURE_DESC {
+                        ByteStride: PART_BYTES as u32,
+                        NumArgumentDescs: 1,
+                        pArgumentDescs: &argument,
+                        NodeMask: 0,
+                    },
+                    None::<&ID3D12RootSignature>,
+                    &mut signature,
+                )
+                .expect("a command signature");
+            card.device
+                .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                    pRootSignature: std::mem::transmute_copy(&root),
+                    CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
+                    ..Default::default()
+                })
+                .expect("a pipeline")
+        };
+        let signature = signature.expect("a command signature");
+        // The tiles of 2576x1088, 3440x1440, 3840x2160, 4288x1792 and 4096x4096, and a record
+        // past what its parts hold.
+        for (tiles, asked) in [10_948u64, 19_350, 32_400, 30_016, 65_536].map(|t| (t, t as u32 * 8)).into_iter().chain([(10_948, 200_000)]) {
+            let parts = parts_for(tiles);
+            let runs = if asked <= parts * PART { asked } else { PART };
+            let (src, src_data, _) = card.shared(4096);
+            for (i, v) in [asked, 1, 1].into_iter().enumerate() {
+                // SAFETY: inside the mapped 4 KiB.
+                unsafe { src_data.cast::<u32>().add(i).write_volatile(v) };
+            }
+            let (_budget, budget_data, budget_gpu) = card.shared(256);
+            let (dst, _, _) = card.shared(4096);
+            let (_seen, seen_data, seen_gpu) = card.shared(4 * 600_000);
+            let how = IN_PARTS | parts << PARTS_SHIFT;
+            assert!(record_clamp_at(&c, &card.list, (&dst, 0), budget_gpu, (&src, 0), None, (2, 12, 1), how));
+            let l = card.list.clone();
+            // SAFETY: an open list; the test's own objects, alive until it ran.
+            unsafe {
+                l.ResourceBarrier(&[crate::host::transition(
+                    &dst,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                    D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
+                )]);
+                l.SetComputeRootSignature(&root);
+                l.SetPipelineState(&pso);
+                l.SetComputeRootUnorderedAccessView(1, seen_gpu);
+                execute_parts(&l, &signature, (0, 0), (&dst, 0, parts));
+            }
+            card.run();
+            let wrong = (0..600_000usize).find(|&i| word(seen_data, i) != u32::from(i < runs as usize));
+            assert_eq!(wrong, None, "the first group that did not run once: {asked} groups in {parts} parts");
+            assert_eq!(word(budget_data, 14), asked, "the most groups asked for");
+            assert_eq!(word(budget_data, 15), u32::from(runs < asked), "dispatches not run whole, {asked} groups");
         }
     }
 }

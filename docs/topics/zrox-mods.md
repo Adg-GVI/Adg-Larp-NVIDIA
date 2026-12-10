@@ -4,11 +4,11 @@ A Z-ROX mod is a small `no_std` Rust crate that registers **actions** (named clo
 default hotkey); Z-ROX runs them inside the game's cheat-input handler, which it hooks. How the
 linking, the hook and updates work: [zrox.md](zrox.md). Start from `mods/examples/trainer`; the
 examples under `mods/examples/` show each area (named below). The SDK's doc comments in
-`zrox/crates/zrox` are the full reference; this file is the map.
+`mods/zrox/crates/zrox` are the full reference; this file is the map.
 
 ## The crate
 
-- `Cargo.toml`: its own `[workspace]`, `crate-type = ["cdylib"]`, `zrox = { path = ".../zrox/crates/zrox" }`,
+- `Cargo.toml`: its own `[workspace]`, `crate-type = ["cdylib"]`, `zrox = { path = ".../mods/zrox/crates/zrox" }`,
   `panic = "abort"` in both profiles; release `opt-level = "s"`, `lto`, `codegen-units = 1`, `strip`. (code zrox)
 - `.cargo/config.toml` (copy from the example): target `x86_64-pc-windows-msvc`, linker `rust-lld`,
   link args `/NOENTRY`, `/NODEFAULTLIB`, `/DYNAMICBASE`. (code zrox)

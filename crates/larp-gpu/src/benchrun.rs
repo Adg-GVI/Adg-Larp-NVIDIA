@@ -1,17 +1,17 @@
-//! The benchmark's host side (docs/topics/benchmark.md): the Z-ROX trainer flies the same path
-//! through chosen spots every run (`VICTORY_BENCH=<plan>`, `zrox/mods/trainer/src/bench.rs`) and
+//! The benchmark's host side (docs/topics/benchmark.md): the built-in benchmark flies the same path
+//! through chosen spots every run (`VICTORY_BENCH=<plan>`, `mods/benchmark/src/bench.rs`) and
 //! writes marks to its log; this module reads them as they are written (the title's debug output),
 //! times every present between them, and logs one `bench: result` line a segment and a summary at
 //! the end. It also tells the input layer to keep the user's input away from the game while a
 //! benchmark is asked for or runs.
 //!
 //! The interface ([`active`], [`blocking`], [`ended`], [`in_play`], [`request_abort`],
-//! [`request`], [`note_title_line`]) is fixed: the input layer, the settings menu and the
+//! [`request`], [`note_line`]) is fixed: the input layer, the settings menu and the
 //! title-output hook call it.
 //!
-//! Marks (one line each, inside the trainer's log text, `bench: ` then):
+//! Marks (one line each, `bench: ` then):
 //! - `start plan=<text> spots=<a,b> phases=<..> passes=<n> flight_s=<s> clock=HH:MM ...`
-//! - `in play` (the trainer's first hook in the game: the start screen and the load are over)
+//! - `in play` (the player is there: the start screen and the load are over)
 //! - `segment <seq> <pass> <slug> <phase> <secs>` (phase `travel` for the teleport between spots)
 //! - `end <seq> bumps=<n> off=<n>/<checks> ... as planned|DIFFERS from the plan` (travel's end
 //!   line has no verdict: `player=(..) from_landing=..`)
@@ -48,10 +48,10 @@ static ASKED: AtomicU8 = AtomicU8::new(0);
 static ENDED: AtomicBool = AtomicBool::new(false);
 /// CGBJ (the user, 2026-12-06: "the user should be able to manually benchmark as many times in a row
 /// as he wants"): the runs asked for in this session by [`request`]; 0 for one asked at launch. The
-/// trainer reads it (`VICTORY_BENCH_RUN`) to tell a new request from the run it has finished.
+/// flight reads it (`VICTORY_BENCH_RUN`) to tell a new request from the run it has finished.
 static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static IN_PLAY: AtomicBool = AtomicBool::new(false);
-/// Presents are timed: from the trainer's `start` (or first segment) until the run is written.
+/// Presents are timed: from the flight's `start` (or first segment) until the run is written.
 static WATCHING: AtomicBool = AtomicBool::new(false);
 /// How the process ends after the benchmark (`VICTORY_BENCH_EXIT=1`): the HLE's clean end.
 static QUIT: OnceLock<fn(&'static str)> = OnceLock::new();
@@ -68,7 +68,12 @@ fn asked() -> bool {
             let yes = std::env::var_os("VICTORY_BENCH").is_some_and(|v| !v.is_empty());
             // (A `request` in between wins: it stores 2 after setting the variable.)
             match ASKED.compare_exchange(0, if yes { 2 } else { 1 }, Relaxed, Relaxed) {
-                Ok(_) => yes,
+                Ok(_) => {
+                    if yes {
+                        crate::benchhud::start();
+                    }
+                    yes
+                }
                 Err(now) => now == 2,
             }
         }
@@ -87,36 +92,36 @@ pub fn ended() -> bool {
     ENDED.load(Relaxed)
 }
 
-/// Whether the trainer has said it is in the game (`bench: in play`).
+/// Whether the flight has said it is in the game (`bench: in play`).
 pub fn in_play() -> bool {
     IN_PLAY.load(Relaxed)
 }
 
-/// Asks the trainer to stop the benchmark (it reads `VICTORY_BENCH_ABORT`). Before the trainer is
+/// Asks the flight to stop the benchmark (it reads `VICTORY_BENCH_ABORT`). Before the flight is
 /// in play nothing flies yet, so the request is withdrawn here instead: `VICTORY_BENCH` goes (the
-/// trainer reads it every tick and finds it gone), the user's input comes back at once, and the
+/// flight reads it every step and finds it gone), the user's input comes back at once, and the
 /// menu may ask again.
 pub fn request_abort() {
     // CGBJ C3BENCH (the user, 2026-12-06): asked for from F10 at the main menu, Esc only set the
-    // abort, which the trainer reads in play, so the input stayed held for the session.
+    // abort, which the flight reads in play, so the input stayed held for the session.
     if withdraw_now(asked(), in_play(), WATCHING.load(Relaxed)) {
-        // SAFETY: from the input thread; the trainer reads it with GetEnvironmentVariableW.
-        // (The abort stays set too: a trainer that read the plan a moment before its `in play` line
+        // SAFETY: from the input thread; the flight reads it at its next step.
+        // (The abort stays set too: a flight that read the plan a moment before its `in play` line
         // reached us ends it; the next `request` clears it.)
         unsafe {
             std::env::remove_var("VICTORY_BENCH");
             std::env::set_var("VICTORY_BENCH_ABORT", "1");
         }
         ASKED.store(1, Relaxed);
-        tracing::info!(target: TARGET, "bench: withdrawn before the flight (the trainer not in play yet); the input is the user's again");
+        tracing::info!(target: TARGET, "bench: withdrawn before the flight (the flight not in play yet); the input is the user's again");
         return;
     }
-    // SAFETY: set once, from the input thread; the trainer reads it with GetEnvironmentVariableW.
+    // SAFETY: set once, from the input thread; the flight reads it at its next step.
     unsafe { std::env::set_var("VICTORY_BENCH_ABORT", "1") };
 }
 
-/// A stop withdraws the request (rather than asking the trainer to end a flight): asked for, the
-/// trainer not in play, nothing timed yet.
+/// A stop withdraws the request (rather than asking the flight to end a flight): asked for, the
+/// benchmark not in play, nothing timed yet.
 fn withdraw_now(asked: bool, in_play: bool, watching: bool) -> bool {
     asked && !in_play && !watching
 }
@@ -132,7 +137,7 @@ pub fn writing() -> bool {
     ended() && result().is_none()
 }
 
-/// Starts a benchmark from the settings menu: the plan the trainer will read. Any number in a row:
+/// Starts a benchmark from the settings menu: the plan the flight will read. Any number in a row:
 /// the run before (ended and written) is put aside, its result and start signal with it.
 pub fn request(plan: &str) {
     let n = RUNS.fetch_add(1, Relaxed) + 1;
@@ -141,7 +146,7 @@ pub fn request(plan: &str) {
     WATCHING.store(false, Relaxed);
     GO.store(false, Relaxed);
     ENDED.store(false, Relaxed);
-    // SAFETY: set from the menu's thread; read by the trainer with GetEnvironmentVariableW.
+    // SAFETY: set from the menu's thread; read by the flight at its next step.
     // (A stop withdrawn before the flight left the abort set: a new request clears it, and the run
     // before's start signal goes, so this one waits for its own.)
     unsafe {
@@ -156,11 +161,16 @@ pub fn request(plan: &str) {
     }
     // CGBJ C3BENCH: the performance panel shows through every benchmark (the user, 2026-12-06).
     crate::overlay::perf::show();
+    crate::benchhud::start();
 }
 
-/// A line the title wrote (OutputDebugStringA): marks are taken from it.
-pub fn note_title_line(line: &str) {
-    let Some(mark) = mark_text(line).and_then(parse_mark) else { return };
+/// A line of the benchmark's (`larp-hle` `bench.rs` `benchmark_says`): marks are taken from it.
+pub fn note_line(line: &str) {
+    let Some(text) = mark_text(line) else { return };
+    let Some(mark) = parse_mark(text) else { return };
+    if let Some(plan) = text.strip_prefix("start ") {
+        crate::benchhud::note_start(plan);
+    }
     // CGBJ C3SIXTY round 5: a pass's cuts go on at its first mark (`LARP_SIXTY_CUTS=passes:..`).
     if let Mark::Segment { pass, .. } = &mark {
         crate::sixty::bench_pass(*pass);
@@ -183,6 +193,15 @@ pub fn note_title_line(line: &str) {
             .spawn(finish)
             .map_err(|e| tracing::warn!(target: TARGET, "could not start the benchmark's end: {e}"))
             .ok();
+    }
+}
+
+/// How long after the benchmark the game ends, s (`VICTORY_BENCH_EXIT`: `1` is 3 s, more is that many;
+/// `None`: it goes on).
+fn exit_after(v: Option<&str>) -> Option<u64> {
+    match v?.trim().parse().ok()? {
+        0 => None,
+        n => Some(n.max(3)),
     }
 }
 
@@ -308,7 +327,7 @@ impl Extra {
     }
 }
 
-/// The start's signal to the trainer (`VICTORY_BENCH_GO`) is given.
+/// The start's signal to the flight (`VICTORY_BENCH_GO`) is given.
 static GO: AtomicBool = AtomicBool::new(false);
 /// No pipeline may be queued and unmade for this long before the start, s: one quiet present
 /// between two bursts of making is not the end of them.
@@ -329,8 +348,8 @@ pub(crate) fn go_due(quiet: &mut Option<Instant>, now: Instant, building: u64, d
     now.duration_since(since).as_secs_f32() >= GO_QUIET_S
 }
 
-/// The start's signal: once the trainer is in play (the load and the start screen over) and no
-/// pipeline has been building for [`GO_QUIET_S`], `VICTORY_BENCH_GO=1`; the trainer holds the
+/// The start's signal: once the flight is in play (the load and the start screen over) and no
+/// pipeline has been building for [`GO_QUIET_S`], `VICTORY_BENCH_GO=1`; the flight holds the
 /// world and flies from then on (it waits for nothing else; without the signal, 180 s at most).
 /// Pipelines still being built at the start made the first segments' frames depend on what the
 /// cache held (docs/topics/benchmark.md "What is held fixed").
@@ -340,12 +359,12 @@ fn go_when_quiet(now: Instant, building: u64, draws_1s: Option<u32>) {
     let (quiet, play) = &mut *q;
     let play = *play.get_or_insert(now);
     if go_due(quiet, now, building, draws_1s) && !GO.swap(true, Relaxed) {
-        // SAFETY: set once, from the render thread; the trainer reads it with
-        // GetEnvironmentVariableW (as VICTORY_BENCH_ABORT).
+        // SAFETY: set once, from the render thread; the flight reads it at
+        // its next step (as VICTORY_BENCH_ABORT).
         unsafe { std::env::set_var("VICTORY_BENCH_GO", "1") };
         tracing::info!(
             target: TARGET,
-            "bench: go {:.1} s after the trainer said it is in play: no pipeline building and the world drawn (at least {WORLD_DRAWS} draws a frame over the last {DRAWS_WINDOW_S} s) for {GO_QUIET_S} s",
+            "bench: go {:.1} s after the flight said it is in play: no pipeline building and the world drawn (at least {WORLD_DRAWS} draws a frame over the last {DRAWS_WINDOW_S} s) for {GO_QUIET_S} s",
             now.duration_since(play).as_secs_f32()
         );
     }
@@ -360,10 +379,56 @@ pub fn result() -> Option<Vec<String>> {
     RESULT.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// (C3BENCHEND) What the end screen shows, once [`result`] is there.
+static REPORT: Mutex<Option<crate::benchend::Report>> = Mutex::new(None);
+
+/// The run's end screen's figures, once it has ended and been written.
+pub fn report() -> Option<crate::benchend::Report> {
+    REPORT.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// Where the run stands: the segment being timed (`seq pass spot phase`) and the segments done.
 pub fn progress() -> (Option<String>, usize) {
     let run = lock();
     (run.open.as_ref().map(|s| format!("{} {} {} {}", s.seq, s.pass, s.slug, s.phase)), run.rows.len())
+}
+
+/// (C3BENCHHUD) The segment being flown, for the progress shown.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Open {
+    pub pass: u32,
+    pub slug: String,
+    pub phase: String,
+    /// Its length by the plan (0: travel), and the time since its start, s.
+    pub secs: f32,
+    pub elapsed: f32,
+    pub frames: usize,
+}
+
+/// (C3BENCHHUD) A finished segment, for the progress shown.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Tally {
+    pub slug: String,
+    pub phase: String,
+    pub secs: f32,
+    pub frames: usize,
+    pub ms: f64,
+}
+
+/// (C3BENCHHUD) The open segment, and the finished ones from the `from`th on.
+pub(crate) fn read(from: usize) -> (Option<Open>, Vec<Tally>) {
+    let run = lock();
+    let open = run.open.as_ref().map(|s| Open {
+        pass: s.pass,
+        slug: s.slug.clone(),
+        phase: s.phase.clone(),
+        secs: s.secs,
+        elapsed: s.start.elapsed().as_secs_f32(),
+        frames: s.frames.len(),
+    });
+    let done = run.rows.iter().skip(from);
+    let done = done.map(|r| Tally { slug: r.slug.clone(), phase: r.phase.clone(), secs: r.secs, frames: r.frames.len(), ms: r.span_ms });
+    (open, done.collect())
 }
 
 /// Whether the start's signal (`VICTORY_BENCH_GO`) has been given.
@@ -416,12 +481,28 @@ fn finish() {
             }
         }
     }
+    let (spots, shown) = run.flown();
     drop(run);
+    let mut report = crate::benchend::Report {
+        lines: said.clone(),
+        plan: crate::benchhud::flown_plan(),
+        setup: crate::benchend::setup(),
+        spots,
+        shown,
+        before: None,
+    };
+    if let Some(prefix) = std::env::var_os("VICTORY_BENCH_OUT").filter(|p| !p.is_empty()).map(std::path::PathBuf::from) {
+        let dir = prefix.parent().unwrap_or(std::path::Path::new("")).to_path_buf();
+        if let Err(e) = crate::benchend::compare_and_keep(&mut report, &dir) {
+            tracing::warn!(target: TARGET, "the runs' history not read or written ({}): {e}", dir.display());
+        }
+    }
+    *REPORT.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
     // (Core 3: what the settings menu shows at the end, [`result`].)
     *RESULT.lock().unwrap_or_else(|e| e.into_inner()) = Some(said);
-    if std::env::var("VICTORY_BENCH_EXIT").is_ok_and(|v| v.trim() == "1") {
-        tracing::info!(target: TARGET, "exit: the game ends in 3 s (VICTORY_BENCH_EXIT=1)");
-        std::thread::sleep(Duration::from_secs(3));
+    if let Some(wait) = exit_after(std::env::var("VICTORY_BENCH_EXIT").ok().as_deref()) {
+        tracing::info!(target: TARGET, "exit: the game ends in {wait} s (VICTORY_BENCH_EXIT)");
+        std::thread::sleep(Duration::from_secs(wait));
         match QUIT.get() {
             Some(quit) => quit("benchmark ended"),
             None => {
@@ -435,7 +516,7 @@ fn finish() {
 // ---------------------------------------------------------------------------------------------
 // Marks
 
-/// A trainer mark.
+/// A mark of the flight's.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Mark {
     Start { plan: String },
@@ -444,7 +525,7 @@ pub(crate) enum Mark {
     End { seq: u32, verdict: Verdict },
     /// CGBJ C3BENCH: `inside <seq> start=<0|1|-> checks=<k>/<n> cleared=<c> kept=<r> ...`, before
     /// the segment's end mark: the drawn camera inside a vehicle, and the vehicles removed from the
-    /// camera's path (zrox/mods/trainer/src/stand.rs; docs/topics/benchmark-world.md "Out of vehicles").
+    /// camera's path (mods/benchmark/src/stand.rs; docs/topics/benchmark-world.md "Out of vehicles").
     Inside { seq: u32, inside: Inside },
     Done { segments: u32 },
     Aborted { why: String },
@@ -476,20 +557,9 @@ fn mark_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     text.split_whitespace().find_map(|w| w.strip_prefix(key)?.strip_prefix('='))
 }
 
-/// The mark's text of a title line: `zrox: [  82.730] bench: <mark>` (or `bench: <mark>`).
+/// The mark's text of a line of the benchmark's: `bench: <mark>`.
 pub(crate) fn mark_text(line: &str) -> Option<&str> {
-    let l = line.trim();
-    let l = match l.strip_prefix("zrox:") {
-        Some(rest) => {
-            let rest = rest.trim_start();
-            match rest.strip_prefix('[') {
-                Some(r) => r.split_once(']')?.1.trim_start(),
-                None => rest,
-            }
-        }
-        None => l,
-    };
-    l.strip_prefix("bench: ").map(str::trim)
+    line.trim().strip_prefix("bench: ").map(str::trim)
 }
 
 /// Reads a mark (the text after `bench: `).
@@ -521,7 +591,7 @@ pub(crate) fn parse_mark(text: &str) -> Option<Mark> {
             };
             Mark::End { seq, verdict }
         }
-        // CGBJ C3BENCH: the camera in vehicles (zrox stand.rs).
+        // CGBJ C3BENCH: the camera in vehicles (`mods/benchmark` `stand.rs`).
         "inside" => {
             let seq = rest.split_whitespace().next()?.parse().ok()?;
             let start = match mark_field(rest, "start") {
@@ -673,7 +743,7 @@ struct Seg {
     extra: Vec<Extra>,
     unshown: u32,
     first: Option<Sample>,
-    /// CGBJ C3BENCH: the trainer's `inside` mark for it.
+    /// CGBJ C3BENCH: the flight's `inside` mark for it.
     inside: Option<Inside>,
 }
 
@@ -683,9 +753,11 @@ pub(crate) struct Row {
     pub pass: u32,
     pub slug: String,
     pub phase: String,
+    /// Its length by the plan, s.
+    pub secs: f32,
     pub plan: PlanState,
     pub check_ok: bool,
-    /// CGBJ C3BENCH: the trainer's `inside` mark for it.
+    /// CGBJ C3BENCH: the flight's `inside` mark for it.
     pub inside: Option<Inside>,
     pub frames: Vec<(f32, f32)>,
     pub extra: Vec<Extra>,
@@ -695,6 +767,13 @@ pub(crate) struct Row {
     pub gpu_ms: Option<f64>,
     /// The result line's fields, in order (also the segments file's columns).
     pub fields: Vec<(&'static str, String)>,
+}
+
+impl Row {
+    /// Whether the summary counts it: as planned, its check good.
+    fn used(&self) -> bool {
+        self.check_ok && matches!(self.plan, PlanState::AsPlanned | PlanState::Travel)
+    }
 }
 
 pub(crate) struct Run {
@@ -923,7 +1002,7 @@ impl Run {
             ),
         ));
         fields.push(("plan", plan.name().to_owned()));
-        // CGBJ C3BENCH: the camera in vehicles (the trainer's `inside` mark; after `plan`, so the
+        // CGBJ C3BENCH: the camera in vehicles (the flight's `inside` mark; after `plan`, so the
         // earlier columns keep their places): inside one at the first check (0/1), at how many
         // checks (k/n), vehicles removed from its path and those that could not be ('-': no mark).
         let ins = seg.inside;
@@ -938,6 +1017,7 @@ impl Run {
             pass: seg.pass,
             slug: seg.slug,
             phase: seg.phase,
+            secs: seg.secs,
             plan,
             check_ok: check == "ok",
             inside: ins,
@@ -952,8 +1032,27 @@ impl Run {
         self.rows.push(row);
     }
 
+    /// (C3BENCHEND) Each spot's frame intervals in the flight's order, ms (the segments the summary
+    /// counts, all passes), and the pictures shown for each frame of the game.
+    fn flown(&self) -> (Vec<(String, Vec<f32>)>, Option<f64>) {
+        let mut spots: Vec<(String, Vec<f32>)> = Vec::new();
+        let mut shown = (0u64, 0u64);
+        for r in self.rows.iter().filter(|r| r.phase != "travel" && r.used()) {
+            let at = spots.iter().position(|s| s.0 == r.slug).unwrap_or_else(|| {
+                spots.push((r.slug.clone(), Vec::new()));
+                spots.len() - 1
+            });
+            spots[at].1.extend(r.frames.iter().map(|f| f.1));
+            for n in r.extra.iter().filter_map(|e| e.shown) {
+                shown = (shown.0 + u64::from(n), shown.1 + 1);
+            }
+        }
+        (spots, (shown.1 > 0).then(|| shown.0 as f64 / shown.1 as f64))
+    }
+
     /// The run's summary lines: the run, then each phase over the spots (its segments as planned
-    /// with a good check), then `all` (every phase but travel, the same segments).
+    /// with a good check), then `all` (every phase but travel, the same segments), then each spot
+    /// (as `all`, its segments; C3BENCHHUD).
     pub(crate) fn summary(&self) -> Vec<String> {
         let count = |p: PlanState| self.rows.iter().filter(|r| r.plan == p).count();
         // CGBJ C3BENCH: segments whose camera began inside a vehicle, checks inside one, vehicles
@@ -976,7 +1075,7 @@ impl Run {
             ins(|i| i.kept),
             if self.ending.is_empty() { "-" } else { self.ending.as_str() },
         )];
-        let used = |r: &Row| r.check_ok && matches!(r.plan, PlanState::AsPlanned | PlanState::Travel);
+        let used = Row::used;
         let mut phases: Vec<&str> = PHASES.iter().copied().filter(|p| self.rows.iter().any(|r| r.phase == *p)).collect();
         for r in &self.rows {
             if !phases.contains(&r.phase.as_str()) {
@@ -1012,6 +1111,16 @@ impl Run {
             out.push(group(p, self.rows.iter().filter(|r| r.phase == *p).collect()));
         }
         out.push(group("all", self.rows.iter().filter(|r| r.phase != "travel").collect()));
+        let mut spots: Vec<&str> = Vec::new();
+        for r in self.rows.iter().filter(|r| r.phase != "travel") {
+            if !spots.contains(&r.slug.as_str()) {
+                spots.push(&r.slug);
+            }
+        }
+        for s in spots {
+            let said = group(s, self.rows.iter().filter(|r| r.phase != "travel" && r.slug == s).collect());
+            out.push(said.replacen("summary phase=", "summary spot=", 1));
+        }
         // C2PACE: with the pacer by turns (frames of both states), each phase and all by state,
         // the judged frames of the same segments (changes within runs of one state).
         let states = |v: u8| self.rows.iter().any(|r| r.extra.iter().any(|e| e.pace == v));
@@ -1258,10 +1367,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_game_ends_three_seconds_after_the_benchmark_or_as_long_as_asked() {
+        assert_eq!(["1", "45", "0", "x"].map(|v| exit_after(Some(v))), [Some(3), Some(45), None, None]);
+        assert_eq!(exit_after(None), None);
+    }
+
+    #[test]
     fn a_stop_before_the_flight_withdraws_the_request() {
-        // CGBJ C3BENCH: asked for at the main menu, the trainer not in play yet: Esc gives the input back.
+        // CGBJ C3BENCH: asked for at the main menu, the flight not in play yet: Esc gives the input back.
         assert!(withdraw_now(true, false, false));
-        // In play or timing: the trainer is asked to end the flight instead.
+        // In play or timing: the flight is asked to end the flight instead.
         assert!(!withdraw_now(true, true, false));
         assert!(!withdraw_now(true, false, true));
         // Nothing asked for: nothing to withdraw.
@@ -1269,58 +1384,58 @@ mod tests {
     }
 
     #[test]
-    fn marks_are_read_from_the_trainers_lines() {
-        let seg = "zrox: [    82.730] bench: segment 3 1 downtown look 12.0";
+    fn marks_are_read_from_the_flights_lines() {
+        let seg = "bench: segment 3 1 downtown look 12.0";
         assert_eq!(
             mark_text(seg).and_then(parse_mark),
             Some(Mark::Segment { seq: 3, pass: 1, slug: "downtown".into(), phase: "look".into(), secs: 12.0 })
         );
         assert_eq!(
-            mark_text("zrox: [ 1.0] bench: segment 4 1 downtown route 47.3").and_then(parse_mark),
+            mark_text("bench: segment 4 1 downtown route 47.3").and_then(parse_mark),
             Some(Mark::Segment { seq: 4, pass: 1, slug: "downtown".into(), phase: "route".into(), secs: 47.3 })
         );
         assert_eq!(
-            mark_text("zrox: [ 1.0] bench: segment 1 2 key-lento travel 0").and_then(parse_mark),
+            mark_text("bench: segment 1 2 key-lento travel 0").and_then(parse_mark),
             Some(Mark::Segment { seq: 1, pass: 2, slug: "key-lento".into(), phase: "travel".into(), secs: 0.0 })
         );
-        let start = "zrox: [ 20.1] bench: start plan= downtown, 10 /circle,look *2 spots=downtown,beach phases=look,circle passes=2 flight_s=84 clock=13:00 date=2026-06-15 weather=clear traffic=0 parked=0 fov=50";
+        let start = "bench: start plan= downtown, 10 /circle,look *2 spots=downtown,beach phases=look,circle passes=2 flight_s=84 clock=13:00 date=2026-06-15 weather=clear traffic=0 parked=0 fov=50";
         assert_eq!(mark_text(start).and_then(parse_mark), Some(Mark::Start { plan: "downtown, 10 /circle,look *2".into() }));
-        assert_eq!(mark_text("zrox: [ 1.0] bench: in play").and_then(parse_mark), Some(Mark::InPlay));
-        let end = "zrox: [ 9.0] bench: end 5 bumps=0 off=0/48 far=0.20 camera=(1.0, 2.0, 3.0) planned=(1.0, 2.0, 3.0) as planned";
+        assert_eq!(mark_text("bench: in play").and_then(parse_mark), Some(Mark::InPlay));
+        let end = "bench: end 5 bumps=0 off=0/48 far=0.20 camera=(1.0, 2.0, 3.0) planned=(1.0, 2.0, 3.0) as planned";
         assert_eq!(mark_text(end).and_then(parse_mark), Some(Mark::End { seq: 5, verdict: Verdict::AsPlanned }));
-        let differs = "zrox: [ 9.0] bench: end 6 bumps=2 off=3/48 far=4.20 camera=(1.0, 2.0, 3.0) planned=(1.0, 2.0, 3.0) DIFFERS from the plan";
+        let differs = "bench: end 6 bumps=2 off=3/48 far=4.20 camera=(1.0, 2.0, 3.0) planned=(1.0, 2.0, 3.0) DIFFERS from the plan";
         assert_eq!(mark_text(differs).and_then(parse_mark), Some(Mark::End { seq: 6, verdict: Verdict::Differs }));
-        let travel = "zrox: [ 9.0] bench: end 1 bumps=0 off=0 player=(1.0, 2.0, 3.0) from_landing=0.12 high_path_clearance=40 route_clearance=12.5 at (1.0, 2.0, 3.0)";
+        let travel = "bench: end 1 bumps=0 off=0 player=(1.0, 2.0, 3.0) from_landing=0.12 high_path_clearance=40 route_clearance=12.5 at (1.0, 2.0, 3.0)";
         assert_eq!(mark_text(travel).and_then(parse_mark), Some(Mark::End { seq: 1, verdict: Verdict::Unstated }));
-        assert_eq!(mark_text("zrox: [ 9.0] bench: done 31 segments").and_then(parse_mark), Some(Mark::Done { segments: 31 }));
+        assert_eq!(mark_text("bench: done 31 segments").and_then(parse_mark), Some(Mark::Done { segments: 31 }));
         assert_eq!(
-            mark_text("zrox: [ 9.0] bench: aborted by the host (Esc)").and_then(parse_mark),
+            mark_text("bench: aborted by the host (Esc)").and_then(parse_mark),
             Some(Mark::Aborted { why: "by the host (Esc)".into() })
         );
-        assert_eq!(mark_text("zrox: [ 9.0] bench: note beach the ground did not load in 20 s").and_then(parse_mark), Some(Mark::Note));
+        assert_eq!(mark_text("bench: note beach the ground did not load in 20 s").and_then(parse_mark), Some(Mark::Note));
         // Not marks.
-        assert_eq!(mark_text("zrox: [ 9.0] tour: done"), None);
+        assert_eq!(mark_text("tour: done"), None);
         assert_eq!(mark_text("some title line"), None);
-        assert_eq!(mark_text("zrox: [ 9.0] bench: segment x").and_then(parse_mark), None);
-        assert_eq!(mark_text("zrox: [ 9.0] bench: whatever").and_then(parse_mark), None);
+        assert_eq!(mark_text("bench: segment x").and_then(parse_mark), None);
+        assert_eq!(mark_text("bench: whatever").and_then(parse_mark), None);
     }
 
-    /// CGBJ C3BENCH: the trainer's `inside` line (zrox stand.rs) reaches its segment's result line
+    /// CGBJ C3BENCH: the flight's `inside` line (`mods/benchmark` `stand.rs`) reaches its segment's result line
     /// after `plan` (the earlier columns keep their places) and the run's summary; a segment without
-    /// one says `-`; the trainer's `clear` lines are not marks.
+    /// one says `-`; the flight's `clear` lines are not marks.
     #[test]
     fn the_camera_in_a_vehicle_is_counted_per_segment() {
-        let flight = "zrox: [ 9.0] bench: inside 2 start=1 checks=3/40 cleared=2 kept=0 cleared_at_m=3.1,0.8";
+        let flight = "bench: inside 2 start=1 checks=3/40 cleared=2 kept=0 cleared_at_m=3.1,0.8";
         assert_eq!(
             mark_text(flight).and_then(parse_mark),
             Some(Mark::Inside { seq: 2, inside: Inside { start: Some(true), checks: Some((3, 40)), cleared: 2, kept: 0 } })
         );
-        let travel = "zrox: [ 9.0] bench: inside 1 start=- checks=- cleared=1 kept=1 cleared_at_m=2.0";
+        let travel = "bench: inside 1 start=- checks=- cleared=1 kept=1 cleared_at_m=2.0";
         assert_eq!(
             mark_text(travel).and_then(parse_mark),
             Some(Mark::Inside { seq: 1, inside: Inside { start: None, checks: None, cleared: 1, kept: 1 } })
         );
-        let clear = "zrox: [ 9.0] bench: clear 2 look t=0.00 vehicle 0x1234 parked at (1.0, 2.0, 3.0): its origin 0.8 m from the camera's point (1.0, 2.0, 4.0) 0.0 s on, box 8.0x2.6x3.9 m (probes hit 12/15): removed";
+        let clear = "bench: clear 2 look t=0.00 vehicle 0x1234 parked at (1.0, 2.0, 3.0): its origin 0.8 m from the camera's point (1.0, 2.0, 4.0) 0.0 s on, box 8.0x2.6x3.9 m (probes hit 12/15): removed";
         assert_eq!(mark_text(clear).and_then(parse_mark), None);
 
         let t0 = Instant::now();
@@ -1474,6 +1589,9 @@ mod tests {
         let all = summary.iter().find(|l| l.starts_with("summary phase=all ")).unwrap();
         assert!(all.contains(" segments=2 used=1 ") && all.contains(" frames=100 "), "{all}");
         let circle_line = summary.iter().find(|l| l.starts_with("summary phase=circle ")).unwrap();
+        // The end screen's figures are of the same frames.
+        let (spots, shown) = run.flown();
+        assert_eq!((spots.len(), spots[0].0.as_str(), spots[0].1.len(), shown), (1, "downtown", 100, None));
         assert!(circle_line.contains(" used=0 ") && circle_line.contains(" frames=0"), "{circle_line}");
     }
 

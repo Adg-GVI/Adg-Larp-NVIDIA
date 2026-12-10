@@ -229,6 +229,11 @@ Unlocked is the default, in the benchmark (`probes\Run-Core2.ps1`) and in the us
 
 - **Core 3** (`larp-hle` `widescreen.rs`): the mode and the front end's viewports as below, no UI
   plane, larp's back-buffer budget; `screen` by default. F10 (C3DISPLAY): `display_resolution` (sizes that fit the arena, next start; env wins), `window_mode` (borderless default, live), render native (DLAA); C3CONSOLE: `console` (Console profile, series-x default or series-s, `LARP_CONSOLE`, next start; `--console` wins); the back-buffer budget is patched at each console's site whose stock differs (Series S's stock is 1080p with a 4K UI plane, 0x5200000).
+- **Core 3, render size** (`dlss.rs` `render_size`): the output's times the scale, on a 16-pixel grid,
+  at most 4096 pixels a side: the title's tile lists hold column and row in 8 bits each
+  (`CS_ShadowRenderTiledCascades` and 14 more). 4296x1800 native renders 4096x1712 and DLSS does the
+  rest (F10 and the log say so); 3440x1440 and 3840x2160 stay native. Models (`PRESETS`): NVIDIA's
+  defaults, K for DLAA, Quality, Balanced, M Performance, L Ultra Performance; `LARP_DLSS_PRESET`.
 - **Output.** The title takes no display mode from the system: it picks the largest of five 16:9
   modes of its own (`{w, h, 60, 1}` at image+0x615c0c0, read by image+0x5a38910);
   `widescreen` replaces that entry before the title starts (byte-checked). The HUD and menus are
@@ -240,8 +245,7 @@ Unlocked is the default, in the benchmark (`probes\Run-Core2.ps1`) and in the us
   never given. (unverified)
 - `VICTORY_WIDE`: `screen` (launcher default; 4296x1800 on 3440x1440, scaled down; 16:9 screens
   keep 3840x2160), `native` (the screen's size, no rescale or bars; too large screens get their
-  shape at the arena's most), `WxH`, `off` (3840x2160, bars on 21:9). `sizes::Output::for_screen`,
-  `sizes::fills`; `sizes::tests` cover 16 screens. (test sizes::tests)
+  shape at the arena's most), `WxH`, `off` (3840x2160, bars on 21:9). (test sizes::tests)
 - `VICTORY_RENDER`: unset/`title` 2/3 per side; `dlaa` 1.0, `quality` 0.667, `balanced` 0.58,
   `performance` 0.5, `ultra` 0.333; `<n>p` (n rows at the output's shape: `1080p` = 2580x1080 on
   3440x1440); `WxH`; a scale. Rows to a multiple of 8; `Render::size` does the title's arithmetic. (code sizes.rs)
@@ -249,10 +253,7 @@ Unlocked is the default, in the benchmark (`probes\Run-Core2.ps1`) and in the us
   image+0x6300b50 is Series S, never called) sets its scale range in slot 9 (image+0x28f1e70:
   `[rcx+0x90]` = 2/3, `+0x94` = max with image+0x1fb4300's answer); slot 11 (image+0x7e9380)
   truncates `width * [this+0x94]`. Patch `widescreen::render_scale` (23 bytes at image+0x28f1e78,
-  byte-checked): the immediate becomes our scale (rows plus a quarter row) and `vmaxss` becomes
-  `vmovss`. Applies at start only (a live change needs the upscaler remade). (unverified)
-- Run disp1: log "the title's render scale render=1080p scale=0.75 output=3440x1440
-  expected=2580x1080", "the display arena may be left part empty", G-buffer `size=(2580, 1080)`. (unverified)
+  byte-checked): the immediate becomes our scale, `vmaxss` `vmovss`; at start only. (unverified)
 - Open: 16:10 and 32:9 not seen in game; live size changes; a saved smaller `resolutionFullscreen`.
 
 ## DLSS Super Resolution (`VICTORY_DLSS`)

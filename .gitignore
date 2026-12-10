@@ -17,10 +17,10 @@
 
 # Build output
 /target/
-/zrox/target/
-/zrox/mods/*/target/
-# What zrox/crates/zrox/menu/build.sh leaves beside menu.gfx (a preview copy).
-/zrox/crates/zrox/menu/menu.swf
+/mods/zrox/target/
+/mods/zrox/mods/*/target/
+# What mods/zrox/crates/zrox/menu/build.sh leaves beside menu.gfx (a preview copy).
+/mods/zrox/crates/zrox/menu/menu.swf
 
 # Local launchers (they hold paths to YOUR files: the game's folder).
 /*.bat
@@ -57,7 +57,7 @@
 # The one exception (docs/topics/asset-policy.md): the BCPack format's constant tables.
 !/crates/larp-formats/src/bcpack-tables.bin
 # Z-ROX plus5's translation tables (made by its own lang tools; owner's decision 2026-12-06).
-!/zrox/crates/zrox/src/lang_tables.bin
+!/mods/zrox/crates/zrox/src/lang_tables.bin
 *.dat
 *.pak
 *.rpf
@@ -90,5 +90,3 @@ Thumbs.db
 
 # Python's caches of the probes' scripts.
 __pycache__/
-# Your own keyboard and mouse map (keymap.example.txt shows the format).
-/keymap.txt

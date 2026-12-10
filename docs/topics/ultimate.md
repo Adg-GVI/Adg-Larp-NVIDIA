@@ -1,59 +1,71 @@
-# Ultimate Edition benefits (C3ULTIMATE)
+# Ultimate Edition, pre-order content and GTA+ (C3ULTIMATE, C3OWNED)
 
-What "Ultimate" means for this title and the trainer, what gates each benefit, and what a run's
-log names. Code: `zrox/mods/trainer/src/lab_ultimate.rs`, `larp-hle` `modules/xstore.rs`.
+What gates the content of the title's two add-ons, and how a user who owns them gets it. Code:
+`larp-hle` `modules/xstore.rs` (`owned_ids`), `settings.rs` (`load`, `set_owned_addons`),
+`apps/larp` `play.rs` (`ask_owned`), `gtaplus.rs`.
 
-## What gates the title's benefits
+## What gates it
 
 - The title asks the store for two durable licences at the start of play:
-  `XStoreAcquireLicenseForDurablesAsync` with store ids `9PN4LLBR8RCH` and `9PLVSSH8849X`
-  (run play: "store: durable licence asked ... owned=false" at 77 s). The ids are not in the
-  executable. They come from data, through the title's store task (image+0x3db5980 and
-  image+0x3db57a0, wrappers image+0x55e2658 and image+0x55e26e8).
-- `xstore.rs` names `9PN4LLBR8RCH` as the Ultimate Edition Upgrade (unverified).
-  `9PLVSSH8849X` is not identified.
-- The title's reward script (compiled, in script.rpf) grants the Ultimate rewards when the
-  licence is valid. The text tables name them (`lab_ultimate.rs`): three weapons, five vehicles,
-  and salon hairstyles and tattoos.
-- larp answers a durable licence as valid only for an id in `LARP_OWNED` (ids separated by commas,
-  for add-ons the user owns on their console account). Unset, nothing is owned. larp does not
-  grant licences the user has not bought: unlocking the add-on itself means setting
-  `LARP_OWNED=9PN4LLBR8RCH` for an account that owns it.
+  `XStoreAcquireLicenseForDurablesAsync` with store ids `9PN4LLBR8RCH` and `9PLVSSH8849X`. The ids
+  are not in the executable: they come from data, through the title's store task
+  (image+0x3db5980 asks, wrapper image+0x55e2658; image+0x3db57a0 takes the result, wrapper
+  image+0x55e26e8).
+- The task keeps the licence only when the result is a success, the handle is not null and
+  `XStoreIsLicenseValid` says true (ghidra, image+0x3db57a0). So the store's answer is all it
+  takes: nothing in the title is patched.
+- Which is which: the Ultimate Edition Upgrade is `9PN4LLBR8RCH`, the Vintage Vice City Pack
+  (pre-order) `9PLVSSH8849X`. From the user and other builds' users (2026-12-10), not from the
+  store's catalog.
+- With the licence, the title's own compiled scripts give the content, much of it as the story
+  goes on.
 
-## What the trainer gives (on by default)
+## Naming what you own
 
-- The "Ultimate Edition" switch (Skip page, remembered as `sw.ultimate_edition`, on unless the
-  player turned it off) gives the three weapons at each start, with 500 rounds each. They are
-  resolved by name from the title's own weapon list, first match: "pistol" (Pistol),
-  "magnum" then "revolver" (Duke Mustang .357; this build has no weapon named magnum, so the .44
-  is a stand-in), "smg" (AdB PD-90). The special finishes are the base weapons' skins and are
-  not applied.
-- The give lifts the carry limit first, as the menu's F6 give does (`make_room`: "Carry every
-  weapon" goes on). At the start the inventory refuses every give ("the game refused: the
-  inventory did not take the weapon", 0.2 s after the trainer is in play, run c3hdr-off3). Each
-  refused weapon is given again every 2 s, for a minute at most. In c3hdr-off3 the first retry
-  (2.2 s) gave all three. Before this, the start's gives failed silently, and the log still said
-  "weapons given".
-- The five vehicles can be spawned from Skip > Ultimate Edition content (one row each, or Spawn
-  all). The '72 Schyster Deviant is the confirmed model (name label 0x4C3FFF49). The others are
-  the best match by name: kit car, phoenix, coquette, journey.
-- The trainer does not give the salon hairstyles and tattoos. Only the title's reward script
-  gives them, with the licence.
+- `owned_addons` in `settings.ini`, section `[game]`: store ids separated by commas, small or
+  capital letters. `LARP_OWNED` wins over it. Read once, at the start; not in the F10 menu.
+
+      [game]
+      owned_addons = 9pn4llbr8rch, 9plvssh8849x, gtaplus
+
+- `larp.exe` with no arguments asks for each add-on at the first start and writes the line
+  ([release.md](release.md) "No arguments"); No is the answer until the user says yes.
+- It is for add-ons the user bought on their console account. `default`, also in a new file:
+  none. larp grants nothing by pattern or to every id asked; a word that
+  is neither a store id (12 letters and digits) nor `gtaplus` is warned about and ignored.
+
+## GTA+
+
+- `gtaplus` (or `gta+`) in the same line, for a subscription that runs on the user's own account:
+  take it out when it ends.
+- The title keeps a membership record a user (title 0x149890fa0, 0x88 bytes): +0x30 the state (2:
+  known), +0x10 it runs, +0x18 and +0x20 since and until when, +0x28 it was received. Rockstar's
+  service fills it; the build is offline, so it stays unknown.
+- Four functions read it for everyone else (ghidra): 0x1419cf6b0 (does it run), 0x145903020 (the
+  state), 0x143dd5ab0 (the period), 0x1457fa5e0 (was it received). `gtaplus.rs` answers these, only
+  with the word given: running, known, until 30 days from now, received. No record is written and
+  nothing is sent.
+- The title's GTA+ licence 0x24fbbfb7 comes of it: its provider 0x1419cf670 says "unknown" until the
+  record was received, then "held" if the membership runs.
+- The boosts have one switch, "GTA+ Boosts" (the title's Settings, Account), profile setting 0x4b0. The
+  title puts it on when the profile has none (0x141b16440), so it is on until the player turns it off;
+  larp leaves it alone. They work while the switch is on and the story has item 0x1bad7d5 unlocked
+  (0x1415a7cf0, 0x1415a7d20).
+- The title then writes the end into the save's profile (0x1440ec4b0, setting 0x4b1), and takes it out
+  again once it knows the membership ended.
+- What the single-player game gives for it: at least the Annis Venturas BLVD Elegy, in the Scooter
+  Bros app (text `ft_gta_plus_garage`). GTA Online's benefits are the service's: not covered.
 
 ## The log
 
-At the start, with the switch on, `restore`:
-- "ultimate: weapon given: <row> = <weapon> (500 rounds)" for each weapon, or "not given: <row> =
-  <weapon>: <the game's error>", or "not found in this build"; then from the retries "N more
-  weapon(s) given on retry K", and "every weapon found is given (3 of 3)" or "still not given";
-- "ultimate: vehicle available (Skip > Ultimate Edition content): <row> = <model>" for each
-  vehicle ("not found in this build" otherwise);
-- one line on the salon items and the licence;
-- "ultimate: weapons given (on by default): N of 3 weapons given, M of 5 vehicles available" (N
-  counts the first try; the retries follow).
+- "store: add-ons the user owns owned=[..] from=owned_addons" at the first licence asked;
+- "store: durable licence asked store_id=.. owned=true|false", once an id;
+- "gta+: the user's membership .." when placed, then "gta+: the title asked .." once a question;
+- "gta+: the title's switch "GTA+ Boosts" on=.." and "gta+: the boosts' unlock in the story
+  unlocked=..", first and at each change: both true, the boosts work.
 
-With the switch off: "ultimate: off (the player turned it off); nothing given".
+## The trainer
 
-Run c3hdr-off3: 3 of 3 weapons given on the first retry; 5 of 5 vehicles resolved (Schyster '72
-Deviant, Reynolds Kit Car, Imponte '77 Phoenix, Invetero Coquette, Osprey '78 Journey). Not
-checked in that run: spawning each vehicle from the menu.
+The trainer's "Ultimate Edition" switch and content page (three base weapons given at each start,
+five vehicles matched by name) were removed on 2026-12-10: the title gives the real content.
+Weapons it gave before stay in the saves. Its other pages still spawn any vehicle or weapon.

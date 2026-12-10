@@ -273,6 +273,78 @@ impl GraphicsState {
         format!("{:?} {}", self.targets, self.depth_format.0)
     }
 
+    // CGBJ C3COLD (docs/topics/pipelines.md "The first launch").
+    /// Whether it draws to a target set the title's fading draws (their quad
+    /// sample mask, `make::listed`) are known to use: the eight sets all 862
+    /// of the drawn quad mask variants of the play cache drew to.
+    pub(crate) fn fades(&self) -> bool {
+        const D32_FLOAT_S8: i32 = 20;
+        const SETS: [&[u32]; 8] = [
+            &[29, 28, 28, 28, 34, 28],
+            &[29, 28, 28, 28, 28, 28],
+            &[29, 28, 34],
+            &[41, 61, 61],
+            &[3],
+            &[10],
+            &[26],
+            &[],
+        ];
+        let count = (self.targets.NumRenderTargets as usize).min(8);
+        self.depth_format.0 == D32_FLOAT_S8
+            && SETS.iter().any(|set| {
+                set.len() == count
+                    && self.targets.RTFormats.iter().zip(*set).all(|(f, &s)| crate::resource::stand_in(f.0 as u32) == s)
+            })
+    }
+
+    /// Its description where every format with a stand-in has it
+    /// (`resource::stand_in`), whether or not this host needs one: the same on
+    /// every PC (`make::key_anywhere`). `None` where that is [`Self::describe`].
+    pub(crate) fn describe_anywhere(&self) -> Option<String> {
+        if self.targets.RTFormats.iter().all(|f| crate::resource::stand_in(f.0 as u32) == f.0 as u32) {
+            return None;
+        }
+        let mut other = self.copy();
+        for f in &mut other.targets.RTFormats {
+            f.0 = crate::resource::stand_in(f.0 as u32) as i32;
+        }
+        Some(other.describe())
+    }
+
+    /// A copy, its input elements' names its own.
+    pub(crate) fn copy(&self) -> GraphicsState {
+        let names = self.names.clone();
+        let inputs = self
+            .inputs
+            .iter()
+            .zip(&names)
+            .map(|(e, name)| D3D12_INPUT_ELEMENT_DESC { SemanticName: PCSTR(name.as_ptr().cast()), ..*e })
+            .collect();
+        GraphicsState { names, inputs, ..*self }
+    }
+
+    /// The sun's shadow pipeline the title makes in this one's place once its
+    /// renderer is reset (a setting that needs it, a new output size): the
+    /// same with half the depth bias. The title's render phases are built with
+    /// the bias of a 1024-texel shadow map (its scale is 1 until the renderer's
+    /// settings are applied, 1024 / the map's size from then: 0.5 at the
+    /// default quality), and at a reset it makes all 5,000 anew. `None` for
+    /// any other pipeline: the four cascades' biases name these.
+    pub(crate) fn shadow_after_reset(&self) -> Option<GraphicsState> {
+        /// The cascades' clamp and slope-scaled bias at scale 1.
+        /// (The last clamp as the title's product rounds it, one unit above 0.00375.)
+        const CASCADES: [(f32, f32); 4] =
+            [(0.003, 1.8125), (0.00225, 2.084375), (0.003, 2.265625), (0.003 * 1.25, 2.265625)];
+        let r = &self.rasterizer;
+        if r.DepthBias != 0 || !CASCADES.contains(&(r.DepthBiasClamp, r.SlopeScaledDepthBias)) {
+            return None;
+        }
+        let mut after = self.copy();
+        after.rasterizer.DepthBiasClamp *= 0.5;
+        after.rasterizer.SlopeScaledDepthBias *= 0.5;
+        Some(after)
+    }
+
     fn depth1(&self) -> D3D12_DEPTH_STENCIL_DESC1 {
         let d = &self.depth;
         D3D12_DEPTH_STENCIL_DESC1 {

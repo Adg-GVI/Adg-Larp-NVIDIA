@@ -2,6 +2,18 @@
 
 Newest first. One entry per item. Grep before trying something.
 
+## 2026-12-10 C3TRUEKEYS: keyboard and mouse from truekeys, native; the pad-emulating key map gone
+- The user: use https://github.com/FiveNine/truekeys if its mouse is native. Read first: raw counts
+  go into the cameras' look deltas in their own update; a stick only where the title has nothing else.
+- Imported as `crates/larp-controls` (0.2.2, 2eec572) without loader, installer, updater and window;
+  its defaults are ours now. `kbm`, `camlook`, `vehicle`, `weapon`, `mapcursor`, `keyglyphs`, `detour`
+  of `vinput/` and `keymap.example.txt` deleted; our map corrections kept in `mapview.rs`.
+- truekeys' native keys take the pad's place in the title's table for good; ours swap with the device in
+  use, so a pad and its DualShock prompts work as before.
+- F10 > Keys moves functions (`controls.txt`) and sets the mouse.
+- Run truekeys4 crashed after a switch to the pad (image+0x613b56): a freed prompt stayed in the group of
+  our M (0x4d), found by the sources we had swapped. Filed again after every swap since (`sources.rs`).
+
 ## 2026-12-07 C3MENUSIZE: the mod menu right of the F3 panel again
 - The user's play (23:11): the Z-ROX menu under the F3 panel. zrox: `screen canvas None, first
   view (1024, 1024)`, no `menu: right of the host's panel` line (16:26 play: first view 3440 x

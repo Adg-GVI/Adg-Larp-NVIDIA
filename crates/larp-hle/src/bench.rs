@@ -3,14 +3,15 @@
 //! to_front) and victory-gpu (`menu.rs` autostart, the input block), in one module of ours so
 //! larp's files change by a call each. The host's timing is `larp_gpu::benchrun`.
 //!
-//! - The trainer's marks: every title debug line goes to `benchrun` ([`title_line`]); its end with
+//! - The flight's marks (`mods/benchmark`): its lines come to [`benchmark_says`], go to `benchrun` and
+//!   the log; its end with
 //!   `VICTORY_BENCH_EXIT=1` ends the title as when its window closes.
 //! - The input ([`input`], from `gameinput`'s poll): while a benchmark is asked for or runs, the
 //!   title gets a pad at rest and no keys (the user's input does not steer the flight), and the
 //!   mouse is not held ([`holds_input`]: `mnk` lets the cursor go, no clip, no raw look); Esc in
 //!   our window stops the benchmark. With `VICTORY_AUTOSTART=1` or `VICTORY_BENCH` at launch, A
 //!   is pressed for 0.3 s every 4 s once larp's pipeline load lets the title have input, until
-//!   the trainer says it is in play (150 s at most).
+//!   the benchmark says it is in play (150 s at most).
 //! - Unattended runs ([`start`]): `VICTORY_NO_CRASH_DIALOG=1` turns off Windows' crash dialog
 //!   (a crashed process then ends instead of waiting on the dialog). Every run brings our
 //!   window to the front once it shows (a window behind others is presented at 33.3 ms on this
@@ -23,19 +24,21 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
+use larp_gpu::benchend;
+use larp_gpu::benchhud::{self, SPOTS};
 use larp_gpu::benchrun;
-use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
+use larp_gpu::overlay::{self, Band, Row, Span, Tone};
 
-/// The trainer is linked into this run (`apps/larp` `zrox.rs`).
-static TRAINER: AtomicBool = AtomicBool::new(false);
+/// The benchmark is in the game (`apps/larp` `run.rs`): it knows this build.
+static AVAILABLE: AtomicBool = AtomicBool::new(false);
 
-/// `apps/larp`: the trainer was linked into the title.
-pub fn set_trainer_linked() {
-    TRAINER.store(true, Relaxed);
+/// `apps/larp`: the benchmark was placed in the title.
+pub fn set_available() {
+    AVAILABLE.store(true, Relaxed);
 }
 
-fn trainer_linked() -> bool {
-    TRAINER.load(Relaxed)
+fn available() -> bool {
+    AVAILABLE.load(Relaxed)
 }
 
 fn env_is(name: &str, value: &str) -> bool {
@@ -136,11 +139,45 @@ fn our_window() -> Option<windows_sys::Win32::Foundation::HWND> {
     (found != 0).then_some(found as HWND)
 }
 
-/// A line the title wrote (OutputDebugString): the trainer's marks are read from it.
-pub(crate) fn title_line(line: &str) {
+/// The game's own first-time setup (its agreements and settings screens) is over: play began in this
+/// session (the benchmark's line), or an earlier session left its saves ([`setup_done`]).
+static SET_UP: AtomicBool = AtomicBool::new(false);
+
+/// The benchmark's line as play begins (`mods/benchmark/src/bench.rs` `Runs::step`).
+const PLAY_BEGAN: &str = "bench: play has begun";
+
+/// CGBJ C3BENCHSETUP (the user, 2026-12-10: started at the first launch, the benchmark gets stuck in
+/// the game's setup menus): whether the menu may start a benchmark. Until the game has been played
+/// once, A from its start screen leads into its agreements and settings, with the input held.
+fn setup_done() -> bool {
+    if SET_UP.load(Relaxed) {
+        return true;
+    }
+    let done = crate::modules::xgamesave::played(&crate::runtime::title().saves());
+    if done {
+        SET_UP.store(true, Relaxed);
+    }
+    done
+}
+
+/// Whether the menu's "Run benchmark" has to wait for the game's first-time setup.
+pub(crate) fn waits_for_setup() -> bool {
+    available() && !benchrun::active() && !setup_done()
+}
+
+/// What the menu says then.
+pub(crate) const SETUP_FIRST: &str = "Not yet: first finish the game's own setup and start playing.";
+
+/// A line of the benchmark's (`mods/benchmark`): to the log, among the title's own, and its marks to
+/// `benchrun`.
+pub fn benchmark_says(line: &str) {
+    tracing::info!(target: "title", "{line}");
+    if line == PLAY_BEGAN {
+        SET_UP.store(true, Relaxed);
+    }
     static QUIT: std::sync::Once = std::sync::Once::new();
     QUIT.call_once(|| benchrun::set_quit(|why| crate::modules::lifecycle::end_title(why, Box::new(|| {}))));
-    benchrun::note_title_line(line);
+    benchrun::note_line(line);
 }
 
 /// Whether the user's input is kept from the game and the mouse let go: while a benchmark is
@@ -172,7 +209,7 @@ pub(crate) fn pulse(since: Duration) -> Option<bool> {
 }
 
 /// A benchmark asked for from the settings menu presses only after this long: in play already, the
-/// trainer says so before it (it reads `VICTORY_BENCH` every tick), so nothing is pressed in the
+/// benchmark says so before it (it reads `VICTORY_BENCH` at every step), so nothing is pressed in the
 /// world.
 const MENU_GRACE: Duration = Duration::from_secs(2);
 
@@ -214,12 +251,14 @@ pub(crate) fn input(escape: bool, pipelines_hold: bool) -> Input {
     // hold begins (the first ~5 s) or during it must not start it, or a long pre-launch load (9 min
     // in c3bench1) used up the 150 s before the first press could reach the menu.
     static FIRST: Mutex<Option<Instant>> = Mutex::new(None);
-    if pipelines_hold {
-        *FIRST.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    }
     // CGBJ C3BENCH (the user, 2026-12-06: "Run benchmark" from F10 at the main menu held the input
     // and never entered the game): a benchmark asked for from the settings menu starts the game too.
     let from_menu = !autostart_wanted() && benchrun::active();
+    // Nothing to start either: a benchmark asked for, stopped with Esc and asked for again gets its
+    // own 150 s of presses, not what was left of the first one's.
+    if pipelines_hold || !(autostart_wanted() || from_menu) {
+        *FIRST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
     if (autostart_wanted() || from_menu) && !benchrun::in_play() && !pipelines_hold {
         static SAID: AtomicBool = AtomicBool::new(false);
         let now = Instant::now();
@@ -227,14 +266,14 @@ pub(crate) fn input(escape: bool, pipelines_hold: bool) -> Input {
         match press(now.duration_since(first), from_menu) {
             Some(down) => {
                 if !SAID.swap(true, Relaxed) {
-                    tracing::info!("bench: auto-start: A pressed for 0.3 s every 4 s until the trainer is in play (150 s at most)");
+                    tracing::info!("bench: auto-start: A pressed for 0.3 s every 4 s until the benchmark is in play (150 s at most)");
                 }
                 press_a = down;
             }
             None => {
                 static GAVE_UP: AtomicBool = AtomicBool::new(false);
                 if !GAVE_UP.swap(true, Relaxed) {
-                    tracing::warn!("bench: auto-start: the trainer did not say it is in play in 150 s of presses; stopped pressing");
+                    tracing::warn!("bench: auto-start: the benchmark did not say it is in play in 150 s of presses; stopped pressing");
                 }
             }
         }
@@ -249,21 +288,7 @@ pub(crate) fn input(escape: bool, pipelines_hold: bool) -> Input {
 /// level in the real world).
 const MENU_PLAN: &str = "all";
 
-/// (C3BENCHPICK) The trainer's spots in its order (`zrox/mods/trainer/src/spots.rs`, `SPOTS`; the
-/// test `the_picks_name_the_trainers_spots_and_phases` holds the two together): slug and name.
-const SPOTS: [(&str, &str); 10] = [
-    ("downtown", "Downtown (south)"),
-    ("industrial", "Industrial"),
-    ("airport", "Airport runway"),
-    ("suburbs-north", "Suburbs North"),
-    ("suburbs-south", "Suburbs South"),
-    ("key-lento", "Key Lento"),
-    ("hamlet", "Hamlet"),
-    ("marsh", "Marsh (highway)"),
-    ("stone-hills", "Stone Hills (highway)"),
-    ("beach", "North Beach"),
-];
-/// The trainer's phases in flight order (`bench.rs`, `PHASES`), and which the real world flies when
+/// The flight's phases in order (`bench.rs`, `PHASES`), and which the real world flies when
 /// a plan names none (`STREET_PHASES`).
 const PHASES: [&str; 6] = ["settle", "look", "route", "climb", "circle", "dash"];
 const STREET: [bool; 6] = [true, true, true, false, false, false];
@@ -279,20 +304,28 @@ struct Pick {
     spots: [bool; SPOTS.len()],
     phases: [bool; PHASES.len()],
     passes: usize,
+    /// The deterministic world (`VICTORY_BENCH_WORLD=clean`): no people, traffic or parked cars.
+    clean: bool,
 }
 
 impl Pick {
     const fn new() -> Pick {
-        Pick { cursor: 0, all: true, spots: [false; SPOTS.len()], phases: STREET, passes: 0 }
+        Pick { cursor: 0, all: true, spots: [false; SPOTS.len()], phases: STREET, passes: 0, clean: false }
     }
 
-    /// The page's rows that can be picked: Run, All, each spot, each phase, Passes.
-    const ROWS: usize = 3 + SPOTS.len() + PHASES.len();
+    /// The page's rows that can be picked: Run, All, each spot, each phase, Passes, World.
+    const ROWS: usize = 4 + SPOTS.len() + PHASES.len();
     const RUN: usize = 0;
     const ALL: usize = 1;
     const FIRST_SPOT: usize = 2;
     const FIRST_PHASE: usize = Self::FIRST_SPOT + SPOTS.len();
     const PASSES_ROW: usize = Self::FIRST_PHASE + PHASES.len();
+    const WORLD_ROW: usize = Self::PASSES_ROW + 1;
+
+    /// What the trainer reads as `VICTORY_BENCH_WORLD`.
+    fn world(&self) -> &'static str {
+        if self.clean { "clean" } else { "real" }
+    }
 
     /// The plan text the trainer reads (`bench::parse_in`): `all` with nothing picked; else the
     /// spots, `/` the phases (none named: the world's default), `*` the passes.
@@ -327,6 +360,7 @@ impl Pick {
             match self.cursor {
                 Self::ALL => self.all = !self.all,
                 Self::PASSES_ROW => self.passes = (self.passes + 1) % PASSES.len(),
+                Self::WORLD_ROW => self.clean = !self.clean,
                 k if (Self::FIRST_SPOT..Self::FIRST_PHASE).contains(&k) => {
                     self.spots[k - Self::FIRST_SPOT] ^= true;
                     self.all = false;
@@ -344,6 +378,12 @@ impl Pick {
 static PICK: Mutex<Pick> = Mutex::new(Pick::new());
 
 fn pick() -> std::sync::MutexGuard<'static, Pick> {
+    // The world given at launch is what the page starts with.
+    static GIVEN: std::sync::Once = std::sync::Once::new();
+    GIVEN.call_once(|| {
+        let clean = std::env::var("VICTORY_BENCH_WORLD").is_ok_and(|w| matches!(w.trim().to_ascii_lowercase().as_str(), "clean" | "deterministic"));
+        PICK.lock().unwrap_or_else(|e| e.into_inner()).clean = clean;
+    });
     PICK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -378,20 +418,27 @@ fn pick_rows(p: &Pick) -> Vec<Row> {
         band: band(Pick::PASSES_ROW),
         spans: vec![span(2, "Passes", Tone::Text), span(24, PASSES[p.passes % PASSES.len()].to_string(), Tone::Value)],
     });
+    rows.push(Row {
+        band: band(Pick::WORLD_ROW),
+        spans: vec![
+            span(2, "Deterministic world", Tone::Text),
+            span(24, if p.clean { "on: no people, traffic or parked cars" } else { "off: the game's own people and traffic" }, Tone::Value),
+        ],
+    });
     rows
 }
 
-/// Whether the page's picks take Up, Down and A: linked, and no run flying or being written. A run
+/// Whether the page's picks take Up, Down and A: there is a benchmark, and no run flying or being written. A run
 /// that has ended with its result leaves them free (the user, 2026-12-06: "after running a benchmark
 /// I can not set any other options": they asked for no result and no ended run, so after the first
 /// run only Run took a press).
-fn picking(linked: bool, writing: bool, active: bool) -> bool {
-    linked && !writing && !active
+fn picking(available: bool, writing: bool, active: bool) -> bool {
+    available && !writing && !active
 }
 
 /// (C3BENCHPICK) What is pressed on the Benchmark page: a note for the menu, and whether it closes.
 pub(crate) fn menu_act(act: u32) -> (Option<String>, bool) {
-    if !picking(trainer_linked(), benchrun::writing(), benchrun::active()) || (act & crate::settings::CONFIRM != 0 && pick().cursor == Pick::RUN) {
+    if !picking(available() && !waits_for_setup(), benchrun::writing(), benchrun::active()) || (act & crate::settings::CONFIRM != 0 && pick().cursor == Pick::RUN) {
         return if act & crate::settings::CONFIRM != 0 { menu_confirm() } else { (None, false) };
     }
     pick().act(act);
@@ -416,15 +463,16 @@ fn tick() {
     if shown.0 == Some(run) {
         return;
     }
-    if let Some(lines) = benchrun::result().filter(|_| !crate::settings::menu_open()) {
-        let mut rows = vec![Row { band: Band::Title, spans: vec![span(1, "Benchmark: done", Tone::Heading)] }];
-        rows.extend(result_rows(&lines));
-        rows.push(Row { band: Band::Plain, spans: vec![span(1, "F10: the settings menu's Benchmark page runs another.", Tone::Dim)] });
-        overlay::show(Panel { columns: COLUMNS, rows });
+    if benchrun::result().is_some()
+        && !crate::settings::menu_open()
+        && let Some(report) = benchrun::report()
+    {
+        overlay::show(benchend::panel(&report));
         *shown = (Some(run), Some(Instant::now()));
     }
 }
 
+#[cfg(test)]
 const COLUMNS: u16 = 76;
 
 fn span(column: u16, text: impl Into<String>, tone: Tone) -> Span {
@@ -470,66 +518,11 @@ fn last_run_rows(lines: &[String], run: u32) -> Vec<Row> {
     rows
 }
 
-/// The result's rows: per phase and all, the frames' percentiles; where the files went.
-pub(crate) fn result_rows(lines: &[String]) -> Vec<Row> {
-    let mut rows = vec![Row {
-        band: Band::Plain,
-        spans: vec![
-            span(1, "phase", Tone::Dim),
-            span(10, "frames", Tone::Dim),
-            span(18, "avg ms", Tone::Dim),
-            span(26, "fps", Tone::Dim),
-            span(33, "p50", Tone::Dim),
-            span(40, "p90", Tone::Dim),
-            span(47, "p99", Tone::Dim),
-            span(54, "1% low fps", Tone::Dim),
-            span(66, "hitches", Tone::Dim),
-        ],
-    }];
-    for l in lines {
-        if let Some(phase) = l.strip_prefix("summary phase=").and_then(|r| r.split_whitespace().next()) {
-            let f = |k: &str| field(l, k).unwrap_or("-").to_owned();
-            let fps = field(l, "avg_ms").and_then(|v| v.parse::<f64>().ok()).filter(|v| *v > 0.0).map_or("-".to_owned(), |v| format!("{:.1}", 1000.0 / v));
-            let tone = if phase == "all" { Tone::Heading } else { Tone::Text };
-            rows.push(Row {
-                band: Band::Plain,
-                spans: vec![
-                    span(1, phase, tone),
-                    span(10, f("frames"), Tone::Value),
-                    span(18, f("avg_ms"), Tone::Value),
-                    span(26, fps, Tone::Value),
-                    span(33, f("p50_ms"), Tone::Value),
-                    span(40, f("p90_ms"), Tone::Value),
-                    span(47, f("p99_ms"), Tone::Value),
-                    span(54, f("low1_fps"), Tone::Value),
-                    span(66, f("hitch50"), Tone::Value),
-                ],
-            });
-        } else if let Some(run) = l.strip_prefix("summary run ") {
-            let f = |k: &str| field(run, k).unwrap_or("-").to_owned();
-            rows.insert(
-                0,
-                plain(format!("{} segments: {} as planned, {} differ, {} cut; checks failed {}", f("segments"), f("as_planned"), f("differs"), f("cut"), f("checks_failed")), Tone::Text),
-            );
-        } else if let Some(files) = l.strip_prefix("files ") {
-            for (i, path) in files.split_whitespace().enumerate() {
-                rows.push(plain(format!("{} {path}", if i == 0 { "CSV:" } else { "    " }), Tone::Later));
-            }
-        }
-    }
-    if !lines.iter().any(|l| l.starts_with("files ")) {
-        rows.push(plain("CSV: not written (no VICTORY_BENCH_OUT)", Tone::Fixed));
-    }
-    rows.push(plain("Shots: Run-Bench.ps1 -Shots takes them from outside; none from the menu.", Tone::Dim));
-    rows
-}
-
 /// The rows of the settings menu's Benchmark page under its title.
 pub(crate) fn menu_rows() -> Vec<Row> {
     let mut rows = Vec::new();
-    if !trainer_linked() {
-        rows.push(plain("The benchmark's flight is the Z-ROX trainer's, not linked into this run.", Tone::Fixed));
-        rows.push(plain("Turn the mod menu on (page Mods) and start Adg-Larp-NVIDIA again, or VICTORY_ZROX=1.", Tone::Fixed));
+    if !available() {
+        rows.push(plain("Not available: the benchmark does not know this build of the game.", Tone::Fixed));
         return rows;
     }
     if benchrun::writing() {
@@ -541,7 +534,7 @@ pub(crate) fn menu_rows() -> Vec<Row> {
         rows.push(plain(
             match (benchrun::started(), segment) {
                 (false, _) => "Waiting for the start: no pipeline building, the world drawn, 2 s.".to_owned(),
-                (true, Some(s)) => format!("Running: segment {s}; {done} segments done."),
+                (true, Some(s)) => benchhud::status().unwrap_or_else(|| format!("Running: segment {s}; {done} segments done.")),
                 (true, None) => format!("Running: between segments; {done} done."),
             },
             Tone::Now,
@@ -550,20 +543,29 @@ pub(crate) fn menu_rows() -> Vec<Row> {
         rows.push(plain("A/Enter: stop the benchmark.", Tone::Dim));
         return rows;
     }
-    let world = std::env::var("VICTORY_BENCH_WORLD").unwrap_or_default();
-    let clean = world.trim().eq_ignore_ascii_case("clean");
+    if waits_for_setup() {
+        rows.push(plain(SETUP_FIRST, Tone::Fixed));
+        rows.push(plain("At its first start the game shows its agreements and settings. A benchmark", Tone::Text));
+        rows.push(plain("started now would hold your input and stop there. Close this menu, go through", Tone::Text));
+        rows.push(plain("them and play until you control your character; then this page is ready.", Tone::Text));
+        return rows;
+    }
     // The run before, in short (the user, 2026-12-06: any number of runs in a row): its segments, the
     // whole run's line and its files.
     if let Some(lines) = benchrun::result() {
         rows.extend(last_run_rows(&lines, benchrun::run_number()));
         rows.push(rule_row());
     }
-    rows.extend(pick_rows(&pick()));
+    let clean = {
+        let p = pick();
+        rows.extend(pick_rows(&p));
+        p.clean
+    };
     rows.push(plain(
         if clean {
-            "Clean world (VICTORY_BENCH_WORLD=clean): no traffic, the spots cleared, all phases."
+            "The same empty world every run, to compare runs. All parts: every phase."
         } else {
-            "Real world: traffic and people as in play; street level (settle, look, route)."
+            "Differs a little every run, as play does. All parts: settle, look, route."
         },
         Tone::Text,
     ));
@@ -577,8 +579,8 @@ pub(crate) fn menu_rows() -> Vec<Row> {
 
 /// A/Enter on the Benchmark page: a note for the menu, and whether the menu closes.
 pub(crate) fn menu_confirm() -> (Option<String>, bool) {
-    if !trainer_linked() {
-        return (Some("Not linked: the mod menu on (page Mods), then start Adg-Larp-NVIDIA again.".to_owned()), false);
+    if !available() {
+        return (Some("Not available: the benchmark does not know this build of the game.".to_owned()), false);
     }
     if benchrun::writing() {
         return (Some("The last run is still being written: a moment.".to_owned()), false);
@@ -586,7 +588,11 @@ pub(crate) fn menu_confirm() -> (Option<String>, bool) {
     if benchrun::active() {
         benchrun::request_abort();
         tracing::info!("bench: stopped from the settings menu");
-        return (Some("Stopping: the trainer ends the flight.".to_owned()), false);
+        return (Some("Stopping the flight.".to_owned()), false);
+    }
+    if waits_for_setup() {
+        tracing::info!("bench: not started from the settings menu: the game's first-time setup comes first (no story save, not in play yet)");
+        return (Some(SETUP_FIRST.to_owned()), false);
     }
     // Every run its own files: the menu's are stamped with the time; a prefix given at launch gets
     // `-run<n>` from the second run of the session on (the first keeps it as given).
@@ -603,10 +609,15 @@ pub(crate) fn menu_confirm() -> (Option<String>, bool) {
     };
     // SAFETY: set from the input thread; read by `benchrun` at the run's end.
     unsafe { std::env::set_var("VICTORY_BENCH_OUT", &out) };
-    let plan = match pick().plan() {
-        Ok(plan) => plan,
-        Err(why) => return (Some(why.to_owned()), false),
+    let (plan, world) = {
+        let p = pick();
+        match p.plan() {
+            Ok(plan) => (plan, p.world()),
+            Err(why) => return (Some(why.to_owned()), false),
+        }
     };
+    // SAFETY: as above; the benchmark reads it when it takes the plan.
+    unsafe { std::env::set_var("VICTORY_BENCH_WORLD", world) };
     benchrun::request(&plan);
     tracing::info!(
         plan = %plan,
@@ -633,15 +644,27 @@ fn stamp() -> String {
 mod tests {
     use super::*;
 
-    /// (C3BENCHPICK) The page's spots and phases are the trainer's, in its order.
+    /// (C3BENCHPICK) The page's spots and phases are the flight's, in its order.
     #[test]
-    fn the_picks_name_the_trainers_spots_and_phases() {
-        let spots = include_str!("../../../zrox/mods/trainer/src/spots.rs");
+    fn the_picks_name_the_flights_spots_and_phases() {
+        let spots = include_str!("../../../mods/benchmark/src/spots.rs");
         let slugs: Vec<&str> = spots.match_indices("spot(\"").map(|(i, m)| &spots[i + m.len()..]).map(|r| &r[..r.find('"').unwrap()]).collect();
         assert_eq!(slugs, SPOTS.iter().map(|(s, _)| *s).collect::<Vec<_>>());
-        let bench = include_str!("../../../zrox/mods/trainer/src/bench.rs");
+        let bench = include_str!("../../../mods/benchmark/src/bench.rs");
         assert!(bench.contains("pub const PHASES: [Phase; 6] = [Phase::Settle, Phase::Look, Phase::Route, Phase::Climb, Phase::Circle, Phase::Dash];"));
         assert!(bench.contains("pub const STREET_PHASES: [Phase; 3] = [Phase::Settle, Phase::Look, Phase::Route];"));
+    }
+
+    /// The benchmark says that play began in the words the host looks for, and its line opens the
+    /// menu's benchmark.
+    #[test]
+    fn play_beginning_ends_the_wait_for_the_setup() {
+        assert!(include_str!("../../../mods/benchmark/src/bench.rs").contains(&format!("say!(\"{PLAY_BEGAN}\")")));
+        assert!(SETUP_FIRST.len() < COLUMNS as usize);
+        benchmark_says("bench: in");
+        assert!(!SET_UP.load(Relaxed));
+        benchmark_says("bench: play has begun");
+        assert!(SET_UP.load(Relaxed) && setup_done());
     }
 
     /// After a run has ended and its result is written, the picks take presses again; only a run
@@ -700,10 +723,17 @@ mod tests {
         p.cursor = Pick::PASSES_ROW;
         p.act(CONFIRM);
         assert_eq!(p.plan(), Ok("downtown,suburbs-south/settle,route*2".to_owned()));
-        // Up from Run wraps to Passes.
+        // Up from Run wraps to the world, which leaves the plan as it is.
         p.cursor = Pick::RUN;
         p.act(UP);
-        assert_eq!(p.cursor, Pick::PASSES_ROW);
+        assert_eq!((p.cursor, p.world()), (Pick::WORLD_ROW, "real"));
+        p.act(CONFIRM);
+        assert_eq!((p.plan(), p.world()), (Ok("downtown,suburbs-south/settle,route*2".to_owned()), "clean"));
+        let rows = pick_rows(&p);
+        assert_eq!(rows.len(), Pick::ROWS);
+        for s in rows.iter().flat_map(|r| &r.spans) {
+            assert!(s.column as usize + s.text.chars().count() <= COLUMNS as usize, "{:?}", s.text);
+        }
         // All again: every part, with the passes.
         p.cursor = Pick::ALL;
         p.act(CONFIRM);
@@ -739,27 +769,5 @@ mod tests {
         assert_eq!(press(Duration::from_millis(6100), true), Some(true));
         // And it gives up 150 s after its grace.
         assert_eq!(press(MENU_GRACE + PULSE_FOR, true), None);
-    }
-
-    #[test]
-    fn the_result_shows_each_phase_and_the_files() {
-        let lines: Vec<String> = [
-            "summary run plan=all segments=31 as_planned=28 differs=1 cut=0 unknown=0 loading=0 travel=10 checks_failed=0 ended=done 31 segments",
-            "summary phase=route segments=10 used=9 secs=210.0 frames=5040 avg_ms=41.67 p50_ms=40.10 p90_ms=48.00 p99_ms=90.00 max_ms=150.00 low1_fps=9.1 low01_fps=6.0 hitch50=40 hitch100=2",
-            "summary phase=all segments=21 used=20 secs=400.0 frames=9600 avg_ms=40.00 p50_ms=39.00 p90_ms=46.00 p99_ms=80.00 max_ms=150.00 low1_fps=10.0 low01_fps=6.0 hitch50=60 hitch100=2",
-            "files E:\\x\\bench-1-segments.csv E:\\x\\bench-1-frames.csv",
-        ]
-        .map(String::from)
-        .to_vec();
-        let rows = result_rows(&lines);
-        let text: Vec<String> = rows.iter().map(|r| r.spans.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join("|")).collect();
-        assert!(text[0].starts_with("31 segments: 28 as planned, 1 differ"), "{}", text[0]);
-        assert!(text.iter().any(|t| t == "route|5040|41.67|24.0|40.10|48.00|90.00|9.1|40"), "{text:?}");
-        assert!(text.iter().any(|t| t.starts_with("all|9600|40.00|25.0|")), "{text:?}");
-        assert!(text.iter().any(|t| t == "CSV: E:\\x\\bench-1-segments.csv"), "{text:?}");
-        assert!(text.iter().any(|t| t.trim_start() == "E:\\x\\bench-1-frames.csv"), "{text:?}");
-        // No files line: said so.
-        let rows = result_rows(&lines[..3]);
-        assert!(rows.iter().any(|r| r.spans[0].text.starts_with("CSV: not written")));
     }
 }

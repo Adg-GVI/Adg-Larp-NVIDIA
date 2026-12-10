@@ -1,6 +1,7 @@
 //! (ours, C3RELEASE) `larp.exe` started with no arguments, as from the release package
 //! (docs/topics/release.md): the game, data and cache folders from `larp-folders.ini` beside
-//! the program, asked for at the first start (and again with `larp setup`); the package's
+//! the program, asked for at the first start (and again with `larp setup`), with the add-ons
+//! the user owns (`owned_addons` in `settings.ini`, docs/topics/ultimate.md); the package's
 //! runtimes beside the program; the replacement shaders carried inside it; then the game.
 //!
 //! The environment wins over the file, as everywhere in larp: a variable already set
@@ -20,6 +21,13 @@ const FOLDERS_FILE: &str = "larp-folders.ini";
 static REPLACEMENTS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/replacements.rs"));
 /// CGBJ C3NORT: the set without ray tracing (`target/shader-replace-nort`), carried the same way.
 static REPLACEMENTS_NORT: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/replacements_nort.rs"));
+
+/// CGBJ C3OWNED: what the setup asks about: (its word in `owned_addons`, the question's words).
+const ADDONS: &[(&str, &str)] = &[
+    ("9PN4LLBR8RCH", "Do you own the Ultimate Edition (bought as such, or the upgrade)?"),
+    ("9PLVSSH8849X", "Do you own the Vintage Vice City Pack (the pre-order bonus)?"),
+    (larp_hle::modules::xstore::GTA_PLUS, "Do you have a running GTA+ subscription?"),
+];
 
 /// The three folders a play needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +119,10 @@ pub(crate) fn run() -> Result<()> {
         }
         None => setup()?,
     };
+    // Folders chosen with an earlier larp.exe, which did not ask: once.
+    if larp_hle::settings::owned_addons(&settings_file(&folders)).is_none() {
+        ask_owned(&folders);
+    }
     prepare(&at, &folders)?;
     let game = PathBuf::from(std::env::var_os("LARP_GAME_DIR").unwrap_or(folders.game.into_os_string())).join(GAME_EXE);
     crate::run::run(&game, crate::Unimplemented::Trap, false, true, None, None, None, &[])
@@ -212,8 +224,64 @@ fn read_line() -> String {
     line
 }
 
+/// The title's `settings.ini` under these folders (the environment's win).
+fn settings_file(folders: &Folders) -> PathBuf {
+    let or = |key: &str, folder: &Path| {
+        std::env::var_os(key).filter(|v| !v.is_empty()).map_or_else(|| folder.to_path_buf(), PathBuf::from)
+    };
+    crate::zrox::settings_path(&or("LARP_DATA_DIR", &folders.data), &or("LARP_GAME_DIR", &folders.game).join(GAME_EXE))
+}
+
+/// CGBJ C3OWNED: asks which of the title's add-ons the user owns and writes the answer to
+/// `settings.ini`. None is taken as owned until the user says so. Not asked while `LARP_OWNED`
+/// decides it.
+fn ask_owned(folders: &Folders) {
+    let key = larp_hle::modules::xstore::OWNED_KEY;
+    if std::env::var_os(larp_hle::modules::xstore::OWNED_ENV).is_some() {
+        return;
+    }
+    let file = settings_file(folders);
+    let was = larp_hle::settings::owned_addons(&file).map_or_else(Vec::new, |v| larp_hle::modules::xstore::store_ids(&v).0);
+    println!(
+        "\nWhich add-ons do you own? The game gives what they hold. Say yes only to what you have on your own\n\
+         console account. Y or N, then Enter; Enter alone keeps the answer in capitals."
+    );
+    let owned = owned_answers(&was, |question, was| {
+        println!("  {question} {}", if was { "[Y/n]" } else { "[y/N]" });
+        read_line()
+    });
+    match larp_hle::settings::set_owned_addons(&file, &owned) {
+        Ok(()) => println!(
+            "  {} ({key} in {}; `larp.exe setup` asks again)\n",
+            if owned.is_empty() { "None owned.".to_owned() } else { format!("Owned: {}.", owned.join(", ")) },
+            file.display()
+        ),
+        Err(e) => println!("  Not written to {} ({e}): no add-on is taken as owned.\n", file.display()),
+    }
+}
+
+/// The owned ids after asking for each of [`ADDONS`]: a yes adds it, a no takes it out, anything
+/// else keeps what `was`; other ids the user named in the file stay.
+fn owned_answers(was: &[String], mut ask: impl FnMut(&str, bool) -> String) -> Vec<String> {
+    let mut owned = was.to_vec();
+    for (id, question) in ADDONS {
+        let had = owned.iter().any(|o| o == id);
+        let has = match ask(question, had).trim().to_ascii_lowercase().as_str() {
+            "y" | "yes" => true,
+            "n" | "no" => false,
+            _ => had,
+        };
+        if has && !had {
+            owned.push((*id).to_owned());
+        } else if !has {
+            owned.retain(|o| o != id);
+        }
+    }
+    owned
+}
+
 /// The first start's questions (and `larp setup`'s): the three folders, by Windows' folder
-/// picker, checked, confirmed, written to `larp-folders.ini`.
+/// picker, checked, confirmed, written to `larp-folders.ini`; then the add-ons ([`ask_owned`]).
 pub(crate) fn setup() -> Result<Folders> {
     let at = exe_dir()?;
     let file = at.join(FOLDERS_FILE);
@@ -272,6 +340,7 @@ pub(crate) fn setup() -> Result<Folders> {
         std::fs::write(&file, folders.text())
             .with_context(|| format!("writing {} (larp.exe needs a folder it may write to)", file.display()))?;
         println!("Written to {}.\n", file.display());
+        ask_owned(&folders);
         return Ok(folders);
     }
 }
@@ -315,6 +384,48 @@ mod tests {
         let f = Folders { game: r"E:\GTA 6".into(), data: r"D:\Larp Data".into(), cache: r"D:\Larp Cache".into() };
         assert_eq!(Folders::parse(&f.text()), Some(f));
         assert_eq!(Folders::parse("[folders]\ngame = x\ndata = y\n"), None, "all three or none");
+    }
+
+    /// No add-on is owned unless the user says yes; a later answer adds or takes out only its own.
+    #[test]
+    fn only_a_yes_makes_an_addon_owned() {
+        let says = |was: &[&str], answers: [&str; 3]| {
+            let was: Vec<String> = was.iter().map(|s| (*s).to_owned()).collect();
+            let mut answers = answers.into_iter();
+            owned_answers(&was, |_, _| answers.next().unwrap().to_owned())
+        };
+        let (ultimate, vintage, plus) = (ADDONS[0].0, ADDONS[1].0, ADDONS[2].0);
+        assert!(says(&[], ["", "", ""]).is_empty(), "Enter alone is no");
+        assert!(says(&[], ["n\r\n", "what", "no"]).is_empty());
+        assert_eq!(says(&[], ["", "Y\r\n", ""]), [vintage]);
+        assert_eq!(says(&[], ["yes", "y", "y"]), [ultimate, vintage, plus]);
+        assert_eq!(says(&[ultimate, vintage, plus], ["", "n", "n"]), [ultimate]);
+        assert_eq!(says(&["9ABCDEFGHIJK", ultimate], ["n", "", ""]), ["9ABCDEFGHIJK"], "ids of the user's own stay");
+    }
+
+    /// The answer in `settings.ini`: a new file with its defaults, then the line changed in place.
+    #[test]
+    fn the_answer_is_written_to_the_settings_file() {
+        use larp_hle::settings::{owned_addons, set_owned_addons};
+        let dir = std::env::temp_dir().join(format!("larp-owned-test-{}", std::process::id()));
+        let file = dir.join("7952987A").join("settings.ini");
+        assert_eq!(owned_addons(&file), None, "not asked yet");
+        set_owned_addons(&file, &[]).unwrap();
+        assert_eq!(owned_addons(&file).as_deref(), Some("default"));
+        set_owned_addons(&file, &[ADDONS[0].0.to_owned(), ADDONS[1].0.to_owned()]).unwrap();
+        assert_eq!(owned_addons(&file).as_deref(), Some("9PN4LLBR8RCH, 9PLVSSH8849X"));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(text.matches("\nowned_addons = ").count(), 1);
+        assert!(text.contains("[picture]"), "the defaults stay");
+        // A file of an earlier larp.exe, without the line.
+        std::fs::write(&file, "[picture]\nreflex = on\n\n[game]\nrumble = 70\n").unwrap();
+        assert_eq!(owned_addons(&file), None);
+        set_owned_addons(&file, &[]).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "[picture]\nreflex = on\n\n[game]\nrumble = 70\nowned_addons = default\n"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

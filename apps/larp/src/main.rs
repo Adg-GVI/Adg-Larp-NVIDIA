@@ -6,6 +6,7 @@
 mod agility;
 mod census;
 mod copyback;
+mod gtaplus; // CGBJ C3OWNED
 mod heap_events;
 mod hooks;
 mod inspect;
@@ -21,7 +22,7 @@ mod subrender;
 // CGBJ C3HANG: the title's entity map looked up without a hang.
 mod titlefix;
 mod translate;
-// (ours, C3BENCH) The Z-ROX trainer linked into the title (the benchmark's flight).
+// (ours, C3MENU) The Z-ROX trainer linked into the title (the mod menu).
 mod zrox;
 
 use std::path::PathBuf;

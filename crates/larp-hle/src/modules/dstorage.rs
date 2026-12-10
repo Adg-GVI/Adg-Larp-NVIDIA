@@ -1022,34 +1022,8 @@ fn unpack(request: &Request, bc: u8, tables: Option<&Tables>, source: &[u8], out
         Some(tables) => stats::timed(Phase::Unpack, || bcpack::decode(bc, source, out, tables))
             .map(|()| out.len())
             .map_err(|e| fail(request, INVALID_DATA, &e.to_string())),
-        None => inflate(source, out)
-            // CGBJ (C3INPUT): our key glyphs rewrite the button icon movie as it is read.
-            .inspect(|&n| {
-                if super::vinput::ours() {
-                    super::vinput::keyglyphs::inflated(&mut out[..n], &|at, buf| read_file_at(request, at, buf));
-                }
-            })
-            .map_err(|hr| fail(request, hr, "zlib")),
+        None => inflate(source, out).map_err(|hr| fail(request, hr, "zlib")),
     }
-}
-
-/// CGBJ (C3INPUT): `buf.len()` bytes at `at` of the request's file (the key
-/// glyphs read the title's font there); false for a memory source or a
-/// failed read.
-fn read_file_at(request: &Request, at: u64, buf: &mut [u8]) -> bool {
-    if request.options & MEMORY_SOURCE != 0 {
-        return false;
-    }
-    // SAFETY: a file object we created; the title keeps it open.
-    let file = &unsafe { &*request.source.cast::<Instance<File>>() }.state.file;
-    let mut done = 0;
-    while done < buf.len() {
-        match file.seek_read(&mut buf[done..], at + done as u64) {
-            Ok(0) | Err(_) => return false,
-            Ok(n) => done += n,
-        }
-    }
-    true
 }
 
 /// Inflates a zlib stream into `out`, returning the bytes written. A stream

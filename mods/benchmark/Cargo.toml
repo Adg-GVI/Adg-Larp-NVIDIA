@@ -1,0 +1,18 @@
+[package]
+name = "larp-benchmark"
+description = "The built-in benchmark: the fixed flight through chosen spots of the game."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "benchmark"
+
+[dependencies]
+larp-loader.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

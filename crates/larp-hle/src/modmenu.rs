@@ -1,15 +1,16 @@
-//! (ours, C3MENU) The mod menu and our key map on core 3 (docs/topics/core3-additions.md "Mod menu
+//! (ours, C3MENU) The mod menu and the keys on core 3 (docs/topics/core3-additions.md "Mod menu
 //! (C3MENU)").
 //!
 //! - **The mod menu** is the Z-ROX trainer's own: linked into the title (`apps/larp` `zrox.rs`),
-//!   drawn by the title's Scaleform from the trainer's movie (`zrox/crates/zrox/menu`), driven by the
+//!   drawn by the title's Scaleform from the trainer's movie (`mods/zrox/crates/zrox/menu`), driven by the
 //!   title's keyboard table and our input's shared page (`vinput::gameinput` `menu_share`). Nothing
 //!   of it is drawn here. What is here: whether it is linked ([`wanted`]: `VICTORY_ZROX`, then
 //!   `VICTORY_BENCH`, then `mod_menu` in `settings.ini`), and the F10 menu's **Mods** page: that
 //!   setting, this run's state, where its keys are set and a row that opens the mod menu.
-//! - **The Keys page** of the F10 menu: our key map's actions per map and their keys
-//!   (`vinput::kbm::KeysPage`, the main tree's KEYS page); A on an action waits for the next key or
-//!   mouse button (`vinput::glue::menu::input` feeds [`capture`]), Esc or B keeps the old one.
+//! - **The Keys page** of the F10 menu: what the keys do, per group, and the mouse's settings
+//!   (`larp_controls::bindings`, docs/topics/controls.md "Keyboard and mouse"); A on a function waits
+//!   for the next key or mouse button (`vinput::glue::menu::input` feeds [`capture`]), Esc or B keeps
+//!   the old one.
 //!
 //! One key opens one menu: F10 (and our F1/F6) larp's settings menu; F4 (the Xbox button, RB +
 //! D-pad left) the mod menu. The trainer's other keys keep off ours and larp's (`apps/larp/zrox.toml`,
@@ -46,18 +47,15 @@ pub struct Wanted {
     pub fixed: Option<String>,
 }
 
-/// The choice from `VICTORY_ZROX` (`1` on, `0` off; it wins), `VICTORY_BENCH` (a benchmark asked
-/// for at launch links it) and the file's `mod_menu` (`on`, `off`, `default`), else [`DEFAULT_ON`].
-pub fn wanted(zrox: Option<&str>, bench: Option<&str>, file: Option<&str>) -> Wanted {
+/// The choice from `VICTORY_ZROX` (`1` on, `0` off; it wins) and the file's `mod_menu` (`on`, `off`,
+/// `default`), else [`DEFAULT_ON`].
+pub fn wanted(zrox: Option<&str>, file: Option<&str>) -> Wanted {
     let mut problems = Vec::new();
     match zrox.map(str::trim) {
         Some("1") => return Wanted { link: true, why: "VICTORY_ZROX=1".into(), problems, fixed: Some("VICTORY_ZROX=1".into()) },
         Some("0") => return Wanted { link: false, why: "VICTORY_ZROX=0".into(), problems, fixed: Some("VICTORY_ZROX=0".into()) },
         Some("") | None => {}
         Some(other) => problems.push(format!("VICTORY_ZROX={other} is not 0 or 1, not used")),
-    }
-    if let Some(b) = bench.map(str::trim).filter(|b| !b.is_empty()) {
-        return Wanted { link: true, why: format!("VICTORY_BENCH={b}"), problems, fixed: Some("VICTORY_BENCH".into()) };
     }
     let from_file = match file.map(str::trim) {
         Some(v) => match parse_switch(v) {
@@ -189,7 +187,9 @@ pub(crate) struct Outcome {
 }
 
 /// The menu's action bits (`crate::settings`).
-use crate::settings::{CONFIRM, DOWN, UP};
+use crate::settings::{CONFIRM, DOWN, LEFT, RIGHT, UP};
+
+use larp_controls::bindings;
 
 /// Rows shown at once on the Keys page; the list scrolls past them.
 const VISIBLE: usize = 12;
@@ -215,6 +215,15 @@ fn choice_row(selected: bool, label: &str, value: String, value_tone: Tone, when
             span(60, when, when_tone),
         ],
     }
+}
+
+/// A row of the Keys page: what it is, its key or value, a hint. The names there are longer than the
+/// other pages'.
+fn key_row(selected: bool, label: &str, value: String, value_tone: Tone, hint: &str) -> Row {
+    let mut row = choice_row(selected, label, value, value_tone, hint, Tone::Dim);
+    row.spans[1].column = 44;
+    row.spans[2].column = 62;
+    row
 }
 
 /// `act` (the menu's action bits) on our page `page`.
@@ -244,6 +253,7 @@ pub(crate) fn rows(page: Page) -> Vec<Row> {
 pub(crate) fn hints(page: Page) -> &'static str {
     match page {
         Page::Keys if state().capture.is_some() => "Press the new key or mouse button   Esc/B keep the old one",
+        Page::Keys if takes_sideways(page) => "Up/Down move   Left/Right change   Tab or LB/RB page   B/Esc close   F10 hide",
         _ => "Up/Down move   A/Enter change   Left/Right page   B/Esc close   F10 hide",
     }
 }
@@ -387,44 +397,66 @@ fn mods_rows(s: &State) -> Vec<Row> {
 
 // --- The Keys page ---
 
-fn bindings() -> Option<&'static dyn crate::modules::vinput::glue::menu::KeyBindings> {
-    crate::modules::vinput::glue::menu::key_bindings()
+/// Whether the page's keys are in use (larp's own input has none of them).
+fn have_keys() -> bool {
+    crate::modules::vinput::ours()
 }
 
-/// The Keys page's rows below the map row: each action, then the reset row.
+/// The page's groups: the keys' (`bindings::GROUP_TITLES`) and, last, the mouse's settings.
+const MOUSE: usize = bindings::GROUP_TITLES.len();
+
+fn group_title(map: usize) -> &'static str {
+    bindings::GROUP_TITLES.get(map).copied().unwrap_or("Mouse")
+}
+
+/// The Keys page's rows between the group row and the reset row: what it is and its key or value.
 fn key_rows(map: usize) -> Vec<(String, String)> {
-    bindings().map_or_else(Vec::new, |b| b.actions(map))
+    if map == MOUSE {
+        return bindings::mouse_settings().into_iter().map(|(name, value)| (name.to_owned(), value)).collect();
+    }
+    bindings::functions(map).into_iter().map(|f| (f.name, larp_controls::config::key_name(f.key))).collect()
+}
+
+/// Whether Left and Right are the page's now, not the menu's: on a setting of the mouse.
+pub(crate) fn takes_sideways(page: Page) -> bool {
+    let s = state();
+    page == Page::Keys && have_keys() && s.map == MOUSE && (1..=key_rows(MOUSE).len()).contains(&s.keys_at)
 }
 
 fn act_keys(s: &mut State, act: u32) -> Outcome {
-    let Some(b) = bindings() else { return Outcome::default() };
+    if !have_keys() {
+        return Outcome::default();
+    }
     let actions = key_rows(s.map);
-    // The map row, the actions, the reset row.
+    // The group row, the functions or settings, the reset row.
     let n = actions.len() + 2;
     s.keys_at = s.keys_at.min(n - 1);
+    let at = s.keys_at;
     if act & (UP | DOWN) != 0 {
         s.reset_armed = false;
-        s.keys_at = if act & UP != 0 { (s.keys_at + n - 1) % n } else { (s.keys_at + 1) % n };
-    } else if act & CONFIRM != 0 {
-        let at = s.keys_at;
+        s.keys_at = if act & UP != 0 { (at + n - 1) % n } else { (at + 1) % n };
+    } else if act & (CONFIRM | LEFT | RIGHT) != 0 {
+        let label = at.checked_sub(1).and_then(|i| actions.get(i)).map_or("", |a| a.0.as_str());
+        let armed = std::mem::take(&mut s.reset_armed);
         if at == 0 {
-            s.map = (s.map + 1) % b.maps().len();
-            s.reset_armed = false;
+            s.map = (s.map + 1) % (MOUSE + 1);
         } else if at == n - 1 {
-            if s.reset_armed {
-                s.reset_armed = false;
-                s.note = Some(match b.reset() {
-                    Ok(()) => ("Every key is back to its default (the old keymap.txt kept as .bak).".into(), Tone::Now),
+            if armed {
+                s.note = Some(match bindings::reset() {
+                    Ok(()) => ("Keys and mouse are back to their defaults (the old controls.txt kept as controls.bak).".into(), Tone::Now),
                     Err(e) => (format!("Not reset: {e}"), Tone::Fixed),
                 });
             } else {
                 s.reset_armed = true;
-                s.note = Some(("A/Enter again: every key back to its default.".into(), Tone::Later));
+                s.note = Some(("A/Enter again: every key and the mouse back to the defaults.".into(), Tone::Later));
             }
+        } else if s.map == MOUSE {
+            s.note = Some(match bindings::change_mouse(at - 1, act & LEFT != 0) {
+                Ok(value) => (format!("{label}: {value} (saved)."), Tone::Now),
+                Err(e) => (format!("{label}: not changed ({e})."), Tone::Fixed),
+            });
         } else {
-            s.reset_armed = false;
             s.capture = Some(Capture::new(s.map, at - 1));
-            let label = actions.get(at - 1).map_or("", |a| a.0.as_str());
             s.note = Some((format!("{label}: press the new key or mouse button (Esc or B: keep the old one)."), Tone::Now));
         }
     }
@@ -438,30 +470,32 @@ fn act_keys(s: &mut State, act: u32) -> Outcome {
 }
 
 fn keys_rows(s: &State) -> Vec<Row> {
-    let Some(b) = bindings() else {
+    if !have_keys() {
         return vec![
-            plain("Our key map is not in use (VICTORY_INPUT=larp or VICTORY_KBM=0); larp's keys", Tone::Fixed),
-            plain("are in its bindings.ini.", Tone::Fixed),
+            plain("These keys are not in use (VICTORY_INPUT=larp); larp's own are in its", Tone::Fixed),
+            plain("bindings.ini.", Tone::Fixed),
         ];
-    };
-    let mut rows = vec![plain("Our key map (keymap.txt in the data folder; written at once, read live).", Tone::Dim), rule()];
+    }
+    let mut rows = vec![plain("Your changes are in controls.txt in the data folder; they count at once.", Tone::Dim), rule()];
     let actions = key_rows(s.map);
-    let maps = b.maps();
     let mut all: Vec<Row> = Vec::new();
-    all.push(choice_row(s.keys_at == 0, "Map", format!("< {} >", maps.get(s.map).copied().unwrap_or("?")), Tone::Value, "", Tone::Dim));
+    all.push(key_row(s.keys_at == 0, "Keys for", group_title(s.map).to_owned(), Tone::Value, "A/Enter: next"));
     for (i, (label, keys)) in actions.iter().enumerate() {
         let waiting = s.capture.as_ref().is_some_and(|c| c.action == i && c.map == s.map);
-        let value = if waiting { "press a key ...".to_owned() } else { keys.clone() };
-        all.push(choice_row(s.keys_at == i + 1, label, value, if waiting { Tone::Now } else { Tone::Value }, "", Tone::Dim));
+        let value = match (waiting, s.map == MOUSE) {
+            (true, _) => "press a key ...".to_owned(),
+            (_, true) => format!("< {keys} >"),
+            _ => keys.clone(),
+        };
+        all.push(key_row(s.keys_at == i + 1, label, value, if waiting { Tone::Now } else { Tone::Value }, ""));
     }
     let reset = actions.len() + 1;
-    all.push(choice_row(
+    all.push(key_row(
         s.keys_at == reset,
-        "Reset keys",
+        "Reset keys and mouse",
         if s.reset_armed { "A/Enter again".into() } else { "A/Enter".into() },
         if s.reset_armed { Tone::Later } else { Tone::Value },
         "",
-        Tone::Dim,
     ));
     let top = s.keys_top.min(all.len().saturating_sub(1));
     rows.extend(all.into_iter().skip(top).take(VISIBLE));
@@ -541,10 +575,9 @@ pub(crate) fn capture(down: &[u8], cancel: bool) -> bool {
     s.note = Some(match got {
         Got::Cancelled | Got::Waiting => (format!("{label}: not changed."), Tone::Dim),
         Got::Refused(_) => (format!("{label}: not changed (F10 opens this menu)."), Tone::Fixed),
-        Got::Key(vk) => match bindings().map(|b| b.bind(map, action, vk)) {
-            Some(Ok(name)) => (format!("{label}: {name} (saved)."), Tone::Now),
-            Some(Err(e)) => (format!("{label}: not bound ({e})."), Tone::Fixed),
-            None => ("No key map.".into(), Tone::Fixed),
+        Got::Key(vk) => match bindings::bind(map, action, vk.into()) {
+            Ok(note) => (format!("{label}: {note} (saved)."), Tone::Now),
+            Err(e) => (format!("{label}: not bound ({e})."), Tone::Fixed),
         },
     });
     true
@@ -555,22 +588,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_environment_then_a_benchmark_then_the_file_decide_the_link() {
-        let w = wanted(None, None, None);
+    fn the_environment_then_the_file_decide_the_link() {
+        let w = wanted(None, None);
         assert_eq!((w.link, w.fixed.as_deref()), (DEFAULT_ON, None), "{w:?}");
-        assert!(wanted(None, None, Some("on")).link);
-        assert!(wanted(None, None, Some(" ON ")).link);
-        assert!(!wanted(None, None, Some("off")).link);
-        assert_eq!(wanted(None, None, Some("default")).link, DEFAULT_ON);
-        let bad = wanted(None, None, Some("yes"));
+        assert!(wanted(None, Some("on")).link);
+        assert!(wanted(None, Some(" ON ")).link);
+        assert!(!wanted(None, Some("off")).link);
+        assert_eq!(wanted(None, Some("default")).link, DEFAULT_ON);
+        let bad = wanted(None, Some("yes"));
         assert_eq!((bad.link, bad.problems.len()), (DEFAULT_ON, 1), "{bad:?}");
-        let bench = wanted(None, Some("all"), Some("off"));
-        assert!(bench.link && bench.fixed.is_some(), "a benchmark at launch links it: {bench:?}");
-        assert_eq!(wanted(None, Some(" "), None).link, DEFAULT_ON, "an empty VICTORY_BENCH asks for nothing");
-        let env = wanted(Some("0"), Some("all"), Some("on"));
+        let env = wanted(Some("0"), Some("on"));
         assert!(!env.link && env.fixed.as_deref() == Some("VICTORY_ZROX=0"), "{env:?}");
-        assert!(wanted(Some("1"), None, Some("off")).link);
-        let odd = wanted(Some("2"), None, Some("on"));
+        assert!(wanted(Some("1"), Some("off")).link);
+        let odd = wanted(Some("2"), Some("on"));
         assert!(odd.link && odd.problems.len() == 1 && odd.fixed.is_none(), "{odd:?}");
     }
 
@@ -597,31 +627,65 @@ mod tests {
     }
 
     /// The trainer reads the title's keyboard table, which gets no key while one of our menus or
-    /// larp's has the input: a trainer key on a key of ours would open that instead (Shift+F6
-    /// opened the settings menu, F6 being `Settings` whatever Shift does). So no trainer key's own
-    /// key is one our default key map binds (`keymap.example.txt`, the defaults: kbm's test) or
-    /// one larp takes (F3 its panel, F7 its capture, F10 its menu).
+    /// larp's has the input: a trainer key on one of those would open that instead. So no trainer
+    /// key's own key is bound by default, nor larp's (F1, F6 and F10 its menu, F3 its panel, F7 its
+    /// capture).
     #[test]
-    fn the_trainers_keys_keep_off_ours_and_larps() {
-        const LARPS: [&str; 3] = ["F3", "F7", "F10"];
-        let ours: Vec<String> = include_str!("../../../keymap.example.txt")
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.starts_with('#') && !l.starts_with("mouse "))
-            .filter_map(|l| {
-                let (lhs, rhs) = l.split_once('=')?;
-                let key = lhs.split_whitespace().nth(1)?;
-                (!rhs.trim().is_empty()).then(|| key.to_ascii_lowercase())
-            })
-            .collect();
-        assert!(ours.iter().any(|k| k == "f6") && ours.iter().any(|k| k == "f8"), "{ours:?}");
+    fn the_trainers_keys_keep_off_the_bindings_and_larps() {
+        const LARPS: [&str; 5] = ["F1", "F3", "F6", "F7", "F10"];
+        let ours: Vec<String> = bindings::used().into_iter().map(|(k, _)| larp_controls::config::key_name(k)).collect();
+        assert!(ours.iter().any(|k| k == "Space") && ours.iter().any(|k| k == "W"), "{ours:?}");
         for (key, what) in trainer_keys(TRAINER_SETTINGS) {
             if key == "none" {
                 continue;
             }
             let base = key.rsplit('+').next().unwrap().trim().to_ascii_lowercase();
             assert!(!LARPS.iter().any(|l| l.eq_ignore_ascii_case(&base)), "{what} on {key}: larp's key");
-            assert!(!ours.contains(&base), "{what} on {key}: our key map's");
+            assert!(!ours.iter().any(|k| k.eq_ignore_ascii_case(&base)), "{what} on {key}: bound by default");
+        }
+    }
+
+    /// The Keys page lists every group and the mouse, and changes a mouse setting sideways there only.
+    #[test]
+    fn the_keys_page_goes_round_the_groups_and_the_mouse() {
+        let _one = TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let text = || -> Vec<String> { rows(Page::Keys).iter().flat_map(|r| r.spans.iter().map(|s| s.text.clone())).collect() };
+        {
+            let mut s = state();
+            (s.map, s.keys_at, s.keys_top) = (0, 0, 0);
+        }
+        for group in 0..MOUSE {
+            assert!(text().iter().any(|t| t == group_title(group)), "{:?}", text());
+            assert!(!key_rows(group).is_empty(), "{}", group_title(group));
+            assert!(key_rows(group).iter().all(|(name, key)| !name.is_empty() && !key.is_empty()), "{:?}", key_rows(group));
+            assert!(!takes_sideways(Page::Keys));
+            act(Page::Keys, CONFIRM);
+        }
+        assert!(text().iter().any(|t| t == "Mouse") && text().iter().any(|t| t == "Mouse sensitivity"), "{:?}", text());
+        assert!(!takes_sideways(Page::Keys), "on the group row the menu turns its pages");
+        act(Page::Keys, DOWN);
+        assert!(takes_sideways(Page::Keys));
+        act(Page::Keys, UP);
+        act(Page::Keys, CONFIRM);
+        assert_eq!(state().map, 0, "round again");
+    }
+
+    /// No name on the Keys page runs into its key, and no key out of the menu (76 columns).
+    #[test]
+    fn the_keys_pages_names_and_keys_fit() {
+        let fits = |row: Row| {
+            let mut ends = row.spans.iter().skip(1).map(|s| usize::from(s.column)).chain([76]);
+            for s in &row.spans {
+                let end = usize::from(s.column) + s.text.chars().count();
+                assert!(s.text.is_empty() || end < ends.next().unwrap() + 1, "{:?}", row.spans.iter().map(|s| &s.text).collect::<Vec<_>>());
+            }
+        };
+        for map in 0..=MOUSE {
+            fits(key_row(false, "Keys for", group_title(map).to_owned(), Tone::Value, "A/Enter: next"));
+            for (name, key) in key_rows(map) {
+                fits(key_row(false, &format!("{name} "), key, Tone::Value, ""));
+                fits(key_row(false, &name, "press a key ...".into(), Tone::Value, ""));
+            }
         }
     }
 
@@ -653,7 +717,7 @@ mod tests {
     #[test]
     fn the_mods_page_flips_the_file_and_the_environment_wins() {
         let _one = TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        set_wanted(wanted(None, None, None), None);
+        set_wanted(wanted(None, None), None);
         set_link(false, "mod_menu default (off)");
         {
             let mut s = state();
@@ -672,7 +736,7 @@ mod tests {
         assert_eq!(out, Outcome::default());
         assert!(state().note.as_ref().is_some_and(|n| n.0.starts_with("Not linked")));
         // Fixed by the environment.
-        set_wanted(wanted(Some("1"), None, Some("off")), Some("off"));
+        set_wanted(wanted(Some("1"), Some("off")), Some("off"));
         act(Page::Mods, UP);
         assert_eq!(act(Page::Mods, CONFIRM).save, None);
         assert!(state().note.as_ref().is_some_and(|n| n.0.contains("VICTORY_ZROX=1")));
@@ -693,7 +757,7 @@ mod tests {
         let path = dir.join("settings.ini");
         std::fs::write(&path, "; kept\n[picture]\nreflex = on\n\n[mods]\nmod_menu = off\n").unwrap();
         crate::settings::load(path.clone());
-        set_wanted(wanted(None, None, Some("off")), Some("off"));
+        set_wanted(wanted(None, Some("off")), Some("off"));
         state().mods_at = 0;
         let press = |held: u32| {
             crate::settings::input(held, true);

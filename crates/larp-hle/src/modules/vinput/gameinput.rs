@@ -1,8 +1,9 @@
 //! `gameinput.dll`: input devices from the host. Gamepads come from XInput
-//! (host slots 0-3); keys and the mouse drive one stand-in gamepad, laid out
-//! as on the series' PC releases ([`super::kbm`]; with `VICTORY_KBM=0` and
-//! for scripted keys, the old table `FALLBACK_BUTTONS`). The keyboard is a device of its own
-//! too. A poll thread turns host state into readings (a new one per change)
+//! (host slots 0-3) and, for a Sony pad, from HID ([`sony`]); they are one pad
+//! for the title, which is there whether a host pad is or not. The keyboard is
+//! a device of its own: the title fills its key table from it, which the
+//! controls read (`larp-controls`, [`super::keyboard`]). Only the scripted keys
+//! (`VICTORY_KEYS`) are a pad's buttons too (`FALLBACK_BUTTONS`). A poll thread turns host state into readings (a new one per change)
 //! and runs device callbacks on connect and disconnect.
 #![allow(non_snake_case)]
 // Title code calls these through the objects, passing pointers the real API
@@ -69,7 +70,7 @@ const DEVICES: usize = PADS + 2;
 const HISTORY: usize = 256;
 const POLL: Duration = Duration::from_millis(4);
 
-/// The keyboard's stand-in gamepad (virtual key, button); README lists it.
+/// The scripted keys' gamepad (virtual key, button); README lists it.
 /// Sticks: W/A/S/D left, I/J/K/L right; triggers Z and C.
 const FALLBACK_BUTTONS: [(u8, u32); 14] = [
     (0x1B, MENU), // Esc
@@ -121,8 +122,8 @@ trait Source: Send {
     fn keys(&mut self) -> Vec<KeyState>;
     /// Motor speeds: low frequency (left), high frequency (right).
     fn rumble(&mut self, slot: usize, low: u16, high: u16);
-    /// The stand-in pad for `keys` (the keys [`Source::keys`] gave), when
-    /// the source makes it itself ([`super::kbm`]); else [`fallback`].
+    /// The pad that is always there, for `keys` (the keys [`Source::keys`]
+    /// gave), when the source makes it itself; else [`fallback`].
     fn stand_in(&mut self, _keys: &[KeyState]) -> Option<PadState> {
         None
     }
@@ -542,28 +543,32 @@ impl Hub {
         // START GAME in the menu at the title's start screen: A, as the
         // Enter or A that picked it would have been.
         #[cfg(windows)]
-        if !ours && crate::modules::vinput::glue::menu::start_press(Instant::now()) {
-            stand_in.buttons |= A;
-            if let Some(pad) = pads[0].as_mut() {
-                pad.buttons |= A;
-            }
-        }
+        let mut accept = !ours && crate::modules::vinput::glue::menu::start_press(Instant::now());
         // The auto-start (`VICTORY_AUTOSTART`, docs/topics/controls.md,
         // "Hotkeys, benchmark input block, auto-start, focus"): its pick and its A pulses, driven from here at
         // every poll; A as from the stand-in pad and pad 0.
         #[cfg(windows)]
-        if crate::modules::vinput::glue::menu::autostart::press(Instant::now()) && !ours {
+        {
+            accept |= crate::modules::vinput::glue::menu::autostart::press(Instant::now()) && !ours;
+        }
+        // While the keyboard is played with, "accept" is on its key only (the
+        // pad's A is off the title's table), so both are pressed.
+        #[cfg(windows)]
+        if accept {
             stand_in.buttons |= A;
             if let Some(pad) = pads[0].as_mut() {
                 pad.buttons |= A;
             }
+            if let Some(vk) = super::keyboard::accept_key()
+                && !keys.iter().any(|k| k.virtual_key == vk)
+            {
+                keys.push(host::key_state(vk));
+            }
         }
-        #[cfg(windows)]
-        crate::modules::vinput::glue::allow_activation_when_due();
         // The Z-ROX mod menu: it reads the host pads' buttons from the page,
         // the Xbox button opens and closes it, and while it is open the
-        // buttons that drive it are held back from the title, and the keys'
-        // pad gives nothing (the menu has the keyboard; the mouse still looks).
+        // buttons that drive it are held back from the title, and the keys do
+        // nothing in the game (the menu has the keyboard; the mouse still looks).
         // It moves beside our stats panel while that is shown.
         let buttons = pads.iter().flatten().fold(0, |all, p| all | p.buttons);
         #[cfg(windows)]
@@ -575,8 +580,8 @@ impl Hub {
         let asked = crate::modules::vinput::glue::mod_menu_press() && !blocking;
         #[cfg(not(windows))]
         let asked = false;
-        // CGBJ: our key map's keys for the trainer's clash check, again whenever the map changes.
-        self.menu.publish_keys(super::kbm::keys_version(), super::kbm::taken_keys);
+        // CGBJ: the bindings' keys for the trainer's clash check, again whenever they change.
+        self.menu.publish_keys(larp_controls::bindings::version(), super::keyboard::taken_keys);
         let held = self
             .menu
             .exchange(buttons & !GUIDE, buttons & GUIDE != 0 || asked, panel, Instant::now());
@@ -586,6 +591,10 @@ impl Hub {
         if held != 0 {
             stand_in = PadState::default();
         }
+        // The controls: no key or mouse while a benchmark or our menu has the
+        // input; with the trainer's menu open the keys are its.
+        larp_controls::set_held(blocking || ours);
+        larp_controls::set_keys_away(held != 0);
         stand_in.buttons &= !GUIDE;
         let events = self
             .state()
@@ -657,39 +666,6 @@ impl State {
         events
     }
 
-    /// At a read of the pad: the stand-in's state with the mouse's right
-    /// stick (`left`: its left stick, the title's map's cursor), a new
-    /// reading when that changed. The mouse wins over keys.
-    fn look(&mut self, devices: &[Device; DEVICES], stick: (f32, f32), left: bool, now: u64) {
-        let slot = &mut self.slots[FALLBACK];
-        let Some(mut pad) = self.polled.filter(|_| slot.connected) else {
-            return;
-        };
-        if stick != (0.0, 0.0) {
-            if left {
-                (pad.left_x, pad.left_y) = stick;
-            } else {
-                (pad.right_x, pad.right_y) = stick;
-            }
-        }
-        let value = Value::Pad(pad);
-        if slot.history.back().is_some_and(|r| r.value == value) {
-            return;
-        }
-        slot.sequence += 1;
-        if slot.history.len() == HISTORY {
-            slot.history.pop_front();
-        }
-        slot.history.push_back(Ref::new(Reading {
-            vtable: &READING,
-            refs: AtomicU32::new(1),
-            device: &devices[FALLBACK],
-            sequence: slot.sequence,
-            timestamp: now,
-            value,
-        }));
-    }
-
     /// Records a device's state: a reading when it changed, callbacks when
     /// the device came or went.
     fn update(
@@ -737,7 +713,7 @@ impl State {
 }
 
 /// A page shared with the Z-ROX mod menu running inside the title
-/// (`crates/victory-zrox`, `zrox/`). From the Z-ROX author's patch for CGBJ
+/// (`crates/victory-zrox`, `mods/zrox/`). From the Z-ROX author's patch for CGBJ
 /// (`cgbj-controller-hold.patch`), with the Xbox button added (version 2):
 ///
 /// * we publish the host pads' buttons, which the menu reads for its D-pad,
@@ -1113,21 +1089,6 @@ extern "system" fn timestamp(_: This) -> u64 {
     now()
 }
 
-/// Our settings menu is open, or a benchmark holds the input: the mouse
-/// moves nothing in the title (the camera's look and the map's cursor ask
-/// here too).
-pub(crate) fn settings_menu_open() -> bool {
-    if blocking() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        crate::modules::vinput::glue::menu::open()
-    }
-    #[cfg(not(windows))]
-    false
-}
-
 extern "system" fn current_reading(
     this: This,
     kind: u32,
@@ -1135,15 +1096,6 @@ extern "system" fn current_reading(
     out: Out,
 ) -> HRESULT {
     let hub = hub(this);
-    if kind & GAMEPAD_KIND != 0 && (device.is_null() || hub.index(device) == Some(FALLBACK)) {
-        // The mouse's movement since the title's last read, as it reads.
-        let now = now();
-        if let Some(read) = super::kbm::read_look(Duration::from_micros(now))
-            && !settings_menu_open()
-        {
-            hub.state().look(&hub.devices, read.stick, read.left, now);
-        }
-    }
     let hr = newest_reading(hub, kind, device, out);
     trace::call("GetCurrentReading", || {
         format!("kind={kind:#x} device={} -> {}", trace::device(hub, device), trace::hr(hr))
@@ -2166,30 +2118,14 @@ mod host {
     #[derive(Default)]
     pub(super) struct Host {
         empty_until: [Option<Instant>; PADS],
-        /// Keys and the mouse as a pad, made at the first poll.
-        kbm: Option<(super::super::kbm::Kbm, Instant)>,
-        /// Each pad's last state, and when a pad or the keyboard and mouse
-        /// were last used: the newer is the device played with.
-        last_pads: [Option<PadState>; PADS],
-        pad_used: Option<Instant>,
-        kbm_used: Option<Instant>,
+        /// Which device is played with: the pads or the keyboard and mouse.
+        in_use: super::super::keyboard::InUse,
+        was_pad: bool,
+        /// [`SCRIPT_PAD`] was held at the last poll.
+        pad_asked: bool,
         /// C3PADSWITCH: each pad's play, and what made a pad count last.
         pad_use: [super::PadUse; PADS],
         pad_cause: Option<(usize, String)>,
-        /// The keyboard was the input in use at the last poll; switches
-        /// from it to a pad, and `Attack` counts, logged every 30 s.
-        keyboard_was: Option<bool>,
-        to_pad: u64,
-        every_30s: Option<Instant>,
-        /// C3ATTACK: what is in the player's hands (made at the first poll;
-        /// `None` inside when not read).
-        weapon: Option<Option<super::super::weapon::Watcher>>,
-        /// What the panel was last told: the input line and the hints.
-        told: Option<(bool, usize, bool)>,
-        /// The player's vehicle, read from the title's memory (made at the
-        /// first poll; `None` inside when off), and when it was last read.
-        vehicle: Option<Option<super::super::vehicle::Detector>>,
-        vehicle_read: Option<Instant>,
         /// The slot's pad is a Sony pad read over HID (rumble goes there).
         sony_in: [bool; PADS],
         /// What drove the slot at the last poll (logged when it changes).
@@ -2256,15 +2192,6 @@ mod host {
         reserved: u32,
     }
 
-    /// How often the title's memory is asked what the player is in.
-    const VEHICLE_EVERY: Duration = Duration::from_millis(250);
-
-    /// How long the keys of a map are shown after a switch.
-    const HINTS_FOR: Duration = Duration::from_secs(8);
-
-    /// The mouse buttons, as virtual keys.
-    const MOUSE_BUTTONS: [u8; 5] = [0x01, 0x02, 0x04, 0x05, 0x06];
-
     impl Source for Host {
         fn pad(&mut self, slot: usize) -> Option<PadState> {
             // XInput's pad in the slot, else a Sony pad read over HID
@@ -2289,10 +2216,9 @@ mod host {
             // far (C3PADSWITCH, [`super::PadUse`]).
             static START: LazyLock<Instant> = LazyLock::new(Instant::now);
             if let Some(cause) = self.pad_use[slot].step(now_pad, START.elapsed()) {
-                self.pad_used = Some(Instant::now());
+                self.in_use.pad_used(Instant::now());
                 self.pad_cause = Some((slot, cause));
             }
-            self.last_pads[slot] = Some(now_pad);
             #[allow(unused_mut)]
             let mut pad = now_pad;
             // The scripted keys (`VICTORY_KEYS`) also drive the first pad,
@@ -2302,6 +2228,7 @@ mod host {
             if slot == 0 {
                 let keys: Vec<KeyState> = scripted()
                     .into_iter()
+                    .filter(|&vk| vk != SCRIPT_PAD)
                     .map(|vk| KeyState {
                         virtual_key: vk,
                         ..Default::default()
@@ -2327,6 +2254,7 @@ mod host {
             }
             self.esc.step(false, Instant::now());
             let mut down = scripted();
+            down.retain(|&vk| vk != SCRIPT_PAD);
             if focused() {
                 // Left/right modifier keys only, as devices report them; no
                 // mouse buttons (below 0x08).
@@ -2338,179 +2266,40 @@ mod host {
                 down.extend(held);
             }
             down.into_iter()
-                .map(|vk| KeyState {
-                    // SAFETY: plain query.
-                    scan_code: unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) },
-                    virtual_key: vk,
-                    // shortcut: no characters (code point 0);
-                    // the title reads scan codes and virtual keys only.
-                    ..Default::default()
-                })
+                .map(key_state)
                 .collect()
         }
 
         fn stand_in(&mut self, keys: &[KeyState]) -> Option<PadState> {
-            use super::super::kbm;
-            if !kbm::on() {
-                return None;
+            let mut script = scripted();
+            // `Pad`: as if a pad were played with, the keys again after it.
+            let pad_asked = script.contains(&SCRIPT_PAD);
+            script.retain(|&vk| vk != SCRIPT_PAD);
+            let pad_over = std::mem::replace(&mut self.pad_asked, pad_asked) && !pad_asked;
+            let has = |vk: u8| script.contains(&vk);
+            let key = pad_over || keys.iter().any(|k| !has(k.virtual_key));
+            let script_keys: Vec<KeyState> =
+                script.iter().map(|&vk| KeyState { virtual_key: vk, ..Default::default() }).collect();
+            larp_controls::poll();
+            let now = Instant::now();
+            if pad_asked {
+                self.in_use.pad_used(now);
+                self.pad_cause = Some((0, "VICTORY_KEYS".to_owned()));
             }
-            let (kbm, start) = self.kbm.get_or_insert_with(|| {
-                kbm::host::start();
-                crate::modules::vinput::glue::menu::set_key_bindings(Box::new(kbm::KeysPage));
-                let map = kbm::load();
-                kbm::start_look(map.mouse);
-                (kbm::Kbm::new(map), Instant::now())
-            });
-            // The settings menu wrote the keymap, or changed a switch the
-            // keys and the mouse read: take them now.
-            if kbm::keymap_changed() {
-                kbm.map = kbm::load();
-                kbm.changed_at = Some(start.elapsed());
-                kbm::switches_changed();
-                kbm.hints_on = kbm::apply_switches(&mut kbm.map.mouse);
-                self.told = None;
-            } else if kbm::switches_changed() {
-                kbm.hints_on = kbm::apply_switches(&mut kbm.map.mouse);
-                self.told = None;
-            }
-            // The scripted keys (`VICTORY_KEYS`) keep the stand-in's old table,
-            // which the probe scripts are written for.
-            let script = scripted();
-            let script_keys: Vec<KeyState> = script
-                .iter()
-                .map(|&vk| KeyState { virtual_key: vk, ..Default::default() })
-                .collect();
-            let mut held: Vec<u16> = keys
-                .iter()
-                .map(|k| k.virtual_key)
-                // (F-keys are no key of the old table: the keymap has them.)
-                .filter(|vk| !script.contains(vk) || (0x70..=0x7B).contains(vk))
-                .map(u16::from)
-                .collect();
-            // The mouse is the title's only with our window in front and no
-            // benchmark holding the input: else the cursor is free (never
-            // clipped or hidden) and the movement dropped.
-            // SAFETY: plain query.
-            let window = (focused() && !blocking()).then(|| unsafe { GetForegroundWindow() });
-            let motion = kbm::take_motion();
-            let motion = match window {
-                Some(hwnd) if !kbm.free_mouse => {
-                    kbm::host::hold(Some(hwnd));
-                    kbm::capture(true);
-                    // SAFETY: plain queries.
-                    held.extend(
-                        MOUSE_BUTTONS
-                            .iter()
-                            .filter(|&&vk| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0)
-                            .map(|&vk| u16::from(vk)),
-                    );
-                    motion
-                }
-                _ => {
-                    kbm::host::hold(None);
-                    kbm::capture(false);
-                    kbm::Motion::default()
-                }
-            };
-            if !held.is_empty() || motion.moved || motion.wheel != 0 {
-                self.kbm_used = Some(Instant::now());
-            }
-            // The map follows what the title's player is in.
-            if self.vehicle_read.is_none_or(|at| at.elapsed() >= VEHICLE_EVERY) {
-                use super::super::vehicle;
-                self.vehicle_read = Some(Instant::now());
-                let detector = self.vehicle.get_or_insert_with(|| {
-                    if !vehicle::on() {
-                        tracing::info!("vehicle detect off (VICTORY_VEHICLE_DETECT=0)");
-                        return None;
-                    }
-                    let Some((base, size)) = vehicle::image() else {
-                        tracing::warn!("vehicle detect off: the title's image headers cannot be read");
-                        return None;
-                    };
-                    vehicle::Detector::new(&vehicle::Title, base, size)
-                });
-                if let Some(detector) = detector
-                    && let Some(mode) = detector.step(&vehicle::Title)
-                {
-                    kbm::set_player_in(mode);
-                    kbm.detected(mode, start.elapsed());
-                }
-                // C3ATTACK: what is in the player's hands, for the left button.
-                let watcher = self.weapon.get_or_insert_with(|| {
-                    if !vehicle::on() {
-                        return None;
-                    }
-                    let (base, size) = vehicle::image()?;
-                    super::super::weapon::Watcher::new(&vehicle::Title, base, size)
-                });
-                kbm::set_hand(watcher.as_mut().and_then(|w| w.step(&vehicle::Title)));
-            }
-            let pad = kbm.step(&held, motion, start.elapsed());
-            // The panel: which device, which map, and the map's keys for a
-            // few seconds after a switch.
-            let keyboard = match (self.kbm_used, self.pad_used) {
-                (Some(k), Some(p)) => k >= p,
-                (_, None) => true,
-                (None, Some(_)) => false,
-            };
-            kbm::set_keyboard_in_use(keyboard);
-            // C3PADSWITCH: what took the input from the keys to a pad.
-            if self.keyboard_was == Some(true) && !keyboard {
-                self.to_pad += 1;
-                let (slot, cause) = self.pad_cause.clone().unwrap_or((0, "unknown".to_owned()));
-                if self.to_pad <= 20 {
-                    tracing::info!(slot, %cause, "input: a pad took over from the keys");
-                }
-            }
-            self.keyboard_was = Some(keyboard);
-            if self.every_30s.is_none_or(|at| at.elapsed() >= Duration::from_secs(30)) {
-                if self.every_30s.is_some() {
-                    let (rt, melee) = kbm::take_attack_counts();
-                    tracing::info!(
-                        to_pad = std::mem::take(&mut self.to_pad),
-                        attack_rt = rt,
-                        attack_melee = melee,
-                        "input (30 s): switches from the keys to a pad (C3PADSWITCH), left-button attacks sent as RT and as the melee button (C3ATTACK)"
-                    );
-                }
-                self.every_30s = Some(Instant::now());
-            }
-            let elapsed = start.elapsed();
-            let hints = keyboard
-                && kbm.hints_on
-                && kbm.changed_at.is_some_and(|at| elapsed.saturating_sub(at) < HINTS_FOR);
-            // C3MAPKEYS: on the title's map, the on-foot keys and their glyphs.
-            let shown = kbm.mode_shown();
-            let state = (keyboard, shown, hints);
-            if self.told != Some(state) {
-                self.told = Some(state);
-                super::super::keyglyphs::input(keyboard, shown);
-                let name = super::super::kbm::MODES[shown];
-                crate::modules::vinput::glue::status::set(
-                    "input",
-                    if keyboard { format!("KEYBOARD+MOUSE  {name}") } else { "CONTROLLER".to_owned() },
-                );
-                let text = if hints {
-                    let mut lines = vec![format!("{name}  (F1 SETTINGS, END: VEHICLE)")];
-                    lines.extend(kbm.map.hints(shown));
-                    lines.join("
-")
-                } else {
-                    String::new()
-                };
-                crate::modules::vinput::glue::status::set("hints", text);
-            }
-            let pad = PadState {
-                buttons: pad.buttons,
-                left_trigger: pad.left_trigger,
-                right_trigger: pad.right_trigger,
-                left_x: pad.left.0,
-                left_y: pad.left.1,
-                right_x: pad.right.0,
-                right_y: pad.right.1,
-            };
-            Some(merged(pad, fallback(&script_keys)))
+            let pad = self.in_use.step(key, larp_controls::mouse::take_used(), now);
+            self.in_use.log(std::mem::replace(&mut self.was_pad, pad), self.pad_cause.as_ref(), now);
+            larp_controls::set_ds4(super::super::keyboard::ds4(sony::seen().is_some()));
+            larp_controls::set_pad_in_use(pad);
+            // The cursor is held in the title's window only while the mouse is
+            // the game's: the window in front, no benchmark, no menu of ours or
+            // the title's up.
+            let hold = focused()
+                && !blocking()
+                && !crate::modules::vinput::glue::menu::open()
+                && !larp_controls::cursor_wanted();
+            // SAFETY: a plain query.
+            larp_controls::mouse::hold(hold.then(|| unsafe { GetForegroundWindow() }));
+            Some(fallback(&script_keys))
         }
 
         fn rumble(&mut self, slot: usize, low: u16, high: u16) {
@@ -2530,14 +2319,25 @@ mod host {
         }
     }
 
+    /// Key `vk` held down. No characters (code point 0): the title reads
+    /// scan codes and virtual keys only.
+    pub(super) fn key_state(vk: u8) -> KeyState {
+        // SAFETY: plain query.
+        let scan_code = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) };
+        KeyState { scan_code, virtual_key: vk, ..Default::default() }
+    }
+
+    /// No key: [`scripted`]'s `Pad`.
+    const SCRIPT_PAD: u8 = 0xFF;
+
     /// Debugging aid: `VICTORY_KEYS=<seconds>:<key>,...` holds each key for
     /// 0.2 s that long after input starts (`<from>-<to>:<key>`: all that
     /// time), with or without focus. A key is a
     /// letter, a digit, or `Enter`, `Esc`, `Tab`, `Back`, `Up`, `Down`,
-    /// `Left`, `Right` (the stand-in pad's table maps them to buttons).
+    /// `Left`, `Right` (the stand-in pad's table maps them to buttons), or
+    /// `Pad`: a pad is played with meanwhile (the switch of device, without one).
     fn scripted() -> Vec<u8> {
         static SCRIPT: LazyLock<(Instant, Vec<(Duration, Duration, u8)>)> = LazyLock::new(|| {
-            crate::modules::vinput::glue::camera::input_started();
             let list = std::env::var("VICTORY_KEYS").unwrap_or_default();
             let keys = list.split(',').filter_map(|entry| {
                 let (at, key) = entry.split_once(':')?;
@@ -2550,7 +2350,8 @@ mod host {
                     "Down" => 0x28,
                     "Left" => 0x25,
                     "Right" => 0x27,
-                    // F1 to F12: the keymap's own keys (F6 the settings menu).
+                    "Pad" => SCRIPT_PAD,
+                    // F1 to F12 (F6 the settings menu).
                     k if k.len() >= 2 && k.starts_with(['F', 'f']) && k[1..].parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)) => {
                         0x6F + k[1..].parse::<u8>().unwrap_or(1)
                     }
@@ -2956,14 +2757,6 @@ mod tests {
         assert!(lines.len() <= 4096 - 64 && lines.ends_with(b"\n"), "{}", lines.len());
     }
 
-    #[test]
-    fn our_keys_say_what_they_do_in_the_game() {
-        let keys = super::super::kbm::key_uses_text_for_tests();
-        let f = keys.iter().find(|(vk, _)| *vk == b'F').map(|(_, w)| w.as_str()).unwrap_or("");
-        assert!(!f.is_empty(), "F is bound by default: {keys:?}");
-        assert!(keys.iter().all(|(_, w)| !w.is_empty() && !w.contains('\n')), "{keys:?}");
-    }
-
     fn key(virtual_key: u8) -> KeyState {
         KeyState {
             scan_code: u32::from(virtual_key) + 0x100,
@@ -3177,35 +2970,6 @@ mod tests {
         release(r);
         // A keyboard reading is no gamepad reading.
         assert_eq!(current(hub, GAMEPAD_KIND, KEYBOARD), Err(READING_NOT_FOUND));
-    }
-
-    #[test]
-    fn the_mouse_goes_into_the_stand_in_at_the_read() {
-        let (hub, host) = fake();
-        host.lock().unwrap().keys = vec![key(0x0D), key(b'L')];
-        hub.poll();
-        let before = stamp(current(hub, GAMEPAD_KIND, FALLBACK).unwrap());
-        // A read with the mouse moving: the keys' pad with the mouse's stick,
-        // a new reading of that moment.
-        hub.state().look(&hub.devices, (0.5, -0.25), false, now());
-        let r = current(hub, GAMEPAD_KIND, FALLBACK).unwrap();
-        let p = pad(r);
-        assert_eq!((p.buttons, p.right_x, p.right_y), (A, 0.5, -0.25));
-        assert!(stamp(r).1 > before.1);
-        release(r);
-        // The same stick again: the same reading.
-        let seq = stamp(current(hub, GAMEPAD_KIND, FALLBACK).unwrap()).1;
-        hub.state().look(&hub.devices, (0.5, -0.25), false, now());
-        assert_eq!(stamp(current(hub, GAMEPAD_KIND, FALLBACK).unwrap()).1, seq);
-        // At rest: the keys have the stick back.
-        hub.state().look(&hub.devices, (0.0, 0.0), false, now());
-        let p = pad(current(hub, GAMEPAD_KIND, FALLBACK).unwrap());
-        assert_eq!((p.right_x, p.right_y), (1.0, 0.0));
-        // The title's map is up: the mouse moves the left stick (its
-        // cursor); the right one stays the keys'.
-        hub.state().look(&hub.devices, (-0.5, 0.25), true, now());
-        let p = pad(current(hub, GAMEPAD_KIND, FALLBACK).unwrap());
-        assert_eq!((p.left_x, p.left_y, p.right_x, p.right_y), (-0.5, 0.25, 1.0, 0.0));
     }
 
     #[test]

@@ -15,14 +15,14 @@
 //! times the scale in). Centred, a wide key reached into the words before
 //! it ("PLAYER[SPACE]" on the start screen, 2026-12-01); this way it keeps
 //! the gap the pad's icons and the single keys have, and text that makes
-//! room for its width (`victory_hle`'s widened boxes) has it all on the
+//! room for its width (`larp-controls`' widened boxes) has it all on the
 //! right.
 
 use std::collections::HashMap;
 
 use super::font::{Cmd, Font};
 use super::swf::{Path, matrix, shape_body};
-use super::{Icon, PadInput, Stick};
+use super::{Extra, Icon, PadInput, Stick};
 
 const ICON: i32 = 1280;
 /// A key's height when it is alone in an icon, and its top.
@@ -62,6 +62,10 @@ pub enum Button {
     Left,
     Right,
     Middle,
+    /// The left and the right one.
+    Both,
+    /// The right one and the wheel.
+    RightWheel,
 }
 
 /// What a key name stands for on a cap.
@@ -230,6 +234,31 @@ impl<'f> Art<'f> {
     /// icon shows it alone.
     pub fn key(&mut self, name: &str) -> Vec<Placement> {
         self.single_vec(token(name))
+    }
+
+    /// The placements drawing a picture that stands for more than one key.
+    pub fn extra(&mut self, e: Extra) -> Vec<Placement> {
+        let mouse = Unit::Mouse;
+        let arrow = Unit::Arrow;
+        let sideways = |b| vec![arrow(Dir::Left), mouse(b), arrow(Dir::Right)];
+        let units = match e {
+            Extra::Scroll => vec![mouse(Button::Middle), arrow(Dir::UpDown)],
+            Extra::RightScroll => vec![mouse(Button::RightWheel), arrow(Dir::UpDown)],
+            Extra::WScroll => vec![Unit::Key(token("W")), mouse(Button::Middle), arrow(Dir::UpDown)],
+            Extra::BothButtons => vec![mouse(Button::Both)],
+            Extra::RightUpDown => vec![mouse(Button::Right), arrow(Dir::UpDown)],
+            Extra::LeftUpDown => vec![mouse(Button::Left), arrow(Dir::UpDown)],
+            Extra::LeftSideways => sideways(Button::Left),
+            Extra::RightSideways => sideways(Button::Right),
+            Extra::ArrowsLeftRight => {
+                let mut out = Vec::new();
+                self.pair(token("LEFT"), token("RIGHT"), &mut out);
+                return out;
+            }
+        };
+        let mut out = Vec::new();
+        self.row(&units, FULL, &mut out);
+        out
     }
 
     /// How far left and right (twips from the icon's left edge) everything
@@ -441,13 +470,16 @@ impl<'f> Art<'f> {
                 let m = matrix(scale, x, y);
                 let body = self.part(Part::MouseBody);
                 out.push((body, m.clone()));
-                if *b == Button::Left || *b == Button::Right {
-                    let id = self.part(Part::MousePressed(*b));
-                    out.push((id, m.clone()));
+                for half in [Button::Left, Button::Right] {
+                    let dark = *b == half || *b == Button::Both || (*b == Button::RightWheel && half == Button::Right);
+                    if dark {
+                        let id = self.part(Part::MousePressed(half));
+                        out.push((id, m.clone()));
+                    }
                 }
                 let lines = self.part(Part::MouseLines);
                 out.push((lines, m.clone()));
-                let wheel = self.part(Part::Wheel(*b == Button::Middle));
+                let wheel = self.part(Part::Wheel(matches!(*b, Button::Middle | Button::RightWheel)));
                 out.push((wheel, m));
             }
             Unit::Arrow(d) => {

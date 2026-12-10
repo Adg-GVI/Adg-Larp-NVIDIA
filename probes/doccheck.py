@@ -186,7 +186,7 @@ def check_citations():
             cited = m.replace("\\", "/")
             here = os.path.dirname(path)
             candidates = [os.path.join(ROOT, cited), os.path.join(here, cited)]
-            # a nested project's own docs/ (zrox/docs/...) cited from inside that project
+            # a nested project's own docs/ (mods/zrox/docs/...) cited from inside that project
             parts = rel(path).split("/")
             for k in range(1, len(parts)):
                 candidates.append(os.path.join(ROOT, *parts[:k], cited))

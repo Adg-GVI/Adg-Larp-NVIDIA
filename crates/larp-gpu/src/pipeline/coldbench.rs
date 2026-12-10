@@ -1,0 +1,288 @@
+//! CGBJ C3COLD: what a cold start's pipelines cost, over the user's own lists
+//! (docs/topics/pipelines.md "Measuring"). Run by hand under the build lock:
+//! `LARP_CENSUS_DIR` (a cache's `pipelines` folder, only read), then
+//! `cargo test --release -p larp-gpu -- --ignored cold_bench --nocapture`.
+//!
+//! Nothing is kept on disk: no blob folder and no shader cache are set, and the
+//! runtime's and the driver's implicit caches are off for the process where the
+//! host allows it (`LARP_COLD_CACHES=1` leaves them on).
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::Arc;
+use std::time::Instant;
+
+use super::Shader;
+use super::host::HostPipeline;
+
+/// The runtime `larp.exe` runs on, for a copy of the test program linked with
+/// `/EXPORT:D3D12SDKVersion,DATA` and `/EXPORT:D3D12SDKPath,DATA` and with `D3D12\` beside it
+/// (`apps/larp/src/agility.rs`); without the exports nothing reads them.
+#[unsafe(no_mangle)]
+#[used]
+pub static D3D12SDKVersion: u32 = 620;
+#[repr(transparent)]
+pub struct SdkPath(*const u8);
+// SAFETY: it points to a constant.
+unsafe impl Sync for SdkPath {}
+#[unsafe(no_mangle)]
+#[used]
+pub static D3D12SDKPath: SdkPath = SdkPath(c".\\D3D12\\".as_ptr().cast());
+
+/// This thread's processor time, ms.
+fn thread_ms() -> f64 {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+    let mut t = [FILETIME::default(); 4];
+    let [a, b, k, u] = &mut t;
+    // SAFETY: four times of our own to write to.
+    unsafe { GetThreadTimes(GetCurrentThread(), a, b, k, u) }.expect("times");
+    let ms = |f: &FILETIME| ((u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime)) as f64 / 1e4;
+    ms(k) + ms(u)
+}
+
+/// The process' processor time, ms.
+fn process_ms() -> f64 {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let mut t = [FILETIME::default(); 4];
+    let [a, b, k, u] = &mut t;
+    // SAFETY: four times of our own to write to.
+    unsafe { GetProcessTimes(GetCurrentProcess(), a, b, k, u) }.expect("times");
+    let ms = |f: &FILETIME| ((u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime)) as f64 / 1e4;
+    ms(k) + ms(u)
+}
+
+/// Runs `job(i)` for every i below `n` on `threads` threads: wall s, the jobs'
+/// wall and processor s, the process' processor s, and the longest job's s.
+fn spread(n: usize, threads: usize, job: impl Fn(usize) + Sync) -> [f64; 5] {
+    let next = AtomicUsize::new(0);
+    let sums = [const { AtomicU64::new(0) }; 3];
+    let (began, process) = (Instant::now(), process_ms());
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                let cpu = thread_ms();
+                loop {
+                    let i = next.fetch_add(1, Relaxed);
+                    if i >= n {
+                        break;
+                    }
+                    let at = Instant::now();
+                    job(i);
+                    let us = at.elapsed().as_micros() as u64;
+                    sums[0].fetch_add(us, Relaxed);
+                    sums[2].fetch_max(us, Relaxed);
+                }
+                sums[1].fetch_add(((thread_ms() - cpu) * 1e3) as u64, Relaxed);
+            });
+        }
+    });
+    let s = |i: usize| sums[i].load(Relaxed) as f64 / 1e6;
+    [began.elapsed().as_secs_f64(), s(0), s(1), (process_ms() - process) / 1e3, s(2)]
+}
+
+/// The runtime's and the driver's implicit caches, off unless `on`.
+fn caches(on: bool) {
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::core::Interface;
+    let host = crate::host::host().expect("a card");
+    if on {
+        println!("implicit caches as they are");
+        return;
+    }
+    let off = host.device.cast::<ID3D12Device9>().and_then(|d| {
+        // SAFETY: a plain call on our device.
+        unsafe {
+            d.ShaderCacheControl(
+                D3D12_SHADER_CACHE_KIND_FLAG_IMPLICIT_D3D_CACHE_FOR_DRIVER
+                    | D3D12_SHADER_CACHE_KIND_FLAG_IMPLICIT_D3D_CONVERSIONS
+                    | D3D12_SHADER_CACHE_KIND_FLAG_IMPLICIT_DRIVER_MANAGED,
+                D3D12_SHADER_CACHE_CONTROL_FLAG_DISABLE,
+            )
+        }
+    });
+    println!("implicit caches off: {off:?}");
+}
+
+/// Give it a copy of a cache, never one that is in use: it writes there what it finds refused, and
+/// on the system's runtime (without `LARP_TEST_SDK`) that is what larp.exe then refuses (run
+/// c3benchhud1: 1,200 refused blobs, 2 min 36 s at the menu for 19 s).
+///
+/// What a warm start's pipelines cost, from the blobs of `LARP_WARM_CACHE` (a cache folder of
+/// the benchmark's, written to when a blob is missing): the pipelines only looked up on disk, and
+/// those created from their blobs, by kind.
+#[test]
+#[ignore = "reads a whole cache folder; run by hand"]
+fn warm_bench() {
+    let Some(cache) = std::env::var_os("LARP_WARM_CACHE") else { return };
+    let cache = std::path::PathBuf::from(cache);
+    let number = |name: &str, or: usize| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+    let threads = number("LARP_WARM_THREADS", 12);
+    super::blobs::use_pipeline_cache(cache.join("pipelines"));
+    crate::shader_cache::use_shader_cache(cache.join("shaders"));
+    crate::shader_replace::open().expect("the replacements' folder");
+    caches(std::env::var_os("LARP_COLD_CACHES").is_some());
+    let began = Instant::now();
+    let list = super::created::list();
+    let containers = super::created::containers();
+    println!("lists read: {} creations, {} containers, {:.2} s", list.len(), containers.len(), began.elapsed().as_secs_f64());
+    let drawn = super::created::drawn();
+    let began = Instant::now();
+    let keyed: Vec<String> = list.iter().map(super::created::Listed::key).collect();
+    println!("keys: {:.2} s on one thread", began.elapsed().as_secs_f64());
+    let sample = |pick: &dyn Fn(usize) -> bool, most: usize| -> Vec<usize> {
+        let all: Vec<usize> = (0..list.len()).filter(|&i| pick(i)).collect();
+        let step = (all.len() / most.max(1)).max(1);
+        all.into_iter().step_by(step).take(most).collect()
+    };
+    let has = |i: usize, stage: &str| list[i].shaders.iter().any(|(s, _)| *s == stage);
+    let shaders_of = |i: usize| -> Option<Vec<Arc<Shader>>> {
+        list[i].shaders.iter().map(|(s, h)| containers.get(h).map(|c| super::shader(s, c))).collect()
+    };
+    let most = number("LARP_WARM_EACH", 400);
+    for (name, picked, warming) in [
+        ("compute, created", sample(&|i| has(i, "compute"), most), false),
+        ("drawn vertex, created", sample(&|i| has(i, "vertex") && drawn.contains(&keyed[i]), most), false),
+        ("drawn mesh, created", sample(&|i| has(i, "mesh") && drawn.contains(&keyed[i]), most), false),
+        ("graphics, looked up", sample(&|i| !has(i, "compute") && !drawn.contains(&keyed[i]), 5 * most), true),
+    ] {
+        let mut distinct: HashMap<String, Arc<Shader>> = HashMap::new();
+        for s in picked.iter().filter_map(|&i| shaders_of(i)).flatten() {
+            distinct.insert(s.hash.clone(), s);
+        }
+        let distinct: Vec<_> = distinct.into_values().collect();
+        let t = spread(distinct.len(), threads, |i| {
+            distinct[i].translated();
+        });
+        let count = |a: &AtomicU64| a.load(Relaxed);
+        let before = [count(&super::blobs::LOADED), count(&super::blobs::MADE), count(&super::blobs::PASSED_OVER)];
+        let kept = std::sync::Mutex::new(Vec::new());
+        let p = spread(picked.len(), threads, |i| {
+            let Some(shaders) = shaders_of(picked[i]) else { return };
+            let g = list[picked[i]].graphics();
+            let (made, _) = super::blobs::unless_on_disk(warming, || HostPipeline::new(&shaders, g.as_deref(), false));
+            kept.lock().unwrap().push(made);
+        });
+        let now = [count(&super::blobs::LOADED), count(&super::blobs::MADE), count(&super::blobs::PASSED_OVER)];
+        println!(
+            "{name}: {} programs' translations {:.2} s wall ({:.2} ms each on its thread) | {} pipelines: {:.2} s wall, {:.2} ms              each on its thread (cpu {:.2}), longest {:.0} ms, process cpu {:.1} s; from blobs {}, made {}, passed over {}",
+            distinct.len(), t[0], t[1] * 1e3 / distinct.len().max(1) as f64,
+            picked.len(), p[0], p[1] * 1e3 / picked.len().max(1) as f64, p[2] * 1e3 / picked.len().max(1) as f64, p[4] * 1e3, p[3],
+            now[0] - before[0], now[1] - before[1], now[2] - before[2],
+        );
+    }
+    super::blobs::end();
+}
+
+#[test]
+#[ignore = "reads the user's pipeline lists; minutes of the whole processor"]
+fn cold_bench() {
+    let Some(dir) = std::env::var_os("LARP_CENSUS_DIR") else { return };
+    let dir = std::path::PathBuf::from(dir);
+    let number = |name: &str, or: usize| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+    crate::shader_replace::open().expect("the replacements' folder");
+    let list = super::created::list_of(&dir);
+    let containers = super::created::containers_of(&dir);
+    caches(std::env::var_os("LARP_COLD_CACHES").is_some());
+    let threads: Vec<usize> = std::env::var("LARP_COLD_THREADS")
+        .unwrap_or_else(|_| "12,16,8,12".into())
+        .split(',')
+        .filter_map(|v| v.parse().ok())
+        .collect();
+    // Kinds: compute, the menu batch's graphics, mesh. Each round takes other pipelines, the
+    // last round the first one's again (the same time again: no cache helped).
+    let kind = |l: &super::created::Listed| {
+        if l.shaders.iter().any(|(s, _)| *s == "compute") {
+            0
+        } else if l.shaders.iter().any(|(s, _)| *s == "mesh") {
+            2
+        } else {
+            1
+        }
+    };
+    let mut by: [Vec<&super::created::Listed>; 3] = Default::default();
+    for l in &list {
+        by[kind(l)].push(l);
+    }
+    let sizes = [number("LARP_COLD_COMPUTE", 96), number("LARP_COLD_GRAPHICS", 1000), number("LARP_COLD_MESH", 400)];
+    for (k, name) in ["compute", "graphics", "mesh"].iter().enumerate() {
+        println!("{name}: {} listed, {} a round", by[k].len(), sizes[k]);
+        if sizes[k] == 0 {
+            continue;
+        }
+        let rounds = threads.len();
+        let step = (by[k].len() / (sizes[k] * rounds)).max(1);
+        for (round, &threads) in threads.iter().enumerate() {
+            // The last round is the first again, its shaders made anew.
+            let from = if round + 1 == rounds && rounds > 1 { 0 } else { round };
+            let picked: Vec<_> = by[k].iter().skip(from * step / rounds).step_by(step).take(sizes[k]).collect();
+            let mut shaders: HashMap<&str, Arc<Shader>> = HashMap::new();
+            for l in &picked {
+                for (stage, hash) in &l.shaders {
+                    if let Some(c) = containers.get(hash) {
+                        shaders.entry(hash).or_insert_with(|| super::fresh_shader(stage, c));
+                    }
+                }
+            }
+            let distinct: Vec<Arc<Shader>> = shaders.values().cloned().collect();
+            let t = spread(distinct.len(), threads, |i| {
+                distinct[i].translated();
+            });
+            let failed = AtomicUsize::new(0);
+            let slow = std::sync::Mutex::new(Vec::<(u64, String)>::new());
+            let p = spread(picked.len(), threads, |i| {
+                let l = picked[i];
+                let made: Option<Vec<_>> = l.shaders.iter().map(|(_, h)| shaders.get(h.as_str()).cloned()).collect();
+                let at = Instant::now();
+                let pso = made.and_then(|s| HostPipeline::new(&s, l.graphics().as_deref(), false));
+                if pso.is_none() {
+                    failed.fetch_add(1, Relaxed);
+                }
+                slow.lock().unwrap().push((at.elapsed().as_millis() as u64, l.shaders.last().map_or(String::new(), |s| s.1.clone())));
+            });
+            let mut slow = slow.into_inner().unwrap();
+            slow.sort_unstable_by(|a, b| b.cmp(a));
+            let q = |f: f64| slow[((slow.len() - 1) as f64 * f) as usize].0;
+            println!(
+                "  {threads:2} threads, sample {from}: translate {} programs: {:.1} s wall, {:.1} of the threads ({:.1} cpu), \
+                 process cpu {:.1}, longest {:.1} | create {} ({} not made): {:.1} s wall ({:.1} a s), {:.1} of the threads \
+                 ({:.1} cpu), process cpu {:.1}, longest {:.1}; ms median {} p90 {} p99 {}",
+                distinct.len(), t[0], t[1], t[2], t[3], t[4],
+                picked.len(), failed.load(Relaxed), p[0], picked.len() as f64 / p[0], p[1], p[2], p[3], p[4],
+                q(0.5), q(0.1), q(0.01),
+            );
+        }
+    }
+    // Twins: pipelines of the same programs, whose state alone differs, and quad mask variants,
+    // made right after their first: what the driver takes again for them.
+    let mut groups: HashMap<String, Vec<&super::created::Listed>> = HashMap::new();
+    for l in by[1].iter().chain(&by[2]) {
+        groups.entry(format!("{:?}", l.shaders)).or_default().push(l);
+    }
+    let mut pairs: Vec<_> = groups.into_values().filter(|g| g.len() > 1).map(|g| (g[0], g[g.len() - 1])).collect();
+    pairs.sort_by_key(|(a, _)| a.key());
+    let step = (pairs.len() / number("LARP_COLD_TWINS", 300).max(1)).max(1);
+    let pairs: Vec<_> = pairs.into_iter().step_by(step).collect();
+    let us = [const { AtomicU64::new(0) }; 4];
+    spread(pairs.len(), 12, |i| {
+        let (a, b) = pairs[i];
+        let shaders: Option<Vec<_>> = a.shaders.iter().map(|(s, h)| containers.get(h).map(|c| super::fresh_shader(s, c))).collect();
+        let Some(shaders) = shaders else { return };
+        for s in &shaders {
+            s.translated();
+            if s.stage == "pixel" {
+                s.quad_translated();
+            }
+        }
+        for (n, (l, quad)) in [(a, false), (b, false), (a, true)].into_iter().enumerate() {
+            let at = Instant::now();
+            drop(HostPipeline::new(&shaders, l.graphics().as_deref(), quad));
+            us[n].fetch_add(at.elapsed().as_micros() as u64, Relaxed);
+        }
+        us[3].fetch_add(1, Relaxed);
+    });
+    let n = us[3].load(Relaxed).max(1) as f64;
+    let ms = |i: usize| us[i].load(Relaxed) as f64 / 1e3 / n;
+    println!("twins: {n} pairs on 12 threads: first {:.1} ms, same programs other state {:.1} ms, quad mask variant {:.1} ms", ms(0), ms(1), ms(2));
+}

@@ -261,6 +261,16 @@ pub(crate) fn pc_format(format: u32) -> u32 {
     }
 }
 
+/// The formats a host may not render to, and what stands in for each
+/// ([`target_format`]).
+const STAND_INS: [(u32, u32); 3] = [(86, 28), (115, 28), (67, 10)];
+
+/// CGBJ C3COLD: the format that stands in for `format` on a host that does
+/// not render to it, whether this one does or not.
+pub(crate) fn stand_in(format: u32) -> u32 {
+    STAND_INS.iter().find(|&&(f, _)| f == format).map_or(format, |&(_, s)| s)
+}
+
 /// The format of a texture the host GPU renders to or writes as unordered
 /// access, for the title's `format`. The console's GPU does both with the
 /// 16-bit colour formats B5G5R5A1 (86) and B4G4R4A4 (115), and
@@ -280,7 +290,6 @@ pub(crate) fn pc_format(format: u32) -> u32 {
 /// itself in the 16-bit format are skipped ([`stands_in`]); convert them
 /// if a pass turns out to need one.
 pub(crate) fn target_format(format: u32) -> u32 {
-    const STAND_INS: [(u32, u32); 3] = [(86, 28), (115, 28), (67, 10)];
     let Some(i) = STAND_INS.iter().position(|&(f, _)| f == format) else {
         return format;
     };

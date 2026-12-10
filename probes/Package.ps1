@@ -47,6 +47,9 @@ Copy-Item (Join-Path $Streamline 'license.txt') "$dir\licenses\NVIDIA-Streamline
 Copy-Item (Join-Path $Streamline '3rd-party-licenses.md') "$dir\licenses\NVIDIA-Streamline-3rd-party-licenses.md"
 Copy-Item (Join-Path $bin 'nvngx_dlss.license.txt') "$dir\licenses\NVIDIA-DLSS-LICENSE.txt"
 Copy-Item (Join-Path $bin 'reflex.license.txt') "$dir\licenses\NVIDIA-Reflex-LICENSE.txt"
+# truekeys' code is part of larp.exe (crates\larp-controls); its MIT licence asks for its notice.
+Copy-Item (Join-Path $repo 'crates\larp-controls\LICENSE-MIT') "$dir\licenses\truekeys-LICENSE-MIT.txt"
+Copy-Item (Join-Path $repo 'crates\larp-controls\THIRD-PARTY.md') "$dir\licenses\truekeys-THIRD-PARTY.md"
 Copy-Item (Join-Path $repo 'LICENSE') "$dir\LICENSE.txt"
 (Get-Content (Join-Path $repo 'apps\larp\package\README.txt') -Raw).Replace('{VERSION}', $name) |
   Set-Content "$dir\README.txt" -Encoding utf8

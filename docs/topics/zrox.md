@@ -1,7 +1,7 @@
 # Z-ROX: launcher, warm-up and mod menu
 
-Z-ROX (`zrox/`) is the player-facing launcher and mod layer around VIctory. Its own README:
-`zrox/README.md`; the menu's: `zrox/crates/zrox/menu/README.md`. Writing a mod:
+Z-ROX (`mods/zrox/`) is the player-facing launcher and mod layer around VIctory. Its own README:
+`mods/zrox/README.md`; the menu's: `mods/zrox/crates/zrox/menu/README.md`. Writing a mod:
 [zrox-mods.md](zrox-mods.md). On core 3 (larp) the trainer is linked by `apps/larp/src/zrox.rs`
 (`mod_menu` in settings.ini, `VICTORY_ZROX`; off by default) with its own keys:
 [core3-additions.md](core3-additions.md) "Mod menu (C3MENU)".

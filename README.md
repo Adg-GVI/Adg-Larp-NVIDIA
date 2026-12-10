@@ -39,20 +39,19 @@ named on each line.
 
 **Controls** ([controls.md](docs/topics/controls.md))
 - Keyboard and mouse, ours by default (`VICTORY_INPUT=larp` takes larp's):
-  - a key map laid out as on the series' PC releases, with a map per situation that follows the
-    title's own reading of the player (on foot, vehicle, menus, the map);
-  - rebinding on the F10 Keys page;
-  - 1:1 mouse look with the vehicle camera's hold;
-  - unarmed left click attacks.
+  - native, from [truekeys](https://github.com/FiveNine/truekeys): keys drive the game's own actions
+    and the mouse its cameras, menus and map directly, with no controller between;
+  - keys and mouse settings on the F10 Keys page, kept in `controls.txt` in the data folder;
+  - the controller takes over, prompts included, as soon as it is played with, and back.
 - PlayStation pads over HID with no emulation (DualShock 4, DualSense), and controller rumble
   0-100 %.
-- Key glyphs: the game's own button prompts show the key that is bound.
+- Button prompts: the game's own show the key that is bound, or with a controller the DualShock 4's
+  or the Xbox buttons.
 - The title's map:
   - its cursor driven by the mouse;
   - waypoints land under the cursor;
   - the white ring drawn on the cursor at 21:9;
-  - hovering picks only near the mouse;
-  - the on-foot keys in a car.
+  - hovering picks only near the mouse.
 
 **Picture and display** ([display.md](docs/topics/display.md), [hdr.md](docs/topics/hdr.md))
 - True widescreen: the output takes the screen's shape (4296x1800 on 3440x1440) instead of a
@@ -67,6 +66,34 @@ named on each line.
   screen at an even pace.
 - Placed views' junk words zeroed, so view shapes stop growing.
 - The window comes to the front at start, and its title bar names the program.
+
+**Ray tracing on or off** ([ray-tracing-off.md](docs/topics/ray-tracing-off.md))
+- F10 > Picture > Ray tracing (on by default; a change needs Apply and restart). `LARP_RAY_TRACING=0`
+  or `1` overrides it for one run.
+- Off is not software ray tracing. The game's 64 ray-tracing shaders run as replacements that trace
+  no rays (`shaders/replace-nort`):
+  - near and distant sun shadows and most light shadows search the depth picture on screen;
+  - bounce light and reflections search the screen too and take the light found there, with the
+    game's own sky and probe light where nothing is hit.
+- At each start larp asks the card for its DirectX ray tracing tier. Below 1.1 (no RT cores, or a
+  driver without it) it writes `ray_tracing = off` to the settings, and F10 refuses On with a
+  warning.
+- What off loses: only what is on screen can cast a shadow, bounce light or be reflected that way.
+  Shadows from far-off (LOD) lights and lasers are missing, and particles pass through the world.
+- It does not raise the frame rate on an RTX 5090: in the one benchmark spot measured, the card's
+  work stays within 0.2 ms a frame and the processor sets the pace. It is meant for cards without
+  RT cores, and **has not been run on one yet**.
+
+**Every pipeline on the first launch** ([pipelines.md](docs/topics/pipelines.md))
+- The first launch finds all of the game's about 102,800 pipelines by itself and compiles them while
+  the game stands at its menu. Before, it found about 50,000-60,000, and the others were compiled
+  during play over several launches.
+- The program carries a list of them as hashes and Direct3D state. The shaders themselves are read
+  from your own copy of the game.
+- Closed early, it goes on from there at the next start.
+- Later starts wait at the menu only for what still has to be compiled. Stored pipelines load behind
+  the loading screen; the bar says "Loading" instead of "Compiling".
+- After an update of the graphics driver the menu compiles them again, instead of play stuttering.
 
 **Smoothness and stability** ([core3-sixty.md](docs/topics/core3-sixty.md), [card-memory.md](docs/topics/card-memory.md))
 - Game time: a frame over 66.7 ms no longer slows the world.
@@ -94,8 +121,11 @@ named on each line.
 - Changes wait for Apply, Apply and restart, or Discard. The menu opens at the start screen.
 - Game page: Enter game, Run benchmark, Controller rumble, Restart the game, Exit game.
 - Mods page: the Z-ROX trainer on or off, and opening it now.
-- Keys page: our key map.
+- Keys page: every key and what it does, and the mouse.
 - Benchmark page: pick spots, phases and passes.
+- The add-ons you own on your console account (the Ultimate Edition, the Vintage Vice City Pack, GTA+): the
+  first start asks, and the game gives what they hold. No is the default; `owned_addons` in
+  `settings.ini` holds the answer ([ultimate.md](docs/topics/ultimate.md)).
 
 **The Z-ROX trainer, linked into the game** ([trainer.md](docs/topics/trainer.md), [zrox.md](docs/topics/zrox.md))
 - The trainer is linked at load (no injector, no patched game file). It opens with F4, the Xbox
@@ -104,15 +134,15 @@ named on each line.
   - Set cash / Clear cash;
   - Never wanted only clears stars, so mission prompts stay;
   - the saves follow "Play as";
-  - the Ultimate Edition benefits given at start;
-  - a benchmark camera.
+  - Teleport > Benchmark spots.
 
-**The benchmark** ([benchmark.md](docs/topics/benchmark.md), [benchmark-world.md](docs/topics/benchmark-world.md))
-- The same flight every run: the trainer's camera visits fixed spots and flies fixed phases
+**The benchmark** ([benchmark.md](docs/topics/benchmark.md), [benchmark-flight.md](docs/topics/benchmark-flight.md), [benchmark-world.md](docs/topics/benchmark-world.md))
+- Built in (`mods/benchmark`): it needs no mod menu.
+- The same flight every run: its camera visits fixed spots and flies fixed phases
   (settle, look, route, climb, circle, dash):
   - ten spots, from downtown to the beach;
   - the clock, date, weather and field of view held;
-  - real traffic and people;
+  - real traffic and people, or none (*Deterministic world*);
   - the camera kept out of parked vehicles;
   - no input reaches the game while it flies.
 - Every frame is timed per segment:
@@ -134,8 +164,8 @@ named on each line.
 - `probes\runlog.py` and its MCP server read a run's log in a few hundred bytes.
 
 **The release package** ([release.md](docs/topics/release.md))
-- `probes\Package.ps1` builds larp.exe, which carries our replacement shaders and the trainer. It
-  ships beside it Microsoft's D3D12 runtime and NVIDIA's Streamline and DLSS, each with its
+- `probes\Package.ps1` builds larp.exe, which carries our replacement shaders (both sets, with and
+  without ray tracing) and the trainer. It ships beside it Microsoft's D3D12 runtime and NVIDIA's Streamline and DLSS, each with its
   licence.
 - Double-clicking larp.exe plays. At the first start it asks for the game, data and cache folders
   (`larp setup` asks again).
@@ -155,20 +185,27 @@ You need:
 2. Double-click `larp.exe`. At the first start a folder picker asks, in turn, for:
    - the game folder (the one holding `game_scarlett_master.exe`);
    - the data folder (saves and settings: keep it, back it up);
-   - the cache folder (compiled pipelines, about 11 GB once filled).
+   - the cache folder (compiled pipelines, shaders and game data, about 13 GB once filled).
 
    Cancel keeps the folder shown. The choice is saved in `larp-folders.ini` beside the exe;
    `larp.exe setup` asks again.
 3. Once, Windows asks for administrator rights to write one setting into NVIDIA's driver profile
    for `larp.exe` (its shader heap). Allow it.
-4. The first start compiles every pipeline into the cache: tens of minutes. Later starts are
-   quick. Keep the exe's name and folder: NVIDIA's driver keeps its own shader cache by the
-   program's path.
+4. The first start compiles every pipeline into the cache while the game waits at its menu, with a
+   count at the top of the picture: 38 minutes on an RTX 5090 and a 32-thread processor, longer with
+   fewer threads. It is one wait: nothing was left to compile in the play after it. Later starts do
+   not wait there unless something new has to be compiled. The second start, or the first with a new
+   larp.exe, can take a minute or two longer than the others.
+   Keep the exe's name and folder: NVIDIA's driver keeps its own shader cache by the program's path.
 
 In game:
-- F10: settings, the benchmark and the key map;
+- F10: settings (ray tracing on or off among them), the benchmark and the keys;
 - F3: the performance panel;
 - F4 (after turning it on in F10 > Mods): the trainer.
+
+The ray tracing switch and the complete first launch (step 4) are newer than the v2026.12.08
+package: until the next one, build from source to have them. With that package the first start
+compiles only part of the pipelines, and the next few starts and the play between them the rest.
 
 Optional, not in the package, with links in its `README.txt`:
 - DLSS 5's runtime, in a `dlss5\` folder beside the exe;
@@ -188,8 +225,8 @@ $env:DXC = '<dxc folder>\bin\x64\dxc.exe'
 cargo build --release -p larp
 ```
 
-The build compiles `shaders\replace` into `target\shader-replace` and builds the Z-ROX trainer
-into larp.exe.
+The build compiles `shaders\replace` into `target\shader-replace`, `shaders\replace-nort` (for ray
+tracing off) into `target\shader-replace-nort`, and builds the Z-ROX trainer into larp.exe.
 - To play from the build: `target\release\larp.exe` with no arguments works as the package does.
   It needs `D3D12\D3D12Core.dll` and `streamline\` beside it (from the package, or from
   [Microsoft.Direct3D.D3D12 1.620.2](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2)
@@ -216,9 +253,11 @@ into larp.exe.
 - **larp**, by its author, is the fork of VIctory this tree is built on since 2026-12-06.
 - **[Darner](https://git.gtahub.st/TrustNo1/Darner)** by TrustNo1 and its contributors
   (GPL-3.0): larp's own mouse and keyboard support was ported from its v2026.12.04.01 release.
+- **[truekeys](https://github.com/FiveNine/truekeys)** by FiveNine and its contributors (MIT): the
+  keyboard and mouse (`crates/larp-controls`, its licence beside it).
 - **[XCL](https://github.com/ivall/xcl)** by ivall and its contributors (GPL-2.0-only) was read
   for how the same title behaves under another layer. No code of it is here.
-- **Z-ROX** (GPL-3.0-or-later): the trainer, its runtime and its menu (`zrox/`, its own
+- **Z-ROX** (GPL-3.0-or-later): the trainer, its runtime and its menu (`mods/zrox/`, its own
   README). Its plus5 release brings the free camera and the Key bindings page.
 - Cores 1-2 carried the work of the cool_fox, fxceless, DexNom, Belobug, ZJOU and myokex forks
   and others; all are named in [docs/topics/upstream.md](docs/topics/upstream.md) "Credits".

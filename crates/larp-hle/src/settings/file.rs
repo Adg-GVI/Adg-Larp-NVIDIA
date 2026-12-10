@@ -181,5 +181,40 @@ pub(super) fn default_text() -> String {
             out.push_str(&format!("{} = default\n", s.key));
         }
     }
+    // CGBJ C3OWNED: not an option of the menu (docs/topics/ultimate.md).
+    out.push_str(&format!(
+        "
+[{}]
+
+; Owned add-ons. Store ids, separated by commas, of the add-ons you own on your console account (an edition
+; upgrade, a pre-order pack), and gtaplus for a running GTA+ subscription: the title gives what they hold.
+; Name only what you bought.
+; Values: default (none), store ids, gtaplus. Takes effect at the next start. {} wins over it.
+{} = default
+",
+        super::menu::GAME_SECTION,
+        crate::modules::xstore::OWNED_ENV,
+        crate::modules::xstore::OWNED_KEY,
+    ));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The written file reads back whole (no stray line), and the owned
+    /// add-ons stand in the Game page's section, none named.
+    #[test]
+    fn the_default_file_names_no_owned_addons() {
+        let file = File::parse(&default_text());
+        assert_eq!(file.strays().count(), 0);
+        let owned: Vec<&str> = file
+            .entries()
+            .filter(|e| e.key == crate::modules::xstore::OWNED_KEY)
+            .map(|e| e.value)
+            .collect();
+        assert_eq!(owned, ["default"]);
+        assert!(default_text().contains("\n[game]\n"));
+    }
 }

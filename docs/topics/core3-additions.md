@@ -5,14 +5,11 @@ Each of our edits in larp's files is marked with its line of work (`CGBJ C3...`)
 
 ## Our input on core 3
 
-- Our input is in `crates/larp-hle/src/modules/vinput/` (the main tree's files, unchanged
-  but for paths) and `larp-formats/src/keyglyphs`: keyboard and mouse with our key map and
-  `keymap.txt`, mouse look and the vehicle camera's hold, the map cursor, key glyphs, DualShock 4
-  and DualSense over HID, the Z-ROX menu's shared page. It is the default; `VICTORY_INPUT=larp`
-  takes larp's own (Darner's `mnk.rs`, `menumouse.rs`, `mouselook.rs`, SDL pads), which stays
-  compiled. larp's files are switched at five places marked `CGBJ (C3INPUT)`; our hooks use
-  larp's detours. Details, keys and what is not there yet: [controls.md](controls.md) "Core 3: our
-  input is the default".
+- Keyboard, mouse and prompts are `crates/larp-controls` (truekeys, native); pads (XInput, DualShock 4
+  and DualSense over HID) and the Z-ROX menu's shared page are `crates/larp-hle/src/modules/vinput/`.
+  It is the default; `VICTORY_INPUT=larp` takes larp's own (Darner's `mnk.rs`, `menumouse.rs`,
+  `mouselook.rs`, SDL pads), which stays compiled. larp's files are switched at the places marked
+  `CGBJ (C3INPUT)`. Details: [controls.md](controls.md).
 
 ## Our additions on core 3 (C3EXTRAS)
 
@@ -56,13 +53,11 @@ Our modules are new files; larp's own files carry a few lines marked `C3EXTRAS`
 
 ## Benchmark
 
-As on core 2: outputs in [benchmark.md](benchmark.md) "Core 3", the flight in [trainer.md](trainer.md).
+As on core 2: outputs in [benchmark.md](benchmark.md) "Core 3", the flight in [benchmark-flight.md](benchmark-flight.md).
 
-- **The trainer** is linked into the title by `apps/larp/src/zrox.rs` before larp's loader
-  prepares the image (`victory_zrox::link_with_config`; the cache key stays the original's hash):
-  with `VICTORY_BENCH` set, or as "Mod menu (C3MENU)" below says. Its marks arrive through the
-  title's `OutputDebugString` (`kernel.rs` hands them to `larp_hle::bench::title_line`).
-- **Recording threads:** with the trainer linked the title gets larp's 8 recording threads as in
+- **The flight** is `mods/benchmark`, part of every larp.exe, placed by `apps/larp/src/run.rs`; its marks
+  come to `larp_hle::bench::benchmark_says`. No mod menu needed (until 2026-12-10 it was the trainer's).
+- **Recording threads:** with the mod menu's trainer linked the title gets larp's 8 recording threads as in
   play. Runs c3bench1-3 had 5: the array move refused on a field of the trainer's section
   ([core3-sixty.md](core3-sixty.md) "The title's threads and where they wait"); since C3SIXTY
   round 2 the move skips `.zrox`.
@@ -91,12 +86,13 @@ As on core 2: outputs in [benchmark.md](benchmark.md) "Core 3", the flight in [t
 
 - **What it is:** the Z-ROX trainer's own menu ([trainer.md](trainer.md), [zrox.md](zrox.md)),
   not our presenter's: the trainer, linked into the title, draws it with the title's Scaleform
-  (`zrox/crates/zrox/menu/menu.gfx`), reads the title's keyboard table and the pad through our
+  (`mods/zrox/crates/zrox/menu/menu.gfx`), reads the title's keyboard table and the pad through our
   input's shared page (`vinput/gameinput.rs` `menu_share`). Its rows stay the trainer's: its
   commands run only inside its hook (`Game` is lent per call).
-- **Linked when** (`larp_hle::modmenu::wanted`): `VICTORY_ZROX=1`/`0` wins; then `VICTORY_BENCH`;
+- **Linked when** (`larp_hle::modmenu::wanted`): `VICTORY_ZROX=1`/`0` wins;
   then `mod_menu = on|off|default` in larp's `settings.ini` (section `[mods]`; read by
-  `apps/larp` before the image is prepared, skipped by larp's own reader); default **off**.
+  `apps/larp` before the image is prepared, skipped by larp's own reader); default **off**. Linked by
+  `apps/larp/src/zrox.rs` (`victory_zrox::link_with_config`; the cache key stays the original's hash).
   Linking is not inert (code): the cheat-input handler `0x141bae8b0` gets a 7-byte jump to the
   trainer's dispatcher, which runs at every call; the trainer's start reads the player and learns
   outfits with title commands every 5 s. Bytes at the hook and the keyboard table's read
@@ -106,20 +102,22 @@ As on core 2: outputs in [benchmark.md](benchmark.md) "Core 3", the flight in [t
   - Game (`settings/menu.rs` `GameRow`): Enter game (at the start screen), Run benchmark,
     Controller rumble (C3RUMBLE: 0-100 % in tens, Left/Right or A; at once through
     `vinput/glue.rs` `settings::choose("VICTORY_RUMBLE")`, which every pad's motors are scaled by,
-    and written at once as `rumble` in `[game]` of `settings.ini`), Restart the game, Exit game
+    and written at once as `rumble` in `[game]` of `settings.ini`, where `owned_addons` stands too:
+    [ultimate.md](ultimate.md)), Restart the game, Exit game
     (C3EXIT: asks twice, then `lifecycle::end_title` as closing the window does).
   - Mods: "Mod menu (Z-ROX trainer)" (A flips on/off, written to `settings.ini`, next start;
-    "environment" when `VICTORY_ZROX`/`VICTORY_BENCH` fix it), "Open the mod menu now" (counts
+    "environment" when `VICTORY_ZROX` fixes it), "Open the mod menu now" (counts
     as the Xbox button; our input only), this run's state, where the trainer's keys are set.
-  - Keys: our key map's KEYS page (`kbm::KeysPage`): A on Map cycles the map, A on an action
-    waits for the next key or mouse button (Esc or B keep the old one, F10 refused; every key is
-    the page's until let go), Reset keys asks twice. Not with `VICTORY_INPUT=larp` or `VICTORY_KBM=0`.
+  - Keys: what every key does, a group at a time, and the mouse's settings (`larp_controls::bindings`,
+    `controls.txt`): A on the group row goes to the next, A on a function waits for the next key or
+    mouse button (Esc or B keep the old one, F10 refused; every key is the page's until let go),
+    Left/Right change a mouse setting, Reset asks twice. Not with `VICTORY_INPUT=larp`.
 - **Keys, one menu each:** F10 (and our F1/F6) larp's settings menu; F4, the Xbox button or
   RB + D-pad left the mod menu. The trainer's hotkeys are **off** (`apps/larp/zrox.toml`: `none`
   but `menu`; the user, 2026-12-06), set in its own Settings > Key bindings, not in F10. Its clash
-  check names our key map's use of a key: page v6 carries our keys and what each does per map, and
-  larp's F3/F7/F10 (`kbm::taken_keys`, again at each Keys page change). Our map binds a key whatever
-  Shift does. `modmenu::tests` checks the file's keys against `keymap.example.txt` and larp's keys.
+  check names our bindings' use of a key: page v6 carries the keys and what each does per group, and
+  larp's own (`vinput/keyboard.rs` `taken_keys`, again at each change). A key is bound whatever
+  Shift does. `modmenu::tests` checks the file's keys against the default bindings and larp's keys.
   F10 over an open mod menu: the mod menu stays and gets no key until F10 closes. The menu's own
   F3 (search) is also larp's panel key: both happen.
 - **The F3 panel and the menu** (C3OVERLAP, the user, 2026-12-06: the panel lower, under the HUD
@@ -230,21 +228,24 @@ feature is DLSSNR. Core 3 runs it through NGX on DLSS's upscaled picture, off by
 
 ### How core 3 runs it
 
-- **NGX:** the same NGX core and project as DLSS super resolution (`dlss.rs` `prepare`).
-  `LARP_DLSS5_PATH` is added to NGX's search paths at init. The capability parameters give the
-  line "DLSS 5: available ..." or "DLSS 5: not available: ...".
+- **NGX:** the same NGX core and project as DLSS super resolution (`dlss.rs` `prepare`). NGX
+  starts once per process, and Streamline starts it first: only the folders Streamline is given
+  count. `streamline.rs` `ngx_folders` gives it `LARP_DLSS_PATH` and `LARP_DLSS5_PATH` beside its
+  own (`dlss.rs` where there is no Streamline); without them NGX answers "not available". The log
+  says which ("DLSS 5: available ..."); asked for and not available is one WARN.
 - **Where it runs:** behind DLSS's evaluation in the title's list (`dlss.rs` `dispatch`, before
   the sharpening). It runs only under DLSS; FSR and the title's own upscaler get none. It runs
-  at the output size, on DLSS's picture, with the depth and motion vectors DLSS took.
-- **The passes:**
-  - With FFX_HDR: a pass of ours maps the colour into [0, 1] with c·e / (1 + max(c·e)), where
-    e is the title's exposure texture over its pre-exposure, as FidelityFX takes them. The
-    same pass writes an all-ones control mask.
+  at the output size, with the depth and motion vectors DLSS took, in every DLSS mode.
+- **The passes** (shaders in `dlss5.rs`), with FFX_HDR:
+  - `meter` and `settle`: the picture's exposure. The title hands none over, so ours brings the
+    mean of the logarithms of the luminance to mid grey (0.18).
+  - `encode`: the ACES curve and the sRGB encoding (the model takes display values), as RTX
+    Remix does, and an all-ones control mask.
   - NGX evaluates DLSSNR into a texture of ours.
-  - A second pass undoes the curve into the title's output. It keeps the title's own colour in
-    the curve's shoulder 0.75-0.99, as RTX Remix does.
-  - Our textures allow simultaneous access and stay in the common layout; global barriers
-    order the work.
+  - `decode`: undoes the curve into the title's output and keeps the title's own colour in the
+    curve's shoulder, as RTX Remix does. A pixel the model leaves alone comes back as it was.
+- **Measured:** `decode` sums how far the shown picture moved: the menu's line and the log line
+  "DLSS 5: what it did to the picture" (`change_percent`).
 - **The feature:** made on the list for the output size, preset B. Its map comes from NGX's
   capability parameters, as NVIDIA's helper asks. A refused creation is not retried for that
   size; 30 failed evaluations in a row give it up for the run. History is reset where the title
@@ -259,21 +260,20 @@ feature is DLSSNR. Core 3 runs it through NGX on DLSS's upscaled picture, off by
     recorded", and "DLSS 5: given up" with the reason;
   - in diagnostics builds, the report line "DLSS 5 ... per frame";
   - the panel's VRAM pool "DLSS 5".
-- **Not known yet** (needs a run):
-  - whether the title's exposure texture and pre-exposure put its colour where the curve
-    expects it (a scene's mid-grey near 0.2-0.5 before the curve);
-  - whether the title's motion-vector scale is the one DLSSNR wants (RTX Remix passes render
-    pixels; we pass DLSS's `MV.Scale`).
+- **In the game** (2026-12-10, defaults, native render): the shown picture moves by 1.35-2.22 %
+  of full scale at 4096x1712 to 4296x1800 (dlss5fix2) and by 1.74-2.20 % at 3440x1440 (dlss5fix3);
+  no NaN. At intensity 0 the card test reads 0.02 %.
+- **Open:** the same moment with and without it side by side; whether DLSSNR wants another
+  motion-vector scale than DLSS's `MV.Scale` (RTX Remix passes render pixels).
 
 ### Card test
 
 `dlss5::tests::dlss5_answers_and_runs_on_the_card` (`--ignored`, `--test-threads 1`, with
 `LARP_DLSS_PATH` and `LARP_DLSS5_PATH`): NGX answers, the feature is made at 3840x2160 from
 1920x1080 inputs and runs with our passes on a test picture, the picture read back is finite
-and changed, and the card's times are printed. Result (RTX 5090, 2026-12-06): available, driver at least 615.0; the model 5.35 ms
-at 3840x2160 from 1920x1080 (preset B), with our two passes 4.83 ms (separate loops, clocks
-differ); every sampled texel finite, mean change 0.0070. Reported in-game cost elsewhere: about
-8 ms a frame at 4K on an RTX 5090 (see Sources above).
+and changed, at intensity 0 it stays as it was, and the card's times are printed. With
+`LARP_STREAMLINE_DIR` too it runs as the game does, Streamline up first. Result (RTX 5090,
+2026-12-10): available; the model 4.74 ms at 3840x2160 (preset B), 5.03 ms with our passes.
 
 ## Frame generation waits for steady frames (`fgsettle.rs`, from the C3LESSONS audit)
 

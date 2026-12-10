@@ -96,6 +96,27 @@ static NOT_USED: OnceLock<String> = OnceLock::new();
 /// targets of a half, a quarter and a sixteenth of the size rounding down
 /// and counts the 16-pixel tiles they hold rounding up.
 const GRID: i32 = 16;
+/// The most pixels of a side the title can render: its lists of 16-pixel
+/// tiles hold a tile's column and row in 8 bits each, above them its flags
+/// (`CS_ShadowRenderTiledCascades` and 14 more), so what lies past column
+/// or row 255 is drawn elsewhere. Its consoles render at most 2560x1440.
+const MOST_SIDE: i32 = 256 * GRID;
+/// The most 16-pixel tiles the title rendered in this run
+/// ([`render_size`]).
+static MOST_TILES: AtomicU32 = AtomicU32::new(0);
+/// What the title was last told to render and to put out, in `u16`s
+/// (width, height, output width and height; 0 before).
+static TOLD: AtomicU64 = AtomicU64::new(0);
+
+/// The most 16-pixel tiles the title can have rendered in this run: those
+/// it was told, or the most there can be while its own upscaler names the
+/// size.
+pub(crate) fn most_tiles() -> u64 {
+    match MOST_TILES.load(Relaxed) {
+        told if told > 0 && on() => u64::from(told),
+        _ => (MOST_SIDE / GRID).pow(2) as u64,
+    }
+}
 
 /// Whether `upscaler` can answer in this run.
 fn ready(upscaler: u32) -> bool {
@@ -202,7 +223,18 @@ pub fn status() -> String {
             _ => {}
         },
     }
+    let [width, height, out_width, out_height] = told();
+    let scale = f64::from(f32::from_bits(TAKEN.load(Relaxed) as u32));
+    if out_width > 0 && on() && (width, height) != size_at(scale, out_width, out_height) {
+        said.push(format!("The title renders at most {MOST_SIDE} pixels a side: {width}x{height}."));
+    }
     said.join(" ")
+}
+
+/// What the title was last told ([`TOLD`]).
+fn told() -> [i32; 4] {
+    let packed = TOLD.load(Relaxed);
+    [48, 32, 16, 0].map(|at| i32::from((packed >> at) as u16))
 }
 
 /// What the title is answered with: at its first question what is asked,
@@ -268,11 +300,46 @@ pub fn answers() -> bool {
     upscaler_of(taken()) != OWN
 }
 
+/// (ours, C3BENCHEND) What the picture is made with now, for the benchmark's end screen: the upscaler
+/// and its render size of the output's side (`DLSS 50%`).
+pub(crate) fn in_use() -> String {
+    match upscaler_of(taken()) {
+        OWN => name(OWN).to_owned(),
+        u => {
+            let [render, _, output, _] = told();
+            let scale = if output > 0 { f64::from(render) / f64::from(output) } else { f64::from(f32::from_bits(taken() as u32)) };
+            format!("{} {:.0}%", name(u), scale * 100.0)
+        }
+    }
+}
+
 /// The render size on the path DLSS or FSR answers for an output of `width` x
 /// `height`: each side the scale taken of the output's, to the nearest
-/// line of the title's grid ([`GRID`]) that is not past the output's.
+/// line of the title's grid ([`GRID`]) that is not past the output's; both
+/// sides by less where the longer would pass [`MOST_SIDE`].
 pub fn render_size(width: i32, height: i32) -> (i32, i32) {
     let scale = f64::from(f32::from_bits(taken() as u32));
+    let size = size_for(scale, width, height);
+    MOST_TILES.fetch_max((size.0 / GRID * (size.1 / GRID)) as u32, Relaxed);
+    let packed = [size.0, size.1, width, height].iter().fold(0u64, |all, side| all << 16 | u64::from(*side as u16));
+    if TOLD.swap(packed, Relaxed) != packed && size != size_at(scale, width, height) {
+        tracing::info!(
+            render = format_args!("{}x{}", size.0, size.1),
+            output = format_args!("{width}x{height}"),
+            scale,
+            "upscaler: less than the scale asked for: the title's tile lists end at {MOST_SIDE} pixels a side"
+        );
+    }
+    size
+}
+
+/// [`render_size`] at a scale.
+fn size_for(scale: f64, width: i32, height: i32) -> (i32, i32) {
+    size_at(scale.min(f64::from(MOST_SIDE) / f64::from(width.max(height).max(1))), width, height)
+}
+
+/// Each side of an output at a scale, on the title's grid.
+fn size_at(scale: f64, width: i32, height: i32) -> (i32, i32) {
     let side = |output: i32| {
         let lines = (f64::from(output) * scale / f64::from(GRID) + 0.5).floor() as i32;
         lines.min(output / GRID).max(1) * GRID
@@ -306,9 +373,23 @@ const DLSS_MV_LOW_RES: i32 = 1 << 1;
 const DLSS_MV_JITTERED: i32 = 1 << 2;
 const DLSS_DEPTH_INVERTED: i32 = 1 << 3;
 const DLSS_AUTO_EXPOSURE: i32 = 1 << 6;
-/// `NVSDK_NGX_DLSS_Hint_Render_Preset_K`: the transformer model's default
-/// for DLAA, Quality and Balanced.
+/// Each mode's model as NVIDIA's header names it the mode's default
+/// (`NVSDK_NGX_DLSS_Hint_Render_Preset_*`): K for DLAA, Quality and
+/// Balanced ("best image quality"), M for Performance, L for Ultra
+/// Performance. Named here so that a driver's update does not change it.
+/// Until 2026-12-10 M was asked for in every mode, DLAA too.
+const PRESET_K: u32 = 11;
+const PRESET_L: u32 = 12;
 const PRESET_M: u32 = 13;
+/// The modes' preset parameters, each with its model.
+const PRESETS: [(&std::ffi::CStr, u32); 6] = [
+    (c"DLSS.Hint.Render.Preset.DLAA", PRESET_K),
+    (c"DLSS.Hint.Render.Preset.UltraQuality", PRESET_K),
+    (c"DLSS.Hint.Render.Preset.Quality", PRESET_K),
+    (c"DLSS.Hint.Render.Preset.Balanced", PRESET_K),
+    (c"DLSS.Hint.Render.Preset.Performance", PRESET_M),
+    (c"DLSS.Hint.Render.Preset.UltraPerformance", PRESET_L),
+];
 
 /// `NVSDK_NGX_SUCCEED`.
 pub(crate) fn succeeded(result: u32) -> bool {
@@ -466,7 +547,8 @@ pub(crate) struct Ngx {
     pub(crate) evaluate: EvaluateFeature,
     pub(crate) release: ReleaseFeature,
     pub(crate) layout: Layout,
-    preset: u32,
+    /// One model for every mode (`LARP_DLSS_PRESET`); none: [`PRESETS`].
+    preset: Option<u32>,
     negate_jitter: bool,
 }
 
@@ -511,7 +593,7 @@ fn core_folders() -> Vec<String> {
 }
 
 /// A text value under `HKEY_LOCAL_MACHINE`.
-fn registry_text(key: &str, value: &str) -> Option<String> {
+pub(crate) fn registry_text(key: &str, value: &str) -> Option<String> {
     use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
     let key = wide(key);
     let value = wide(value);
@@ -595,21 +677,24 @@ fn probe(allocate: GetParams, destroy: DestroyParams) -> Option<Layout> {
     None
 }
 
-/// The preset asked (`LARP_DLSS_PRESET`: a letter or the number), else M.
-fn preset() -> u32 {
-    match std::env::var("LARP_DLSS_PRESET") {
-        Ok(v) => {
-            let v = v.trim();
-            match v.parse::<u32>() {
-                Ok(n) => n,
-                Err(_) => match v.to_ascii_uppercase().as_bytes() {
-                    [c @ b'A'..=b'O'] => u32::from(c - b'A') + 1,
-                    _ => PRESET_M,
-                },
-            }
-        }
-        Err(_) => PRESET_M,
-    }
+/// The preset asked for every mode (`LARP_DLSS_PRESET`: a letter or the
+/// number); none: each mode's own ([`PRESETS`]).
+fn preset() -> Option<u32> {
+    let v = std::env::var("LARP_DLSS_PRESET").ok()?;
+    let v = v.trim();
+    v.parse::<u32>().ok().or_else(|| match v.to_ascii_uppercase().as_bytes() {
+        [c @ b'A'..=b'O'] => Some(u32::from(c - b'A') + 1),
+        _ => None,
+    })
+}
+
+/// The preset of a feature of perf-quality `quality` ([`perf_quality`]).
+fn preset_of(quality: i32, asked: Option<u32>) -> u32 {
+    asked.unwrap_or(match quality {
+        0 => PRESET_M,
+        3 => PRESET_L,
+        _ => PRESET_K,
+    })
 }
 
 fn preset_name(preset: u32) -> String {
@@ -735,7 +820,7 @@ pub fn prepare() -> Result<String, String> {
     Ok(format!(
         "NGX core {core}, model folder {}, preset {}, parameter maps with {}{}",
         model.as_deref().unwrap_or("none (the program's own)"),
-        preset_name(preset),
+        preset.map_or("each mode's own".to_owned(), preset_name),
         layout.name,
         if negate_jitter { ", jitter negated (LARP_DLSS_JITTER=negate)" } else { "" }
     ))
@@ -1079,6 +1164,18 @@ fn perf_quality(ratio: f32) -> i32 {
     }
 }
 
+/// A perf-quality value's mode, for the log.
+fn mode_name(quality: i32) -> &'static str {
+    match quality {
+        0 => "Performance",
+        1 => "Balanced",
+        2 => "Quality",
+        3 => "Ultra Performance",
+        5 => "DLAA",
+        _ => "other",
+    }
+}
+
 /// Makes a feature on `list` for a render size up to `render` and an output
 /// of `output`.
 fn make_feature(
@@ -1125,15 +1222,8 @@ fn make_feature(
     map.set_i32(c"DLSS.Feature.Create.Flags", flags);
     map.set_i32(c"DLSS.Enable.Output.Subrects", 0);
     map.set_i32(c"FreeMemOnReleaseFeature", 1);
-    for hint in [
-        c"DLSS.Hint.Render.Preset.DLAA",
-        c"DLSS.Hint.Render.Preset.Quality",
-        c"DLSS.Hint.Render.Preset.Balanced",
-        c"DLSS.Hint.Render.Preset.Performance",
-        c"DLSS.Hint.Render.Preset.UltraPerformance",
-        c"DLSS.Hint.Render.Preset.UltraQuality",
-    ] {
-        map.set_u32(hint, ngx.preset);
+    for (hint, preset) in PRESETS {
+        map.set_u32(hint, ngx.preset.unwrap_or(preset));
     }
     let mut handle = std::ptr::null_mut();
     // (What the feature takes of the card is in no pool of the account:
@@ -1158,11 +1248,57 @@ fn make_feature(
         render = format_args!("{}x{}", render[0], render[1]),
         output = format_args!("{}x{}", output[0], output[1]),
         perf_quality = quality,
-        preset = preset_name(ngx.preset),
+        mode = mode_name(quality),
+        preset = preset_name(preset_of(quality, ngx.preset)),
         flags = format_args!("{flags:#x}"),
         "DLSS: feature made"
     );
     Some(Feature { handle: handle as usize, params: params as usize, render, output, auto_exposure })
+}
+
+/// What one evaluation takes: host resources and the dispatch's values.
+struct Frame {
+    color: *mut c_void,
+    depth: *mut c_void,
+    vectors: *mut c_void,
+    exposure: Option<*mut c_void>,
+    out: *mut c_void,
+    jitter: [f32; 2],
+    /// What turns the motion vectors into pixels of the render size.
+    scale: [f32; 2],
+    render: [u32; 2],
+    pre_exposure: f32,
+    frame_ms: f32,
+    reset: bool,
+}
+
+/// Evaluates `feature` on `frame` into `list`. NGX's result.
+///
+/// # Safety
+/// `list` is an open host list and the frame's resources are live host
+/// textures, the output in the unordered access layout, the rest readable.
+unsafe fn evaluate(ngx: &Ngx, list: *mut c_void, feature: &Feature, frame: &Frame) -> u32 {
+    let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
+    let or_one = |v: f32| if v == 0.0 { 1.0 } else { v };
+    let _held = lock();
+    map.set_resource(c"Color", frame.color);
+    map.set_resource(c"Output", frame.out);
+    map.set_resource(c"Depth", frame.depth);
+    map.set_resource(c"MotionVectors", frame.vectors);
+    map.set_resource(c"ExposureTexture", frame.exposure.unwrap_or(std::ptr::null_mut()));
+    map.set_f32(c"Jitter.Offset.X", frame.jitter[0]);
+    map.set_f32(c"Jitter.Offset.Y", frame.jitter[1]);
+    map.set_f32(c"MV.Scale.X", or_one(frame.scale[0]));
+    map.set_f32(c"MV.Scale.Y", or_one(frame.scale[1]));
+    map.set_i32(c"Reset", i32::from(frame.reset));
+    map.set_f32(c"Sharpness", 0.0);
+    map.set_u32(c"DLSS.Render.Subrect.Dimensions.Width", frame.render[0]);
+    map.set_u32(c"DLSS.Render.Subrect.Dimensions.Height", frame.render[1]);
+    map.set_f32(c"DLSS.Pre.Exposure", or_one(frame.pre_exposure));
+    map.set_f32(c"DLSS.Exposure.Scale", 1.0);
+    map.set_f32(c"FrameTimeDeltaInMsec", frame.frame_ms);
+    // SAFETY: the caller's; a live feature and its map.
+    unsafe { (ngx.evaluate)(list, feature.handle as *const c_void, map.params, std::ptr::null()) }
 }
 
 /// A title resource's host copy, made readable as a draw's shader view is
@@ -1359,28 +1495,9 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             }
             return;
         };
-        let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
-        let result = {
-            let _held = lock();
-            map.set_resource(c"Color", color);
-            map.set_resource(c"Output", out);
-            map.set_resource(c"Depth", depth);
-            map.set_resource(c"MotionVectors", vectors);
-            map.set_resource(c"ExposureTexture", exposure.unwrap_or(std::ptr::null_mut()));
-            map.set_f32(c"Jitter.Offset.X", jitter[0]);
-            map.set_f32(c"Jitter.Offset.Y", jitter[1]);
-            map.set_f32(c"MV.Scale.X", if scale[0] == 0.0 { 1.0 } else { scale[0] });
-            map.set_f32(c"MV.Scale.Y", if scale[1] == 0.0 { 1.0 } else { scale[1] });
-            map.set_i32(c"Reset", i32::from(reset));
-            map.set_f32(c"Sharpness", 0.0);
-            map.set_u32(c"DLSS.Render.Subrect.Dimensions.Width", render[0]);
-            map.set_u32(c"DLSS.Render.Subrect.Dimensions.Height", render[1]);
-            map.set_f32(c"DLSS.Pre.Exposure", if pre_exposure == 0.0 { 1.0 } else { pre_exposure });
-            map.set_f32(c"DLSS.Exposure.Scale", 1.0);
-            map.set_f32(c"FrameTimeDeltaInMsec", frame_ms);
-            // SAFETY: an open host list, a live feature and its map.
-            unsafe { (ngx.evaluate)(raw, feature.handle as *const c_void, map.params, std::ptr::null()) }
-        };
+        let frame = Frame { color, depth, vectors, exposure, out, jitter, scale, render, pre_exposure, frame_ms, reset };
+        // SAFETY: an open host list, host resources alive with the title's.
+        let result = unsafe { evaluate(ngx, raw, &feature, &frame) };
         // NGX left the list in a state of its own.
         state.after_foreign(list);
         // The list's run needs the feature: released only after it.
@@ -1489,4 +1606,252 @@ pub(crate) fn report(frames: f64) {
         RELEASED.load(Relaxed),
         FORCED.load(Relaxed),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each mode has the model NVIDIA names its default; one asked for wins.
+    #[test]
+    fn each_mode_has_its_own_model() {
+        for (ratio, mode, preset) in [
+            (1.0, "DLAA", PRESET_K),
+            (4288.0 / 4296.0, "DLAA", PRESET_K),
+            (2576.0 / 3440.0, "Quality", PRESET_K),
+            (2.0 / 3.0, "Quality", PRESET_K),
+            (0.58, "Balanced", PRESET_K),
+            (0.5, "Performance", PRESET_M),
+            (1.0 / 3.0, "Ultra Performance", PRESET_L),
+        ] {
+            let quality = perf_quality(ratio);
+            assert_eq!((mode_name(quality), preset_of(quality, None)), (mode, preset), "{ratio}");
+            assert_eq!(preset_of(quality, Some(10)), 10);
+            let hint = format!("DLSS.Hint.Render.Preset.{}", mode.replace("Ultra Performance", "UltraPerformance"));
+            let set = PRESETS.iter().find(|(name, _)| name.to_str() == Ok(&hint)).expect("the mode's parameter");
+            assert_eq!(set.1, preset, "{hint}");
+        }
+    }
+
+    /// The title's size at every shape of output: the scale asked for on its grid, never past
+    /// the output or the 256 tiles a side its lists can hold, and in the output's shape.
+    #[test]
+    fn the_render_size_fits_the_titles_tile_lists() {
+        for (output, scale, want) in [
+            ((1920, 1080), 1.0, (1920, 1072)),
+            ((2560, 1440), 1.0, (2560, 1440)),
+            ((3440, 1440), 1.0, (3440, 1440)),
+            ((3440, 1440), 0.75, (2576, 1088)),
+            ((3840, 2160), 1.0, (3840, 2160)),
+            ((4296, 1800), 1.0, (4096, 1712)),
+            ((4296, 1800), 0.75, (3216, 1344)),
+            ((5120, 1440), 1.0, (4096, 1152)),
+            ((5120, 2160), 1.0, (4096, 1728)),
+            ((7680, 2160), 2.0 / 3.0, (4096, 1152)),
+            ((7680, 4320), 1.0, (4096, 2304)),
+            ((7680, 4320), 0.5, (3840, 2160)),
+            ((1440, 5120), 1.0, (1152, 4096)),
+        ] {
+            let (width, height) = output;
+            let got = size_for(scale, width, height);
+            assert_eq!(got, want, "{output:?} at {scale}");
+            assert!(got.0 % GRID == 0 && got.1 % GRID == 0 && got.0.max(got.1) <= MOST_SIDE);
+            let (across, down) = (f64::from(got.0) / f64::from(width), f64::from(got.1) / f64::from(height));
+            assert!((across / down - 1.0).abs() < 0.012, "{output:?} at {scale}: the shape");
+        }
+    }
+
+    /// On the card: DLAA's feature is made and evaluated at the sizes the
+    /// title renders natively for, those whose rows are no multiple of 16
+    /// too (1920x1072 for 1080 rows), and a still picture comes back as it
+    /// went in: neither shifted nor dimmed.
+    #[test]
+    #[ignore = "the card and NVIDIA's runtime: LARP_DLSS_PATH; LARP_STREAMLINE_DIR as in the game; --test-threads 1"]
+    fn dlaa_keeps_a_still_picture_on_the_card() {
+        use windows::Win32::Graphics::Direct3D12::*;
+        use windows::Win32::Graphics::Dxgi::Common::*;
+        fn half(v: f32) -> u16 {
+            // (The test's values are normal halves above 0.)
+            let bits = v.to_bits();
+            ((((bits >> 23) as i32 - 112) << 10) as u32 | (bits >> 13 & 0x3FF)) as u16
+        }
+        fn float(h: u16) -> f32 {
+            let (e, m) = (i32::from(h >> 10 & 31), f32::from(h & 0x3FF));
+            let v = if e == 0 { m * 2f32.powi(-24) } else { (1.0 + m / 1024.0) * 2f32.powi(e - 15) };
+            if h & 0x8000 != 0 { -v } else { v }
+        }
+        // Smooth bands: what a shift of a pixel or a change of scale moves.
+        let colour = |u: f32, v: f32| [0.3 + 0.2 * (u * 60.0).sin(), 0.3 + 0.2 * (v * 40.0).sin(), 0.25 + 0.1 * ((u + v) * 25.0).cos()];
+        let host = crate::host::host().expect("a host device");
+        let device = &host.device;
+        eprintln!("NGX: {:?}; Streamline up: {}", prepare(), crate::streamline::active());
+        let ngx = ngx().expect("NGX ready (DLSS available: LARP_DLSS_PATH)");
+        // SAFETY: plain object creation; the test's own queue, lists and
+        // fence; each list is closed before it runs and waited for.
+        unsafe {
+            let queue: ID3D12CommandQueue = device
+                .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })
+                .expect("a queue");
+            let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).expect("an allocator");
+            let list: ID3D12GraphicsCommandList =
+                device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None).expect("a list");
+            let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).expect("a fence");
+            let mut sent = 0u64;
+            let mut submit = || {
+                list.Close().expect("the list closes");
+                queue.ExecuteCommandLists(&[Some(list.cast::<ID3D12CommandList>().expect("a command list"))]);
+                sent += 1;
+                queue.Signal(&fence, sent).expect("a signal");
+                let began = std::time::Instant::now();
+                while fence.GetCompletedValue() < sent {
+                    assert!(began.elapsed().as_secs() < 30, "the card did not finish in 30 s");
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                device.GetDeviceRemovedReason().expect("the device is there");
+                allocator.Reset().expect("the allocator resets");
+                list.Reset(&allocator, None).expect("the list resets");
+            };
+            let texture = |size: [u32; 2], format, state| -> ID3D12Resource {
+                let desc = D3D12_RESOURCE_DESC {
+                    Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                    Width: u64::from(size[0]),
+                    Height: size[1],
+                    DepthOrArraySize: 1,
+                    MipLevels: 1,
+                    Format: format,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                    ..Default::default()
+                };
+                let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+                let mut made: Option<ID3D12Resource> = None;
+                device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, None, &mut made).expect("a texture");
+                made.expect("a texture")
+            };
+            let buffer = |bytes: u64, kind, state| -> ID3D12Resource {
+                let desc = D3D12_RESOURCE_DESC {
+                    Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+                    Width: bytes,
+                    Height: 1,
+                    DepthOrArraySize: 1,
+                    MipLevels: 1,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+                    ..Default::default()
+                };
+                let heap = D3D12_HEAP_PROPERTIES { Type: kind, ..Default::default() };
+                let mut made: Option<ID3D12Resource> = None;
+                device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, None, &mut made).expect("a buffer");
+                made.expect("a buffer")
+            };
+            let transition = |resource: &ID3D12Resource, before, after| {
+                let mut barrier = D3D12_RESOURCE_BARRIER { Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION, ..Default::default() };
+                barrier.Anonymous.Transition = std::mem::ManuallyDrop::new(D3D12_RESOURCE_TRANSITION_BARRIER {
+                    pResource: std::mem::transmute_copy(resource),
+                    Subresource: D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                    StateBefore: before,
+                    StateAfter: after,
+                });
+                list.ResourceBarrier(&[barrier]);
+            };
+            let pitch = |w: u32| (w * 8).next_multiple_of(256);
+            let placed = |buffer: &ID3D12Resource, size: [u32; 2]| D3D12_TEXTURE_COPY_LOCATION {
+                pResource: std::mem::transmute_copy(buffer),
+                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                    PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                        Offset: 0,
+                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                            Format: DXGI_FORMAT_R16G16B16A16_FLOAT,
+                            Width: size[0],
+                            Height: size[1],
+                            Depth: 1,
+                            RowPitch: pitch(size[0]),
+                        },
+                    },
+                },
+            };
+            let whole = |texture: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION {
+                pResource: std::mem::transmute_copy(texture),
+                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            };
+            for (render, output) in [([3440, 1440], [3440, 1440]), ([1920, 1072], [1920, 1080]), ([4288, 1792], [4296, 1800]), ([4096, 1712], [4296, 1800])] {
+                let color = texture(render, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_STATE_COPY_DEST);
+                let depth = texture(render, DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                let vectors = texture(render, DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                let out = texture(output, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                let up = buffer(u64::from(pitch(render[0]) * render[1]), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+                let mut at = std::ptr::null_mut();
+                up.Map(0, None, Some(&mut at)).expect("the upload maps");
+                for y in 0..render[1] {
+                    let row = std::slice::from_raw_parts_mut(at.cast::<u8>().add((y * pitch(render[0])) as usize).cast::<u16>(), render[0] as usize * 4);
+                    for (x, texel) in row.chunks_exact_mut(4).enumerate() {
+                        let c = colour((x as f32 + 0.5) / render[0] as f32, (y as f32 + 0.5) / render[1] as f32);
+                        texel.copy_from_slice(&[half(c[0]), half(c[1]), half(c[2]), half(1.0)]);
+                    }
+                }
+                up.Unmap(0, None);
+                list.CopyTextureRegion(&whole(&color), 0, 0, 0, &placed(&up, render), None);
+                transition(&color, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                // As the title makes it: linear HDR, inverted depth, the
+                // exposure the upscaler's to find (0x29).
+                let ctx = Context {
+                    flags: FFX_HDR | FFX_DEPTH_INVERTED | FFX_AUTO_EXPOSURE,
+                    max_render: render,
+                    max_upscale: output,
+                    feature: Mutex::new(None),
+                    refused: Mutex::new(None),
+                    fsr: None,
+                };
+                let feature = {
+                    let _held = lock();
+                    make_feature(ngx, &ctx, list.as_raw(), render, output, true)
+                }
+                .unwrap_or_else(|| panic!("NGX refused DLAA from {render:?} to {output:?}"));
+                submit();
+                for n in 0..16 {
+                    let frame = Frame {
+                        color: color.as_raw(),
+                        depth: depth.as_raw(),
+                        vectors: vectors.as_raw(),
+                        exposure: None,
+                        out: out.as_raw(),
+                        jitter: [0.0, 0.0],
+                        scale: [1.0, 1.0],
+                        render,
+                        pre_exposure: 1.0,
+                        frame_ms: 16.7,
+                        reset: n == 0,
+                    };
+                    let result = evaluate(ngx, list.as_raw(), &feature, &frame);
+                    assert!(succeeded(result), "DLAA's evaluation failed: {result:#x}");
+                    submit();
+                }
+                let back = buffer(u64::from(pitch(output[0]) * output[1]), D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+                transition(&out, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                list.CopyTextureRegion(&placed(&back, output), 0, 0, 0, &whole(&out), None);
+                submit();
+                let mut at = std::ptr::null_mut();
+                back.Map(0, None, Some(&mut at)).expect("the read-back maps");
+                let (mut sum, mut n) = (0f64, 0u32);
+                for y in (8..output[1] - 8).step_by(13) {
+                    for x in (8..output[0] - 8).step_by(17) {
+                        let texel = at.cast::<u8>().add((y * pitch(output[0]) + x * 8) as usize).cast::<u16>();
+                        let want = colour((x as f32 + 0.5) / output[0] as f32, (y as f32 + 0.5) / output[1] as f32);
+                        for (i, want) in want.into_iter().enumerate() {
+                            let got = float(texel.add(i).read());
+                            assert!(got.is_finite(), "a texel that is not finite at {x},{y}");
+                            sum += f64::from((got - want).abs());
+                        }
+                        n += 3;
+                    }
+                }
+                back.Unmap(0, None);
+                let off = sum / f64::from(n);
+                eprintln!("DLAA {render:?} to {output:?}, preset {}: mean difference {off:.5} of values near 0.3", preset_name(preset_of(5, ngx.preset)));
+                assert!(off < 0.006, "the still picture did not come back as it went in: {off}");
+            }
+        }
+    }
 }

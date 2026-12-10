@@ -41,6 +41,8 @@ pub fn use_shader_cache(dir: std::path::PathBuf) {
     larp_gpu::shader_cache::use_shader_cache(dir);
 }
 
+/// The title's executable: the folder it is in has the programs of its pipelines, made ahead.
+pub use larp_gpu::pipeline::use_game;
 pub use larp_gpu::pipeline::{save_pipeline_cache, stacks_at_stall, wait_until_all_made};
 /// Our own compiled shaders in place of translations, for the run's start and the offline
 /// translator.

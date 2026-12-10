@@ -1,5 +1,7 @@
 //! The performance panel, in the output's top left corner
-//! ([`super::show_in_corner`]): the title's frame rate and frame time over
+//! ([`super::show_in_corner`]): (ours, C3PCINFO) the build's name and day, then
+//! this PC's card, processor and memory by name, each with its busy share and
+//! memory in use ([`super::pc`]); the title's frame rate and frame time over
 //! the last second (with the rate frame generation presents at, while it
 //! runs, in brackets after the title's) and a graph of the last frames'
 //! times, the same pair
@@ -97,7 +99,7 @@ mod sampler {
     use std::sync::{Mutex, MutexGuard};
     use std::time::{Duration, Instant};
 
-    use super::super::{Band, Panel, Row, Span, Tone};
+    use super::super::{Band, Panel, Row, Span, Tone, pc};
     use crate::hostmem::{Place, Pool};
     use super::{BUSY, COPIED, Ordering, PRESENTS, TOGGLES, toggles};
 
@@ -131,6 +133,9 @@ mod sampler {
         refreshed: Option<Instant>,
         /// The presents' count at the last refreshes, oldest first.
         presents: VecDeque<(Instant, u64)>,
+        /// (C3PCINFO) The PC's processor time at the last refreshes, oldest
+        /// first (`crate::sixty::system_times`).
+        processor: VecDeque<[u64; 3]>,
     }
 
     static SAMPLER: Mutex<Option<Sampler>> = Mutex::new(None);
@@ -160,6 +165,7 @@ mod sampler {
                 minute_ms: 0.0,
                 refreshed: None,
                 presents: VecDeque::with_capacity(PRESENT_SAMPLES + 1),
+                processor: VecDeque::with_capacity(PRESENT_SAMPLES + 1),
             });
         }
         let s = held.as_mut().expect("made above");
@@ -184,6 +190,10 @@ mod sampler {
         if s.presents.len() > PRESENT_SAMPLES {
             s.presents.pop_front();
         }
+        s.processor.extend(crate::sixty::system_times());
+        if s.processor.len() > PRESENT_SAMPLES {
+            s.processor.pop_front();
+        }
         super::super::show_in_corner(s.panel());
     }
 
@@ -207,6 +217,33 @@ mod sampler {
             band: Band::Plain,
             spans: vec![span(0, label, Tone::Dim), right(value, tone)],
         }
+    }
+
+    /// (C3PCINFO) A part of the PC: its name at the left, its busy (or used)
+    /// share and its memory in use at the right, the shares of all parts in
+    /// one column. A name too long to stand beside them has a row of its own
+    /// above them.
+    fn part(rows: &mut Vec<Row>, name: &str, percent: Option<f64>, used: Option<u64>) {
+        let percent = percent.map_or(String::new(), |p| format!("{p:.0}%"));
+        let used = used.map_or(String::new(), |b| format!("{:.1} GB", gb(b)));
+        let figures = format!("{percent:>4} {used:>7}");
+        let from = usize::from(COLUMNS) - figures.trim_start().chars().count().min(usize::from(COLUMNS));
+        let row = |spans| Row { band: Band::Plain, spans };
+        let (name_span, figures) = (span(0, name, Tone::Text), right(figures, Tone::Value));
+        if name.chars().count() < from {
+            rows.push(row(vec![name_span, figures]));
+        } else {
+            rows.push(row(vec![name_span]));
+            rows.push(row(vec![figures]));
+        }
+    }
+
+    /// (C3PCINFO) The processor's busy share in percent between two of
+    /// `crate::sixty::system_times`.
+    fn processor_busy(before: [u64; 3], now: [u64; 3]) -> Option<f64> {
+        let [idle, kernel, user] = [0, 1, 2].map(|i| now[i].saturating_sub(before[i]));
+        let all = kernel + user;
+        (all > 0).then(|| all.saturating_sub(idle) as f64 / all as f64 * 100.0)
     }
 
     /// A frame time as the rate it makes and itself, in the columns every
@@ -248,7 +285,8 @@ mod sampler {
         }
     }
 
-    /// The rate frame generation presents at, in the head.
+    /// The rate frame generation presents at, in the head, and (C3PCINFO) the
+    /// build's name.
     const GENERATED: [u8; 3] = [132, 204, 148];
 
     /// The free space of the layer's heaps, what is under [`ROW_LEAST`]
@@ -306,6 +344,28 @@ mod sampler {
     }
 
     impl Sampler {
+        /// (C3PCINFO, the user, 2026-12-10: build, GPU, CPU, RAM) The panel's
+        /// first rows: the build and its day; the card with its busy share
+        /// (the frame line's) and the game's memory on it; the processor
+        /// with the whole PC's busy share over the last second; the PC's
+        /// memory with what of it is in use, by everything that runs.
+        fn pc(&self) -> Vec<Row> {
+            let mut rows =
+                vec![Row { band: Band::Plain, spans: vec![span(0, pc::BUILD, Tone::Rgb(GENERATED)), right(pc::built(), Tone::Dim)] }];
+            let busy = f32::from_bits(BUSY.load(Ordering::Relaxed));
+            let card = crate::host::host().and_then(|h| h.video_memory_groups()).map(|g| g[0][1]);
+            part(&mut rows, pc::card().unwrap_or("GPU"), (!busy.is_nan()).then_some(f64::from(busy)), card);
+            let processor = match (self.processor.front(), self.processor.back()) {
+                (Some(&before), Some(&now)) => processor_busy(before, now),
+                _ => None,
+            };
+            part(&mut rows, pc::processor(), processor, None);
+            let ram = crate::host::physical_ram().filter(|r| r.0 > 0).map(|(all, free)| (all, all.saturating_sub(free)));
+            part(&mut rows, pc::memory(), ram.map(|(all, used)| used as f64 / all as f64 * 100.0), ram.map(|r| r.1));
+            rows.push(Row { band: Band::Rule, spans: Vec::new() });
+            rows
+        }
+
         fn panel(&self) -> Panel {
             // The title's frames: the last second's rate, large, and its
             // frame time; after the rate, in brackets, what the swap chain
@@ -342,7 +402,8 @@ mod sampler {
                 head.push(span(0, "-", Tone::Dim));
                 head.push(span(3, "fps", Tone::Dim));
             }
-            let mut rows = vec![Row { band: Band::Head, spans: head }];
+            let mut rows = self.pc();
+            rows.push(Row { band: Band::Head, spans: head });
             // The frames' times, a bar each, the top of the graph the
             // longest (at least 33.3 ms, a frame at 30 fps); one more than
             // half again as long as the median is a hitch.
@@ -410,6 +471,42 @@ mod sampler {
                 rows.push(line("compiling", format!("{making} now, {} queued", waiting.saturating_sub(making)), Tone::Fixed));
             }
             Panel { columns: COLUMNS, rows }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{COLUMNS, part, processor_busy};
+
+        /// Every part's figures end at the panel's edge and no name meets them, also the longest.
+        #[test]
+        fn a_long_name_has_a_row_of_its_own() {
+            let figures = |name: &str, percent, used, rows_wanted: usize| {
+                let mut rows = Vec::new();
+                part(&mut rows, name, percent, used);
+                assert_eq!(rows.len(), rows_wanted, "{name}");
+                for r in &rows {
+                    for pair in r.spans.windows(2) {
+                        let after = pair[0].column as usize + pair[0].text.len();
+                        let start = pair[1].column as usize + pair[1].text.len() - pair[1].text.trim_start().len();
+                        assert!(after < start, "{name}");
+                    }
+                }
+                let last = rows.last().unwrap().spans.last().unwrap();
+                assert_eq!(last.column as usize + last.text.len(), COLUMNS as usize);
+                last.text.clone()
+            };
+            assert_eq!(figures("GeForce RTX 5090", Some(97.4), Some(8 << 30), 1), " 97%  8.0 GB");
+            assert_eq!(figures("GeForce RTX 5090", Some(100.0), Some(24 << 30), 1), "100% 24.0 GB");
+            assert_eq!(figures("Ryzen 7 5800X3D", Some(7.0), None, 1), "  7%        ");
+            figures("GeForce RTX 4070 Ti SUPER", Some(97.0), Some(8 << 30), 2);
+            figures("GPU", None, None, 1);
+        }
+
+        #[test]
+        fn the_processors_busy_share() {
+            assert_eq!(processor_busy([0, 0, 0], [60, 80, 20]), Some(40.0));
+            assert_eq!(processor_busy([5, 5, 5], [5, 5, 5]), None, "no time between");
         }
     }
 }

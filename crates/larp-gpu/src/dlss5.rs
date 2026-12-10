@@ -14,9 +14,12 @@
 //! [`crate::dlss`] already loads: the feature is NGX's number 18 (its
 //! former `Reserved18`), its parameters are named in the header, and NGX
 //! finds the runtime in the folder `LARP_DLSS5_PATH` names, which is added
-//! to its search paths at init ([`runtime_folder`]). Nothing of NVIDIA's is
-//! part of this program. Where it was found and what was checked:
-//! `docs/topics/core3-additions.md` "DLSS 5".
+//! to its search paths at init ([`runtime_folder`]): by Streamline, which
+//! starts NGX first and whose folders are then the process's
+//! (`crate::streamline` `ngx_folders`), and by [`crate::dlss`] where there
+//! is no Streamline. Nothing of NVIDIA's is part of this program. Where it
+//! was found and what was checked: `docs/topics/core3-additions.md`
+//! "DLSS 5".
 //!
 //! # The pass ([`record`])
 //!
@@ -28,16 +31,30 @@
 //! values. With the context's FFX_HDR the upscaled colour is linear and
 //! the title's tone mapping comes after it, so
 //!
-//! 1. a pass of ours (`encode`) maps the colour into [0, 1] with a curve
-//!    that can be undone: exposed by the title's exposure texture over its
-//!    pre-exposure (as FidelityFX takes them), then divided by one plus its
-//!    largest channel; it also writes the control mask (all ones: the
-//!    effect everywhere, as the settings ask);
-//! 2. NGX evaluates DLSSNR from that into a texture of ours;
-//! 3. a second pass (`decode`) undoes the curve into the title's output,
-//!    keeping the title's own colour where the curve's input was bright
-//!    (its shoulder above 0.75 to 0.99: the highlight recovery RTX Remix
-//!    has on by default).
+//! 1. the picture's exposure: the title's exposure texture over its
+//!    pre-exposure where it hands one over; else, as NVIDIA meters the
+//!    picture before the model, ours: `meter` sums the logarithm of the
+//!    luminance of every 64th pixel, `settle` takes the exposure that
+//!    brings their mean to mid grey (0.18), a tenth of the way a frame, at
+//!    once after a reset. This title hands none over (its context asks the
+//!    upscaler to find the exposure, its pre-exposure is 1);
+//! 2. `encode` maps the exposed colour to a display's values: the ACES
+//!    curve and the sRGB encoding, as RTX Remix's fast tone mapping does.
+//!    The encoding matters: the model takes what it is given as shown on a
+//!    display, and linear values look to it like a picture far too dark.
+//!    It also writes the control mask (all ones: the effect everywhere, as
+//!    the settings ask);
+//! 3. NGX evaluates DLSSNR from that into a texture of ours;
+//! 4. `decode` undoes it into the title's output: the model's colour,
+//!    linear, times what the curve took from the title's own colour at that
+//!    pixel (so a pixel the model leaves alone comes back as it was),
+//!    keeping the title's colour where it was bright and in the curve's
+//!    shoulder (RTX Remix's highlight recovery and its thresholds). It sums
+//!    how far the shown picture moved, at the metered pixels.
+//!
+//! The sums and the exposure are read back some frames later ([`measured`])
+//! for the log and the menu's line: "on" is what the picture shows, not
+//! that NGX was called.
 //!
 //! Without FFX_HDR the colour is clamped into [0, 1] and written back as
 //! the model gives it. Our three textures (the model's input and output at
@@ -74,9 +91,8 @@ const BLEND_NONE: i32 = 0;
 const BLEND_MIN: i32 = 2;
 /// Failed evaluations in a row that give the feature up for the run.
 const FAILURES: u32 = 30;
-/// The bright part of the curve's input where the title's own colour is
-/// kept: RTX Remix's defaults for its LDR shoulder.
-const SHOULDER: [f32; 2] = [0.75, 0.99];
+/// How far our metered exposure goes to its target in a frame, in stops.
+const ADAPT: f32 = 0.1;
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -267,33 +283,75 @@ const SOURCE: &str = r#"
 cbuffer Constants : register(b0) {
     uint2 size;       // the picture's
     uint2 mask_size;  // the inputs'
-    float scale;      // the exposure over the pre-exposure
-    uint flags;       // 1: linear HDR; 2: an exposure texture
-    float shoulder_lo;
-    float shoulder_hi;
+    float scale;      // one over the pre-exposure
+    uint flags;       // 1: linear HDR; 2: an exposure texture; 4: a reset
+    uint serial;      // the run's number
+    float adapt;      // the metered exposure's step to its target
 };
 Texture2D<float4> exposure_texture : register(t0);
 RWTexture2D<float4> picture : register(u0);
 RWTexture2D<float4> model_in : register(u1);
 RWTexture2D<float4> mask : register(u2);
 RWTexture2D<float4> model_out : register(u3);
+// 0: sum of (log2 luminance + 20) * 64; 4: pixels in it; 8: the exposure;
+// 12: 1 once there is one; 16: sum of |shown after - before| * 4096;
+// 20: sum of the shown level before * 4096; 24: pixels in both; 28: serial.
+RWByteAddressBuffer meters : register(u4);
+
+static const uint STEP = 8;  // every 8th pixel of every 8th row is metered
 
 float exposure() {
-    float e = scale;
     if (flags & 2) {
         float t = exposure_texture.Load(int3(0, 0, 0)).r;
-        if (t > 0.0 && t < 1.0e30) e *= t;
+        return t > 0.0 && t < 1.0e30 ? scale * t : scale;
     }
-    return e;
+    return asfloat(meters.Load(8));
 }
-float3 to_sdr(float3 c, float e) {
-    c = max(c, 0.0) * e;
-    return c / (1.0 + max(max(c.r, c.g), c.b));
+bool3 not_finite(float3 c) {
+    return (asuint(c) & 0x7F800000) == 0x7F800000;
 }
-float3 from_sdr(float3 s, float e) {
-    s = saturate(s);
-    float m = min(max(max(s.r, s.g), s.b), 0.996);
-    return s / ((1.0 - m) * e);
+float3 aces(float3 x) {
+    return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
+}
+float3 to_display(float3 c) {
+    return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(max(c, 1.0e-8), 1.0 / 2.4) - 0.055;
+}
+float3 to_linear(float3 c) {
+    return c <= 0.04045 ? c / 12.92 : pow(max((c + 0.055) / 1.055, 1.0e-8), 2.4);
+}
+float3 shown(float3 c, float e) {
+    c = not_finite(c) ? 0.0 : max(c, 0.0);
+    return (flags & 1) ? to_display(aces(c * e)) : saturate(c);
+}
+float level(float3 c) {
+    return dot(c, float3(0.2126, 0.7152, 0.0722));
+}
+
+[numthreads(8, 8, 1)]
+void meter(uint3 id : SV_DispatchThreadID) {
+    uint2 p = id.xy * STEP + STEP / 2;
+    if (any(p >= size)) return;
+    float3 c = picture[p].rgb;
+    if (any(not_finite(c))) return;
+    float l = level(max(c, 0.0));
+    if (l < 1.0e-6) return;  // black says nothing of the light
+    uint was;
+    meters.InterlockedAdd(0, uint((clamp(log2(l), -20.0, 20.0) + 20.0) * 64.0 + 0.5), was);
+    meters.InterlockedAdd(4, 1, was);
+}
+
+[numthreads(1, 1, 1)]
+void settle(uint3 id : SV_DispatchThreadID) {
+    uint n = meters.Load(4);
+    bool known = meters.Load(12) == 1;
+    float e = known ? asfloat(meters.Load(8)) : scale;
+    if (n > 0) {
+        float target = 0.18 / exp2(float(meters.Load(0)) / float(n) / 64.0 - 20.0);
+        e = known && !(flags & 4) ? exp2(lerp(log2(e), log2(target), adapt)) : target;
+        known = true;
+    }
+    meters.Store4(0, uint4(0, 0, asuint(e), known ? 1 : 0));
+    meters.Store4(16, uint4(0, 0, 0, serial));
 }
 
 [numthreads(8, 8, 1)]
@@ -301,9 +359,7 @@ void encode(uint3 id : SV_DispatchThreadID) {
     uint2 p = id.xy;
     if (all(p < mask_size)) mask[p] = float4(1.0, 1.0, 1.0, 1.0);
     if (any(p >= size)) return;
-    float3 c = picture[p].rgb;
-    float3 s = (flags & 1) ? to_sdr(c, exposure()) : saturate(c);
-    model_in[p] = float4(s, 1.0);
+    model_in[p] = float4(shown(picture[p].rgb, exposure()), 1.0);
 }
 
 [numthreads(8, 8, 1)]
@@ -312,33 +368,57 @@ void decode(uint3 id : SV_DispatchThreadID) {
     if (any(p >= size)) return;
     float4 c = picture[p];
     float3 s = model_out[p].rgb;
-    float3 r = s;
-    if (flags & 1) {
-        float e = exposure();
-        r = from_sdr(s, e);
-        float3 before = to_sdr(c.rgb, e);
-        r = lerp(r, c.rgb, smoothstep(shoulder_lo, shoulder_hi, max(max(before.r, before.g), before.b)));
+    float e = exposure();
+    float3 r = c.rgb;
+    if (!any(not_finite(s)) && !any(not_finite(c.rgb))) {
+        s = saturate(s);
+        r = s;
+        if (flags & 1) {
+            float3 x = max(c.rgb, 0.0) * e;
+            float3 curved = aces(x);
+            r = to_linear(s) * (x / max(curved, 1.0e-6)) / e;
+            float3 before = to_display(curved);
+            float bright = smoothstep(1.0, 8.0, max(max(x.r, x.g), x.b));
+            float shoulder = smoothstep(0.75, 0.99, max(max(before.r, before.g), before.b));
+            r = min(lerp(r, c.rgb, bright * shoulder), 65504.0);
+        }
+        picture[p] = float4(r, c.a);
     }
-    picture[p] = float4(r, c.a);
+    if (all(p % STEP == STEP / 2)) {
+        float3 before = shown(c.rgb, e);
+        float3 moved = abs(shown(r, e) - before);
+        uint was;
+        meters.InterlockedAdd(16, uint(dot(moved, 1.0 / 3.0) * 4096.0 + 0.5), was);
+        meters.InterlockedAdd(20, uint(dot(before, 1.0 / 3.0) * 4096.0 + 0.5), was);
+        meters.InterlockedAdd(24, 1, was);
+    }
 }
 
-// The tests' picture: a colour ramp with some detail.
+// The tests' picture: a colour ramp with some detail, `scale` bright.
 [numthreads(8, 8, 1)]
 void fill(uint3 id : SV_DispatchThreadID) {
     uint2 p = id.xy;
     if (any(p >= size)) return;
     float2 u = float2(p) / float2(size);
     float d = 0.5 + 0.5 * sin(float(p.x) * 0.07) * sin(float(p.y) * 0.05);
-    picture[p] = float4(float3(0.2 + 0.8 * u.x, 0.3 + 0.5 * u.y, 0.25) * (0.5 + d), 1.0);
+    picture[p] = float4(float3(0.2 + 0.8 * u.x, 0.3 + 0.5 * u.y, 0.25) * (0.5 + d) * scale, 1.0);
 }
 "#;
 
 /// The passes' entries, in the order of [`Pass::pipelines`].
-const ENTRIES: [windows::core::PCSTR; 3] = [windows::core::s!("encode"), windows::core::s!("decode"), windows::core::s!("fill")];
+const ENTRIES: [windows::core::PCSTR; 5] = [
+    windows::core::s!("encode"),
+    windows::core::s!("decode"),
+    windows::core::s!("meter"),
+    windows::core::s!("settle"),
+    windows::core::s!("fill"),
+];
 const ENCODE: usize = 0;
 const DECODE: usize = 1;
+const METER: usize = 2;
+const SETTLE: usize = 3;
 #[cfg(test)]
-const FILL: usize = 2;
+const FILL: usize = 4;
 
 /// The constants (`cbuffer Constants`).
 #[repr(C)]
@@ -348,17 +428,26 @@ struct Constants {
     mask_size: [u32; 2],
     scale: f32,
     flags: u32,
-    shoulder: [f32; 2],
+    serial: u32,
+    adapt: f32,
 }
 const CONSTANTS: u32 = (size_of::<Constants>() / 4) as u32;
 const _: () = assert!(CONSTANTS == 8);
 const HDR: u32 = 1;
 const EXPOSURE: u32 = 2;
+const RESET: u32 = 4;
+/// Every how many pixels one is metered, each way (the shader's `STEP`).
+const STEP: u32 = 8;
 
-/// Views of one run: t0, then u0 to u3.
-const PER_RUN: u32 = 5;
-/// Runs whose views are kept apart in the heap (a ring).
+/// Views of one run: t0, then u0 to u4.
+const PER_RUN: u32 = 6;
+/// Runs whose views and read-back are kept apart (rings).
 const RUNS: u32 = 16;
+/// The runs after which a run's read-back is read: more than the title has
+/// in flight.
+const READ_AFTER: u32 = 8;
+/// Bytes of the meters' buffer (the shader's `meters`).
+const METERS: u64 = 32;
 
 /// Why DLSS 5 was given up for the run.
 static GIVEN_UP: OnceLock<String> = OnceLock::new();
@@ -389,7 +478,12 @@ struct Pass {
     step: u32,
     next: AtomicU32,
     root: ID3D12RootSignature,
-    pipelines: [OnceLock<Option<ID3D12PipelineState>>; 3],
+    pipelines: [OnceLock<Option<ID3D12PipelineState>>; ENTRIES.len()],
+    /// The meters' sums and the exposure, kept from run to run.
+    meters: ID3D12Resource,
+    /// Each run's meters, read back, and where they are mapped.
+    back: ID3D12Resource,
+    map: usize,
     kit: Mutex<Option<Kit>>,
     feature: Mutex<Option<Arc<Feature>>>,
     /// The output size the last refused creation was for.
@@ -420,7 +514,7 @@ impl Pass {
             },
             D3D12_DESCRIPTOR_RANGE {
                 RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
-                NumDescriptors: 4,
+                NumDescriptors: 5,
                 BaseShaderRegister: 0,
                 RegisterSpace: 0,
                 OffsetInDescriptorsFromTableStart: 1,
@@ -461,19 +555,35 @@ impl Pass {
                 Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
                 NodeMask: 0,
             })?;
+            let meters = buffer(device, D3D12_HEAP_TYPE_DEFAULT, METERS)?;
+            let back = buffer(device, D3D12_HEAP_TYPE_READBACK, METERS * u64::from(RUNS))?;
+            let mut map = std::ptr::null_mut();
+            back.Map(0, None, Some(&mut map))?;
             Ok(Pass {
+                meters,
+                back,
+                map: map as usize,
                 cpu: views.GetCPUDescriptorHandleForHeapStart().ptr,
                 gpu: views.GetGPUDescriptorHandleForHeapStart().ptr,
                 step: device.GetDescriptorHandleIncrementSize(kind),
                 views,
                 next: AtomicU32::new(0),
                 root,
-                pipelines: [OnceLock::new(), OnceLock::new(), OnceLock::new()],
+                pipelines: [const { OnceLock::new() }; ENTRIES.len()],
                 kit: Mutex::new(None),
                 feature: Mutex::new(None),
                 refused: Mutex::new(None),
             })
         }
+    }
+
+    /// The meters of run `serial`, if the card has run it and no later run
+    /// has taken its place.
+    fn measured(&self, serial: u32) -> Option<Measured> {
+        let at = (self.map + (u64::from(serial % RUNS) * METERS) as usize) as *const u32;
+        // SAFETY: the read-back buffer's mapping, kept for the process, and
+        // a run's place in it.
+        measure(std::array::from_fn(|i| unsafe { at.add(i).read_volatile() }), serial)
     }
 
     /// The pipeline of entry `entry` ([`ENTRIES`]).
@@ -597,6 +707,62 @@ fn texture(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> window
     Ok(made)
 }
 
+/// A buffer of ours: on the card, written by shaders, or read back.
+fn buffer(device: &ID3D12Device, kind: D3D12_HEAP_TYPE, bytes: u64) -> windows::core::Result<ID3D12Resource> {
+    let back = kind == D3D12_HEAP_TYPE_READBACK;
+    let desc = D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+        Width: bytes,
+        Height: 1,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+        Flags: if back { D3D12_RESOURCE_FLAG_NONE } else { D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS },
+        ..Default::default()
+    };
+    let heap = D3D12_HEAP_PROPERTIES { Type: kind, ..Default::default() };
+    let state = if back { D3D12_RESOURCE_STATE_COPY_DEST } else { D3D12_RESOURCE_STATE_COMMON };
+    let mut made: Option<ID3D12Resource> = None;
+    // SAFETY: plain creation of a buffer (zeroed by the system).
+    unsafe { device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, None, &mut made)? };
+    let made = made.ok_or_else(windows::core::Error::empty)?;
+    crate::hostmem::committed(crate::hostmem::Pool::Dlss5, &heap, &made);
+    Ok(made)
+}
+
+/// What a run did to the picture, from its meters.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Measured {
+    /// The exposure the curve took the title's colours at (none metered
+    /// yet, or the title's own texture: what the buffer holds).
+    pub(crate) exposure: f32,
+    /// The picture's mean level as the model saw it, 0 to 1 (a display's
+    /// values), and how far the passes moved it on average.
+    pub(crate) level: f32,
+    pub(crate) change: f32,
+    /// The pixels metered.
+    pub(crate) pixels: u32,
+}
+
+/// The meters `words` of run `serial`; none if they are another run's or
+/// hold no pixel.
+fn measure(words: [u32; 8], serial: u32) -> Option<Measured> {
+    let pixels = words[6];
+    (words[7] == serial && pixels > 0).then(|| Measured {
+        exposure: f32::from_bits(words[2]),
+        level: (f64::from(words[5]) / 4096.0 / f64::from(pixels)) as f32,
+        change: (f64::from(words[4]) / 4096.0 / f64::from(pixels)) as f32,
+        pixels,
+    })
+}
+
+/// The pixels a picture of `size` has metered.
+fn metered(size: [u32; 2]) -> u32 {
+    let side = |n: u32| (n + STEP / 2 - 1) / STEP;
+    side(size[0]) * side(size[1])
+}
+
 /// Whether shaders on the host can read and write `format` through a
 /// typed unordered access view.
 fn loads_and_stores(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
@@ -677,10 +843,12 @@ fn run(
     format: DXGI_FORMAT,
     reset: bool,
 ) -> u32 {
-    let (Some(encode), Some(decode)) = (pass.pipeline(device, ENCODE), pass.pipeline(device, DECODE)) else {
+    let [Some(encode), Some(decode), Some(meter), Some(settle)] = [ENCODE, DECODE, METER, SETTLE].map(|e| pass.pipeline(device, e))
+    else {
         return 0xBAD0_0000;
     };
-    let slot = pass.next.fetch_add(1, Relaxed) % RUNS * PER_RUN;
+    let serial = pass.next.fetch_add(1, Relaxed);
+    let slot = serial % RUNS * PER_RUN;
     let cpu = |at: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + ((slot + at) * pass.step) as usize };
     let uav = |format| D3D12_UNORDERED_ACCESS_VIEW_DESC {
         Format: format,
@@ -708,12 +876,16 @@ fn run(
     if exposure.is_some() {
         flags |= EXPOSURE;
     }
+    if reset {
+        flags |= RESET;
+    }
     let constants = Constants {
         size: kit.size,
         mask_size: kit.mask_size,
         scale: if taken.pre_exposure.is_finite() && taken.pre_exposure > 0.0 { 1.0 / taken.pre_exposure } else { 1.0 },
         flags,
-        shoulder: SHOULDER,
+        serial,
+        adapt: ADAPT,
     };
     let table = D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) };
     let groups = |size: [u32; 2]| (size[0].div_ceil(8), size[1].div_ceil(8));
@@ -738,12 +910,34 @@ fn run(
         device.CreateUnorderedAccessView(&kit.model_in, None::<&ID3D12Resource>, Some(&uav(DXGI_FORMAT_R16G16B16A16_FLOAT)), cpu(2));
         device.CreateUnorderedAccessView(&kit.mask, None::<&ID3D12Resource>, Some(&uav(DXGI_FORMAT_R8G8B8A8_UNORM)), cpu(3));
         device.CreateUnorderedAccessView(&kit.model_out, None::<&ID3D12Resource>, Some(&uav(DXGI_FORMAT_R16G16B16A16_FLOAT)), cpu(4));
+        let raw = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+            Format: DXGI_FORMAT_R32_TYPELESS,
+            ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
+            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
+                Buffer: D3D12_BUFFER_UAV {
+                    NumElements: (METERS / 4) as u32,
+                    Flags: D3D12_BUFFER_UAV_FLAG_RAW,
+                    ..Default::default()
+                },
+            },
+        };
+        device.CreateUnorderedAccessView(&pass.meters, None::<&ID3D12Resource>, Some(&raw), cpu(5));
     }
     crate::shows::wrote(cpu(1), Some(picture), "as DLSS 5's view of the upscaled picture");
     crate::shows::wrote(cpu(2), Some(&kit.model_in), "as DLSS 5's view of the model's input");
     crate::shows::wrote(cpu(3), Some(&kit.mask), "as DLSS 5's view of its control mask");
     crate::shows::wrote(cpu(4), Some(&kit.model_out), "as DLSS 5's view of the model's output");
+    crate::shows::wrote(cpu(5), Some(&pass.meters), "as DLSS 5's view of its meters");
     let whole = [kit.size[0].max(kit.mask_size[0]), kit.size[1].max(kit.mask_size[1])];
+    flush(list7);
+    start(meter);
+    let (x, y) = groups(kit.size.map(|n| n.div_ceil(STEP)));
+    // SAFETY: an open list with our pipeline bound.
+    unsafe { list.Dispatch(x, y, 1) };
+    flush(list7);
+    start(settle);
+    // SAFETY: as above.
+    unsafe { list.Dispatch(1, 1, 1) };
     flush(list7);
     start(encode);
     let (x, y) = groups(whole);
@@ -822,6 +1016,13 @@ fn run(
         // SAFETY: an open list with our pipeline bound.
         unsafe { list.Dispatch(x, y, 1) };
         flush(list7);
+        // SAFETY: the meters' buffer whole, into this run's place of the
+        // read-back buffer; global barriers order the copy.
+        unsafe { list.CopyBufferRegion(&pass.back, u64::from(serial % RUNS) * METERS, &pass.meters, 0, METERS) };
+        flush(list7);
+        if let Some(m) = serial.checked_sub(READ_AFTER).and_then(|s| pass.measured(s)) {
+            say_measured(m, kit.size);
+        }
     }
     result
 }
@@ -844,6 +1045,29 @@ static FAILING: AtomicU32 = AtomicU32::new(0);
 static LAST: AtomicU64 = AtomicU64::new(0);
 static LAST_SIZE: AtomicU64 = AtomicU64::new(0);
 static SAID_FIRST: AtomicBool = AtomicBool::new(false);
+/// The newest run's meters that came back, and how many did since the start.
+static MEASURED: Mutex<Option<Measured>> = Mutex::new(None);
+static MEASURES: AtomicU64 = AtomicU64::new(0);
+/// Every how many measures one is said in the log.
+const SAY_EVERY: u64 = 600;
+
+/// A run's meters came back: kept for [`status`], said at the 60th (the
+/// exposure has settled) and every [`SAY_EVERY`] after.
+fn say_measured(m: Measured, size: [u32; 2]) {
+    *MEASURED.lock().unwrap_or_else(|e| e.into_inner()) = Some(m);
+    let n = MEASURES.fetch_add(1, Relaxed) + 1;
+    if n == 60 || n % SAY_EVERY == 0 {
+        tracing::info!(
+            change_percent = format_args!("{:.2}", m.change * 100.0),
+            level = format_args!("{:.3}", m.level),
+            exposure = m.exposure,
+            pixels = m.pixels,
+            pixels_expected = metered(size),
+            evaluations = n,
+            "DLSS 5: what it did to the picture (the shown picture's mean change, of full scale)"
+        );
+    }
+}
 
 /// DLSS evaluated into `list` (`crate::dlss` `dispatch`): where DLSS 5 is
 /// asked for, it is recorded behind it (module comment), and the title's
@@ -855,7 +1079,14 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, taken: &Ta
     let skip = || {
         SKIPPED.fetch_add(1, Relaxed);
     };
-    if GIVEN_UP.get().is_some() || !ANSWER.get().is_some_and(|a| a.available) {
+    if GIVEN_UP.get().is_some() {
+        return skip();
+    }
+    if let Some(a) = ANSWER.get().filter(|a| !a.available) {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::warn!("DLSS 5: asked for, and not available: the picture stays as DLSS made it: {}", a.line);
+        }
         return skip();
     }
     let (Some(ngx), Some(core), Some(host)) = (crate::dlss::ngx(), CORE.get(), crate::host::host()) else {
@@ -951,7 +1182,10 @@ pub fn status() -> String {
     let last = LAST.load(Relaxed);
     if last != 0 && crate::frame::current() <= last + 2 {
         let key = LAST_SIZE.load(Relaxed);
-        format!("On: NVIDIA's DLSSNR on DLSS's picture, {}x{}.", key >> 32, key & 0xFFFF_FFFF)
+        let moved = MEASURED.lock().unwrap_or_else(|e| e.into_inner()).map_or(String::new(), |m| {
+            format!(", changing the picture by {:.1}% on average", m.change * 100.0)
+        });
+        format!("On: NVIDIA's DLSSNR on DLSS's picture, {}x{}{moved}.", key >> 32, key & 0xFFFF_FFFF)
     } else {
         "On; waiting for DLSS's next picture.".to_owned()
     }
@@ -980,6 +1214,21 @@ pub(crate) fn report(frames: f64) {
 mod tests {
     use super::*;
 
+    /// The meters' words as a measure: another run's, or none metered, are
+    /// none; the count is the shader's (pixel 4 of every 8, each way).
+    #[test]
+    fn the_meters_are_read_as_the_shader_writes_them() {
+        let words = [0, 0, 2.0f32.to_bits(), 1, 4096, 4096 * 5, 10, 7];
+        let m = measure(words, 7).expect("run 7's");
+        assert_eq!((m.exposure, m.pixels), (2.0, 10));
+        assert!((m.change - 0.1).abs() < 1e-6 && (m.level - 0.5).abs() < 1e-6);
+        assert_eq!(measure(words, 8), None);
+        assert_eq!(measure([0, 0, 0, 0, 0, 0, 0, 7], 7), None);
+        for n in 1..40u32 {
+            assert_eq!(metered([n, 8]), (0..n).filter(|p| p % STEP == STEP / 2).count() as u32);
+        }
+    }
+
     fn half(bits: u16) -> f32 {
         let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
         let exp = i32::from((bits >> 10) & 0x1F);
@@ -995,14 +1244,22 @@ mod tests {
     /// availability, makes the feature for a 3840x2160 picture with
     /// 1920x1080 inputs, and runs it with our passes over twelve frames of
     /// a test picture; the picture read back is finite and changed. Prints
-    /// the card's time for the model and for our passes.
+    /// the card's time for the model and for our passes. Then that the
+    /// model's work reaches the picture: at intensity 1 it moves far more
+    /// than at intensity 0 (our passes alone), and a picture 40 times as
+    /// bright is shown to the model at the same level. With
+    /// LARP_STREAMLINE_DIR set NGX is started by Streamline, as in the
+    /// game, where the runtime was not found until 2026-12-10.
     #[test]
-    #[ignore = "the card and NVIDIA's runtimes: LARP_DLSS_PATH (DLSS) and LARP_DLSS5_PATH (DLSSNR); --test-threads 1"]
+    #[ignore = "the card and NVIDIA's runtimes: LARP_DLSS_PATH (DLSS), LARP_DLSS5_PATH (DLSSNR), LARP_STREAMLINE_DIR (as the game); --test-threads 1"]
     fn dlss5_answers_and_runs_on_the_card() {
         let host = crate::host::host().expect("a host device");
         let device = &host.device;
         let prepared = crate::dlss::prepare();
-        eprintln!("NGX: {prepared:?}");
+        eprintln!("NGX: {prepared:?}; Streamline up: {}", crate::streamline::active());
+        if std::env::var_os("LARP_STREAMLINE_DIR").is_some() {
+            assert!(crate::streamline::active(), "Streamline is not up: {:?}", crate::streamline::status());
+        }
         let answer = ANSWER.get().expect("NGX's capability parameters were read");
         eprintln!("DLSS 5: available {}: {}", answer.available, answer.line);
         assert!(answer.available, "DLSSNR is not available: {}", answer.line);
@@ -1066,7 +1323,7 @@ mod tests {
             let slot = pass.next.fetch_add(1, Relaxed) % RUNS * PER_RUN;
             let cpu = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + ((slot + 1) * pass.step) as usize };
             device.CreateUnorderedAccessView(&picture, None::<&ID3D12Resource>, None, cpu);
-            let constants = Constants { size, mask_size: inputs, scale: 1.0, flags: 0, shoulder: SHOULDER };
+            let constants = Constants { size, mask_size: inputs, scale: 1.0, flags: 0, serial: 0, adapt: ADAPT };
             list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
             list.SetComputeRootSignature(&pass.root);
             list.SetPipelineState(fill);
@@ -1178,7 +1435,7 @@ mod tests {
             assert!(succeeded(result), "NGX's evaluation failed: {result:#x}");
             let pitch = u64::from(size[0]) * 8;
             let read = back(pitch * u64::from(size[1]));
-            let [there, _] = crate::barriers::around(&picture, [0; 6], crate::barriers::LAYOUT_UNORDERED_ACCESS, crate::barriers::ACCESS_COPY_SOURCE);
+            let [there, home] = crate::barriers::around(&picture, [0; 6], crate::barriers::LAYOUT_UNORDERED_ACCESS, crate::barriers::ACCESS_COPY_SOURCE);
             crate::barriers::record_textures(&list, &[there]);
             let dst = D3D12_TEXTURE_COPY_LOCATION {
                 pResource: std::mem::transmute_copy(&read),
@@ -1202,6 +1459,7 @@ mod tests {
                 Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
             };
             list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
+            crate::barriers::record_textures(&list, &[home]);
             submit(&mut sent);
             let mut at = std::ptr::null_mut();
             read.Map(0, None, Some(&mut at)).expect("the picture maps");
@@ -1240,6 +1498,39 @@ mod tests {
             );
             assert_eq!(finite, sampled, "the picture has texels that are not finite");
             assert!(change / finite as f64 > 1e-4, "the picture came back unchanged");
+            // What the meters say, at an intensity and a brightness.
+            let mut at = |intensity: f64, bright: f32| {
+                set(Knob::Intensity, Some(intensity));
+                let constants = Constants { scale: bright, ..constants };
+                for frame in 0..FRAMES {
+                    list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
+                    list.SetComputeRootSignature(&pass.root);
+                    list.SetPipelineState(fill);
+                    list.SetComputeRoot32BitConstants(0, CONSTANTS, (&raw const constants).cast(), 0);
+                    // (Views of a slot of its own: the runs go round the heap.)
+                    let slot = pass.next.fetch_add(1, Relaxed) % RUNS * PER_RUN;
+                    let cpu = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + ((slot + 1) * pass.step) as usize };
+                    device.CreateUnorderedAccessView(&picture, None::<&ID3D12Resource>, None, cpu);
+                    list.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) });
+                    list.Dispatch(size[0].div_ceil(8), size[1].div_ceil(8), 1);
+                    flush(&list7);
+                    let result = run(device, &list, &list7, pass, &kit, &feature, ngx, &taken, &picture, DXGI_FORMAT_R16G16B16A16_FLOAT, frame == 0);
+                    assert!(succeeded(result), "NGX's evaluation failed: {result:#x}");
+                    submit(&mut sent);
+                }
+                let m = pass.measured(pass.next.load(Relaxed) - 1).expect("the last run's meters");
+                eprintln!("DLSS 5 at intensity {intensity}, picture x{bright}: {m:?}");
+                assert_eq!(m.pixels, metered(size), "pixels metered");
+                m
+            };
+            let (none, full, bright) = (at(0.0, 1.0), at(1.0, 1.0), at(1.0, 40.0));
+            set(Knob::Intensity, None);
+            // (Measured 2026-12-10: 0.0002 at intensity 0, 0.0027 at 1. The
+            // ramp holds nothing the model knows, so the ratio counts; how
+            // far it moves a scene is the game's log line to say.)
+            assert!(none.change < 0.001, "our passes alone moved the picture: {none:?}");
+            assert!(full.change > none.change * 5.0, "the model's work does not reach the picture: {full:?} against {none:?}");
+            assert!((bright.level - full.level).abs() < 0.01, "the model is shown another level for a brighter picture");
             drop(feature);
         }
     }

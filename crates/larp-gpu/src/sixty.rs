@@ -560,19 +560,22 @@ pub(crate) fn processor() -> u32 {
     unsafe { windows_sys::Win32::System::Threading::GetCurrentProcessorNumber() }
 }
 
+/// The whole machine's processor time so far, 100 ns: idle, kernel (with idle), user.
+pub(crate) fn system_times() -> Option<[u64; 3]> {
+    use windows_sys::Win32::Foundation::FILETIME;
+    let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let (mut idle, mut kernel, mut user) = (zero, zero, zero);
+    // SAFETY: three out values.
+    let ok = unsafe { windows_sys::Win32::System::Threading::GetSystemTimes(&mut idle, &mut kernel, &mut user) } != 0;
+    ok.then(|| [idle, kernel, user].map(|f| u64::from(f.dwHighDateTime) << 32 | u64::from(f.dwLowDateTime)))
+}
+
 /// CGBJ C3SIXTY round 9: the whole machine's busy processors on average
 /// since the last call (`GetSystemTimes`: kernel with idle plus user, less
 /// idle, over the window), and how many processors there are; `None` at
 /// the first call.
 fn system_busy(window_s: f64) -> Option<(f64, u32)> {
-    use windows_sys::Win32::Foundation::FILETIME;
-    let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
-    let (mut idle, mut kernel, mut user) = (zero, zero, zero);
-    // SAFETY: three out values.
-    if unsafe { windows_sys::Win32::System::Threading::GetSystemTimes(&mut idle, &mut kernel, &mut user) } == 0 {
-        return None;
-    }
-    let now = [idle, kernel, user].map(|f| u64::from(f.dwHighDateTime) << 32 | u64::from(f.dwLowDateTime));
+    let now = system_times()?;
     let before = SYSTEM.lock().unwrap_or_else(|e| e.into_inner()).replace(now)?;
     let [idle, kernel, user] = [0, 1, 2].map(|i| now[i].saturating_sub(before[i]));
     let busy = (kernel + user).saturating_sub(idle) as f64 / 1e7;

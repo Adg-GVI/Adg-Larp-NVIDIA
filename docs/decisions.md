@@ -37,7 +37,7 @@ Rules for agents' conduct (lock, cleanup, tests on the card) are in `CLAUDE.md`.
   object-lock barrier (0x140527bd2) are the title's order: kept.
 
 ### 2026-12-06 Core 3's mod menu and F10 benchmark (the user)
-- Z-ROX's release wins (plus5); ours keeps only the money rows it lacks, the benchmark, the page.
+- Z-ROX's release wins (plus5); ours: the money rows, the benchmark. Owned add-ons: none by default (C3OWNED).
   Its hotkeys ship off (F4 only), are set in its page (never F10), and its clash check knows our keys.
 - F10 Benchmark: parts or all, any number of runs. The heap echo cut stays (c3bench13: half the slots).
 

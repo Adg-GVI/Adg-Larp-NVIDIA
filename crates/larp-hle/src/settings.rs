@@ -390,6 +390,36 @@ fn save(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::rename(&new, path)
 }
 
+/// CGBJ C3OWNED: the owned add-ons the file at `path` names (its last
+/// `owned_addons` line), before [`load`]; `None` without the file or the
+/// line (the user was not asked yet: `apps/larp` `play.rs`).
+pub fn owned_addons(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let file = file::File::parse(&text);
+    let value = file.entries().filter(|e| e.key == crate::modules::xstore::OWNED_KEY).last()?.value.to_owned();
+    Some(value)
+}
+
+/// CGBJ C3OWNED: writes the owned add-ons (`ids`, none: `default`) into the
+/// file at `path`, before [`load`]; a file that is not there is written with
+/// its defaults.
+pub fn set_owned_addons(path: &Path, ids: &[String]) -> std::io::Result<()> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            file::default_text()
+        }
+        Err(e) => return Err(e),
+    };
+    let mut file = file::File::parse(&text);
+    let value = if ids.is_empty() { "default".to_owned() } else { ids.join(", ") };
+    file.set_in(crate::modules::xstore::OWNED_KEY, &value, menu::GAME_SECTION);
+    save(path, &file.text())
+}
+
 /// Reads the settings file at `path`, writing it with its defaults first
 /// if there is none, and says in the log what it changes. Call before the
 /// title runs.
@@ -447,6 +477,13 @@ pub fn load(path: PathBuf) {
                 match e.value.trim().trim_end_matches('%').trim().parse::<u32>() {
                     Ok(p) if p <= 100 => crate::modules::vinput::glue::settings::choose("VICTORY_RUMBLE", p.to_string()),
                     _ => tracing::warn!("settings: {} line {}: rumble `{}` is not 0 to 100, ignored", path.display(), e.line, e.value),
+                }
+                continue;
+            }
+            // CGBJ C3OWNED: the add-ons the user owns (docs/topics/ultimate.md).
+            if e.key == crate::modules::xstore::OWNED_KEY {
+                for word in crate::modules::xstore::owned_from_file(e.value) {
+                    tracing::warn!("settings: {} line {}: `{word}` is not a store id or gtaplus, ignored", path.display(), e.line);
                 }
                 continue;
             }

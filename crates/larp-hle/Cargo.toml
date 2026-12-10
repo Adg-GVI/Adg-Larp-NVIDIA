@@ -12,6 +12,7 @@ larp-gpu.workspace = true
 larp-loader.workspace = true
 larp-pe.workspace = true
 larp-formats.workspace = true
+larp-controls.workspace = true
 larp-game.workspace = true
 opus-pure.workspace = true
 zlib-rs.workspace = true

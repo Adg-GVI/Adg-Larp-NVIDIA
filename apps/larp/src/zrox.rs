@@ -1,10 +1,10 @@
-//! (ours, C3BENCH, C3MENU) The Z-ROX trainer linked into the title's executable before it is
+//! (ours, C3MENU) The Z-ROX trainer linked into the title's executable before it is
 //! prepared, as VIctory's run does (`apps/victory/src/run.rs` `mod_menu`, `crates/victory-zrox`):
-//! it carries the mod menu (drawn by the title, F4) and the benchmark's flight
-//! (`zrox/mods/trainer/src/bench.rs`, docs/topics/benchmark.md).
+//! it carries the mod menu (drawn by the title, F4). The benchmark is apart from it (`mods/benchmark`,
+//! placed by `run.rs`) and runs with or without it.
 //!
-//! Whether it is linked (`larp_hle::modmenu::wanted`): `VICTORY_ZROX` (`1` on, `0` off) wins, then a
-//! benchmark asked for at launch (`VICTORY_BENCH`), then `mod_menu` in larp's `settings.ini` (the
+//! Whether it is linked (`larp_hle::modmenu::wanted`): `VICTORY_ZROX` (`1` on, `0` off) wins, then
+//! `mod_menu` in larp's `settings.ini` (the
 //! F10 menu's Mods page writes it), else off (docs/topics/core3-additions.md "Mod menu (C3MENU)").
 //! The file is read here, before larp's settings are loaded: the link has to be made before the
 //! title's image is prepared.
@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 const CONFIG: &str = include_str!("../zrox.toml");
 
 /// larp's `settings.ini` for the title beside `exe` (its manifest's id), as `run.rs` places it.
-fn settings_path(data_dir: &Path, exe: &Path) -> PathBuf {
+pub(crate) fn settings_path(data_dir: &Path, exe: &Path) -> PathBuf {
     let dir = exe.parent().unwrap_or(Path::new("."));
     let manifest = std::fs::read_to_string(dir.join("MicrosoftGame.config")).unwrap_or_default();
     larp_hle::modmenu::settings_file(data_dir, larp_hle::runtime::Title::from_manifest(&manifest).id)
@@ -31,7 +31,7 @@ pub fn link(original: &[u8], data_dir: &Path, exe: &Path) -> Option<Vec<u8>> {
     let var = |name: &str| std::env::var(name).ok();
     let settings = settings_path(data_dir, exe);
     let file = std::fs::read_to_string(&settings).ok().and_then(|t| modmenu::file_value(&t));
-    let wanted = modmenu::wanted(var("VICTORY_ZROX").as_deref(), var("VICTORY_BENCH").as_deref(), file.as_deref());
+    let wanted = modmenu::wanted(var("VICTORY_ZROX").as_deref(), file.as_deref());
     for problem in &wanted.problems {
         println!("mod menu       {problem}");
     }
@@ -57,7 +57,6 @@ pub fn link(original: &[u8], data_dir: &Path, exe: &Path) -> Option<Vec<u8>> {
                 r.section_rva,
                 r.hook_site
             );
-            larp_hle::bench::set_trainer_linked();
             modmenu::set_link(true, why);
             Some(linked.bytes)
         }

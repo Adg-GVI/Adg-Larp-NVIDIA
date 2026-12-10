@@ -2260,7 +2260,7 @@ RT_FIGS = {"rt_builds": r"BLAS builds ([\d.]+)", "rt_refits": r"and refits ([\d.
 
 
 def bench_segments(run: Run) -> list[tuple[int, int, str, str]]:
-    """The bench's segments from the trainer's marks: (from, to, spot, phase), seconds of the log."""
+    """The bench's segments from the flight's marks: (from, to, spot, phase), seconds of the log."""
     marks = []
     for t, _lvl, tgt, msg in run.lines:
         if tgt == "title" and "bench: " in msg:
@@ -2455,13 +2455,13 @@ def beat(tag: str, after: int | None = None, until: int | None = None, rows_show
 
 
 # The benchmark (docs/topics/benchmark.md): the host's lines `bench: result k=v ...` (one a
-# segment) and `bench: summary ...`, and the trainer's marks (`zrox: [..] bench: start ...`).
+# segment) and `bench: summary ...`, and the flight's marks (`bench: start ...`).
 KV = re.compile(r"(\w+)=(\S+)")
 
 
 def bench_lines(tag: str) -> tuple[list[dict], list[str], list[str]]:
     """A run's segment results (each a dict of the result line's fields), summary lines, and the
-    trainer's start/done/aborted/note marks."""
+    flight's start/done/aborted/note marks."""
     run = Run(tag)
     rows, summary, marks = [], [], []
     for t, _lvl, tgt, msg in run.lines:
@@ -2499,7 +2499,7 @@ def bench(tag: str) -> str:
                f"{'gpu':>5} {'draws':>6} {'drops':>6} {'vram':>5} {'ram':>5} {'build':>7} plan/check")
     for r in rows:
         flag = r.get("plan", "-") + ("" if r.get("check") == "ok" else f" CHECK {r.get('check', '-')}")
-        # (C3BENCH round 2, zrox stand.rs: the drawn camera inside a vehicle at the segment's first check
+        # (C3BENCH round 2, mods/benchmark stand.rs: the drawn camera inside a vehicle at the segment's first check
         # or at some checks, and the vehicles removed from its path; '-' or absent before them.)
         inside_checks = r.get("in_vehicle_checks", "-").split("/")[0]
         if r.get("in_vehicle_start") == "1" or inside_checks not in ("-", "0"):
@@ -3011,7 +3011,7 @@ def sixty_passes(tag: str) -> str:
     rows, _, _ = bench_lines(tag)
     if not rows:
         return f"{tag}: no `bench: result` lines"
-    # The segments' times from the trainer's marks (to the next mark).
+    # The segments' times from the flight's marks (to the next mark).
     marks = []
     for t, _l, tgt, msg in run.lines:
         if tgt == "title" and "bench: " in msg:
@@ -3185,7 +3185,7 @@ def mcp_main() -> None:
 
     @app.tool()
     def run_bench(tag: str) -> str:
-        """A benchmark run (VICTORY_BENCH, docs/topics/benchmark.md): the trainer's start mark, one
+        """A benchmark run (VICTORY_BENCH, docs/topics/benchmark.md): the flight's start mark, one
         row per segment (pass, spot, phase: frames, avg/p50/p99/max ms, 1% low fps, hitches over 50
         and 100 ms, GPU executing ms, draws and drops a frame, VRAM and RAM GB, pipelines being built
         at start/end, plan state and self-check), then the host's summary per phase and overall."""

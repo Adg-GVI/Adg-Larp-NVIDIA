@@ -212,6 +212,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "clap",
+ "larp-benchmark",
  "larp-core",
  "larp-game",
  "larp-hle",
@@ -224,6 +225,25 @@ dependencies = [
  "victory-zrox",
  "walkdir",
  "windows",
+]
+
+[[package]]
+name = "larp-benchmark"
+version = "0.1.0"
+dependencies = [
+ "larp-loader",
+ "tracing",
+]
+
+[[package]]
+name = "larp-controls"
+version = "0.1.0"
+dependencies = [
+ "larp-formats",
+ "larp-loader",
+ "tracing",
+ "windows-sys",
+ "zlib-rs",
 ]
 
 [[package]]
@@ -255,6 +275,7 @@ dependencies = [
  "blake3",
  "cc",
  "larp-formats",
+ "larp-game",
  "larp-pipeline",
  "larp-shader",
  "larp-tracy",
@@ -269,6 +290,7 @@ name = "larp-hle"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "larp-controls",
  "larp-formats",
  "larp-game",
  "larp-gpu",
