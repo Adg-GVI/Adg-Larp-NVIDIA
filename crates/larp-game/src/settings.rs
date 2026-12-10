@@ -90,6 +90,10 @@ pub enum Target {
     /// (`larp_hle::console`): 0 Xbox Series X, 1 Xbox Series S. Read once,
     /// before the title starts (`apps/larp` `run`; `--console` wins).
     Console,
+    /// CGBJ C3NORT: the title's ray tracing (`larp_gpu::nort`): 1 on (the card's RT cores),
+    /// 0 off (the replacement set without ray tracing). Read once, before the title starts
+    /// (`apps/larp` `run`).
+    RayTracing,
 }
 
 /// CGBJ C3DLSS5: what a DLSS 5 option sets (`larp_gpu::dlss5::Knob`).
@@ -120,6 +124,7 @@ impl Target {
             Target::WindowMode => Some("borderless"),
             Target::Hdr => Some("off"), // CGBJ C3HDR
             Target::Console => Some("Series X"), // CGBJ C3CONSOLE
+            Target::RayTracing => Some("on"), // CGBJ C3NORT
             Target::Upscaler => Some("DLSS where the card has it, else FSR"),
             Target::UpscalerScale => Some("performance"),
             Target::Sharpening => Some("off"),
@@ -155,7 +160,8 @@ impl Target {
             | Target::Display
             | Target::WindowMode // CGBJ C3DISPLAY
             | Target::Hdr // CGBJ C3HDR
-            | Target::Console => false, // CGBJ C3CONSOLE
+            | Target::Console // CGBJ C3CONSOLE
+            | Target::RayTracing => false, // CGBJ C3NORT
         }
     }
 }
@@ -244,7 +250,9 @@ impl Setting {
     pub const fn at_launch(&self) -> bool {
         // CGBJ C3DISPLAY: the display size is in the file and the menu (Apply and restart);
         // CGBJ C3HDR: so is HDR; CGBJ C3CONSOLE: and the console.
-        matches!(self.when, When::Start(_)) && !matches!(self.target, Target::Display | Target::Hdr | Target::Console)
+        // CGBJ C3NORT: and ray tracing.
+        matches!(self.when, When::Start(_))
+            && !matches!(self.target, Target::Display | Target::Hdr | Target::Console | Target::RayTracing)
     }
 }
 
@@ -364,6 +372,18 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("series-x", 0.0), c("series-s", 1.0)],
         when: When::Start("the title reads the console it runs on once, at its start: Apply and restart"),
         env: Some("LARP_CONSOLE"),
+    },
+    // CGBJ C3NORT (the user, 2026-12-09: "add an option to F10 menu to turn off ray tracing ...
+    // replace all raytracing (toggleable in settings menu) with replacement shaders").
+    Setting {
+        key: "ray_tracing",
+        page: Page::Picture,
+        label: "Ray tracing",
+        about: "On: the title's ray-traced shadows, indirect light and reflections, on the card's RT cores (cards with DirectX ray tracing tier 1.1). Off: no ray tracing; the programs that trace rays run as replacement shaders that trace none (shadow maps, screen-space tracing), for cards without RT cores.",
+        target: Target::RayTracing,
+        choices: SWITCH,
+        when: When::Start("the ray-tracing structures and the programs' pipelines are chosen once, at start: Apply and restart"),
+        env: Some("LARP_RAY_TRACING"),
     },
     Setting {
         key: "resolution",

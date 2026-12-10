@@ -9904,6 +9904,15 @@ impl HostList {
         self.entries.lock().unwrap_or_else(|e| e.into_inner()).push((copy.clone(), sub, layout));
     }
 
+    /// CGBJ C3NORT: the host layout the last of this list's title barriers so far that named
+    /// `copy` (any range of it) leaves it in, if one did ([`HostList::stated`]): where a
+    /// replacement's input reads a texture its program did not bind
+    /// (`docs/topics/ray-tracing-off.md` "Inputs from other programs").
+    pub(crate) fn stated_here(&self, copy: &std::sync::Arc<crate::resource::HostTexture>) -> Option<u32> {
+        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries.iter().rev().find(|(c, ..)| std::sync::Arc::ptr_eq(c, copy)).map(|&(_, _, layout)| layout)
+    }
+
     /// The list is submitted, in the title's order: its textures are in
     /// the layouts its barriers leave them in
     /// (`crate::resource::HostTexture::stated`).
@@ -12835,9 +12844,9 @@ impl Host {
         height: u32,
         format: DXGI_FORMAT,
     ) -> windows::core::Result<Presenter> {
-        let hwnd = match title_window() {
-            Some(hwnd) => hwnd,
-            None => window(width, height)?,
+        let (hwnd, ours) = match title_window() {
+            Some(hwnd) => (hwnd, false),
+            None => (window(width, height)?, true),
         };
         self.log_video_memory("right before the swap chain is made");
         // SAFETY: plain object creation for our window.
@@ -12894,6 +12903,9 @@ impl Host {
                 tracing::warn!(error = %e, "window: DXGI still handles Alt+Enter (its full-screen state shows nothing)");
             }
             SHOWN_IN.store(hwnd.0 as usize, Ordering::Release);
+            // CGBJ C3NORT round 3: which window, and whether its thread answers
+            // (docs/topics/ray-tracing-off.md "The window watch").
+            crate::windowwatch::shown(hwnd, ours);
             // CGBJ C3DISPLAY: the settings' window mode from the start.
             post_window_mode();
             let copy = self.new_list()?;
@@ -12922,25 +12934,46 @@ impl Host {
 
 /// A visible top-level window of this process: the one the title made, if
 /// it made one.
+///
+/// CGBJ C3NORT (run c3nort6's window watch, `docs/topics/ray-tracing-off.md` "The window watch"):
+/// the process may also own a visible `PseudoConsoleWindow` (the console of a shell that started
+/// larp), and the first visible window in the enumeration's order was taken, so the picture could
+/// go to that window while the title's stayed white and never went borderless (run c3nort5). The
+/// title's window is the one `larp-hle`'s window hook marked (the `larp.wndproc` property); without
+/// one, the first visible window that is no console's.
 fn title_window() -> Option<HWND> {
+    /// The first visible window of the process with the hook's mark, and the first without a
+    /// console's class.
+    struct Found {
+        marked: Option<HWND>,
+        other: Option<HWND>,
+    }
     extern "system" fn visit(hwnd: HWND, found: LPARAM) -> windows::core::BOOL {
         let mut process = 0;
         // SAFETY: a window handle from the enumeration; `found` is ours.
         unsafe {
+            let found = &mut *(found.0 as *mut Found);
             GetWindowThreadProcessId(hwnd, Some(&mut process));
-            if process == windows::Win32::System::Threading::GetCurrentProcessId()
-                && IsWindowVisible(hwnd).as_bool()
-            {
-                *(found.0 as *mut Option<HWND>) = Some(hwnd);
+            if process != windows::Win32::System::Threading::GetCurrentProcessId() || !IsWindowVisible(hwnd).as_bool() {
+                return true.into();
+            }
+            if !GetPropW(hwnd, w!("larp.wndproc")).is_invalid() {
+                found.marked = Some(hwnd);
                 return false.into();
+            }
+            let mut class = [0u16; 64];
+            let n = GetClassNameW(hwnd, &mut class).max(0) as usize;
+            let class = String::from_utf16_lossy(&class[..n]);
+            if found.other.is_none() && class != "PseudoConsoleWindow" && class != "ConsoleWindowClass" {
+                found.other = Some(hwnd);
             }
         }
         true.into()
     }
-    let mut found: Option<HWND> = None;
+    let mut found = Found { marked: None, other: None };
     // SAFETY: the callback only writes `found`, which outlives the call.
     let _ = unsafe { EnumWindows(Some(visit), LPARAM(&raw mut found as isize)) };
-    found
+    found.marked.or(found.other)
 }
 
 /// The window the swap chain shows the picture in; 0 before there is one.

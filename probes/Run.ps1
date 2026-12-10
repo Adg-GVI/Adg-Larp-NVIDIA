@@ -79,6 +79,8 @@ $env:LARP_GAME_DIR = $Game
 $env:LARP_CACHE_DIR = $CacheDir
 $env:LARP_DATA_DIR = $DataDir
 $env:LARP_SHADER_REPLACE = 'E:\CGBJ-deps\ref-src-20261206b\target\shader-replace'
+# CGBJ C3NORT: the set without ray tracing, as this checkout's build compiled it (apps/larp/build.rs).
+$env:LARP_SHADER_REPLACE_NORT = Join-Path (Split-Path $PSScriptRoot) 'target\shader-replace-nort'
 $env:LARP_DLSS_PATH = 'E:\CGBJ-deps\streamline-v2.14.16\bin\x64'
 $env:LARP_STREAMLINE_DIR = 'E:\CGBJ-deps\streamline-v2.14.16\bin\x64'
 # DLSS 5's runtime (NVIDIA's signed nvngx_dlssnr.dll; on with the dlss5 setting or LARP_DLSS5=1).

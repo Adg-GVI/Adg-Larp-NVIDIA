@@ -1155,6 +1155,8 @@ extern "system" fn present(
         }
     }
     crate::capture::frame_drew(frame, crate::draw::drawn());
+    // CGBJ C3NORT round 3: the replacement inputs' windows (LARP_REPLACE_INPUTS=alternate).
+    crate::shader_replace::frame_presented(frame, crate::draw::drawn());
     // CGBJ C3ERRORS round 9: the frame's draws, for the long-frame watch.
     crate::stall::presented(crate::draw::drawn());
     #[cfg(feature = "diagnostics")]

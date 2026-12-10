@@ -100,6 +100,7 @@ mod halves;
 mod defer;
 mod apitime; // CGBJ C3MAP
 mod host;
+mod windowwatch; // CGBJ C3NORT round 3
 mod indirect;
 pub mod list;
 #[cfg(feature = "diagnostics")]
@@ -123,6 +124,7 @@ pub mod shader_cache;
 pub mod shader_replace;
 pub mod sharpen;
 pub mod hdr; // CGBJ C3HDR
+pub mod nort; // CGBJ C3NORT
 mod memory;
 // C3EXTRAS (ours, CGBJ): the picture meters (`VICTORY_METERS`).
 mod meters;

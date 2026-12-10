@@ -369,3 +369,20 @@ Read a run's log with `python probes\runlog.py` or the runlog MCP server, never 
 | c3cons1 | 2026-12-08 | as c3conx1 | LARP_CONSOLE=series-s | - | trapped at 8 s in the title back-buffer check FUN_14247ad10 (Lockhart, stock block 0x5200000, 4296x1800 used 0x4000000) | larp patched only budgets differing from X | C3CONSOLE budget fix |
 | c3cons2 | 2026-12-08 | C3CONSOLE + budget per console, E:\CGBJ\target | LARP_CONSOLE=series-s | ~25 | budget patched 0x4000000 (1 of 1 differing); avg 40.34 ms, p99 73.31, look 34.33, route 43.41, draws route 9875, vram 9.0-9.3 GB, render 2144x896 as X; errors: Streamline resets 12, long frames 5 | Series S starts and runs | - |
 | c3conx2 | 2026-12-08 | as c3cons2 | LARP_CONSOLE=series-x | ~24 | avg 41.82 ms, p99 73.80, look 36.84, route 44.58, draws route 10783, vram 9.7-10.2 GB; errors: Streamline resets 3, long frame 1 | S vs X within run-to-run drift | - |
+| c3nort1 | 2026-12-09 | C3NORT, Work\target-c3nort | Run-Bench -Spots suburbs-south, LARP_RAY_TRACING=0 | - | all 64 set files loaded, 13 trace programs dispatched, no device loss; sun march used the depth's allocated size | set runs; sun tiles on walls | march size fix |
+| c3nort2 | 2026-12-09 | C3NORT, Work\target-c3nort + march size | as c3nort1 | - | tree, trailer, pole shadows found on screen; dark 0.9 %; Streamline resets 31, long frames 3 | shadows on screen fixed | bounce light |
+| c3nort3 | 2026-12-09 | C3NORT, Work\target-c3nort | off, LARP_TITLE_NO_RT=1 | - | title's own no-RT path: about 13 % dark | title path darker | - |
+| c3nort4 | 2026-12-09 | C3NORT, Work\target-c3nort + miss-pass march | off | - | inputs 8799 = 5863 bound + 2936 null; dark 14.0 %, blotches on shop windows | dark shade | counters |
+| c3nort5 | 2026-12-09 | C3NORT, Work\target-c3nort + counters | off | - | counters bound, every sum 0; window answered no message (white screen, not fullscreen) | no ray reaches the store | window fix |
+| c3nort6 | 2026-12-09 | C3NORT, Work\target-c3nort + window fix | off, inputs alternate:20 | - | threads_with_ray 0; no dark by parity | inputs not the dark | c3nort7 |
+| c3nort7 | 2026-12-10 | C3NORT, Work\target-c3nort | off, set without the two miss passes | - | dark 0.1-4.7 %, shade lit; settle p50 39.09 ms | the dark is the miss passes | c3nort8 |
+| c3nort8 | 2026-12-10 | C3NORT, Work\target-c3nort GI_PLAIN | off | - | about 13 % dark, blotches | restored passes dark | c3nort9 |
+| c3nort9 | 2026-12-10 | C3NORT, Work\target-c3nort | off, the translation's own containers | - | about 13 % dark | replacement path | c3nort10 |
+| c3nort10 | 2026-12-10 | C3NORT, Work\target-c3nort (aa56467) | off, views as the translation | - | about 13 % dark, threads_with_ray 0 | not the cause | heap places |
+| c3nort11 | 2026-12-10 | C3NORT, Work\target-c3nort (5fd23ec) | off, heap places ported | - | dark 0-4.9 %; b48d 216.7 M of 216.7 M with a ray, 9.3 M hits; 06bb 18.0 M, 3.6 M hits; settle p50 42.79 | shade lit: fixed | - |
+| c3nort12a-on | 2026-12-10 | C3NORT, Work\target-c3nort (5c06730) | Run-Bench -Spots suburbs-south, LARP_RAY_TRACING=1 | 23.6 | p50 42.42 ms, look 37.40, route 47.63; step 42.35 | on | - |
+| c3nort12b-off | 2026-12-10 | as c3nort12a-on | LARP_RAY_TRACING=0 | 20.6 | p50 48.66 ms, look 42.23, route 55.09; step 58.45 | world step drift, not RT | c3nort13 |
+| c3nort12c-on | 2026-12-10 | as c3nort12a-on | LARP_RAY_TRACING=1 | 22.5 | p50 44.45 ms, look 38.94, route 47.84; step 51.25; one 1.9 s frame (pipeline loads) | drift between on runs | - |
+| c3nort13a-on | 2026-12-10 | as c3nort12a-on | LARP_RAY_TRACING=1, LARP_CARD_TIMES=1 | 21.6 | graphics queue 25.84 ms a frame; structure builds 0.90, trace programs about 0.8 | card split | - |
+| c3nort13b-off | 2026-12-10 | as c3nort12a-on | LARP_RAY_TRACING=0, LARP_CARD_TIMES=1 | 20.6 | graphics queue 26.02 ms a frame; b48d march 2.18 | off costs the card +0.18 ms | - |
+| c3nort14 | 2026-12-10 | C3NORT, Work\target-c3nort (ee19069) | Run-Bench -Spots suburbs-south | 22.5 | card rt tier 1.2 in 525 ms, ray tracing on, settings not written; p50 44.36; Streamline resets 14, window watch 1 | launch check works | - |

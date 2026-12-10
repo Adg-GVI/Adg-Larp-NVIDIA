@@ -400,6 +400,9 @@ pub(crate) fn second() {
     vram_line(groups);
     crate::mips::kept_line();
     crate::poolheap::share_line();
+    crate::shader_replace::inputs_line(); // CGBJ C3NORT
+    crate::shader_replace::counts_line();
+    crate::windowwatch::line(); // CGBJ C3NORT round 3
     crate::host::retire_line();
 }
 

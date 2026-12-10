@@ -26,6 +26,7 @@ pub mod settings;
 // game-speed meter (`VICTORY_GAME_TIME`), the screen's shape (`VICTORY_WIDE`).
 pub mod gameclock;
 pub mod gametime;
+pub mod rtscene; // CGBJ C3NORT
 pub mod widescreen;
 
 pub use host::HostPolicy;
@@ -46,6 +47,7 @@ pub use larp_gpu::reflex;
 pub use larp_gpu::sixty; // CGBJ C3SIXTY
 pub use larp_gpu::frame; // CGBJ C3HANG
 pub use larp_gpu::nvprofile;
+pub use larp_gpu::nort; // CGBJ C3NORT
 pub use modules::xmem::alias_pool_pages;
 pub use larp_gpu::title_wc_heap;
 pub use larp_gpu::wcdemand;

@@ -356,6 +356,52 @@ pub(crate) struct Stage {
     pub(crate) quad: bool,
     /// What a bind reads of the stage's program ([`Plan`]).
     pub(crate) plan: Plan,
+    /// CGBJ C3NORT (`docs/topics/ray-tracing-off.md` "Inputs from other programs"): the inputs
+    /// its replacement reads at `t<SLOT_INPUTS + k>` (`crate::shader_replace::Input`); and the
+    /// places of its own tables whose views other programs' replacements read, which each bind
+    /// keeps: (title root parameter of the table, its user-data dword, byte in it).
+    pub(crate) inputs: &'static [crate::shader_replace::Input],
+    pub(crate) input_sources: Vec<(u8, u32, u32)>,
+    /// CGBJ C3NORT ("Counters" in the same topic): its replacement counts, and its root UAV
+    /// `u<SLOT_RT_COUNTS> space1` is the layer's counters' buffer
+    /// (`crate::shader_replace::counts_address`), not ray tracing's.
+    pub(crate) counts: bool,
+}
+
+/// CGBJ C3NORT: the places of `t`'s tables that replacements read as inputs
+/// (`crate::shader_replace::input_wants`), with the title root parameter of each table: the one
+/// whose user-data dword the translation numbers so. A place whose dword is no table of the
+/// translation's is said once and left out.
+fn input_sources(shader: &Shader, t: &Translated) -> Vec<(u8, u32, u32)> {
+    crate::shader_replace::input_wants(&shader.hash, shader.stage)
+        .into_iter()
+        .filter_map(|(table, byte)| {
+            let at = t.host.user_data.iter().find(|u| u.index == table && u.root == larp_shader::RootType::Table);
+            if at.is_none() {
+                tracing::warn!(
+                    hash = %shader.hash,
+                    stage = shader.stage,
+                    table,
+                    "replacement input: its source's translation has no table at that user-data dword; the input stays \
+                     null"
+                );
+            }
+            at.map(|u| (u.slot, table, byte))
+        })
+        .collect()
+}
+
+/// CGBJ C3NORT: the one-view table range of a replacement's input `t<slot> space1`
+/// (`crate::shader_replace::SLOT_INPUTS`): a shader view the layer writes at each dispatch.
+pub(crate) fn input_range(slot: u8) -> D3D12_DESCRIPTOR_RANGE1 {
+    D3D12_DESCRIPTOR_RANGE1 {
+        RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+        NumDescriptors: 1,
+        BaseShaderRegister: u32::from(slot),
+        RegisterSpace: ROOT_CBV_SPACE,
+        Flags: D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE,
+        OffsetInDescriptorsFromTableStart: 0,
+    }
 }
 
 /// What a bind of a stage reads of its program alone, laid out once when
@@ -640,6 +686,15 @@ impl HostPipeline {
                 heap_structures: crate::shader_replace::heap_structures(&shader.hash),
                 quad,
                 plan: Plan::of(translated),
+                // CGBJ C3NORT
+                inputs: if t.root_srvs.iter().any(|&s| crate::shader_replace::is_input_slot(s)) {
+                    crate::shader_replace::inputs_of(&shader.hash, shader.stage)
+                } else {
+                    &[]
+                },
+                input_sources: input_sources(shader, translated),
+                counts: t.root_uavs.contains(&larp_shader::emit::sites::SLOT_RT_COUNTS)
+                    && crate::shader_replace::counts_declared(&shader.hash, shader.stage),
             };
             let dwords = t.user_data_dwords();
             if dwords > 0 {
@@ -691,6 +746,24 @@ impl HostPipeline {
                     } else {
                         kind == D3D12_ROOT_PARAMETER_TYPE_SRV && slot == larp_shader::emit::SLOT_TABLES
                     };
+                    // CGBJ C3NORT: a replacement's input, a texture's shader view: a one-view table.
+                    let input = kind == D3D12_ROOT_PARAMETER_TYPE_SRV && crate::shader_replace::is_input_slot(slot);
+                    if input {
+                        ranges.push(Box::new(input_range(slot)));
+                        let range: *const D3D12_DESCRIPTOR_RANGE1 = &**ranges.last()?;
+                        out.push((slot, params.len() as u32));
+                        params.push(D3D12_ROOT_PARAMETER1 {
+                            ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+                            Anonymous: D3D12_ROOT_PARAMETER1_0 {
+                                DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE1 {
+                                    NumDescriptorRanges: 1,
+                                    pDescriptorRanges: range,
+                                },
+                            },
+                            ShaderVisibility: visibility,
+                        });
+                        continue;
+                    }
                     if tabled {
                         ranges.push(Box::new(D3D12_DESCRIPTOR_RANGE1 {
                             RangeType: if uav {
@@ -1254,7 +1327,7 @@ fn code_bytes(code: &D3D12_SHADER_BYTECODE) -> Vec<u8> {
     unsafe { std::slice::from_raw_parts(code.pShaderBytecode.cast::<u8>(), code.BytecodeLength) }.to_vec()
 }
 
-fn root_signature(
+pub(crate) fn root_signature(
     device: &ID3D12Device,
     params: &[D3D12_ROOT_PARAMETER1],
     samplers: &[D3D12_STATIC_SAMPLER_DESC],

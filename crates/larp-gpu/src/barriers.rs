@@ -1231,9 +1231,9 @@ fn stated(list: &HostList, read: &Read) {
 /// read 0x20 and write 0x10, render target 0x4, unordered access 0x8, copy
 /// destination 0x400 and source 0x800, resolve destination 0x1000 and
 /// source 0x2000; as the host has the title's layout ([`side`]). A layout
-/// not in the table holds none.
-#[cfg(feature = "diagnostics")]
-fn layout_holds(layout: u32) -> u32 {
+/// not in the table holds none. (Every build: CGBJ C3NORT's replacement inputs ask it,
+/// `crate::draw`.)
+pub(crate) fn layout_holds(layout: u32) -> u32 {
     const SHADER: u32 = 0x40 | 0x80;
     match layout {
         // COMMON; GENERIC_READ.

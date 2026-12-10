@@ -18,6 +18,8 @@ const FOLDERS_FILE: &str = "larp-folders.ini";
 /// The replacement shaders compiled by `build.rs` (`target/shader-replace`), carried inside the
 /// program: (file name, bytes).
 static REPLACEMENTS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/replacements.rs"));
+/// CGBJ C3NORT: the set without ray tracing (`target/shader-replace-nort`), carried the same way.
+static REPLACEMENTS_NORT: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/replacements_nort.rs"));
 
 /// The three folders a play needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,8 +148,11 @@ fn prepare(at: &Path, folders: &Folders) -> Result<()> {
         }
     }
     let cache = std::env::var_os("LARP_CACHE_DIR").map_or_else(|| folders.cache.clone(), PathBuf::from);
-    let replace = unpack_replacements(&cache)?;
+    let replace = unpack_replacements(&cache, "shader-replace", REPLACEMENTS)?;
     set("LARP_SHADER_REPLACE", &replace);
+    // CGBJ C3NORT.
+    let replace_nort = unpack_replacements(&cache, "shader-replace-nort", REPLACEMENTS_NORT)?;
+    set("LARP_SHADER_REPLACE_NORT", &replace_nort);
     // NVIDIA's driver profile setting (`larp nvprofile`): written once, with administrator rights.
     if larp_hle::nvprofile::command() == 2 {
         elevate_nvprofile();
@@ -155,16 +160,16 @@ fn prepare(at: &Path, folders: &Folders) -> Result<()> {
     Ok(())
 }
 
-/// The carried replacement shaders in `<cache>\shader-replace\<hash>`, written once per set.
-fn unpack_replacements(cache: &Path) -> Result<PathBuf> {
+/// The carried replacement shaders in `<cache>\<folder>\<hash>`, written once per set.
+fn unpack_replacements(cache: &Path, folder: &str, set: &[(&str, &[u8])]) -> Result<PathBuf> {
     let mut hasher = blake3::Hasher::new();
-    for (name, bytes) in REPLACEMENTS {
+    for (name, bytes) in set {
         hasher.update(name.as_bytes());
         hasher.update(&(bytes.len() as u64).to_le_bytes());
         hasher.update(bytes);
     }
     let hash = hasher.finalize().to_hex();
-    let root = cache.join("shader-replace");
+    let root = cache.join(folder);
     let dir = root.join(&hash[..16]);
     if dir.is_dir() {
         return Ok(dir);
@@ -173,7 +178,7 @@ fn unpack_replacements(cache: &Path) -> Result<PathBuf> {
     let part = root.join(format!("{}.part", &hash[..16]));
     let _ = std::fs::remove_dir_all(&part);
     std::fs::create_dir_all(&part).with_context(|| format!("creating {}", part.display()))?;
-    for (name, bytes) in REPLACEMENTS {
+    for (name, bytes) in set {
         std::fs::write(part.join(name), bytes).with_context(|| format!("writing {}", part.join(name).display()))?;
     }
     std::fs::rename(&part, &dir).with_context(|| format!("naming {}", dir.display()))?;

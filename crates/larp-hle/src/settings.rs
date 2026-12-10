@@ -207,6 +207,12 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "1" => Some(1.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
+        // CGBJ C3NORT: off or on, or 0 and 1.
+        Target::RayTracing => match text.trim() {
+            "0" => Some(0.0),
+            "1" => Some(1.0),
+            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
+        },
         // CGBJ C3CONSOLE: series-x or series-s (x, s, 0, 1 too).
         Target::Console => match text.trim() {
             "0" => Some(0.0),
@@ -290,8 +296,51 @@ fn ours(target: Target, value: Option<f64>) {
         // CGBJ C3HDR: until the title asks, at its start (later changes wait for the next).
         Target::Hdr => larp_gpu::hdr::ask(value.is_some_and(|v| v != 0.0)),
         // CGBJ C3CONSOLE: read once before the title starts ([`console_choice`]).
-        Target::Display | Target::Console | Target::Field { .. } | Target::OutputSize { .. } => {}
+        // CGBJ C3NORT: read once before the title starts ([`ray_tracing_choice`]).
+        Target::Display | Target::Console | Target::RayTracing | Target::Field { .. } | Target::OutputSize { .. } => {}
     }
+}
+
+/// CGBJ C3NORT: whether the environment (`LARP_RAY_TRACING`) or the file has the title's ray
+/// tracing on; `None` for the default (on). Known from [`load`] on.
+pub fn ray_tracing_choice() -> Option<bool> {
+    let guard = state();
+    let s = guard.as_ref()?;
+    let o = s.opts.iter().find(|o| o.def.target == Target::RayTracing)?;
+    let v = o.env.as_ref().map(|(_, v)| *v).or_else(|| o.wanted.map(|i| o.def.choices[i].value))?;
+    Some(v != 0.0)
+}
+
+/// CGBJ C3NORT: whether the environment (`LARP_RAY_TRACING`) fixes the title's ray tracing, and to
+/// what. Known from [`load`] on.
+pub fn ray_tracing_env() -> Option<bool> {
+    let guard = state();
+    let s = guard.as_ref()?;
+    let o = s.opts.iter().find(|o| o.def.target == Target::RayTracing)?;
+    o.env.as_ref().map(|(_, v)| *v != 0.0)
+}
+
+/// CGBJ C3NORT (the user, 2026-12-10): the launch found a card without ray tracing: the file's
+/// `ray_tracing` becomes `off`, written at once, for this run and the next. The value it had (its
+/// text), if it was not off already; `None` otherwise. The environment's value is not changed.
+pub fn ray_tracing_off_for_card() -> Option<String> {
+    let mut guard = state();
+    let s = guard.as_mut()?;
+    let o = s.opts.iter().position(|o| o.def.target == Target::RayTracing)?;
+    let def = s.opts[o].def;
+    let off = def.choices.iter().position(|c| c.value == 0.0)?;
+    if s.opts[o].wanted == Some(off) {
+        return None;
+    }
+    let was = s.opts[o].text(s.opts[o].wanted);
+    s.opts[o].wanted = Some(off);
+    s.opts[o].running = Some(off);
+    s.file.set(def.key, def.choices[off].text, def.page);
+    match save(&s.path, &s.file.text()) {
+        Ok(()) => println!("settings       {}: {} {was} -> off (the card has no ray tracing)", s.path.display(), def.key),
+        Err(e) => tracing::warn!("settings: {} not written ({e}): ray_tracing off for this run only", s.path.display()),
+    }
+    Some(was)
 }
 
 /// CGBJ C3CONSOLE: whether the environment (`LARP_CONSOLE`) or the file asks for the Series S;
@@ -329,6 +378,7 @@ fn ours_status(target: Target) -> String {
             .map_or_else(|| "This run: the title's own 16:9 size.".to_owned(), |(w, h)| format!("This run: {w}x{h}.")),
         Target::Hdr => larp_gpu::hdr::status(), // CGBJ C3HDR
         Target::Console => format!("This run: {}.", crate::console::current().name()), // CGBJ C3CONSOLE
+        Target::RayTracing => larp_gpu::nort::status(), // CGBJ C3NORT
         Target::WindowMode | Target::Field { .. } | Target::OutputSize { .. } => String::new(),
     }
 }
@@ -652,6 +702,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::WindowMode
             | Target::Hdr // CGBJ C3HDR
             | Target::Console // CGBJ C3CONSOLE
+            | Target::RayTracing // CGBJ C3NORT
             | Target::Dlss5(_) => None, // CGBJ C3DLSS5: Dlss5; C3DISPLAY
         }
     }
@@ -683,6 +734,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::WindowMode
             | Target::Hdr // CGBJ C3HDR
             | Target::Console // CGBJ C3CONSOLE
+            | Target::RayTracing // CGBJ C3NORT
             | Target::Dlss5(_) => {} // CGBJ C3DLSS5: Dlss5; C3DISPLAY
         }
     }

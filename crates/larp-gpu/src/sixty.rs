@@ -2064,6 +2064,100 @@ fn callers(context: &windows_sys::Win32::System::Diagnostics::Debug::CONTEXT, st
     out
 }
 
+/// CGBJ C3NORT round 3 (`crate::windowwatch`): thread `tid`'s stack, at most `frames` frames from
+/// its instruction pointer, each `module+0xrva` (`title` for the title's image, `larp` for ours,
+/// `?0x...` outside any module), joined by ` <- `. The thread is stopped only to read its registers
+/// and copy its stack (as [`sampler`] does: nothing else runs while it is stopped, no allocation,
+/// no lock); the copy is unwound after it runs again. `None` if it cannot be opened or read.
+pub(crate) fn stack_text(tid: u32, frames: usize) -> Option<String> {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        CONTEXT, CONTEXT_CONTROL_AMD64, CONTEXT_INTEGER_AMD64, GetThreadContext, RtlLookupFunctionEntry,
+    };
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Threading::{ResumeThread, SuspendThread};
+    #[repr(C, align(16))]
+    struct Aligned(CONTEXT);
+    // SAFETY: a plain query.
+    if tid == 0 || tid == unsafe { GetCurrentThreadId() } {
+        return None;
+    }
+    let mut copy = vec![0u8; STACK_COPY];
+    // SAFETY: a thread of this process, stopped only for the read of its registers and the copy of
+    // its stack from its stack pointer up (committed memory, to the top of its region); our handle.
+    let (context, copied) = unsafe {
+        let handle = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION, 0, tid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut context: Aligned = std::mem::zeroed();
+        context.0.ContextFlags = CONTEXT_CONTROL_AMD64 | CONTEXT_INTEGER_AMD64;
+        if SuspendThread(handle) == u32::MAX {
+            CloseHandle(handle);
+            return None;
+        }
+        let ok = GetThreadContext(handle, &mut context.0) != 0;
+        let mut copied = 0;
+        if ok {
+            let rsp = context.0.Rsp as usize;
+            copied = stack_top(rsp).saturating_sub(rsp).min(STACK_COPY);
+            std::ptr::copy_nonoverlapping(rsp as *const u8, copy.as_mut_ptr(), copied);
+        }
+        ResumeThread(handle);
+        CloseHandle(handle);
+        if !ok {
+            return None;
+        }
+        (context, copied)
+    };
+    let c = &context.0;
+    let stack = StackCopy { at: c.Rsp as usize, bytes: &copy[..copied] };
+    // SAFETY: the process's own module.
+    let own = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+    let mut modules = Modules(Vec::new());
+    let title = TITLE[0].load(Relaxed);
+    if title != 0 {
+        modules.insert(title, 0, "title".to_owned());
+    }
+    let mut regs = [c.Rax, c.Rcx, c.Rdx, c.Rbx, c.Rsp, c.Rbp, c.Rsi, c.Rdi, c.R8, c.R9, c.R10, c.R11, c.R12, c.R13, c.R14, c.R15];
+    let mut rip = c.Rip;
+    let mut out: Vec<String> = Vec::new();
+    for step in 0..frames {
+        let name = match modules.at(rip as usize, own) {
+            Some(m) => {
+                let index = usize::from(m.index);
+                let begin = m.begin;
+                let names = MODULE_NAMES.lock().unwrap_or_else(|e| e.into_inner());
+                format!("{}+{:#x}", names.get(index).map_or("?", String::as_str), rip as usize - begin)
+            }
+            None => format!("?{rip:#x}"),
+        };
+        out.push(name);
+        let mut image = 0u64;
+        // SAFETY: a look-up of loaded code's function table; no thread is stopped now.
+        let entry = unsafe { RtlLookupFunctionEntry(rip, &mut image, std::ptr::null_mut()) };
+        let next = if entry.is_null() {
+            let r = stack.word(regs[4]);
+            regs[4] = regs[4].wrapping_add(8);
+            r
+        } else {
+            // SAFETY: the entry the look-up gave, of a mapped image.
+            let (info, begin) = unsafe { ((*entry).Anonymous.UnwindData, (*entry).BeginAddress) };
+            let image = image as usize;
+            let bytes = |rva: u32, n: usize| -> Option<Vec<u8>> {
+                // SAFETY: the image's own unwind data, mapped with it.
+                Some(unsafe { std::slice::from_raw_parts((image + rva as usize) as *const u8, n) }.to_vec())
+            };
+            let at = if step == 0 { (rip as usize).wrapping_sub(image + begin as usize) as u32 } else { u32::MAX };
+            unwind_frame(&mut regs, &stack, info, at, &bytes)
+        };
+        match next {
+            Some(r) if r != 0 => rip = r,
+            _ => break,
+        }
+    }
+    Some(out.join(" <- "))
+}
+
 /// `LARP_SIXTY=2`: every 2 ms, the frame threads and the D3D12 runtime's
 /// background threads that ran since the last look, stopped for their
 /// instruction pointer (nothing else is done while one is stopped: no
@@ -3346,6 +3440,30 @@ mod tests {
         // SAFETY: an event handle the test owns.
         unsafe { WaitForSingleObject(event as HANDLE, INFINITE) };
         std::hint::black_box(event);
+    }
+
+    /// CGBJ C3NORT round 3: a parked thread's stack as the window watch says it: its system call
+    /// first, and the test's own code (`larp`) among the frames, the thread running on after.
+    #[test]
+    fn a_parked_threads_stack_is_said_by_module() {
+        use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent};
+        // SAFETY: plain calls; the handles are the test's own.
+        unsafe {
+            let event = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) as usize;
+            let (tx, rx) = std::sync::mpsc::channel();
+            let waiter = std::thread::spawn(move || {
+                tx.send(GetCurrentThreadId()).unwrap();
+                parked_here(event);
+            });
+            let tid = rx.recv().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let text = stack_text(tid, 16).expect("a stack");
+            assert!(text.contains(" <- ") && text.contains("larp+0x"), "{text}");
+            assert!(stack_text(GetCurrentThreadId(), 16).is_none(), "not its own thread");
+            SetEvent(event as HANDLE);
+            waiter.join().unwrap();
+            CloseHandle(event as HANDLE);
+        }
     }
 
     /// A thread parked in `WaitForSingleObject` is found after `syscall`,

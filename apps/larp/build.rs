@@ -6,8 +6,9 @@
 //! here so that no build of the program leaves them out or behind their
 //! sources: each `<16 hex>.<stage>.hlsl` into `<16 hex>.<stage>.dxil` when
 //! that is missing or older than the source or than any include (`*.hlsli`,
-//! `*.h` under `shaders/`); and a `.views` or `.interface` file beside a
-//! source is copied beside the output. A file that fails, or is misnamed,
+//! `*.h` under `shaders/`); and a `.views`, `.interface` or `.inputs` (CGBJ C3NORT) file beside a
+//! source is copied beside the output; a source whose `.inputs` file has a `counts` line is
+//! compiled with `LARP_COUNTS` defined (and again when that file changes). A file that fails, or is misnamed,
 //! fails the build.
 //!
 //! The compiler is dxc: the one `DXC` names, else on a Windows host the
@@ -32,18 +33,24 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKVersion,DATA");
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA");
     }
-    replacements();
-    carried();
+    // CGBJ C3NORT: and the set without ray tracing (`shaders/replace-nort`).
+    for (set, folder, slice) in [
+        ("replace", "shader-replace", "replacements.rs"),
+        ("replace-nort", "shader-replace-nort", "replacements_nort.rs"),
+    ] {
+        replacements(set, folder);
+        carried(set, folder, slice);
+    }
 }
 
-/// (ours, C3RELEASE) `$OUT_DIR/replacements.rs`: the compiled replacements of
-/// `target/shader-replace` whose source is in `shaders/replace`, as a slice of
+/// (ours, C3RELEASE) `$OUT_DIR/<slice>`: the compiled replacements of
+/// `target/<folder>` whose source is in `shaders/<set>`, as a slice of
 /// (file name, `include_bytes!`) that `src/play.rs` carries and unpacks for a
 /// play started from the release package.
-fn carried() {
+fn carried(set: &str, folder: &str, slice: &str) {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-    let sources = repo.join("shaders").join("replace");
-    let out = repo.join("target").join("shader-replace");
+    let sources = repo.join("shaders").join(set);
+    let out = repo.join("target").join(folder);
     let mut names: Vec<String> = std::fs::read_dir(&sources)
         .into_iter()
         .flatten()
@@ -54,7 +61,7 @@ fn carried() {
             profile(&name)?;
             match kind.as_str() {
                 "hlsl" => Some(format!("{name}.dxil")),
-                "views" | "interface" => Some(format!("{name}.{kind}")),
+                "views" | "interface" | "inputs" => Some(format!("{name}.{kind}")),
                 _ => None,
             }
         })
@@ -67,7 +74,7 @@ fn carried() {
         text.push_str(&format!("    ({name:?}, include_bytes!({:?})),\n", file.display().to_string()));
     }
     text.push_str("]\n");
-    let dest = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR")).join("replacements.rs");
+    let dest = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR")).join(slice);
     std::fs::write(&dest, text).unwrap_or_else(|e| panic!("{}: {e}", dest.display()));
 }
 
@@ -124,10 +131,11 @@ fn dxc() -> PathBuf {
 
 /// One file compiled; written beside the output and renamed, so a reader
 /// never sees half a file, and on failure the old output stays.
-fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str) -> Result<(), String> {
+fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str, defines: &[&str]) -> Result<(), String> {
     let part = to.with_extension("dxil.part");
     let run = Command::new(dxc)
         .args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", "-O3", "-Qstrip_reflect"])
+        .args(defines.iter().flat_map(|d| ["-D", d]))
         .arg(from)
         .arg("-Fo")
         .arg(&part)
@@ -139,11 +147,18 @@ fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str) -> Result<(), Stri
     std::fs::rename(&part, to).map_err(|e| format!("{}: {e}", to.display()))
 }
 
-fn replacements() {
+/// CGBJ C3NORT: whether an `.inputs` file has a `counts` line (the layer reads the rest).
+fn counts(path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|text| {
+        text.lines().any(|l| l.split('#').next().unwrap_or_default().split_whitespace().next() == Some("counts"))
+    })
+}
+
+fn replacements(set: &str, folder: &str) {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let shaders = repo.join("shaders");
-    let sources = shaders.join("replace");
-    let out = repo.join("target").join("shader-replace");
+    let sources = shaders.join(set);
+    let out = repo.join("target").join(folder);
     println!("cargo:rerun-if-changed={}", shaders.display());
     println!("cargo:rerun-if-changed={}", out.display());
     println!("cargo:rerun-if-env-changed=DXC");
@@ -163,7 +178,7 @@ fn replacements() {
         else {
             continue;
         };
-        if !matches!(kind, "hlsl" | "views" | "interface") {
+        if !matches!(kind, "hlsl" | "views" | "interface" | "inputs") {
             continue;
         }
         let Some(profile) = profile(name) else {
@@ -180,11 +195,18 @@ fn replacements() {
             }
             continue;
         }
+        // CGBJ C3NORT: a source whose `.inputs` file has a `counts` line is compiled with
+        // `LARP_COUNTS` defined (docs/topics/ray-tracing-off.md "Counters"), and again when that
+        // file changes.
+        let declarations = path.with_extension("inputs");
+        let defines: &[&str] = if counts(&declarations) { &["LARP_COUNTS"] } else { &[] };
         let to = out.join(format!("{name}.dxil"));
-        if modified(&to).is_some_and(|made| Some(made) >= from && Some(made) >= include) {
+        if modified(&to).is_some_and(|made| {
+            Some(made) >= from && Some(made) >= include && Some(made) >= modified(&declarations)
+        }) {
             continue;
         }
-        if let Err(e) = compile(compiler.get_or_insert_with(dxc), path, &to, profile) {
+        if let Err(e) = compile(compiler.get_or_insert_with(dxc), path, &to, profile, defines) {
             failed.push(e);
         }
     }

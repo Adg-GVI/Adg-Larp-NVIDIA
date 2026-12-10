@@ -143,6 +143,10 @@ enum Command {
     /// Choose the game, data and cache folders again (`larp-folders.ini` beside the program),
     /// as at the first start of `larp` with no arguments, then play.
     Setup,
+    /// CGBJ C3NORT: print the default adapter's DirectX ray-tracing tier (`rt-tier 11` for 1.1).
+    /// The run asks it in a process of its own before the title starts (`run.rs` `card_tier`).
+    #[command(hide = true)]
+    RtTier,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -210,6 +214,13 @@ fn main() -> Result<()> {
         Command::Config => show_config(),
         Command::Nvprofile => std::process::exit(larp_hle::nvprofile::command()),
         Command::Setup => keep_window(play::setup().and_then(|_| play::run())),
+        Command::RtTier => match larp_hle::nort::probe_tier() {
+            Ok(tier) => {
+                println!("{}{tier}", run::TIER_LINE);
+                Ok(())
+            }
+            Err(e) => Err(anyhow::anyhow!("no D3D12 device on the default adapter: {e}")),
+        },
     }
 }
 

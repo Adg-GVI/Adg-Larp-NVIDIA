@@ -126,9 +126,76 @@ The layer's own registers in `space1`, bound only when the translation declares 
 | `t254`, `u253` | title memory by address: the directory of 64 KiB pages and the fault notes (`SLOT_MEMORY`, `SLOT_FAULTS`; `emit/shader.rs`) |
 | `t252` | the lists of host view slots view tables are read through (`SLOT_TABLES`; "Descriptors") |
 | `t248`..`t251` | `RaytracingAccelerationStructure`: the host structure for the program's structure view k (`emit::sites::SLOT_RTAS`) |
-| `u252` | diagnostics builds: the ray-query comparison counters (`emit::sites::SLOT_RT_COUNTS`); a replacement that declares positions: its counters ("Ray tracing") |
+| `u252` | diagnostics builds: the ray-query comparison counters (`emit::sites::SLOT_RT_COUNTS`); a replacement that declares positions: its counters ("Ray tracing"); a replacement that declares counts: the layer's counters' buffer (below, "Counters") |
 | `u248`..`u251` | a replacement that declares positions: the instance array of the top level at `t<248+k>` (`crate::rt::SLOT_INSTANCES`) |
 | `u254` | a replacement that declares positions: the pool of the triangles' positions (`crate::rt::SLOT_POOL`) |
+| `t240`..`t243` | a replacement that declares inputs: a view another program of the frame bound (below, "Inputs from other programs") |
+
+### Inputs from other programs: `t240`..`t243, space1`
+
+A replacement may read a texture its program does not bind but another program of the frame does: the lit
+picture, the scene depth. `<hash>.<stage>.inputs` beside its source (copied by the build) declares them, one per
+line (`#` begins a comment):
+
+```
+# register   source program          table (user-data dword)   byte of the view in it
+t240 from e6d8226a6870f577 compute table 5 byte 0x40
+```
+
+- `t<240+k>`, `k` 0 to 3, each once; the source's 16 hex digits and stage; the user-data dword of the source's
+  table as the source's translation numbers it (its interface's `5:1/Table/0` is dword 5), and the byte of the
+  view in that table (a multiple of 0x20), the addressing of "Descriptors" (`ud[5] + 0x40`).
+- At each bind of the source (any pipeline holding it), the layer keeps what its table holds there. At each
+  dispatch of the replacement it makes, in a slot of the list's own, a shader view of that view's texture (of an
+  unordered view's texture: a shader view in the unordered view's format, mip, slices and plane) and binds it
+  as a one-view table at `t<240+k> space1`. Declare it as the source's view is: `Texture2D<float4> lit :
+  register(t240, space1);` for a 2D view.
+- The null 2D view (`GetDimensions` answers 0, reads give 0) where there is nothing to show: the source has not
+  run yet or its table held no view there, its view has ended (the title released the texture), it is a
+  buffer's, the host did not make it, or the replacement's list left the texture in a layout that holds no
+  shader read. Test the size and fall back.
+- A source that runs after the replacement in a frame gives the last frame's view: what its texture holds by
+  then is the title's (a texture of the title's alias pool may hold another pass's texels).
+- A typed SRV binds only at a declared input, and a declared input takes nothing else. A file that does not
+  parse, or with no container beside it, is refused (the container beside a refused file is not used).
+- `LARP_REPLACE_INPUTS=0`: off for the run; `alternate:<seconds>`: off in every odd window of that many
+  seconds from the world's first frame (1000 draws or more), on in the even ones; unset or `1`: on. Off, every
+  input register gets the null view and no source's bind is kept, so a replacement must work without them.
+
+### Table entries as the translation reads them: `views as the translation`
+
+A replacement is shown every entry of its view tables as a view's slot. A file made from a translation reads
+them as the translation does: a slot at the entries the translation names, elsewhere a slot or a buffer's bytes
+by their place (the top bit set: what a typed buffer view is for a raw read), and 16-bit twins. Such a file
+says so with the line `views as the translation` in its `.inputs` file (one alone is a whole file); the layer
+then keeps the translation's slots, bytes and twins for it, and the `shader replaced` line says `views="as the
+translation ..."`. Without it, an entry the translation reads raw from a typed buffer view reaches the code as
+a typed descriptor read raw: runs c3nort8/9 (`docs/topics/ray-tracing-off.md` "The dark shade").
+
+### Counters: `u252, space1`
+
+A replacement may count what it does, for a run's log: lines of its `.inputs` file (one alone is a whole file).
+
+```
+# 64-bit sums from byte 0x40 of the counters' buffer, one per name; then self-checks among them
+counts byte 0x40 u64 marched hits refused_facing refused_off
+check hits + refused_facing + refused_off <= marched
+```
+
+- One `counts` line: the byte (hex, a multiple of 8) and 1 to 32 names (lower-case letters, digits, `_`, each
+  once), the sums within the buffer's 4096 bytes. Any `check` lines: names of that line joined by `+`, `<=`,
+  the same; nothing else.
+- The build compiles the source with `LARP_COUNTS` defined (and again when the `.inputs` file changes), so the
+  source declares the buffer under `#ifdef LARP_COUNTS`: `RWByteAddressBuffer counts : register(u252,
+  space1);`, and adds at the declared byte itself (`InterlockedAdd64(byte + 8 * k, ...)`; a wave's sum with
+  `WaveActiveSum` first keeps the atomics few).
+- The layer binds its counters' buffer there whole (a root UAV; memory the CPU maps, zeroed at its making at
+  the first such bind, kept for the run, the same for every counting replacement, with or without host ray
+  tracing) and every 30 s logs each counting replacement's sums since the start by name, and each check as
+  `passed` or `FAILED` with its two sides (the left read before the right: sums only grow).
+- Refused, with the container beside: a line that does not parse; a `check` without `counts`; bytes another
+  file of the set (by name), or of the folder's own set for the set without ray tracing, takes; counts beside a
+  `.views` file with `positions` (both bind `u252`).
 
 ### Immediate samplers: `s<n>, space0`
 
@@ -259,7 +326,7 @@ converted by hand, as `6d7fe7745ab9c6d8`'s was.
 
 ## Compiling
 
-The program's build compiles this folder into `target/shader-replace/` and copies the `.views` declarations
+The program's build compiles this folder into `target/shader-replace/` and copies the `.views` and `.inputs` declarations
 and `.interface` files there (`apps/larp/build.rs`, which says when a file is compiled and with which
 dxc and flags), so `cargo build` of the program is enough and a file that fails fails the build. A launch
 refuses a source changed since the build. One file by hand, into a folder of one's own:
@@ -281,6 +348,18 @@ log line.
   them.
 - `shader does not translate: its replacement's interface is made from the console layout and its .interface
   file`, with that interface, before `shader replaced`, for a program that does not translate.
+- Inputs: `inputs` in the `shader replaced` line and `; inputs t space1 [...]` in its interface;
+  `replacement input: <consumer> t<240+k> from <source>... (format <n> <w>x<h>, view dimension <d>)` at the
+  first dispatch that binds a texture there, and `...: the null view (<why>: ...)` at the first null one per
+  reason; every 30 s `replacement inputs since the start`: dispatches' inputs, bound (of them from an earlier
+  frame's source dispatch, and with no layout stated in the reader's list) and null by why (the parts add up to
+  the total; `null_switched_off` while `LARP_REPLACE_INPUTS` has them off), with `mode`, `on_now` and the
+  `window` and its parity; `replacement inputs: switched on|off` with the frame at each window's start.
+- Counters: `counts` in the `shader replaced` line (`u252 space1 bytes <from>..<to>: <names>; checks ...`) and
+  `u252` among its raw UAVs; `replacement counters: their buffer is made` at the first bind; every 30 s per
+  counting replacement `replacement counters since the start` with `binds` (its dispatches bound with the
+  buffer), `sums` (`name=value ...`) and `checks`
+  (each `passed (<left> <= <right>)`), a WARN `... a self-check FAILED` where one fails.
 - `shader replacement refused: it binds <binding>, which the host does not declare` at the program's first
   use, or `it declares structure view k at ..., the translation at ...`: the translation runs instead.
 - Diagnostics report: in `host ray tracing, query programs per frame`, per program

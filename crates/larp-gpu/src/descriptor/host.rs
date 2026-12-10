@@ -1537,6 +1537,15 @@ impl HostHeap {
         kept.flatten()
     }
 
+    /// CGBJ C3NORT: makes slot `index` (a single slot of a list) a 2D shader view of nothing
+    /// (`GetDimensions` answers 0): a replacement's input with no view to show.
+    pub(crate) fn null_texture_at(&self, index: u32) {
+        null_view(self.cpu(index));
+        self.set_shift(index, 0);
+        #[cfg(feature = "diagnostics")]
+        self.set_null_why(index, 0);
+    }
+
     /// Makes slot `index` (as [`HostHeap::make_held`]) a null view of the
     /// kind `view` is.
     pub(crate) fn make_null_for(&self, index: u32, view: &View) {
@@ -2297,8 +2306,40 @@ fn frame_name(at: usize, module: usize) -> String {
     format!("{name}+{:#x}", at - module)
 }
 
+/// CGBJ C3NORT: the words of a shader view of what the unordered view `uav` (its description's
+/// words, the title's layout) views: the same format, dimension, mip, slices and plane, one mip
+/// (`docs/topics/ray-tracing-off.md` "Inputs from other programs"). None for a buffer's or an
+/// unknown dimension.
+pub(crate) fn srv_of_unordered(uav: &[u32; 10]) -> Option<[u32; 10]> {
+    // D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING.
+    const MAPPING: u32 = 0x1688;
+    // A shader view's own fields begin at word 4 (after format, dimension, mapping and the pad
+    // of its union's 8-byte alignment), an unordered view's at word 2.
+    let mut s = [0u32; 10];
+    (s[0], s[1], s[2]) = (uav[0], uav[1], MAPPING);
+    match uav[1] {
+        // 1D {MipSlice} as {MostDetailedMip, MipLevels, MinLOD}.
+        2 => (s[4], s[5]) = (uav[2], 1),
+        // 1D array {MipSlice, FirstArraySlice, ArraySize} as {MostDetailedMip, MipLevels,
+        // FirstArraySlice, ArraySize, MinLOD}.
+        3 => (s[4], s[5], s[6], s[7]) = (uav[2], 1, uav[3], uav[4]),
+        // 2D {MipSlice, PlaneSlice} as {MostDetailedMip, MipLevels, PlaneSlice, MinLOD}.
+        4 => (s[4], s[5], s[6]) = (uav[2], 1, uav[3]),
+        // 2D array {MipSlice, FirstArraySlice, ArraySize, PlaneSlice} as {MostDetailedMip,
+        // MipLevels, FirstArraySlice, ArraySize, PlaneSlice, MinLOD}.
+        5 => (s[4], s[5], s[6], s[7], s[8]) = (uav[2], 1, uav[3], uav[4], uav[5]),
+        // 2D multisampled: no fields; its array {FirstArraySlice, ArraySize} alike.
+        6 => {}
+        7 => (s[4], s[5]) = (uav[2], uav[3]),
+        // 3D {MipSlice, FirstWSlice, WSize} as {MostDetailedMip, MipLevels, MinLOD}: every slice.
+        8 => (s[4], s[5]) = (uav[2], 1),
+        _ => return None,
+    }
+    Some(s)
+}
+
 /// A view description from its words, with the format as the host has it.
-fn srv_desc(words: &[u32; 10]) -> D3D12_SHADER_RESOURCE_VIEW_DESC {
+pub(crate) fn srv_desc(words: &[u32; 10]) -> D3D12_SHADER_RESOURCE_VIEW_DESC {
     let mut words = *words;
     words[0] = crate::resource::pc_format(words[0]);
     // SAFETY: 40 bytes in the host's layout.
@@ -2309,7 +2350,7 @@ fn srv_desc(words: &[u32; 10]) -> D3D12_SHADER_RESOURCE_VIEW_DESC {
     }
 }
 
-fn uav_desc(words: &[u32; 10]) -> D3D12_UNORDERED_ACCESS_VIEW_DESC {
+pub(crate) fn uav_desc(words: &[u32; 10]) -> D3D12_UNORDERED_ACCESS_VIEW_DESC {
     let mut words = *words;
     words[0] = crate::resource::pc_format(words[0]);
     // SAFETY: 40 bytes in the host's layout.
@@ -3971,8 +4012,13 @@ fn null_like(words: &[u32; 10], at: D3D12_CPU_DESCRIPTOR_HANDLE) {
 /// shortcut: slots with no view at all (kind unknown) get this null 2D
 /// view; null buffer views there did not stop the world's low-address
 /// page faults, so they are not the cause.
-pub(super) fn null_view(at: D3D12_CPU_DESCRIPTOR_HANDLE) {
+pub(crate) fn null_view(at: D3D12_CPU_DESCRIPTOR_HANDLE) {
     let Some(host) = host() else { return };
+    null_view_on(&host.device, at);
+}
+
+/// [`null_view`] made by `device` (CGBJ C3NORT: a card test's device too).
+pub(crate) fn null_view_on(device: &ID3D12Device, at: D3D12_CPU_DESCRIPTOR_HANDLE) {
     let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
         Format: DXGI_FORMAT_R8G8B8A8_UNORM,
         ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
@@ -3985,10 +4031,7 @@ pub(super) fn null_view(at: D3D12_CPU_DESCRIPTOR_HANDLE) {
         },
     };
     // SAFETY: a slot of our heap; a null resource is allowed with a desc.
-    unsafe {
-        host.device
-            .CreateShaderResourceView(None::<&ID3D12Resource>, Some(&desc), at)
-    };
+    unsafe { device.CreateShaderResourceView(None::<&ID3D12Resource>, Some(&desc), at) };
     crate::shows::wrote(at, None, "null");
 }
 
