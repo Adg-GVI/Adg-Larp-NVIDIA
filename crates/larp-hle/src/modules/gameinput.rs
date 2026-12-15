@@ -284,15 +284,19 @@ fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     keys
 }
 
-/// Diagnostics: F7 captures the next frame with its targets
-/// (`larp_gpu::capture::key`); F8, while the pass recorder is on
-/// (`larp_gpu::passrec`), starts or stops its continuous recording. The
-/// title is not given a key taken here.
-#[cfg(feature = "diagnostics")]
+/// Capture and diagnostics builds: F7 captures the next frame with its
+/// targets (`larp_gpu::capture::key`); with diagnostics, F8, while the pass
+/// recorder is on (`larp_gpu::passrec`), starts or stops its continuous
+/// recording. The title is not given a key taken here.
+#[cfg(feature = "capture")]
 fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     const KEYS: [u8; 2] = [0x76, 0x77];
     static HELD: [std::sync::atomic::AtomicBool; 2] = [const { std::sync::atomic::AtomicBool::new(false) }; 2];
-    let taken = [true, larp_gpu::passrec::on()];
+    #[cfg(feature = "diagnostics")]
+    let recorder = larp_gpu::passrec::on();
+    #[cfg(not(feature = "diagnostics"))]
+    let recorder = false;
+    let taken = [true, recorder];
     for (i, key) in KEYS.into_iter().enumerate() {
         if !taken[i] {
             continue;
@@ -301,7 +305,9 @@ fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
         if HELD[i].swap(held, Ordering::Relaxed) != held && held {
             if i == 0 {
                 larp_gpu::capture::key();
-            } else {
+            }
+            #[cfg(feature = "diagnostics")]
+            if i == 1 {
                 larp_gpu::passrec::key();
             }
         }
@@ -682,7 +688,7 @@ impl Hub {
             (pads, keys)
         };
         stats::host_pads(&pads, now());
-        #[cfg(feature = "diagnostics")]
+        #[cfg(feature = "capture")]
         let keys = record_keys(keys);
         let (pad, keys) = held_at_menu(menu_input(merged(&pads), perf_key(keys)));
         let (pad, keys) = bench_input(pad, keys); // (ours, C3BENCH)

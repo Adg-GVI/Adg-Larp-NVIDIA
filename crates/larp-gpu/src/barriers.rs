@@ -88,22 +88,30 @@ use windows::core::Interface;
 
 use crate::host::HostList;
 
+pub(crate) mod chain;
+
 // D3D12_BARRIER_SYNC bits.
 pub(crate) const SYNC_NONE: u32 = 0;
 pub(crate) const SYNC_ALL: u32 = 0x1;
 const SYNC_DEPTH_STENCIL: u32 = 0x20;
-const SYNC_COMPUTE_SHADING: u32 = 0x80;
+pub(crate) const SYNC_COMPUTE_SHADING: u32 = 0x80;
 pub(crate) const SYNC_COPY: u32 = 0x200;
 pub(crate) const SYNC_EXECUTE_INDIRECT: u32 = 0x800;
 pub(crate) const SYNC_ALL_SHADING: u32 = 0x1000;
+pub(crate) const SYNC_EMIT_POSTBUILD: u32 = 0x4000;
+pub(crate) const SYNC_BUILD: u32 = 0x80_0000;
+pub(crate) const SYNC_COPY_RTAS: u32 = 0x100_0000;
 // D3D12_BARRIER_ACCESS bits.
 pub(crate) const ACCESS_COMMON: u32 = 0;
+const ACCESS_CONSTANT_BUFFER: u32 = 0x2;
 pub(crate) const ACCESS_UNORDERED_ACCESS: u32 = 0x10;
 const ACCESS_DEPTH_STENCIL_WRITE: u32 = 0x20;
 pub(crate) const ACCESS_SHADER_RESOURCE: u32 = 0x80;
 pub(crate) const ACCESS_INDIRECT_ARGUMENT: u32 = 0x200;
 pub(crate) const ACCESS_COPY_DEST: u32 = 0x400;
 pub(crate) const ACCESS_COPY_SOURCE: u32 = 0x800;
+pub(crate) const ACCESS_RTAS_READ: u32 = 0x4000;
+pub(crate) const ACCESS_RTAS_WRITE: u32 = 0x8000;
 const ACCESS_NO_ACCESS: u32 = 0x8000_0000;
 // D3D12_BARRIER_LAYOUT values; 31 is the console's for a back buffer handed
 // to the display.
@@ -415,7 +423,7 @@ pub(crate) fn around(texture: &ID3D12Resource, sub: [u32; 6], layout: u32, acces
 /// writes the stencil plane alone, which has the depth plane in a read
 /// layout; a depth view that writes no plane and is not sampled, whose
 /// layout, DEPTH_STENCIL_READ, does not hold the copy's read.)
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 pub(crate) fn read_first(texture: &ID3D12Resource, last: u32, depth: bool) -> Option<[Texture; 2]> {
     let layout = match last {
         0x4 => LAYOUT_RENDER_TARGET,
@@ -1044,7 +1052,27 @@ pub(crate) fn wait(list: &HostList, wait: Wait) {
     }
     #[cfg(feature = "diagnostics")]
     crate::passes::by(wait.site());
-    record(&list.list7, &[wait.global()], &[]);
+    // (After a clamp the list goes on as `crate::indirect` left it: behind all that was held,
+    // and inside a compute chain where the clamp was a dispatch's own, `chain`.)
+    let list7 = if wait == Wait::ClampAfter { list.list.quiet_seven() } else { list.list.seven() };
+    record(list7, &[wait.global()], &[]);
+}
+
+/// Records one global barrier of the layer's own work into `list` (`crate::cardwaits`).
+pub(crate) fn global(list: &HostList, global: Global) {
+    on_list(&list.list, global);
+}
+
+/// [`global`] on the list itself.
+pub(crate) fn on_list(list: &chain::List, global: Global) {
+    record(list.seven(), &[global], &[]);
+}
+
+/// [`record`] for what the title's own calls say (`chain`).
+fn title_record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Texture]) {
+    #[cfg(feature = "diagnostics")]
+    crate::passes::by(stats::SITE_TITLE);
+    record(list7, globals, textures);
 }
 
 /// One `Barrier` call of the global barriers `globals` and the texture
@@ -1114,9 +1142,11 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
             list.twin_out(&read.copies[*at], twin, *sub);
         }
         if !(read.kept.is_empty() && read.textures.is_empty()) {
-            #[cfg(feature = "diagnostics")]
-            crate::passes::by(stats::SITE_TITLE);
-            record(&list.list7, &read.kept, &read.textures);
+            // CGBJ C3DROPIT: held for the list's next command, narrowed inside a compute chain
+            // (`chain`); not where a twin is copied around the call.
+            if !(read.twins.is_empty() && list.list.title(&read.kept, &read.textures)) {
+                title_record(list.list.seven(), &read.kept, &read.textures);
+            }
             #[cfg(feature = "diagnostics")]
             recorded(list, stats::SITE_TITLE);
         }
@@ -1154,9 +1184,11 @@ pub(crate) fn title_transition(list: &HostList, resource: usize, subresource: u3
 /// The title's wait for earlier work (pipeline sync 0x420) on `list`: a
 /// global barrier ALL / COMMON to ALL / COMMON.
 pub(crate) fn sync_wait(list: &HostList) {
-    #[cfg(feature = "diagnostics")]
-    crate::passes::by(stats::SITE_SYNC);
-    record(&list.list7, &[FULL], &[]);
+    if !list.list.title(&[FULL], &[]) {
+        #[cfg(feature = "diagnostics")]
+        crate::passes::by(stats::SITE_SYNC);
+        record(list.list.seven(), &[FULL], &[]);
+    }
     #[cfg(feature = "diagnostics")]
     recorded(list, stats::SITE_SYNC);
 }

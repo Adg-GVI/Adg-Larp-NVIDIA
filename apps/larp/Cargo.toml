@@ -32,11 +32,17 @@ windows = { workspace = true, features = ["Win32_System_Com", "Win32_UI_Shell", 
 # Debug-level logs and the debugging switches (frame capture, stack dumps,
 # the host debug layer, scripted keys). Off in a plain release build.
 diagnostics = [
+    "capture",
     "larp-core/diagnostics",
     "larp-hle/diagnostics",
     "larp-loader/diagnostics",
     "larp-shader/diagnostics",
 ]
+# Frame capture alone (F7, `LARP_CAPTURE`: a frame's operations, its
+# targets and grid cells; `larp-gpu` `capture.rs`) in a release build,
+# without the rest of diagnostics (`cargo build --profile capture -p larp
+# --features capture`). Diagnostics includes it.
+capture = ["larp-hle/capture"]
 # A Tracy profiler client (`larp-tracy`): zones, frame marks, plots and
 # thread names for `tracy-profiler` or `tracy-capture` to read. Off in the
 # release and diag builds.

@@ -1,0 +1,8 @@
+# CS_Primary_Shade without ray tracing (CGBJ C3NORT r86; r87 switch bit 14 closedprimary with bit 13 roomprimary,
+# icroom.hlsli; docs/topics/ray-tracing-off.md "The primary probes' rooms"): the run's translation; its tables' entries
+# as the translation reads them (slots, bytes by place, twins).
+views as the translation
+# 3592426e3e9142d8's counters' block, declared alike, so that the build defines LARP_COUNTS and larp binds u252 (the
+# switch's word). This file adds primary_lit (word 22): the rays it gave the room's light their light-form record
+# carries (bit 14), and r87's units line (words 30-31, sky_up and sky_up_over_outside_x1024). The checks are 3592's.
+counts byte 0x640 u64 dispatches rays primary_walked primary_tagged gate_lights gate_fill no_casc marched left_casc ended_shadow hit_entry hit_exit hit_ground up_rays tag_turned up_hits down_hits t_sum_x16 hit_sunlit region_set act_tries act_stores primary_lit tag_takes closed_rays closed_met closed_open closed_luma_x1024 gate_over gate_l0_x1024 sky_up sky_up_over_outside_x1024

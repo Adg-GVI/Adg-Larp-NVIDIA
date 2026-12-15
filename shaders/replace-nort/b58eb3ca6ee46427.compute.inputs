@@ -1,0 +1,41 @@
+# IrradianceCache_GatherVBuffer_WithFar without ray tracing (CGBJ C3NORT, icmarch.hlsli; docs/topics/ray-tracing-off.md
+# "Irradiance-cache rays from the cascades"): the sun's cascade atlas, CS_ShadowRenderTiledCascades' table 0 +0x360
+# (user-data dword 4); its constants come through u252 0xc00 (that program's file in this set copies them).
+t240 from 191ecaed66eea3b1 compute table 4 byte 0x360
+# The rooms' openings (t244): only their tail's origin, the world's place of the probes for switch bit 9 (roomb58e,
+# icroom.hlsli; docs/topics/ray-tracing-off.md "The irradiance cache's rooms").
+openings
+# Per ray that reaches the record (wave sums): rays; with switch bit 9 those that met a surface of the camera's room
+# (room_rays; the word was `missed`, every ray without ray tracing); of the rays no_casc (starts outside cascades 1-3)
+# or marched (the rest had no stamp yet or no atlas: r87 took their words, null_atlas and no_copy, +0 after the first
+# minute); of the marched, one of left_casc, ended_shadow (no hit, last step in shadow), a hit (entry, exit, ground) or
+# none (ended lit); down rays (d.z < 0) and up and down hits (up rays: marched - down_rays); the hits' t x16, sunlit,
+# normal up (n.z > 0.7), normal fallen back; dispatches (group 0, lane 0). room_probes (word 12, was `up_rays`) is
+# InsideGeometryCheck's (efc24eb5fd16cf7a declares this block alike): entries it gave the camera's room. r85: room_sky
+# (word 17, was `jumps_out`): with bit 9, the rays whose walk meets the room before any cascade hit (no hit, or a
+# farther one). (r86-r87's switch bit 10, roomlightb58e, and its CS_IrradianceCache_Shade a53a7977fe762268 replacement are
+# removed; their room_lit_near, room_lit, room_shaded_luma_x1024 and room_shaded, word 22, the line's last, are gone.)
+# Words 3, 4 and 16 are other programs':
+# - win_luma_x1024 (0x598, r97, until then 559d9f0184e15fe3's split_refused): b48d's, with bit 7 (daycells): the openings'
+#   light it put into the rooms' cells (roomcells.hlsli rc_window), before the store scale; / 1024 / (0x788's samples - held -
+#   unlit - dropped) is the light a put. 0 at night, with the day gate shut and with the bit off.
+# - fills_capped (0x5a0, r96, until then 06bb's over_out, which bit 0 made 0): b48d's, with bits 4 (flatfill) or 15
+#   (lampcap): its rays filled from a cell that held more than the switch let it give, at night. 0 with both off;
+#   <= fills_cell.
+# - pane_kept (0x600, r96, until then free16): 06bb's, with bit 8 (paneroom): of pane_closed those of a lying pane that
+#   kept the light beside it. 0 with the bit off; pane_cells + pane_kept <= pane_closed.
+# The last two bounds are larp's checks across the lines (shader_replace.rs CROSS_CHECKS): a file's checks see one line.
+counts byte 0x580 u64 dispatches rays room_rays win_luma_x1024 fills_capped no_casc marched left_casc ended_shadow hit_entry hit_exit hit_ground room_probes down_rays up_hits down_hits pane_kept room_sky t_sum_x16 hit_sunlit hit_n_up n_fallback
+check room_rays <= rays
+check no_casc + marched <= rays
+check hit_entry + hit_exit + hit_ground + left_casc + ended_shadow <= marched
+check down_rays <= marched
+check up_hits + down_hits <= marched
+check down_hits <= down_rays
+check up_hits + down_hits <= hit_entry + hit_exit + hit_ground
+check hit_sunlit <= hit_entry + hit_exit + hit_ground
+check hit_n_up <= hit_entry + hit_exit + hit_ground
+check n_fallback <= hit_entry + hit_exit
+check hit_ground <= down_rays
+check room_probes <= room_rays
+check room_sky <= room_rays

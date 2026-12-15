@@ -12,6 +12,7 @@ pub mod apu;
 pub mod audio;
 pub mod d3d12x;
 pub mod display;
+mod dropit_cpu;
 pub mod dsp;
 pub mod dstorage;
 pub mod files;

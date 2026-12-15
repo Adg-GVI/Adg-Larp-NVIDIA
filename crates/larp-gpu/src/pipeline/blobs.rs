@@ -270,7 +270,9 @@ pub(crate) fn removal_note() -> String {
 }
 
 /// A pipeline's name on disk: the hash of what its host
-/// description holds.
+/// description holds. `state` ends with the places of its static samplers
+/// (`super::samplers`); a pipeline that has none to name is asked for by an
+/// empty name, whose entry is neither read nor written.
 pub(crate) fn name(kind: &str, root: &[u8], code: &[&[u8]], state: &str) -> String {
     let mut h = blake3::Hasher::new();
     for part in [kind.as_bytes(), root].into_iter().chain(code.iter().copied()).chain([state.as_bytes()]) {
@@ -313,6 +315,31 @@ pub(super) fn last_name() -> String {
     NAMED.with(|n| n.borrow().clone())
 }
 
+thread_local! {
+    /// CGBJ C3NORT: the name before the samplers' places ([`older`]) of the pipeline this thread makes
+    /// next, and whether an entry of that name may serve ([`older_serves`]).
+    static OLDER: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    static OLDER_SERVES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// Pipelines passed over at the menu for an entry of the older name, and loaded from one.
+static OLDER_USED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// The name the pipeline this thread makes next had before the places of its samplers were in it.
+pub(crate) fn older(name: String) {
+    OLDER.with(|o| *o.borrow_mut() = name);
+}
+
+/// `make`, with the entries of the older name serving if `serves`: one compiled while the static
+/// samplers had another order may sample wrongly (`super::samplers`), so only for a graphics pipeline
+/// no earlier run drew with. It is left alone at the menu; drawn all the same, it is loaded as it is
+/// (no compile holds the frame), and the next start, which knows it as drawn, makes it anew.
+pub(crate) fn older_serves<T>(serves: bool, make: impl FnOnce() -> T) -> T {
+    OLDER_SERVES.set(serves);
+    let made = make();
+    OLDER_SERVES.set(false);
+    made
+}
+
 /// `make`'s result and whether it was passed over: with `warming`, a
 /// graphics or mesh pipeline [`pipeline`] is asked for on this thread
 /// meanwhile is not created if its entry is on disk or queued for the
@@ -337,6 +364,9 @@ pub(crate) fn passed_over() -> bool {
 /// its full header's length (a damaged one is found when it is read), and not
 /// of another host (CGBJ C3COLD, `super::ready::since`).
 fn on_disk(name: &str) -> bool {
+    if name.is_empty() {
+        return false;
+    }
     if QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|q| q.contains_key(name)) {
         return true;
     }
@@ -359,6 +389,9 @@ enum Found {
 
 /// The entry named `name`: still in the writer's queue, or on disk.
 fn read(name: &str) -> Found {
+    if name.is_empty() {
+        return Found::Absent;
+    }
     if let Some(blob) = QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|q| q.get(name)) {
         return Found::Blob(blob.clone());
     }
@@ -525,14 +558,32 @@ pub(crate) fn pipeline(
     create: impl Fn(Option<&[u8]>) -> windows::core::Result<ID3D12PipelineState>,
 ) -> windows::core::Result<ID3D12PipelineState> {
     NAMED.with(|n| name.clone_into(&mut n.borrow_mut()));
-    if WARMING.get().0 && kind != "compute" && on_disk(name) {
-        WARMING.set((true, true));
-        PASSED_OVER.fetch_add(1, Relaxed);
-        return Err(windows::core::Error::from(windows::Win32::Foundation::E_ABORT));
+    let older = OLDER.take();
+    let serves = OLDER_SERVES.get() && kind != "compute" && !older.is_empty();
+    if WARMING.get().0 && kind != "compute" {
+        let there = on_disk(name);
+        if there || (serves && on_disk(&older)) {
+            if !there {
+                OLDER_USED[0].fetch_add(1, Relaxed);
+                NAMED.with(|n| older.clone_into(&mut n.borrow_mut()));
+            }
+            WARMING.set((true, true));
+            PASSED_OVER.fetch_add(1, Relaxed);
+            return Err(windows::core::Error::from(windows::Win32::Foundation::E_ABORT));
+        }
     }
     let kind = KINDS.iter().position(|&k| k == kind).unwrap_or(KINDS.len() - 1);
     let began = Instant::now();
-    let (found, replace) = match read(name) {
+    let found = match read(name) {
+        Found::Absent if serves => {
+            let found = read(&older);
+            OLDER_USED[1].fetch_add(u64::from(matches!(found, Found::Blob(_))), Relaxed);
+            // (A damaged one is not this name's to replace.)
+            if matches!(found, Found::Damaged) { Found::Absent } else { found }
+        }
+        found => found,
+    };
+    let (found, replace) = match found {
         Found::Blob(blob) => {
             let created = Instant::now();
             let made = {
@@ -600,7 +651,7 @@ pub(crate) fn pipeline(
             began.elapsed().as_secs_f64() * 1e3
         )
     });
-    if DIR.get().is_none() {
+    if DIR.get().is_none() || name.is_empty() {
         return Ok(pso);
     }
     let asked = Instant::now();
@@ -809,6 +860,8 @@ fn say(at: &str) {
     // frame of the plays of 2026-12-06 14:37 and 14:59 named a mesh pipeline's load (182-288 ms and
     // more running; 2 in 1,679 ms), where a vertex one's took 5.8 ms; `create_with_blob` by kind
     // says whether mesh pipelines' loads are slow as a rule.
+    // CGBJ C3NORT: static samplers made first, new in this run, and the pipelines not kept for one.
+    let (known, new, unkept) = super::samplers::counts();
     tracing::info!(
         at,
         loaded_with_blob = loaded,
@@ -828,6 +881,7 @@ fn say(at: &str) {
         create_with_blob = %by_kind(&COUNTS.with_blob),
         create_without = %by_kind(&COUNTS.without),
         blob_mb = %blob_mb,
+        static_samplers = %format!("{known} first, {new} new, {unkept} pipelines not kept; of an older order: {} left alone, {} loaded; met: {}", OLDER_USED[0].load(Relaxed), OLDER_USED[1].load(Relaxed), super::samplers::met()),
         "pipeline blobs since the start: pipelines created with their blob and made without one (no entry \
          on disk, a damaged entry, or a blob the host refused, by result code), entries written by the writer \
          thread and their MB, its queue now and at most, and the times: writes, GetCachedBlob, reads, creation \

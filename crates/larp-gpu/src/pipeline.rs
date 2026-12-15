@@ -663,23 +663,142 @@ fn parse_skip_hashes(value: &str) -> Vec<String> {
         .collect()
 }
 
+/// `LARP_SKIP_PIPELINES`: `<hash>,<hash>...` for the whole run, or (CGBJ C3NORT) `passes:<hash>+<hash>,none,...`: one
+/// list for each bench pass, in order (nothing skipped before the first and after the last), so one run shows what
+/// the loss of each of a chain's programs does to the picture. Or (CGBJ C3NORT round 79, picture faults pinned by
+/// switching: `docs/topics/ray-tracing-off.md` "The fixes' switch") `cycle:<seconds>:<list>,<list>,...` (a list is
+/// `<hash>+<hash>...` or `none`): window k of that many seconds from the world's first frame (as `LARP_NORT_FLAGS`
+/// counts them, `crate::shader_replace::world_since_ms`) skips list k mod n, nothing before the world; each window's
+/// start is said with the dispatches skipped in the window before (the switch's self-check). Its programs are still
+/// made: only their draws and dispatches are skipped.
+#[derive(Debug, PartialEq)]
+enum Skips {
+    Always(Vec<String>),
+    ByPass(Vec<Vec<String>>),
+    Cycle(u64, Vec<Vec<String>>),
+}
+
+fn skip_lists(list: &str) -> Vec<Vec<String>> {
+    list.split(',')
+        .map(|pass| if pass.trim() == "none" { Vec::new() } else { parse_skip_hashes(&pass.replace('+', ",")) })
+        .collect()
+}
+
+impl Skips {
+    fn parse(value: &str) -> Self {
+        let value = value.trim();
+        if let Some(rest) = value.strip_prefix("cycle:") {
+            let every = rest.split_once(':').and_then(|(s, lists)| Some((s.trim().parse::<u64>().ok().filter(|&s| s >= 1)?, lists)));
+            return match every {
+                Some((s, lists)) => Self::Cycle(s * 1000, skip_lists(lists)),
+                None => {
+                    tracing::warn!(value, "LARP_SKIP_PIPELINES: cycle:<seconds, 1 or more>:<list>,... expected; nothing skipped");
+                    Self::Always(Vec::new())
+                }
+            };
+        }
+        match value.strip_prefix("passes:") {
+            None => Self::Always(parse_skip_hashes(value)),
+            Some(list) => Self::ByPass(skip_lists(list)),
+        }
+    }
+
+    /// The window of `Cycle` at `since` ms from the world's first frame (`None`: not a cycle, or before the world).
+    fn window(&self, since: Option<u64>) -> Option<u64> {
+        match self {
+            Self::Cycle(every, _) => since.map(|t| t / (*every).max(1)),
+            _ => None,
+        }
+    }
+
+    /// The programs skipped in window `window` of `Cycle`.
+    fn of_window(&self, window: Option<u64>) -> &[String] {
+        match (self, window) {
+            (Self::Cycle(_, lists), Some(w)) if !lists.is_empty() => &lists[(w % lists.len() as u64) as usize],
+            _ => &[],
+        }
+    }
+
+    /// The programs skipped in bench pass `pass` (from 1; 0: none under way).
+    fn of_pass(&self, pass: u32) -> &[String] {
+        match self {
+            Self::Always(hashes) => hashes,
+            Self::ByPass(passes) => {
+                pass.checked_sub(1).and_then(|at| passes.get(at as usize)).map_or(&[][..], Vec::as_slice)
+            }
+            Self::Cycle(..) => &[],
+        }
+    }
+}
+
+fn skips() -> &'static Skips {
+    static SKIPS: OnceLock<Skips> = OnceLock::new();
+    SKIPS.get_or_init(|| Skips::parse(&std::env::var("LARP_SKIP_PIPELINES").unwrap_or_default()))
+}
+
+/// Whether `LARP_SKIP_PIPELINES` is a `cycle` (the world's first frame must then be found).
+pub(crate) fn skips_cycle() -> bool {
+    matches!(skips(), Skips::Cycle(..))
+}
+
+/// The cycle's current window (`u64::MAX`: none yet) and the dispatches it skipped so far.
+static SKIP_WINDOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+static SKIPPED_IN_WINDOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A shader of `shaders` whose pipeline is never made (`Always` and the pass being run; a cycle's programs are
+/// made, only their work skipped).
+fn skipped_for_making(shaders: &[Arc<Shader>]) -> Option<&str> {
+    if skips_cycle() {
+        return None;
+    }
+    skipped_shader(shaders)
+}
+
 fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
-    static HASHES: OnceLock<Vec<String>> = OnceLock::new();
-    let hashes = HASHES.get_or_init(|| {
-        let value = std::env::var("LARP_SKIP_PIPELINES").unwrap_or_default();
-        parse_skip_hashes(&value)
-    });
+    let skips = skips();
+    if let Skips::Cycle(every, lists) = skips {
+        let window = skips.window(crate::shader_replace::world_since_ms());
+        if let Some(w) = window {
+            let before = SKIP_WINDOW.swap(w, std::sync::atomic::Ordering::Relaxed);
+            if before != w {
+                let done = SKIPPED_IN_WINDOW.swap(0, std::sync::atomic::Ordering::Relaxed);
+                let now = skips.of_window(window);
+                tracing::info!(
+                    "LARP_SKIP_PIPELINES: cycle window {w} ({} s each, list {} of {}) skips [{}]; {done} draws and dispatches skipped in window {}",
+                    every / 1000,
+                    w % lists.len().max(1) as u64,
+                    lists.len(),
+                    if now.is_empty() { "none".to_owned() } else { now.join(", ") },
+                    if before == u64::MAX { "none (before the world)".to_owned() } else { before.to_string() }
+                );
+            }
+        }
+        let hashes = skips.of_window(window);
+        return shaders.iter().find(|shader| hashes.contains(&shader.hash)).map(|shader| shader.hash.as_str());
+    }
+    let pass = if matches!(skips, Skips::ByPass(_)) { crate::nort::bench_pass_now() } else { 0 };
+    let hashes = skips.of_pass(pass);
     if hashes.is_empty() {
         return None;
     }
-    shaders
-        .iter()
-        .find(|shader| hashes.contains(&shader.hash))
-        .map(|shader| shader.hash.as_str())
+    let found = shaders.iter().find(|shader| hashes.contains(&shader.hash)).map(|shader| shader.hash.as_str())?;
+    if pass != 0 {
+        static SAID: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+        let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        if !said.iter().any(|(p, h)| *p == pass && h == found) {
+            said.push((pass, found.to_owned()));
+            tracing::info!(pass, hash = found, "LARP_SKIP_PIPELINES: a program skipped in this bench pass");
+        }
+    }
+    Some(found)
 }
 
 pub(crate) fn is_skipped(this: This) -> bool {
-    !this.is_null() && skipped_shader(&pipeline(this).shaders).is_some()
+    let skipped = !this.is_null() && skipped_shader(&pipeline(this).shaders).is_some();
+    if skipped {
+        SKIPPED_IN_WINDOW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    skipped
 }
 
 /// Counts a draw or dispatch of `this` intentionally skipped or dropped
@@ -948,10 +1067,13 @@ static FUNCTIONS: Table<24> = {
 mod blobs;
 #[cfg(test)]
 mod coldbench;
+#[cfg(test)]
+mod meshbench; // CGBJ C3DROPIT
 mod created;
 pub(crate) mod host;
 mod make;
 mod ready;
+pub(crate) mod samplers;
 mod seed;
 
 /// Has the blobs' writer append to the lists of the title's creations
@@ -1084,4 +1206,40 @@ pub(crate) fn live_quads_report() {
         LIVE_QUADS[0].load(Relaxed),
         LIVE_QUADS[1].load(Relaxed)
     );
+}
+
+#[cfg(test)]
+mod skip_tests {
+    use super::Skips;
+
+    #[test]
+    fn programs_are_skipped_always_or_by_bench_pass() {
+        let (a, b) = ("191ecaed66eea3b1".to_owned(), "9991e29feaa26e3e".to_owned());
+        let always = Skips::parse("191ecaed66eea3b1, 9991E29FEAA26E3E");
+        assert_eq!(always.of_pass(0), [a.clone(), b.clone()]);
+        assert_eq!(always.of_pass(3), [a.clone(), b.clone()]);
+        let by_pass = Skips::parse("passes:none,191ecaed66eea3b1+9991e29feaa26e3e,9991e29feaa26e3e");
+        assert!(by_pass.of_pass(0).is_empty() && by_pass.of_pass(1).is_empty() && by_pass.of_pass(4).is_empty());
+        assert_eq!(by_pass.of_pass(2), [a, b.clone()]);
+        assert_eq!(by_pass.of_pass(3), [b]);
+        assert!(Skips::parse("").of_pass(1).is_empty());
+    }
+
+    #[test]
+    fn a_cycle_skips_its_lists_by_world_window_in_turn() {
+        let (a, b) = ("191ecaed66eea3b1".to_owned(), "9991e29feaa26e3e".to_owned());
+        let c = Skips::parse(" cycle:15:none,191ECAED66EEA3B1+9991e29feaa26e3e,9991e29feaa26e3e");
+        assert_eq!(c, Skips::Cycle(15_000, vec![vec![], vec![a.clone(), b.clone()], vec![b.clone()]]));
+        assert_eq!(c.window(None), None, "nothing before the world");
+        assert!(c.of_window(c.window(None)).is_empty());
+        assert!(c.of_window(c.window(Some(14_999))).is_empty());
+        assert_eq!(c.of_window(c.window(Some(15_000))), [a.clone(), b.clone()]);
+        assert_eq!(c.of_window(c.window(Some(30_000))), [b]);
+        assert_eq!(c.window(Some(45_000)), Some(3));
+        assert!(c.of_window(Some(3)).is_empty(), "the lists come round again");
+        assert!(c.of_pass(2).is_empty(), "a cycle has no bench passes");
+        assert_eq!(Skips::parse("cycle:0:none"), Skips::Always(Vec::new()), "a window of 0 s is refused");
+        assert_eq!(Skips::parse("cycle:x"), Skips::Always(Vec::new()));
+        assert_eq!(Skips::parse("191ecaed66eea3b1").window(Some(99_000)), None);
+    }
 }

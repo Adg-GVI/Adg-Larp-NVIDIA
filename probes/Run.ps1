@@ -85,7 +85,8 @@ $env:LARP_DLSS_PATH = 'E:\CGBJ-deps\streamline-v2.14.16\bin\x64'
 $env:LARP_STREAMLINE_DIR = 'E:\CGBJ-deps\streamline-v2.14.16\bin\x64'
 # DLSS 5's runtime (NVIDIA's signed nvngx_dlssnr.dll; on with the dlss5 setting or LARP_DLSS5=1).
 $env:LARP_DLSS5_PATH = 'E:\CGBJ-deps\ngx-sdk-dlnr-2\lib\Windows_x86_64\rel'
-$env:LARP_D3D12_DRED = '1'
+# (The crash recorder, LARP_D3D12_DRED=1, only when asked for: it costs every frame; docs/topics/workflow.md.)
+Remove-Item Env:LARP_D3D12_DRED -ErrorAction SilentlyContinue
 $env:VICTORY_NO_CRASH_DIALOG = '1'
 if ($NoFront) { $env:VICTORY_WINDOW_FRONT = '0' } else { $env:VICTORY_WINDOW_FRONT = '1' }
 foreach ($kv in ($Extra -split ';' | Where-Object { $_ -match '=' })) {

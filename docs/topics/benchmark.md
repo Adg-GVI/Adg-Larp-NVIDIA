@@ -17,7 +17,8 @@ Run-Bench or larp's F10 menu: "Core 3" below (no core 3 run yet).
 ## Running one
 
 - `powershell -NoProfile -File probes\Run-Bench.ps1 -Tag <t> [-Spots all] [-Phases ...]
-  [-Passes N] [-Clock HH:MM] [-Weather <name>] [-Shots] [-Extra 'A=1;B=2']`. It builds the plan,
+  [-Passes N] [-Clock HH:MM] [-Weather <name>] [-Shots] [-FG] [-Extra 'A=1;B=2']`. Frame generation
+  is off (the user, 2026-12-11) unless `-FG` leaves it to the settings. It builds the plan,
   builds larp (`probes\Build.ps1`, unless `-NoBuild`), and runs `probes\Run.ps1 -Bench` ("Core 3"
   below) with the switches
   `VICTORY_BENCH=<plan>;VICTORY_BENCH_EXIT=1;VICTORY_AUTOSTART=1;VICTORY_BENCH_OUT=E:\CGBJ\Logs\bench-<t>`
@@ -136,8 +137,8 @@ bench: result seq=3 pass=1 spot=downtown phase=look secs=12.0 frames=512 span_ms
   picture (ms since the start mark; empty: unknown), the title's game step, the pacer's state (0
   off, 1 on, 2 settling), the draws read at the present and their mean over the last second (the
   loading rule's)), written at the end (`bench: files ...`).
-- Shots: the host's frame capture is diagnostics-only (`capture.rs`), and runs use the release
-  exe, so the host saves no frames. `Run-Bench.ps1 -Shots` takes the window's own content
+- Shots: target dumps and F7 are in the capture and diagnostics builds (`capture.rs`); bench runs
+  set no `LARP_CAPTURE`, so the host saves no frames. `Run-Bench.ps1 -Shots` takes the window's own content
   (PrintWindow, no focus needed) at about the middle of each segment but travel, timed from the
   log as it is read (to ~1 s): `Logs\bench-<t>-shots\bench-<seq>-<spot>-<phase>.png`. The
   shot job follows the game's own process: a `victory.exe` started after it, with a window (rb3
@@ -192,18 +193,20 @@ real runs, and the camera kept out of vehicles (C3BENCH round 2, `in_vehicle_*` 
   or whose frame counts differ by over 1.5x or lengths by over 5 % (250 ms at least); then the
   **similarity**: per phase and overall, the median absolute % difference of avg ms (and the
   median signed one) over segments comparable in both.
-- **Comparable segment**: not travel, `plan=as_planned` and `check=ok` in both runs. Two runs of
+- **Comparable segment**: not travel, `plan=as_planned`, `check=ok` in both. Two runs of
   the same build and plan should come out within a few % (baseline drift between runs of the
   same exe is 5+ ms on release frames: memory "Baseline drift"); a change is judged by the same
   phase across all spots, not by one segment.
+- **States inside one run** (`-Cuts a,b,c`): one a pass, or with `-Windows` one every 5 s, each pass beginning one
+  further on, so each stretch of the path is flown under every state. `python probes\runlog.py windows <t>`
+  compares them at the same places (the frames CSV's `cuts`: each frame's bits); its error is low by a third (c3ready1).
 - Route lengths differ by spot (route length / 15 m/s), so segments are compared by name, never by
   their sequence number across different plans.
 
 ## Core 3
 
 Core 3 (larp; C3BENCH, 2026-12-06) has the same flight, marks, result lines, files and report
-tools; how larp holds the input and offers the F10 page: [core3-additions.md](core3-additions.md)
-"Benchmark". Not yet run: nothing here is measured.
+tools; its input and F10 page: [core3-additions.md](core3-additions.md) "Benchmark".
 - **Timing** (`crates/larp-gpu/src/benchrun.rs`): one present per title frame (`queue.rs`).
   With frame generation the swap chain shows more: `shown_per_frame` (result) and `shown`
   (frames CSV) count its presents per title frame (2 at 2x). `front_pct` / `front`: our window
@@ -225,8 +228,7 @@ tools; how larp holds the input and offers the F10 page: [core3-additions.md](co
   - **Not before the game's first-time setup** (`larp-hle` `bench.rs` `setup_done`): the menu refuses until
     a story save (`SARC<slot>`) and the settings profile are on disk (`xgamesave::played`), or play has begun
     in this session (`bench: play has begun`). `VICTORY_BENCH` at launch is not checked.
-- **The performance panel (F3) shows through every benchmark**, from launch (`VICTORY_BENCH`) or
-  the menu (`benchrun::request`); the input is held, so F3 cannot hide it (from c3bench14 on).
+- **The performance panel (F3) shows through every benchmark**; the input is held, so F3 cannot hide it.
 - **On the picture** (`larp-gpu` `benchhud.rs`, from the start mark's plan and the segments): in flight a
   strip at the bottom (spot n/m, phase, frame rate, time left, the run's bar), during `travel` a card
   naming the next spot, before it what the start waits for. `VICTORY_BENCH_HUD=0` (`-NoPanel`) shows none.
@@ -236,8 +238,7 @@ tools; how larp holds the input and offers the F10 page: [core3-additions.md](co
   and passes (`bench-history.txt` beside the run's files; dim under 3 %: runs drift by that much).
 - **Full rate without the focus:** a window behind others is presented at 33.3 ms ("The 33.3 ms
   floor"; not measured on core 3). Leave the game in front and work on the other screen or a
-  window beside it: the game takes no mouse or keys during the run. Leave segments with a low
-  `front_pct` out of comparisons.
+  window beside it: the game takes no input during the run. Leave out segments with a low `front_pct`.
 - runlog reads larp's frame line (`fps`, `frame_ms`, `prep_ms`, `gpu_ms`, `draws`, `dropped`,
   `being_made`), presents line (`pr_*`), every ERROR, RAW and WARN kind and a removed device
   (`DEVICE REMOVED at`); the world starts 5 s after the first 1,000-draw window

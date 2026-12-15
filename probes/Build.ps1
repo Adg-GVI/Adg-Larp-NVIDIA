@@ -1,6 +1,7 @@
 # Builds larp.exe under the build lock (E:\CGBJ\Work\build.lock): waits while
 # another job holds it or a game (victory, larp) runs, refuses under 20 GB free on E:, builds
-# larp.exe into <TargetDir>\release (or \diag with -Diag), and exits with cargo's code, so a
+# larp.exe into <TargetDir>\release (or \diag with -Diag, \capture with -Capture: release with
+# frame capture alone, docs/topics/replay.md), and exits with cargo's code, so a
 # script that launches afterwards can refuse a stale exe. DXC is the dxc 1.10 the replacement
 # shaders need (the Windows Kits' dxc 1.6 refuses two; docs/topics/core3.md "Building and
 # running"). E:\CGBJ\target is the play build's folder (the user's warm exe); an agent's line
@@ -11,7 +12,8 @@
 #
 #   powershell -NoProfile -File probes\Build.ps1 -TargetDir E:\CGBJ\Work\target-c3bench
 #   powershell -NoProfile -File probes\Build.ps1 -TargetDir E:\CGBJ\target -Diag
-param([Parameter(Mandatory = $true)][string]$TargetDir, [switch]$Diag, [int]$LockWait = 7200,
+#   powershell -NoProfile -File probes\Build.ps1 -TargetDir E:\CGBJ\Work\target-c3nort -Capture
+param([Parameter(Mandatory = $true)][string]$TargetDir, [switch]$Diag, [switch]$Capture, [int]$LockWait = 7200,
       [string]$Dxc = 'E:\CGBJ-deps\dxc-1.10.2611\bin\x64\dxc.exe', [string]$Who = '')
 if (-not (Test-Path $Dxc)) { Write-Host "no dxc at $Dxc"; exit 1 }
 # The main checkout's lock, also when run from a worktree.
@@ -41,7 +43,9 @@ try {
   $env:DXC = $Dxc
   $sw = [Diagnostics.Stopwatch]::StartNew()
   # @(...) keeps one argument an array: a lone string would splat character by character.
-  $kind = @(if ($Diag) { '--profile', 'diag', '--features', 'diagnostics' } else { '--release' })
+  $kind = @(if ($Diag) { '--profile', 'diag', '--features', 'diagnostics' }
+            elseif ($Capture) { '--profile', 'capture', '--features', 'capture' }
+            else { '--release' })
   & cargo build @kind -p larp --target-dir $TargetDir 2>&1 |
     Select-String -Pattern '^error|Finished|could not compile|without the Z-ROX mod menu|the trainer''s build' | Select-Object -Last 12
   $code = $LASTEXITCODE

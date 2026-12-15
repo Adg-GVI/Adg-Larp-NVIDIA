@@ -164,16 +164,16 @@ pub(crate) fn mod_menu_press() -> bool {
     MOD_MENU_ASKED.swap(false, Ordering::Relaxed)
 }
 
-/// F3 shows and hides larp's performance panel; with diagnostics, F7
-/// captures the next frame (`larp_gpu::capture::key`), as larp's input has
-/// it.
+/// F3 shows and hides larp's performance panel; in a build with the
+/// `capture` feature (capture and diagnostics builds), F7 captures the next
+/// frame (`larp_gpu::capture::key`), as larp's input has it.
 fn function_keys(keys: &[u8]) {
     static F3: AtomicBool = AtomicBool::new(false);
     let down = keys.contains(&0x72);
     if F3.swap(down, Ordering::Relaxed) != down && down {
         larp_gpu::overlay::perf::toggle();
     }
-    #[cfg(feature = "diagnostics")]
+    #[cfg(feature = "capture")]
     {
         static F7: AtomicBool = AtomicBool::new(false);
         let down = keys.contains(&0x76);

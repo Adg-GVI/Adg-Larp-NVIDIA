@@ -786,6 +786,7 @@ mod copy {
                 (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height).then_some(look)
             }
         };
+        let began = crate::texcut::watched().then(std::time::Instant::now); // CGBJ C3DROPIT
         if let Some((number, picture, look)) = picture(place, redraw, look_of) {
             let pitch = (picture.width as u64 * texel.bytes() as u64)
                 .next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
@@ -803,6 +804,9 @@ mod copy {
             // SAFETY: the new buffer, mapped, is `pitch` bytes a row for the
             // picture's rows, and nothing reads it yet.
             unsafe { encode(&picture, texel, data, pitch as usize) };
+            if let Some(began) = began {
+                crate::texcut::took(crate::texcut::N::Panels, crate::texcut::N::PanelNs, None, crate::texcut::nanos(began.elapsed()));
+            }
             d.buffer = Some((resource, footprint));
             d.number = number;
             d.inset = if matches!(place, Place::Middle | Place::Card) { 0 } else { look.px(CORNER_INSET) };
@@ -871,6 +875,33 @@ mod overlap_tests {
         let drawn = super::raster(&tall, super::middle_look(&tall, 1280, 720).unwrap());
         assert!(drawn.width <= 1280 && (718..=720).contains(&drawn.height), "{} x {}", drawn.width, drawn.height);
         assert!(super::middle_look(&panel(100), 1280, 720).is_none());
+    }
+
+    /// CGBJ C3DROPIT: what drawing the corner's panel anew costs the presenting thread (at most four
+    /// times a second, while it is shown). By hand, it measures:
+    /// `cargo test -p larp-gpu --lib -- --ignored a_panels_cost --nocapture`.
+    #[test]
+    #[ignore = "a measurement; run by hand"]
+    fn a_panels_cost() {
+        let row = |n: usize| super::Row {
+            band: super::Band::Plain,
+            spans: vec![super::Span { column: 1, text: format!("a row of text {n:>4}  12.34 ms"), tone: super::Tone::Text }],
+        };
+        let panel = super::Panel { columns: 34, rows: (0..28).map(row).collect() };
+        let mut ms: Vec<f64> = (0..40)
+            .map(|_| {
+                let began = std::time::Instant::now();
+                let picture = super::raster(&panel, super::corner_look(&panel, 1.0, 16, 1440));
+                let pitch = picture.width as usize * 4;
+                let mut to = vec![0u8; pitch * picture.height as usize];
+                // SAFETY: as large as the picture's rows.
+                unsafe { super::encode(&picture, super::Texel::Rgb10a2, to.as_mut_ptr(), pitch) };
+                std::hint::black_box(&to);
+                began.elapsed().as_secs_f64() * 1e3
+            })
+            .collect();
+        ms.sort_by(f64::total_cmp);
+        println!("a corner panel of 28 rows drawn anew: median {:.2} ms, most {:.2}", ms[ms.len() / 2], ms[ms.len() - 1]);
     }
 
     /// (C3PCINFO) The corner's panel keeps its size where the output has room, and is made smaller

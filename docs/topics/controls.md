@@ -25,7 +25,8 @@ How keys, mouse and pads reach the title, and what the button prompts show. Swit
   them too (`glue::settings::load`; `VICTORY_SETTINGS=0` none). Everything about keys and mouse is
   in `controls.txt` instead.
 - **larp's keys:** F10 its settings menu, and F1 and F6 open and close it too; F3 its performance
-  panel; F4 the mod menu; with diagnostics F7 its frame capture. While the F10 menu is open, or while
+  panel; F4 the mod menu; in the capture and diagnostics builds F7 its frame capture
+  ([replay.md](replay.md) "The capture build"). While the F10 menu is open, or while
   larp makes the title's pipelines (`pipeline::holding_input`), the title gets no pad, key or mouse
   (`glue::menu::input`, `larp_controls::set_held`).
 - **F10 menu on core 3 (C3MENU2, `larp-hle` `settings/menu.rs`):** pages Game, Picture, Untested,
@@ -39,7 +40,9 @@ How keys, mouse and pads reach the title, and what the button prompts show. Swit
   everything is let go (`start_tick`, `start_press`). Not with `VICTORY_START_MENU=0`, the
   auto-start or a benchmark. (tests `settings::menu::tests`, `modmenu::tests`, `glue::tests`)
 - `VICTORY_KEYS=<s>:<key>,...` presses keys at times for unattended runs (`90:F6`, `10-12:W`);
-  `<from>-<to>:Pad` is as if a pad were played with, then the keys again.
+  `<from>-<to>:Pad` is as if a pad were played with, then the keys again. The seconds count from
+  input's start; with `VICTORY_KEYS_FROM=load` (and `VICTORY_CLOCK`) from the save's load, so
+  shader compiles at the start do not use them up.
 - Tests: `cargo test -p larp-controls` (its `tests/title.rs` puts every hook into the title's file,
   laid out as an image and never run, and wants no problem), `-p larp-hle vinput modmenu`,
   `-p larp-formats keyglyphs`.

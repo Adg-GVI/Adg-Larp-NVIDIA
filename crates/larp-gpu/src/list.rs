@@ -277,7 +277,7 @@ pub(crate) fn host_parts(this: This) -> Vec<usize> {
     // into it.
     let list = unsafe { &*this.cast::<List>() };
     (list.earlier.iter().map(|p| &p.host).chain(list.host.as_ref()))
-        .map(|h| h.list.as_raw() as usize)
+        .map(|h| h.list.quiet().as_raw() as usize)
         .collect()
 }
 
@@ -346,6 +346,11 @@ impl Detached {
     pub(crate) fn host(&self) -> &crate::host::HostList {
         &self.host
     }
+
+    /// CGBJ C3DROPIT: a host list of the layer's own (`crate::passahead`), for [`recycle`].
+    pub(crate) fn own(host: crate::host::HostList) -> Detached {
+        Detached { host, _uploads: Vec::new(), _state: None }
+    }
 }
 
 /// A host list that has run and waits to be used again, and the bytes of
@@ -413,7 +418,7 @@ fn fresh_list() -> Option<crate::host::HostList> {
 /// submission takes: the title's next call on its list is a reset, which
 /// opens it on the thread that records ([`reset`]). One that has run, or a
 /// new one.
-fn spare_list() -> Option<crate::host::HostList> {
+pub(crate) fn spare_list() -> Option<crate::host::HostList> {
     idle_list().or_else(|| crate::host::host().and_then(|h| h.new_closed_list().ok()))
 }
 
@@ -1331,7 +1336,7 @@ fn copy_resource_now(this: This, dst: This, src: This) {
         uses(list, dst, COPY_DEST);
         uses(list, src, COPY_SOURCE);
         crate::texture::host_written(dst);
-        #[cfg(feature = "diagnostics")]
+        #[cfg(feature = "capture")]
         list.note_op(|| format!("copy resource {src:?} to {dst:?}"));
         // SAFETY: an open list and live textures.
         unsafe { list.list.CopyResource(to, from) };
@@ -1756,11 +1761,8 @@ extern "system" fn resolve(
         )
     {
         use windows::Win32::Foundation::RECT;
-        use windows::Win32::Graphics::Direct3D12::{
-            D3D12_RESOLVE_MODE_AVERAGE, ID3D12GraphicsCommandList1,
-        };
+        use windows::Win32::Graphics::Direct3D12::D3D12_RESOLVE_MODE_AVERAGE;
         use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
-        use windows::core::Interface;
         const RESOLVE_DEST: u32 = 0x1000;
         const RESOLVE_SOURCE: u32 = 0x2000;
         if unlike(dst, src) {
@@ -1769,7 +1771,7 @@ extern "system" fn resolve(
         uses(list, dst, RESOLVE_DEST);
         uses(list, src, RESOLVE_SOURCE);
         crate::texture::host_written(dst);
-        #[cfg(feature = "diagnostics")]
+        #[cfg(feature = "capture")]
         list.note_op(|| format!("resolve {src:?} to {dst:?} format {format}"));
         // SAFETY: an open list and live textures; the region is inside both.
         unsafe {
@@ -1778,7 +1780,7 @@ extern "system" fn resolve(
             if (a.Width, a.Height) == (b.Width, b.Height) {
                 list.list
                     .ResolveSubresource(to, dst_sub, from, src_sub, format);
-            } else if let Ok(list1) = list.list.cast::<ID3D12GraphicsCommandList1>() {
+            } else {
                 // The console clips a larger source to the destination.
                 let rect = RECT {
                     left: 0,
@@ -1786,7 +1788,8 @@ extern "system" fn resolve(
                     right: a.Width.min(b.Width) as i32,
                     bottom: a.Height.min(b.Height) as i32,
                 };
-                list1.ResolveSubresourceRegion(
+                // (CGBJ C3DROPIT: as cast once at the list's making.)
+                list.list.seven().ResolveSubresourceRegion(
                     to,
                     dst_sub,
                     0,
@@ -1841,7 +1844,7 @@ fn clear_rtv_now(this: This, record: crate::descriptor::RtvRecord, color: &[f32;
     let Some(list) = host_list(this) else {
         return;
     };
-    #[cfg(feature = "diagnostics")]
+    #[cfg(feature = "capture")]
     let count = rects.map_or(0, <[Rect]>::len);
     let (Some(texture), Some(host)) = (
         crate::resource::host_resource(record.resource),
@@ -1851,7 +1854,7 @@ fn clear_rtv_now(this: This, record: crate::descriptor::RtvRecord, color: &[f32;
     };
     // SAFETY: the host's rectangle has this layout.
     let rects = rects.map(|r| unsafe { std::slice::from_raw_parts(r.as_ptr().cast(), r.len()) });
-    #[cfg(feature = "diagnostics")]
+    #[cfg(feature = "capture")]
     crate::capture::op(std::ptr::from_ref(list) as usize, || {
         // SAFETY: a live resource.
         let d = unsafe { texture.GetDesc() };
@@ -1908,7 +1911,7 @@ fn clear_dsv_now(
     let Some(list) = host_list(this) else {
         return;
     };
-    #[cfg(feature = "diagnostics")]
+    #[cfg(feature = "capture")]
     let count = rects.map_or(0, <[Rect]>::len);
     let (Some(texture), Some(host)) = (
         crate::resource::host_resource(record.resource),
@@ -1918,7 +1921,7 @@ fn clear_dsv_now(
     };
     // SAFETY: the host's rectangle has this layout.
     let rects = rects.map(|r| unsafe { std::slice::from_raw_parts(r.as_ptr().cast(), r.len()) });
-    #[cfg(feature = "diagnostics")]
+    #[cfg(feature = "capture")]
     crate::capture::op(std::ptr::from_ref(list) as usize, || {
         // SAFETY: a live resource.
         let d = unsafe { texture.GetDesc() };

@@ -39,7 +39,7 @@ mod menu_confirm;
 mod meter;
 mod meter_font;
 pub mod mouse;
-mod peek;
+pub mod peek; // (read by `larp-hle`, CGBJ C3NORT)
 mod phone_hud;
 mod phone_navigation;
 mod picker;

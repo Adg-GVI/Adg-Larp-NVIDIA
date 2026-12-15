@@ -1,0 +1,26 @@
+# CS_TemporalResolve1_Alpha without ray tracing (CGBJ C3NORT phone63, docs/topics/ray-tracing-off.md "The phone's
+# glass"): the translation's code; its tables' entries as the translation reads them.
+views as the translation
+# Its pixels with a see-through layer; the title's dark stores of them (glass73: black, or lit below a quarter of this
+# frame's light of the same pane about the pixel, which the pass then stores); the pixels the title would store black,
+# and of them those left black (the rest took this frame's light of 2 samples or more about them, or the reprojected
+# history: tr1_zero_out_before - tr1_zero_out_after; glass77 counts no split). glass-check77: the lit stores of pixels
+# whose history the title found none for (tr1_no_history: Jason uncovered the pane, or the camera turned); the title's
+# own lit stores clamped as specks (tr1_specks, glass-check76: over 4 times that light and over all its samples but the
+# brightest). c3nort76play (glass76's counters): tr1_specks 0.4-1.8 % of tr1_pixels a 30 s window,
+# tr1_zero_out_after / tr1_zero_out_before 0.42-0.94.
+# Round 78 (fx78): 06bb6e728c7c99bf adds pane_own: with LARP_NORT_FLAGS bit 1 its samples judged a pane by
+# gi.hlsli gi_pane_own_depth (own pixel behind, no pixel of the 3 x 3 at their depth) that the 3 x 3 rule did not find,
+# not marched (docs/topics/ray-tracing-off.md "The fixes' switch"). glass77's pane_edge (gi_front, never a pane: 0 for
+# a 19-minute play) is gone. Before: glass77's rays the nearest of the
+# 3 x 3 depth had judged not over the depth buffer while their own pixel is (a surface beside the pane: Jason's edge,
+# the door's frame), judged as the pane's other samples since glass77. The last: of tr1_no_history, the specks (a lone
+# bright sample: the white squares where Jason uncovers glass) that took this frame's light of the pane about them
+# (tr1_uncovered, glass77 and glass-check77). tr1_specks + tr1_uncovered is what c3nort76play's tr1_specks counted.
+counts byte 0x1000 u64 tr1_pixels tr1_dark_before tr1_zero_out_before tr1_zero_out_after tr1_no_history tr1_specks pane_own tr1_uncovered
+check tr1_dark_before <= tr1_pixels
+check tr1_zero_out_before <= tr1_dark_before
+check tr1_zero_out_after <= tr1_zero_out_before
+check tr1_no_history + tr1_zero_out_before <= tr1_pixels
+check tr1_uncovered + tr1_specks + tr1_dark_before <= tr1_pixels
+check tr1_uncovered <= tr1_no_history

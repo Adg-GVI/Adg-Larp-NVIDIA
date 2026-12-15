@@ -130,6 +130,9 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use windows::Win32::Graphics::Direct3D12::*;
 
+// CGBJ C3DROPIT: the entries in use, for the sweep.
+mod keptlist;
+
 use super::{KIND_SHIFT, MIP, PLACED, Record, View, view_at};
 use crate::object::This;
 
@@ -800,6 +803,8 @@ struct Entry {
     /// Of an entry of [`PLACED_TABLE`]: the generation it is given out at
     /// (0: never given), moved when it ends ([`left`]).
     generation: AtomicU32,
+    /// CGBJ C3DROPIT: in its table's list of entries in use ([`keptlist`]).
+    listed: AtomicBool,
 }
 const PAGE: usize = 1 << 12;
 const PAGES: usize = 1 << 10;
@@ -825,6 +830,9 @@ static TABLE: Table = Table([const { OnceLock::new() }; PAGES]);
 /// views of placed textures and of mip handles, views of the pieces of
 /// streamed buffers), by the number their records carry ([`named`]).
 static PLACED_TABLE: Table = Table([const { OnceLock::new() }; PAGES]);
+/// CGBJ C3DROPIT: the entries in use of [`TABLE`] and of [`PLACED_TABLE`].
+static IN_USE: keptlist::KeptList = keptlist::KeptList::new();
+static PLACED_IN_USE: keptlist::KeptList = keptlist::KeptList::new();
 /// The flag of [`Entry::key`] in the generation's kind bits (0 for a
 /// table entry): the view is of a texture.
 const TEXTURE: u32 = 1 << 31;
@@ -1434,8 +1442,16 @@ fn kept_answering(e: &Entry, key: u64, generation: u32, words: Option<u64>) -> O
 /// Puts `kept`, made under entry `e`'s lock (`held`), in the entry under
 /// key `new`: its place first, then the key, so a bind that reads the key
 /// finds the place. The view it replaces, if any: it answers no more once
-/// this returns, and the caller retires it ([`retire`]).
-fn put_kept(e: &Entry, held: &mut Option<Arc<Kept>>, kept: &Arc<Kept>, new: u64, now: u64) -> Option<Arc<Kept>> {
+/// this returns, and the caller retires it ([`retire`]). `(list, i)`: the
+/// table's list of entries in use, and the entry's index.
+fn put_kept(
+    e: &Entry,
+    held: &mut Option<Arc<Kept>>,
+    kept: &Arc<Kept>,
+    new: u64,
+    now: u64,
+    (list, i): (&keptlist::KeptList, u32),
+) -> Option<Arc<Kept>> {
     let old = held.replace(kept.clone());
     e.view.store(Arc::as_ptr(kept).cast_mut(), Release);
     e.used.store(now, Relaxed);
@@ -1443,6 +1459,7 @@ fn put_kept(e: &Entry, held: &mut Option<Arc<Kept>>, kept: &Arc<Kept>, new: u64,
     if was != 0 && was != new {
         moved_now();
     }
+    list.put(crate::sixty::cut(crate::sixty::CUT_LOCKS), i, &e.listed); // CGBJ C3DROPIT
     old
 }
 
@@ -1505,7 +1522,7 @@ fn take_kept(i: u32, generation: u32) -> Got {
             Some((start, end)) => ranged.insert(i, generation, start, end),
             None => ranged.remove(i),
         };
-        put_kept(e, &mut held, &kept, new, now)
+        put_kept(e, &mut held, &kept, new, now, (&IN_USE, i))
     };
     drop(held);
     if let Some(old) = old {
@@ -1585,7 +1602,7 @@ fn take_entry(r: &Record, make: bool) -> Got {
             Some((start, end)) => ranged.insert(i, generation, start, end),
             None => ranged.remove(i),
         };
-        put_kept(e, &mut held, &kept, new, now)
+        put_kept(e, &mut held, &kept, new, now, (&PLACED_IN_USE, i))
     };
     drop(held);
     if let Some(old) = old {
@@ -2119,40 +2136,87 @@ pub(crate) fn sweep() {
         return;
     }
     let now = frame + 1;
-    for (table, ranged, let_go) in [(&TABLE, &RANGED, N::LetGo), (&PLACED_TABLE, &RANGED_ENTRIES, N::LetGoPlaced)] {
+    // CGBJ C3DROPIT: with the cut `locks`, by the entries in use
+    // ([`keptlist`]) and not by every entry of every page.
+    let by_list = crate::sixty::cut(crate::sixty::CUT_LOCKS);
+    let begun = by_list.then(std::time::Instant::now);
+    let (mut looked, mut whole) = (0, false);
+    for (table, ranged, let_go, in_use) in
+        [(&TABLE, &RANGED, N::LetGo, &IN_USE), (&PLACED_TABLE, &RANGED_ENTRIES, N::LetGoPlaced, &PLACED_IN_USE)]
+    {
+        // Entry `i`, `listed` if it comes from the list: whether it is to be
+        // looked at again. (One of the list that holds no view any more goes
+        // the same way: it leaves the list under its lock.)
+        let visit = |i: u32, e: &Entry, listed: bool| -> bool {
+            let used = e.used.load(Relaxed);
+            if used == 0 && !listed {
+                return true;
+            }
+            let key = e.key.load(Acquire);
+            // (No use and a key: a view put since the look at its use.)
+            if key != 0
+                && (used == 0
+                    || used + IDLE_FRAMES >= now
+                    || e.key.compare_exchange(key, 0, AcqRel, Relaxed).is_err())
+            {
+                return true;
+            }
+            if key != 0 {
+                moved_now();
+            }
+            // (Busy: a making; looked at again next time.)
+            let Ok(mut held) = e.kept.try_lock() else { return true };
+            if e.key.load(Acquire) != 0 {
+                return true;
+            }
+            e.used.store(0, Relaxed);
+            // Its key cleared, then its place: it answers no more, and
+            // ends.
+            e.view.store(std::ptr::null_mut(), Release);
+            if let Some(kept) = held.take() {
+                count(let_go);
+                retire(Ended::Kept(kept));
+            }
+            // Under the entry's lock: a making of it inserts its range so.
+            if let Some(ranged) = ranged.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                ranged.remove(i);
+            }
+            if listed {
+                e.listed.store(false, Relaxed);
+            }
+            false
+        };
+        let listed = if by_list { in_use.take() } else { None };
+        if let Some(mut entries) = listed {
+            looked += entries.len();
+            entries.retain(|&i| table.made(i).is_some_and(|e| visit(i, e, true)));
+            in_use.give_back(entries);
+            continue;
+        }
         for (p, page) in table.0.iter().enumerate() {
             let Some(page) = page.get() else { continue };
             for (n, e) in page.iter().enumerate() {
-                let used = e.used.load(Relaxed);
-                if used == 0 {
-                    continue;
-                }
-                let key = e.key.load(Acquire);
-                if key != 0 && (used + IDLE_FRAMES >= now || e.key.compare_exchange(key, 0, AcqRel, Relaxed).is_err()) {
-                    continue;
-                }
-                if key != 0 {
-                    moved_now();
-                }
-                // (Busy: a making; looked at again next time.)
-                let Ok(mut held) = e.kept.try_lock() else { continue };
-                if e.key.load(Acquire) != 0 {
-                    continue;
-                }
-                e.used.store(0, Relaxed);
-                // Its key cleared, then its place: it answers no more, and
-                // ends.
-                e.view.store(std::ptr::null_mut(), Release);
-                if let Some(kept) = held.take() {
-                    count(let_go);
-                    retire(Ended::Kept(kept));
-                }
-                // Under the entry's lock: a making of it inserts its range so.
-                if let Some(ranged) = ranged.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-                    ranged.remove((p * PAGE + n) as u32);
+                let i = (p * PAGE + n) as u32;
+                visit(i, e, false);
+                if by_list && e.used.load(Relaxed) != 0 {
+                    in_use.list(i, &e.listed);
                 }
             }
+            looked += PAGE;
+            whole = true;
         }
+    }
+    if let Some(begun) = begun {
+        use crate::bindcount::{N, add};
+        for (n, by) in [
+            (N::Sweeps, 1),
+            (N::SweptEntries, looked as u64),
+            (N::SweepNs, begun.elapsed().as_nanos() as u64),
+            (N::SweptWhole, u64::from(whole)),
+        ] {
+            add(n, by);
+        }
+        crate::bindcount::tick();
     }
     for shared in &SHARED {
         // (Retired and let go after the locks.)

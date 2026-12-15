@@ -34,11 +34,15 @@ use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use larp_formats::bcpack::{self, Tables};
 use larp_gpu::mips::Destination;
 
+mod inflate;
+mod readers;
 mod stats;
 mod store;
+mod tally;
 
 use stats::{Phase, Served, Stamp};
 
+use super::dropit_cpu::{self, Count};
 use super::xasync::{E_INVALIDARG, E_NOTIMPL, E_PENDING};
 use super::xgameruntime::{Guid, HRESULT, Methods, Object, S_OK, add_ref, missing, put};
 use crate::{HleModule, hle_export};
@@ -157,7 +161,11 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
     // SAFETY: a handle we just opened and nobody else owns.
     let file = unsafe { std::fs::File::from_raw_handle(handle) };
     let id = store::FileId::of(&name, &file);
-    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File { file, id });
+    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File {
+        file,
+        id,
+        readers: readers::Readers::new(),
+    });
     put(out, file)
 }
 
@@ -274,6 +282,8 @@ struct File {
     /// What the decoded-result store knows it by (`None`: its size and
     /// time could not be read; nothing of it is stored).
     id: Option<store::FileId>,
+    /// C3DROPIT (`cpu`): more handles on it, a read each.
+    readers: readers::Readers,
 }
 
 static FILE_VTABLE: Methods<8> = Methods([
@@ -441,6 +451,7 @@ fn scheduler() -> Option<&'static Scheduler> {
             })
             .count();
         tracing::debug!(workers = started, "dstorage: workers");
+        dropit_cpu::start(); // C3DROPIT
         #[cfg(feature = "diagnostics")]
         larp_gpu::on_report(stats::report);
     });
@@ -482,6 +493,7 @@ fn work(scheduler: &'static Scheduler) {
         };
         drop(lanes);
         stats::started(job.queued);
+        tally::begins();
         let result = execute(&job.request, job.into.as_ref());
         // A read into a mip handle's transient buffer: its bytes are in
         // (or failed), and the buffer it completes is detiled and its copy
@@ -490,9 +502,11 @@ fn work(scheduler: &'static Scheduler) {
         // names a level whose copy is not queued. Its hold on the buffer's
         // memory goes with it.
         if let Some(into) = job.into.take() {
-            larp_gpu::mips::landed(into, result.is_ok());
+            tally::landed(|| larp_gpu::mips::landed(into, result.is_ok()));
         }
-        stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
+        let served = *result.as_ref().unwrap_or(&Served::Failed);
+        tally::ended(served);
+        stats::finished(&job.request, served);
         lanes = scheduler.lock();
         lanes.finish(&job, result.map(drop));
         if std::mem::take(&mut lanes.starved) {
@@ -888,6 +902,11 @@ fn fail(request: &Request, hr: HRESULT, why: &str) -> HRESULT {
     hr
 }
 
+/// Runs `f` as `phase` of a request, for both counts.
+fn timed<T>(phase: Phase, f: impl FnOnce() -> T) -> T {
+    tally::timed(phase, || stats::timed(phase, f))
+}
+
 /// Reads, inflates and/or unpacks, and writes one request; how it was
 /// served.
 fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRESULT> {
@@ -929,7 +948,7 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         // world's first frame). It is read beside and copied in: our copy
         // faults into the guard like the title's own writes.
         let bounce = options & MEMORY_SOURCE == 0;
-        return stats::timed(Phase::Write, || {
+        return timed(Phase::Write, || {
             into_destination(request, into, size, |out| {
                 if !bounce {
                     return read_into(request, out).map(|()| size);
@@ -947,7 +966,31 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
     // The store: a BCPack request from a file it holds is written from
     // there, through the same destination path as a decode.
     let wanted = store::wanted(request, file_id(request));
-    let stored = wanted.as_ref().and_then(|w| stats::timed(Phase::Store, || w.get()));
+    let mut found = wanted.as_ref().and_then(|w| timed(Phase::Store, || w.find()).map(|loc| (w, loc)));
+    // C3DROPIT (`cpu`): into a buffer of the layer's own (title memory is
+    // guarded, which a file read does not fault into) without the copy.
+    if let Some((wanted, loc)) = found
+        && dropit_cpu::stream()
+        && matches!(into, Some(Destination::Buffer(_)))
+        && loc.len as usize <= size
+        && !store::check()
+    {
+        let mut got = None;
+        timed(Phase::Write, || {
+            into_destination(request, into, size, |out| {
+                got = timed(Phase::Store, || wanted.get_into(loc, out));
+                Ok(got.unwrap_or(0))
+            })
+        })?;
+        if let Some(n) = got {
+            dropit_cpu::add(Count::StoreBytes, n as u64);
+            dropit_cpu::add(Count::StoreDirect, 1);
+            return Ok(Served::Stored);
+        }
+        // It did not check, or this thread has no handle: decoded below.
+        found = None;
+    }
+    let stored = found.and_then(|(w, loc)| timed(Phase::Store, || w.get(loc)));
     if let (Some(wanted), Some(stored)) = (&wanted, stored) {
         let bytes = stored.bytes();
         if store::check() {
@@ -958,7 +1001,8 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
             wanted.checked(request, bytes, n.map(|n| &decoded[..n]));
         }
         let n = bytes.len().min(size);
-        stats::timed(Phase::Write, || {
+        dropit_cpu::add(Count::StoreBytes, n as u64);
+        timed(Phase::Write, || {
             into_destination(request, into, size, |out| {
                 out[..n].copy_from_slice(&bytes[..n]);
                 Ok(n)
@@ -968,11 +1012,11 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
     }
     let source = unpacked_source(request, bc)?;
     let mut kept = None;
-    stats::timed(Phase::Write, || {
+    timed(Phase::Write, || {
         into_destination(request, into, size, |out| {
             let n = unpack(request, bc, tables, &source, out)?;
             if let Some(wanted) = &wanted {
-                kept = stats::timed(Phase::Store, || wanted.keep(&out[..n]));
+                kept = timed(Phase::Store, || wanted.keep(&out[..n]));
             }
             Ok(n)
         })
@@ -1019,11 +1063,19 @@ fn unpacked_source(request: &Request, bc: u8) -> Result<Cow<'static, [u8]>, HRES
 /// `tables`, else zlib. Returns the bytes it produced.
 fn unpack(request: &Request, bc: u8, tables: Option<&Tables>, source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
     match tables {
-        Some(tables) => stats::timed(Phase::Unpack, || bcpack::decode(bc, source, out, tables))
+        Some(tables) => timed(Phase::Unpack, || unpack_into(bc, source, out, tables))
             .map(|()| out.len())
             .map_err(|e| fail(request, INVALID_DATA, &e.to_string())),
         None => inflate(source, out).map_err(|hr| fail(request, hr, "zlib")),
     }
+}
+
+/// C3DROPIT (`cpu`): with the cut, on AVX2 and BMI2 where the processor has them.
+fn unpack_into(bc: u8, source: &[u8], out: &mut [u8], tables: &Tables) -> Result<(), bcpack::Error> {
+    let fast = dropit_cpu::stream();
+    dropit_cpu::add(if fast { Count::UnpackNew } else { Count::UnpackOld }, 1);
+    dropit_cpu::add(Count::UnpackBytes, out.len() as u64);
+    bcpack::decode_with(bc, source, out, tables, fast)
 }
 
 /// Inflates a zlib stream into `out`, returning the bytes written. A stream
@@ -1031,7 +1083,19 @@ fn unpack(request: &Request, bc: u8, tables: Option<&Tables>, source: &[u8], out
 /// nothing says that is required.
 fn inflate(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
     let _zone = larp_tracy::zone!("dstorage: inflate");
-    stats::timed(Phase::Inflate, || inflate_into(source, out))
+    timed(Phase::Inflate, || {
+        dropit_cpu::add(Count::InflateBytes, out.len() as u64);
+        // C3DROPIT (`cpu`): by libdeflate; what it refuses as before.
+        if dropit_cpu::stream() {
+            if let Some(n) = inflate::fast_into(source, out) {
+                dropit_cpu::add(Count::InflateNew, 1);
+                return Ok(n);
+            }
+            dropit_cpu::add(Count::InflateAgain, 1);
+        }
+        dropit_cpu::add(Count::InflateOld, 1);
+        inflate_into(source, out)
+    })
 }
 
 fn inflate_into(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
@@ -1119,7 +1183,7 @@ fn read_source(request: &Request) -> Result<Cow<'static, [u8]>, HRESULT> {
 /// Fills `out` (the source size) from the request's file or memory.
 fn read_into(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
     let _zone = larp_tracy::zone!("dstorage: read");
-    stats::timed(Phase::Read, || read_from(request, out))
+    timed(Phase::Read, || read_from(request, out))
 }
 
 fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
@@ -1129,15 +1193,27 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
         return Ok(());
     }
     // SAFETY: a file object we created; the title keeps it open.
-    let file = &unsafe { &*request.source.cast::<Instance<File>>() }
-        .state
-        .file;
+    let File { file, readers, .. } = &unsafe { &*request.source.cast::<Instance<File>>() }.state;
+    dropit_cpu::add(Count::ReadBytes, out.len() as u64);
+    // C3DROPIT (`cpu`): through a handle of this read's own.
+    if dropit_cpu::stream()
+        && let Some(own) = readers.take(file)
+    {
+        dropit_cpu::add(Count::ReadOwn, 1);
+        let read = read_file(&own, request.offset, out);
+        readers.give(own);
+        return read;
+    }
+    read_file(file, request.offset, out)
+}
+
+fn read_file(file: &std::fs::File, offset: u64, out: &mut [u8]) -> Result<(), HRESULT> {
     let mut done = 0;
     loop {
         if done == out.len() {
             break Ok(());
         }
-        match file.seek_read(&mut out[done..], request.offset + done as u64) {
+        match file.seek_read(&mut out[done..], offset + done as u64) {
             Ok(0) => break Err(END_OF_FILE),
             Ok(n) => done += n,
             Err(error) => break Err(from_win32(&error)),

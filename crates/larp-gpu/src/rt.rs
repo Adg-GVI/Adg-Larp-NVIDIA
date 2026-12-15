@@ -106,6 +106,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::{Interface, PCSTR, s};
 
 use crate::askwhy::{Ask, Who};
+use crate::cardwaits::Site;
 use crate::host::{HostList, host, transition};
 use crate::sparse::{Class, Span, Sparse};
 
@@ -2246,10 +2247,8 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         }
         let (from_resource, from_span) = (from.resource.clone(), from.span.clone());
         let (from_range, ranges) = (from.range.clone(), from.ranges.clone());
-        let Ok(l4) = l.list.cast::<ID3D12GraphicsCommandList4>() else {
-            gone(m, dest);
-            return;
-        };
+        // (CGBJ C3DROPIT: as cast once at the list's making.)
+        let l4: &ID3D12GraphicsCommandList4 = l.list.seven();
         let (resource, gpu) = (block, dest);
         // The copy's positions: the destination's own range again where it holds them, else a
         // new one.
@@ -2268,9 +2267,11 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         } else {
             D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_CLONE
         };
+        // CGBJ C3DROPIT (`crate::cardwaits`)
+        let scoped = crate::sixty::cut(crate::sixty::CUT_RTWAITS);
         // SAFETY: an open list; both structures live while the list holds them.
         unsafe {
-            l4.ResourceBarrier(&[uav_barrier()]);
+            all_or(l, scoped, Site::BeforeCopy);
             l4.CopyRaytracingAccelerationStructure(gpu, from_gpu, how);
         }
         if let (Some(f), Some(r)) = (&from_range, &range) {
@@ -2291,7 +2292,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
             POS[X_COPIED].fetch_add(1, Ordering::Relaxed);
         }
         // SAFETY: an open list.
-        unsafe { l4.ResourceBarrier(&[uav_barrier()]) };
+        unsafe { all_or(l, scoped, Site::AfterCopy) };
         l.keep(&from_resource);
         l.keep(&resource);
         keep_span(l, &from_span);
@@ -2900,7 +2901,9 @@ fn record(list: usize, jobs: Vec<Job>, rehydrate: bool) {
 /// [`record`] on the host list `l`; whether a pass of ours ran.
 fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool) -> bool {
     let _zone = larp_tracy::zone!("ray tracing: host structure builds recorded");
-    let Ok(l4) = l.list.cast::<ID3D12GraphicsCommandList4>() else { return false };
+    let l4: &ID3D12GraphicsCommandList4 = l.list.seven(); // CGBJ C3DROPIT: as cast once at the list's making
+    // CGBJ C3DROPIT (`crate::cardwaits`): one state for the whole call.
+    let scoped = crate::sixty::cut(crate::sixty::CUT_RTWAITS);
     place_transforms(l, &mut jobs);
     if jobs.is_empty() {
         return false;
@@ -2974,6 +2977,12 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     // Top levels: the instances with host addresses, and each instance's copy in the top
     // level's instance array.
     let mut tables: Vec<(usize, ID3D12Resource, Arc<Holds>, Arc<Vec<Arc<Range>>>)> = Vec::new();
+    // CGBJ C3DROPIT `rtwaits`: the call's top levels read one upload of the bottom levels' table
+    // (the same [`Live`] while no bottom level changes), behind one barrier: each pass writes
+    // an instance buffer and an array of its own and adds to the counts by atomics, so another
+    // barrier stands only before an array that a pass since the last one wrote.
+    let mut uploaded: Option<(Arc<Live>, u64, u64)> = None;
+    let mut since: Vec<u64> = Vec::new();
     for (k, job) in jobs.iter_mut().enumerate() {
         // (an empty top level has its array too: a list recorded while it was empty binds it, and
         // may run after a build with instances)
@@ -2992,14 +3001,26 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         let live = live();
         let (table, offsets, holds) = (&live.table, &live.offsets, live.holds.clone());
         let ranges = live.ranges.clone();
-        let bytes = (table.len() as u64 * 8).max(16);
-        let Some((table_gpu, data)) = l.scratch(bytes) else { continue };
-        // SAFETY: `bytes` of upload memory the list holds; the table fits.
-        unsafe { std::ptr::copy_nonoverlapping(table.as_ptr().cast::<u8>(), data, table.len() * 8) };
-        let bytes = (offsets.len() as u64 * 4).max(16);
-        let Some((offsets_gpu, data)) = l.scratch(bytes) else { continue };
-        // SAFETY: `bytes` of upload memory the list holds; the offsets fit.
-        unsafe { std::ptr::copy_nonoverlapping(offsets.as_ptr().cast::<u8>(), data, offsets.len() * 4) };
+        let (table_gpu, offsets_gpu) = match uploaded.as_ref().filter(|u| Arc::ptr_eq(&u.0, &live)) {
+            Some(u) => {
+                crate::cardwaits::shared();
+                (u.1, u.2)
+            }
+            None => {
+                let bytes = (table.len() as u64 * 8).max(16);
+                let Some((table_gpu, data)) = l.scratch(bytes) else { continue };
+                // SAFETY: `bytes` of upload memory the list holds; the table fits.
+                unsafe { std::ptr::copy_nonoverlapping(table.as_ptr().cast::<u8>(), data, table.len() * 8) };
+                let bytes = (offsets.len() as u64 * 4).max(16);
+                let Some((offsets_gpu, data)) = l.scratch(bytes) else { continue };
+                // SAFETY: `bytes` of upload memory the list holds; the offsets fit.
+                unsafe { std::ptr::copy_nonoverlapping(offsets.as_ptr().cast::<u8>(), data, offsets.len() * 4) };
+                if scoped {
+                    uploaded = Some((live.clone(), table_gpu, offsets_gpu));
+                }
+                (table_gpu, offsets_gpu)
+            }
+        };
         ready.copies.instances.bind(l);
         l.hold(Box::new(array.clone()));
         #[cfg(feature = "diagnostics")]
@@ -3020,7 +3041,13 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             l.list.SetComputeRootUnorderedAccessView(6, array_gpu);
             // The array may be written again in place: after any dispatch on this list that
             // read it.
-            l.list.ResourceBarrier(&[uav_barrier()]);
+            if !scoped || since.is_empty() || since.contains(&array.at) {
+                since.clear();
+                all_or(l, scoped, Site::Instances);
+            } else {
+                crate::cardwaits::left();
+            }
+            since.push(array.at);
             l.list.Dispatch(job.count.div_ceil(64), 1, 1);
         }
         l.keep(&ready.counts);
@@ -3030,12 +3057,19 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         written.push(out);
     }
     if !written.is_empty() {
-        let mut barriers = vec![uav_barrier()];
-        barriers.extend(written.iter().map(|w| {
-            transition(w, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)
-        }));
-        // SAFETY: an open list, live buffers in unordered access.
-        unsafe { l.list.ResourceBarrier(&barriers) };
+        if scoped {
+            // (With no state of their own to leave: the buffers were promoted from the common
+            // state, and are used by this call alone.)
+            crate::cardwaits::scoped(l, Site::Inputs);
+        } else {
+            crate::cardwaits::full();
+            let mut barriers = vec![uav_barrier()];
+            barriers.extend(written.iter().map(|w| {
+                transition(w, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)
+            }));
+            // SAFETY: an open list, live buffers in unordered access.
+            unsafe { l.list.ResourceBarrier(&barriers) };
+        }
         for w in &written {
             l.keep(w);
         }
@@ -3306,12 +3340,20 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     // One barrier for the builds and the copies of the positions: both read what shaders
     // wrote earlier on this list (skinned vertices), and a copy written again in place may
     // have been read by a dispatch before it.
-    let mut before = vec![uav_barrier()];
+    let mut before = Vec::with_capacity(2);
+    if scoped {
+        crate::cardwaits::scoped(l, Site::BeforeBuilds);
+    } else {
+        crate::cardwaits::full();
+        before.push(uav_barrier());
+    }
     if let Some(p) = &post {
         before.push(transition(&p.resource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
     }
-    // SAFETY: an open list; the post-build buffer is new, in the common state.
-    unsafe { l4.ResourceBarrier(&before) };
+    if !before.is_empty() {
+        // SAFETY: an open list; the post-build buffer is new, in the common state.
+        unsafe { l4.ResourceBarrier(&before) };
+    }
     l.used_pipeline("[layer: host ray-tracing builds]");
     // The copies of the positions, from what the builds read.
     if !writes.is_empty() {
@@ -3335,12 +3377,12 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             });
             l4.BuildRaytracingAccelerationStructure(desc, info.as_ref().map(std::slice::from_ref));
         }
-        l4.ResourceBarrier(&[uav_barrier()]);
+        all_or(l, scoped, Site::AfterBuilds(!writes.is_empty()));
     }
     for (dest, resource, gpu, span, holds) in &tops {
         shown_built(l, *dest, resource, *gpu, span, holds);
     }
-    give_sizes(l, post.as_ref(), &jobs, &descs);
+    give_sizes(l, post.as_ref(), &jobs, &descs, scoped);
     if let Some(scratch) = &scratch {
         l.keep(scratch);
     }
@@ -3377,17 +3419,24 @@ fn give_sizes(
     post: Option<&Arc<PostBuild>>,
     jobs: &[Job],
     descs: &[(D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC, usize, Option<u32>)],
+    scoped: bool,
 ) {
     if let Some(post) = post {
+        let copied = transition(&post.resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
         // SAFETY: an open list; the buffer was written by this list's builds.
         unsafe {
-            l.list.ResourceBarrier(&[
-                transition(&post.resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE),
-                uav_barrier(),
-            ]);
+            if scoped {
+                // (The barrier behind the builds ordered their writes before copies.)
+                crate::cardwaits::left();
+                l.list.ResourceBarrier(&[copied]);
+            } else {
+                crate::cardwaits::full();
+                l.list.ResourceBarrier(&[copied, uav_barrier()]);
+            }
         }
         l.keep(&post.resource);
     }
+    let mut sizes = false;
     for (_, k, slot) in descs {
         let job = &jobs[*k];
         if job.posts.is_empty() {
@@ -3427,11 +3476,34 @@ fn give_sizes(
             // SAFETY: an open list; both buffers live while the list holds them (the copy is
             // kept by its refresh).
             unsafe { l.list.CopyBufferRegion(&copy.buffer, copy.offset(dest), &post.resource, 8 * u64::from(*slot), 8) };
+            sizes = true;
             C[C_POST_GIVEN].fetch_add(1, Ordering::Relaxed);
         }
     }
-    // SAFETY: an open list.
-    unsafe { l.list.ResourceBarrier(&[uav_barrier()]) };
+    if !scoped {
+        crate::cardwaits::full();
+        // SAFETY: an open list.
+        unsafe { l.list.ResourceBarrier(&[uav_barrier()]) };
+    } else if sizes {
+        crate::cardwaits::copied(l);
+    } else {
+        crate::cardwaits::left();
+    }
+}
+
+/// CGBJ C3DROPIT: the barrier of `site` on `l`: `scoped` to its stages (`crate::cardwaits`), else
+/// on all unordered access.
+///
+/// # Safety
+/// An open list.
+unsafe fn all_or(l: &HostList, scoped: bool, site: Site) {
+    if scoped {
+        crate::cardwaits::scoped(l, site);
+    } else {
+        crate::cardwaits::full();
+        // SAFETY: the caller's.
+        unsafe { l.list.ResourceBarrier(&[uav_barrier()]) };
+    }
 }
 
 /// Thread groups a pass of ours dispatches at most in x; its threads step by the threads

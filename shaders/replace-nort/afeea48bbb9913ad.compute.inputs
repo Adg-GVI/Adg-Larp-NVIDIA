@@ -1,0 +1,7 @@
+# CS_RTDistantShadowTraceLeakPlugTemporalUpsample4X32_Tiled without ray tracing (CGBJ C3NORT shadow70, shadow71, lightshadows.hlsli NORT_DISTANT_CASCADE;
+# docs/topics/ray-tracing-off.md "Distant sun shadow from the cascades"): the sun's cascade atlas as f607 reads it; its
+# constants are this program's own (table 5 +0x180: the view 191e reads at its table 1 +0xe0).
+t240 from 191ecaed66eea3b1 compute table 4 byte 0x360
+# It counts nothing since lamps72: its block (0x1140, eight sums) went to the five CS_TraceShadowRays files, as it
+# ran no ray in c3nort70play (rays 0 in every line, 70-741 s). It is compiled without LARP_COUNTS, so its
+# NORT_DISTANT_COUNTS_AT adds nothing; a counts line here would overlap theirs and be refused.

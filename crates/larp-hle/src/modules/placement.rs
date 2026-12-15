@@ -503,6 +503,19 @@ pub extern "system" fn SetThreadGroupAffinity(
     }
 }
 
+/// CGBJ C3DROPIT: the title's `SetProcessPriorityBoost`, which it calls once
+/// at its start (`FUN_1421b5ce0`) to turn off Windows' boost for waking
+/// threads in the whole process, the layer's included: to the host as it is,
+/// or with the cut `wake` answered done and not passed on
+/// (`larp_gpu::threadset::title_boost`, which follows the cut from then on).
+pub extern "system" fn SetProcessPriorityBoost(process: *mut c_void, disable: i32) -> i32 {
+    // (`GetCurrentProcess`'s pseudo handle, which the title passes.)
+    if process as isize == -1 && larp_gpu::threadset::title_boost(disable != 0) {
+        return 1;
+    }
+    host!("kernel32.dll", "SetProcessPriorityBoost": extern "system" fn(*mut c_void, i32) -> i32)(process, disable)
+}
+
 pub(crate) fn module() -> HleModule {
     HleModule {
         name: "placement",
@@ -512,6 +525,11 @@ pub(crate) fn module() -> HleModule {
             "api-ms-win-core-processtopology-*",
             "api-ms-win-core-processthreads-*",
         ],
-        exports: vec![hle_export!(SetThreadGroupAffinity), hle_export!(SetThreadAffinityMask), hle_export!(CreateThread)],
+        exports: vec![
+            hle_export!(SetThreadGroupAffinity),
+            hle_export!(SetThreadAffinityMask),
+            hle_export!(CreateThread),
+            hle_export!(SetProcessPriorityBoost),
+        ],
     }
 }

@@ -292,6 +292,28 @@ pub(crate) fn sleep_until(due: Instant) {
 mod tests {
     use super::*;
 
+    /// CGBJ C3DROPIT: how late a sleep comes back on this PC: what a wait's tail of yields has to
+    /// cover ([`sleep_until`]). By hand, it measures:
+    /// `cargo test -p larp-gpu --lib -- --ignored a_sleeps_overshoot --nocapture`.
+    #[test]
+    #[ignore = "a measurement, about 10 s; run by hand"]
+    fn a_sleeps_overshoot() {
+        for asked in [500, 1000, 3000, 8000u64] {
+            let mut late: Vec<f64> = (0..600)
+                .map(|_| {
+                    let asked = Duration::from_micros(asked);
+                    let began = Instant::now();
+                    std::thread::sleep(asked);
+                    (began.elapsed() - asked).as_secs_f64() * 1e6
+                })
+                .collect();
+            late.sort_by(f64::total_cmp);
+            let at = |q: f64| late[((late.len() - 1) as f64 * q) as usize];
+            let past = late.iter().filter(|&&us| us > 250.0).count();
+            println!("sleep of {asked} us: late by median {:.0} us, p95 {:.0}, p99 {:.0}, most {:.0}; {past} of 600 by over 250 us", at(0.5), at(0.95), at(0.99), at(1.0));
+        }
+    }
+
     #[test]
     fn evenness_tells_pairs_from_even_frames() {
         let pairs = [50.0, 15.0, 48.0, 14.0, 52.0, 13.0, 50.0, 16.0];

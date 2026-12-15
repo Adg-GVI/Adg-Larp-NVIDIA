@@ -1,0 +1,32 @@
+# CS_GatherAlphaVBuffer_WithFar (the light of see-through things: particles, glass) without ray tracing (CGBJ
+# C3NORT, gi.hlsli "Indoors"): a missed cell in a closed-in pixel keeps the miss, its tint the room's light over
+# the sky's.
+# The pixels' bounce light of an earlier frame: the history CS_ScreenProbes_TemporalResolve reads.
+t243 from 34fb51b8a0312e82 compute table 5 byte 0x120
+# The scene's device depth behind a cell (the sky's 0 tells a cell before the sky from one before an unlit
+# surface), as b48d48f8304e5bd3 reads it.
+t241 from 57e22fc89b753d80 compute table 5 byte 0x20
+t242 from 3102e95d21de2555 compute table 5 byte 0x20
+# Counters (GI_COUNTS_AT 512): cells with a record, missed ones, those with both lights known, those dimmed below
+# the sky; the cell's bounce light over the sky's (x1024) of the known and of the dimmed ones; the sky's light; the
+# tint scale of the near cells given their own light (x1024); the tint of the missed (x1024); the missed without a
+# known light by why: an unlit surface behind, the sky behind, other (no view, no sky's light yet); cells indoors (the
+# camera in an interior and the cell before a room's surface or near it), the missed ones removed there (no light),
+# the near cells given their own light (or that beside it), the missed that keep the sky; cells judged as from inside
+# (judged_in: the camera in an interior, roommap.hlsli, or room73 with the camera outside on a room's tile beyond where
+# it looks into the room, room_beyond_facade), the missed of them within NORT_NEAR_ROOM of it before a surface (near: in its room
+# whatever their tile), those before a room's surface; the missed not indoors with the camera in an interior (they
+# keep their light). docs/topics/ray-tracing-off.md "Indoors".
+counts byte 0x200 u64 cells missed known dimmed known_ratio_x1024 dimmed_ratio_x1024 sky_luma_x1024 near_t_x1024 tint_x1024 unlit sky_behind unknown_other inside removed near_own kept_sky judged_in near room_tile outside_kept
+check dimmed <= missed
+check known <= missed
+check missed <= cells
+check known + unlit + sky_behind + unknown_other <= missed
+check removed <= missed
+check removed + dimmed + kept_sky <= missed
+check inside <= judged_in
+check judged_in <= cells
+check near <= missed
+check near_own <= near
+check room_tile <= cells
+check outside_kept <= missed

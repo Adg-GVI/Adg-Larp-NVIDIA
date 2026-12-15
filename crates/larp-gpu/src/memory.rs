@@ -192,7 +192,7 @@ impl Memory {
                 make(dwords, "directory")?
             }
         };
-        #[cfg(feature = "diagnostics")]
+        #[cfg(feature = "capture")]
         DIRECTORY_ON_CARD.store(
             if crate::host::heap_kind(&directory.0).contains("PC memory") { 1 } else { 2 },
             std::sync::atomic::Ordering::Relaxed,
@@ -453,14 +453,14 @@ fn memory() -> std::sync::MutexGuard<'static, Option<Memory>> {
     MEMORY.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Where the directory is (diagnostics): 0 not made yet, 1 the PC's
+/// Where the directory is (diagnostics and captures): 0 not made yet, 1 the PC's
 /// memory, 2 the card's.
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 static DIRECTORY_ON_CARD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Whether the directory of title memory by address is in the PC's memory
-/// (diagnostics; `None` before it is made).
-#[cfg(feature = "diagnostics")]
+/// (diagnostics and captures; `None` before it is made).
+#[cfg(feature = "capture")]
 pub(crate) fn directory_in_pc() -> Option<bool> {
     match DIRECTORY_ON_CARD.load(std::sync::atomic::Ordering::Relaxed) {
         1 => Some(true),

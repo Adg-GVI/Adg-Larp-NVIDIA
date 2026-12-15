@@ -28,6 +28,14 @@
 //! [`HOLD`] of it a call that would move the clock 10 game minutes or more
 //! is held (the setter keeps the clock's own time, the move becomes 0). After
 //! that the title's time changes go through untouched.
+//!
+//! `VICTORY_CLOCK_STEPS=60=19:00,105=00:00` (CGBJ C3NORT, with `VICTORY_CLOCK`): the clock changed
+//! during the run as the mod menu's time rows change it: the title's setter with that hour and
+//! minute, so many seconds after the load's clock was applied, called from the title's own clock
+//! update (FUN_1415120b0, once a frame). The mod menu's freeze puts the time it holds back twice a
+//! second (runs c3nort36-38), so with steps set far moves are held for the whole run, and a held
+//! call never reaches the title's setter: even with the clock's own time that tells the title of a
+//! time change.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -58,6 +66,10 @@ const MOVE_FN: usize = 0x301_3930;
 const MOVE_HEAD: [u8; 6] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x58];
 /// The world clock's hour, minute, second (u32 each).
 const WORLD_HOUR: usize = 0xab5_cdd0;
+/// The title's clock update, once a frame, a stopped clock too (`push rsi; push rdi; push rbp;
+/// push rbx; sub rsp, 0x58`): hooked only with steps set.
+const UPDATE_FN: usize = 0x151_20b0;
+const UPDATE_HEAD: [u8; 8] = [0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x58];
 
 /// After a load: how long the setter's and the move's calls are logged, and
 /// how long one that would move the clock far is held.
@@ -69,6 +81,11 @@ const FAR: u32 = 10;
 static IMAGE: AtomicUsize = AtomicUsize::new(0);
 static SET_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
 static MOVE_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
+static UPDATE_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
+/// With steps set: the next one, and the setter's and the move's calls held since the load or the
+/// step before.
+static NEXT_STEP: AtomicUsize = AtomicUsize::new(0);
+static HELD: AtomicU32 = AtomicU32::new(0);
 /// When the last save's record was applied.
 static LOADED_AT: Mutex<Option<Instant>> = Mutex::new(None);
 
@@ -85,19 +102,35 @@ pub(crate) fn gap_minutes(a: (u32, u32), b: (u32, u32)) -> u32 {
 }
 
 /// A setter's call `want` while the clock reads `now`, `since` the load (none:
-/// no load yet): the arguments to call it with instead, if it is held.
-pub(crate) fn hold_set(now: (u32, u32, u32), want: (u32, u32, u32), since: Option<Duration>) -> Option<(u32, u32, u32)> {
-    let within = since.is_some_and(|s| s < HOLD);
+/// no load yet), held for `hold` after it: the arguments to call it with instead, if it is held.
+pub(crate) fn hold_set(
+    now: (u32, u32, u32),
+    want: (u32, u32, u32),
+    since: Option<Duration>,
+    hold: Duration,
+) -> Option<(u32, u32, u32)> {
+    let within = since.is_some_and(|s| s < hold);
     (within && gap_minutes((now.0, now.1), (want.0, want.1)) >= FAR).then_some(now)
 }
 
-/// A move by (hours, minutes, seconds) `since` the load: whether it is held.
-pub(crate) fn hold_move(by: (i32, i32, i32), since: Option<Duration>) -> bool {
+/// A move by (hours, minutes, seconds) `since` the load, held for `hold` after it: whether it is held.
+pub(crate) fn hold_move(by: (i32, i32, i32), since: Option<Duration>, hold: Duration) -> bool {
     let minutes = (i64::from(by.0) * 3600 + i64::from(by.1) * 60 + i64::from(by.2)) / 60;
-    since.is_some_and(|s| s < HOLD) && minutes.unsigned_abs() >= u64::from(FAR)
+    since.is_some_and(|s| s < hold) && minutes.unsigned_abs() >= u64::from(FAR)
 }
 
-fn since_load() -> Option<Duration> {
+/// How long far moves are held after a load: with steps set, the whole run.
+fn hold() -> Duration {
+    if steps().is_empty() { HOLD } else { Duration::MAX }
+}
+
+/// The same for the log.
+fn held_for() -> String {
+    if steps().is_empty() { format!("{} s", HOLD.as_secs()) } else { "the whole run (VICTORY_CLOCK_STEPS)".into() }
+}
+
+/// How long ago the last save's record was applied with the switch set (none: not yet, or unset).
+pub(crate) fn since_load() -> Option<Duration> {
     LOADED_AT.lock().unwrap_or_else(|e| e.into_inner()).map(|t| t.elapsed())
 }
 
@@ -124,12 +157,33 @@ fn callers() -> String {
     if found.is_empty() { "?".into() } else { found.join(" < ") }
 }
 
+/// A held call with steps set: counted, the first since the load or the last step logged, and not
+/// to be passed on. False without steps.
+fn swallowed(call: std::fmt::Arguments<'_>, now: (u32, u32, u32)) -> bool {
+    if steps().is_empty() {
+        return false;
+    }
+    if HELD.fetch_add(1, Ordering::Relaxed) == 0 {
+        tracing::info!(
+            "clock: {call} (clock {:02}:{:02}:{:02}) from {}: held, as every far one until the next step (VICTORY_CLOCK_STEPS)",
+            now.0,
+            now.1,
+            now.2,
+            callers(),
+        );
+    }
+    true
+}
+
 /// Ours at the setter's entry.
 extern "system" fn set_time(h: u32, m: u32, s: u32) {
     let since = since_load();
     let own = IN_APPLY.with(Cell::get);
     let now = world();
-    let held = if own { None } else { hold_set(now, (h, m, s), since) };
+    let held = if own { None } else { hold_set(now, (h, m, s), since, hold()) };
+    if held.is_some() && swallowed(format_args!("setter {h:02}:{m:02}:{s:02}"), now) {
+        return;
+    }
     if let Some(t) = since.filter(|t| *t < WATCH) {
         tracing::info!(
             "clock: setter {h:02}:{m:02}:{s:02} at {:.1} s after the load (clock {:02}:{:02}:{:02}) from {}: {}",
@@ -150,7 +204,10 @@ extern "system" fn set_time(h: u32, m: u32, s: u32) {
 /// Ours at the move's entry.
 extern "system" fn move_time(h: i32, m: i32, s: i32) {
     let since = since_load();
-    let held = hold_move((h, m, s), since);
+    let held = hold_move((h, m, s), since, hold());
+    if held && swallowed(format_args!("move by {h}:{m:02}:{s:02}"), world()) {
+        return;
+    }
     if let Some(t) = since.filter(|t| *t < WATCH) {
         let now = world();
         tracing::info!(
@@ -167,6 +224,86 @@ extern "system" fn move_time(h: i32, m: i32, s: i32) {
     let f = MOVE_TRAMPOLINE.load(Ordering::Acquire);
     // SAFETY: the trampoline runs the title's move.
     unsafe { std::mem::transmute::<usize, extern "system" fn(i32, i32, i32)>(f)(h, m, s) }
+}
+
+/// Ours at the clock update's entry (hooked only with steps set).
+extern "system" fn update() {
+    take_step();
+    let f = UPDATE_TRAMPOLINE.load(Ordering::Acquire);
+    // SAFETY: the trampoline runs the title's clock update.
+    unsafe { std::mem::transmute::<usize, extern "system" fn()>(f)() }
+}
+
+/// The next step, if its time has come: the title's setter, as the mod menu's time rows call it.
+fn take_step() {
+    let Some(since) = since_load() else { return };
+    let n = NEXT_STEP.load(Ordering::Relaxed);
+    let Some((h, m)) = due(steps(), n, since) else { return };
+    let set = SET_TRAMPOLINE.load(Ordering::Acquire);
+    if set == 0 {
+        return; // not hooked: warned of at the start
+    }
+    NEXT_STEP.store(n + 1, Ordering::Relaxed);
+    let before = world();
+    // SAFETY: the trampoline runs the title's setter, on the title's thread that updates the clock.
+    unsafe { std::mem::transmute::<usize, extern "system" fn(u32, u32, u32)>(set)(h.into(), m.into(), 0) };
+    let after = world();
+    tracing::info!(
+        "clock: step {} of {} (VICTORY_CLOCK_STEPS) to {h:02}:{m:02} at {:.1} s after the load: \
+         clock {:02}:{:02}:{:02} before, {:02}:{:02}:{:02} after; {} far call(s) held before it",
+        n + 1,
+        steps().len(),
+        since.as_secs_f32(),
+        before.0,
+        before.1,
+        before.2,
+        after.0,
+        after.1,
+        after.2,
+        HELD.swap(0, Ordering::Relaxed),
+    );
+}
+
+/// A step: seconds after the load's clock was applied, and the hour and minute to set.
+type Step = (u32, (u8, u8));
+
+/// Step `next` of `steps`, if its time has come `since` the load.
+pub(crate) fn due(steps: &[Step], next: usize, since: Duration) -> Option<(u8, u8)> {
+    steps.get(next).filter(|s| since >= Duration::from_secs(s.0.into())).map(|s| s.1)
+}
+
+/// `seconds=HH:MM`, one after another with `,` or `;` between (`Run.ps1 -Extra` splits at `;`),
+/// the seconds going up.
+pub(crate) fn parse_steps(value: &str) -> Result<Vec<Step>, String> {
+    let bad = || format!("VICTORY_CLOCK_STEPS={value:?} is not seconds=HH:MM,seconds=HH:MM with the seconds going up");
+    let mut steps: Vec<Step> = Vec::new();
+    for step in value.split([',', ';']) {
+        let (at, time) = step.split_once('=').ok_or_else(bad)?;
+        let at: u32 = at.trim().parse().map_err(|_| bad())?;
+        let time = parse(time).map_err(|_| bad())?;
+        if steps.last().is_some_and(|last| at <= last.0) {
+            return Err(bad());
+        }
+        steps.push((at, time));
+    }
+    Ok(steps)
+}
+
+/// The steps, read once: none when unset, refused (with a warning) or without `VICTORY_CLOCK`.
+fn steps() -> &'static [Step] {
+    static SET: LazyLock<Vec<Step>> = LazyLock::new(|| {
+        let Some(value) = std::env::var("VICTORY_CLOCK_STEPS").ok().filter(|v| !v.trim().is_empty()) else {
+            return Vec::new();
+        };
+        if wanted().is_none() {
+            tracing::warn!("clock: VICTORY_CLOCK_STEPS counts from the clock VICTORY_CLOCK applies at a load, which is not set; no steps");
+            return Vec::new();
+        }
+        parse_steps(&value)
+            .map_err(|why| tracing::warn!("clock: {why}; no steps"))
+            .unwrap_or_default()
+    });
+    &SET
 }
 
 /// `HH:MM` (or `H:MM`): hours 0-23, minutes 0-59.
@@ -186,7 +323,7 @@ pub(crate) fn parse(value: &str) -> Result<(u8, u8), String> {
 
 /// The switch, read once: the time asked for, or none (unset, or refused
 /// with a warning).
-fn wanted() -> Option<(u8, u8)> {
+pub(crate) fn wanted() -> Option<(u8, u8)> {
     static SET: LazyLock<Option<(u8, u8)>> = LazyLock::new(|| {
         let value = std::env::var("VICTORY_CLOCK").ok().filter(|v| !v.trim().is_empty())?;
         parse(&value)
@@ -224,12 +361,15 @@ unsafe extern "system" fn apply(record: *mut u8, a: usize, b: usize, c: usize) {
         let n = APPLIED.fetch_add(1, Ordering::Relaxed) + 1;
         tracing::info!(
             "clock: the save's world clock {h:02}:{m:02}:{s:02} applied as {:02}:{:02}:00 (VICTORY_CLOCK, load {n}); \
-             far moves of the clock held for {} s",
+             far moves of the clock held for {}",
             set.0,
             set.1,
-            HOLD.as_secs()
+            held_for()
         );
         *LOADED_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        // The steps count from this load (after its time is in: none is due yet).
+        NEXT_STEP.store(0, Ordering::Relaxed);
+        HELD.store(0, Ordering::Relaxed);
         IN_APPLY.with(|c| c.set(true));
     }
     let original = ORIGINAL.load(Ordering::Acquire);
@@ -259,6 +399,7 @@ pub(crate) unsafe fn swap_slot(slot: *mut usize, expected: usize, ours: usize) -
 /// image at `base` (before it runs), and the start line.
 pub fn install(base: usize) {
     use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
+    let steps = steps(); // warns of steps without VICTORY_CLOCK
     let Some(set) = wanted() else { return };
     // SAFETY: the mapped image's PE headers.
     let size = unsafe {
@@ -300,18 +441,28 @@ pub fn install(base: usize) {
         if let Err(e) = unsafe { larp_loader::detour(base + MOVE_FN, &MOVE_HEAD, &[], move_time as *const () as usize, &MOVE_TRAMPOLINE) } {
             tracing::warn!(error = %e, "clock: the clock's move is not hooked");
         }
+        if !steps.is_empty() {
+            // SAFETY: as above.
+            match unsafe { larp_loader::detour(base + UPDATE_FN, &UPDATE_HEAD, &[], update as *const () as usize, &UPDATE_TRAMPOLINE) } {
+                Ok(()) => tracing::info!(
+                    "clock: VICTORY_CLOCK_STEPS: {} step(s) (seconds after a load, hour and minute): {steps:?}",
+                    steps.len()
+                ),
+                Err(e) => tracing::warn!(error = %e, "clock: the clock's update is not hooked; no VICTORY_CLOCK_STEPS"),
+            }
+        }
         Ok(())
     })();
     match result {
         Ok(()) => tracing::info!(
             "clock: VICTORY_CLOCK={:02}:{:02}: a loaded save's world clock is applied as {:02}:{:02}:00 \
-             (the save clock record's apply, image+{APPLY_FN:#x}, hooked); for {} s after a load the clock's \
+             (the save clock record's apply, image+{APPLY_FN:#x}, hooked); for {} after a load the clock's \
              setter (hooked: {}) and move (hooked: {}) may not move it {FAR} game minutes or more; calls logged for {} s",
             set.0,
             set.1,
             set.0,
             set.1,
-            HOLD.as_secs(),
+            held_for(),
             SET_TRAMPOLINE.load(Ordering::Relaxed) != 0,
             MOVE_TRAMPOLINE.load(Ordering::Relaxed) != 0,
             WATCH.as_secs()
@@ -345,17 +496,49 @@ mod tests {
         assert_eq!(gap_minutes((23, 55), (0, 5)), 10);
         assert_eq!(gap_minutes((17, 30), (17, 39)), 9);
         // clk2: the save's time again 5 s after the load: held at the clock's own.
-        assert_eq!(hold_set((17, 30, 40), (20, 30, 22), soon), Some((17, 30, 40)));
+        assert_eq!(hold_set((17, 30, 40), (20, 30, 22), soon, HOLD), Some((17, 30, 40)));
         // A near time, a call after the hold, or before any load: passed.
-        assert_eq!(hold_set((17, 30, 40), (17, 35, 0), soon), None);
-        assert_eq!(hold_set((17, 30, 40), (20, 30, 22), late), None);
-        assert_eq!(hold_set((17, 30, 40), (20, 30, 22), None), None);
+        assert_eq!(hold_set((17, 30, 40), (17, 35, 0), soon, HOLD), None);
+        assert_eq!(hold_set((17, 30, 40), (20, 30, 22), late, HOLD), None);
+        assert_eq!(hold_set((17, 30, 40), (20, 30, 22), None, HOLD), None);
         // Moves: three hours on is held, a minute or one after the hold is not.
-        assert!(hold_move((3, 0, 0), soon));
-        assert!(hold_move((0, 0, 600), soon));
-        assert!(!hold_move((0, 1, 0), soon));
-        assert!(!hold_move((3, 0, 0), late));
-        assert!(!hold_move((3, 0, 0), None));
+        assert!(hold_move((3, 0, 0), soon, HOLD));
+        assert!(hold_move((0, 0, 600), soon, HOLD));
+        assert!(!hold_move((0, 1, 0), soon, HOLD));
+        assert!(!hold_move((3, 0, 0), late, HOLD));
+        assert!(!hold_move((3, 0, 0), None, HOLD));
+    }
+
+    #[test]
+    fn clock_steps_parse_and_refuse_the_rest() {
+        let want = vec![(60, (19, 0)), (105, (0, 0))];
+        // `;` or `,` between (Run.ps1's -Extra takes `;` for itself).
+        assert_eq!(parse_steps("60=19:00;105=00:00"), Ok(want.clone()));
+        assert_eq!(parse_steps(" 60 = 19:00 , 105=0:00 "), Ok(want));
+        assert_eq!(parse_steps("0=7:05"), Ok(vec![(0, (7, 5))]));
+        for bad in ["", "60", "19:00", "60=", "=19:00", "60=24:00", "60=1900", "-1=19:00", "1.5=19:00", "60=19:00,", "60=19:00;60=00:00", "105=00:00;60=19:00"] {
+            let why = parse_steps(bad).unwrap_err();
+            assert!(why.contains("VICTORY_CLOCK_STEPS") && why.contains("HH:MM"), "{bad}: {why}");
+        }
+    }
+
+    #[test]
+    fn clock_steps_come_once_each_at_their_time() {
+        let steps = parse_steps("60=19:00,105=00:00").unwrap();
+        let at = |s: f32| Duration::from_secs_f32(s);
+        assert_eq!(due(&steps, 0, at(59.9)), None);
+        assert_eq!(due(&steps, 0, at(60.0)), Some((19, 0)));
+        // The first taken: the second not before its own time, then nothing more.
+        assert_eq!(due(&steps, 1, at(60.1)), None);
+        assert_eq!(due(&steps, 1, at(105.5)), Some((0, 0)));
+        assert_eq!(due(&steps, 2, at(500.0)), None);
+        assert_eq!(due(&[], 0, at(500.0)), None);
+        // The mod menu's freeze putting its 12:04 back long after the load: held with steps, at
+        // the step's time; the same call without steps passes.
+        let late = Some(at(70.0));
+        assert_eq!(hold_set((19, 0, 0), (12, 4, 0), late, Duration::MAX), Some((19, 0, 0)));
+        assert_eq!(hold_set((19, 0, 0), (12, 4, 0), late, HOLD), None);
+        assert!(hold_move((7, 0, 0), late, Duration::MAX));
     }
 
     /// A save clock record as FUN_142880cb0 fills it: hour, minute, second at

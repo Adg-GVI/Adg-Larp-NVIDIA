@@ -2336,6 +2336,11 @@ mod host {
     /// letter, a digit, or `Enter`, `Esc`, `Tab`, `Back`, `Up`, `Down`,
     /// `Left`, `Right` (the stand-in pad's table maps them to buttons), or
     /// `Pad`: a pad is played with meanwhile (the switch of device, without one).
+    ///
+    /// `VICTORY_KEYS_FROM=load` (CGBJ C3NORT, with `VICTORY_CLOCK`): the seconds count from the
+    /// load instead (when the save's clock record was applied, as `VICTORY_CLOCK_STEPS` counts), so
+    /// a start that compiles shaders for minutes does not use up the keys on a loading screen
+    /// (run c3nort53off: every key and capture fell on the start screen). No key before the load.
     fn scripted() -> Vec<u8> {
         static SCRIPT: LazyLock<(Instant, Vec<(Duration, Duration, u8)>)> = LazyLock::new(|| {
             let list = std::env::var("VICTORY_KEYS").unwrap_or_default();
@@ -2369,8 +2374,27 @@ mod host {
             });
             (Instant::now(), keys.collect())
         });
+        static FROM_LOAD: LazyLock<bool> = LazyLock::new(|| {
+            let on = std::env::var("VICTORY_KEYS_FROM").is_ok_and(|v| v.trim() == "load");
+            if on && crate::gameclock::wanted().is_none() {
+                tracing::warn!("VICTORY_KEYS_FROM=load counts from the load VICTORY_CLOCK marks, which is not set: no scripted keys");
+            } else if on {
+                tracing::info!("VICTORY_KEYS: the seconds count from the load (VICTORY_KEYS_FROM=load)");
+            }
+            on
+        });
         let (start, keys) = &*SCRIPT;
-        let now = start.elapsed();
+        if keys.is_empty() {
+            return Vec::new();
+        }
+        let now = if *FROM_LOAD {
+            match crate::gameclock::since_load() {
+                Some(since) => since,
+                None => return Vec::new(),
+            }
+        } else {
+            start.elapsed()
+        };
         keys.iter()
             .filter(|&&(from, to, _)| (from..to).contains(&now))
             .map(|&(_, _, vk)| vk)

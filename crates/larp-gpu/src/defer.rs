@@ -214,6 +214,8 @@ unsafe fn run_once<F: FnOnce()>(at: *mut u8) {
 
 struct Companion {
     number: u32,
+    /// CGBJ C3DROPIT: the title thread whose calls it runs ([`companions`]).
+    owner: u32,
     thread: OnceLock<std::thread::Thread>,
     sleeping: AtomicBool,
     /// CGBJ C3HELP: where its queue is read, held by whoever runs it, and
@@ -259,6 +261,21 @@ static COMPANIONS: AtomicU32 = AtomicU32::new(0);
 /// Every companion, by number (for a drain's measurement).
 static ALL: Mutex<Vec<Arc<Companion>>> = Mutex::new(Vec::new());
 
+/// CGBJ C3DROPIT: of every companion its thread (0 until it runs), the title
+/// thread whose calls it runs, and how many it has been given
+/// (`crate::threadset`).
+pub(crate) fn companions() -> Vec<(u32, u32, u64)> {
+    let all = ALL.lock().unwrap_or_else(|e| e.into_inner());
+    all.iter()
+        .map(|c| {
+            let handle = c.handle.load(Ordering::Relaxed);
+            // SAFETY: the companion's own handle to its thread, never closed.
+            let tid = if handle == 0 { 0 } else { unsafe { windows_sys::Win32::System::Threading::GetThreadId(handle as _) } };
+            (tid, c.owner, c.pushed.load(Ordering::Relaxed))
+        })
+        .collect()
+}
+
 struct Producer {
     companion: Arc<Companion>,
     chunk: *mut Chunk,
@@ -271,6 +288,8 @@ impl Producer {
         let first = new_chunk();
         let companion = Arc::new(Companion {
             number,
+            // SAFETY: no arguments.
+            owner: unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
             thread: OnceLock::new(),
             sleeping: AtomicBool::new(false),
             consumer: Mutex::new(Consumer { chunk: first as usize, off: 0, note: (0, 0) }),

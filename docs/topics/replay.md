@@ -7,8 +7,70 @@ All need a diagnostics build except PIX. Captures go to E: (never D:), outside t
 delete them once their findings are written down.
 
 Core 3 has neither recorder: both work on core 1/2's lists and memory. PIX is larp's own there
-(`LARP_PIX=1`, `larp-gpu` `pix.rs`), and so are `capture` (F7 dumps) and `passrec` (chosen
-programs, diagnostics) ([core3-additions.md](core3-additions.md) "Our additions on core 3").
+(`LARP_PIX=1`, `larp-gpu` `pix.rs`), and so are `capture` (F7 dumps; the capture or diagnostics
+build, below) and `passrec` (chosen programs, diagnostics) ([core3-additions.md](core3-additions.md)
+"Our additions on core 3").
+
+## The capture build (`--features capture`, `larp-gpu` `capture.rs`)
+
+- Build: `probes\Build.ps1 -TargetDir <folder> -Capture` (`--profile capture --features capture`,
+  release code; `<folder>\capture\larp.exe`). Diagnostics includes `capture`, so a diag build
+  captures as before; larp-shader's diagnostics stay off in the capture build.
+- `LARP_CAPTURE=<folder>` (an existing folder; `probes\Run.ps1 -Extra "LARP_CAPTURE=<folder>"`)
+  arms it; F7, or a file `now` in the folder,
+  captures a frame whole: `frame-<n>-ops.txt` (every draw and dispatch with its program, targets,
+  user data and views; clears, copy-resource, resolves, submissions, runs of held submissions,
+  fence waits), one PNG per target it writes (`LARP_CAPTURE_RAW` adds texels), `frame-<n>-cells.txt`.
+  `capture key: this frame is captured` names the frame at info. The title stands while files are
+  written. `LARP_CAPTURE_FRAMES=<n>` is both a run of n frames after the key and frame n listed.
+  F7 is blanked while a benchmark holds the input and, with `VICTORY_KEYS_FROM=load`, scripted keys start
+  after the load; the file `now` works in both.
+- Cost outside a captured frame: each command asks `armed` (the folder, `LARP_CAPTURE_WORLD`, the
+  listed frames, the key's window) and builds no text; a draw looks at no target.
+- Left out without diagnostics (their lines are diagnostics-only): dropped draws, barriers, pipeline
+  syncs and our waits, the title's buffer and region copies and read-backs, memory value waits and
+  writes, stencil reference and depth bounds, our own passes; `LARP_DUMP_DRAW_BYTES`, the black-frame
+  probe, the device-removed command notes (a capture build marks programs only, as release does);
+  and the log's debug lines (the log stops at info): depth and stencil values of dumped targets,
+  targets skipped for their format, `LARP_CAPTURE_WORLD`'s frame numbers (read them from the file
+  names).
+- Targets are read at the present, after it ran what the queues held and the dump's own list
+  settled what was sent late: they hold what every submission before that present wrote. The
+  SUBMIT and RUN lines say which lists ran in which submission, beside the recording order.
+
+## The pass recorder (`LARP_RECORD`, diagnostics, `larp-gpu` `passrec.rs`)
+
+- `LARP_RECORD=<hash>[:c],...` (8 or 16 hex digits of a program): the first `LARP_RECORD_FIRST`
+  (4) executions of each a frame in full: the textures their tables name copied before, the
+  unordered ones, targets and a written depth after; each constant view as the title had it at
+  the bind and at the submission and as the card reads it (fed heap, 4096 bytes at most). `:c`:
+  no textures. Caps a frame: `LARP_RECORD_COPIES` (64), `LARP_RECORD_CONSTANTS` (512).
+- Kept in a ring on the card saved at a flash (`LARP_RECORD_FLASH=1`), or by the toggle: F8, or
+  a file `record` in the record folder (`LARP_CAPTURE`'s; scripted runs write it,
+  `Work\tmp\c3nort\burst.ps1`), into `record-toggle-<frame>\`: `index.txt` (frames, executions,
+  one line per copy), `packs.txt` (`<name> <pack> <first byte> <bytes>` [five texture words]),
+  `pack-<n>.bin` and `f<frame>-consts.bin`. Readers: `Work\tmp\c3nort\recan\recread.py`
+  (textures), `term\bufread.py` (buffers).
+- The toggle's read-back pool is the PC's memory, committed whole when a chunk is made: up to
+  `LARP_RECORD_POOL_MB` (1024) in chunks of `LARP_RECORD_CHUNK_MB` (128). Two chunks are made
+  when the toggle goes on (a frame's copies, some 163 MiB at the table view, fit in two), the
+  others as the copies need them, and each only where the PC keeps `LARP_RECORD_COMMIT_KEEP_MB`
+  (1024) to commit after it; else the frame is dropped and counted. The chunks are given back
+  when the toggle is off and their copies are written. A list that copied into a chunk keeps
+  its buffer until its reset. The report line ends with the pool's MiB, chunks made, given back
+  and not made for the commit, and what the PC has left to commit.
+- `LARP_RECORD_BUFFERS=<most bytes a view>` (default 0: none, every record as before; CGBJ
+  C3NORT, for the light palette of 1cd9bc634417a981 and its writers): every shader resource and
+  unordered access view of buffer memory the tables name, each title range once, is copied byte
+  for byte before the execution, and the unordered ones again after it, from the host buffer
+  the view's slot shows (the fed heap's card buffer, else the host copy of the title memory),
+  behind a wait for all before. With or without `:c`; counted in `LARP_RECORD_COPIES`. A view
+  over the most is refused, never cut (a part of a pool would read as the whole). Its line:
+  `buffer (file <name>|refused <why>) role in|out place <stage> t<slot>+<entry> buf srv|uav
+  address <title hex> bytes <n> from fed-heap|host-copy|-`; the name is a line of `packs.txt`.
+  Refusals: no range in the view's description, no bytes, larger than the most, no host copy,
+  not in or past the end of its host copy, the frame's copies at the cap, no room in the ring
+  or pool. The report line counts copies, MiB and refusals a frame.
 
 ## Host recorder (`VICTORY_RECORD`, `crates/victory-gpu/src/replay`)
 

@@ -5,6 +5,10 @@ Rules for agents' conduct (lock, cleanup, tests on the card) are in `CLAUDE.md`.
 
 ## Direction
 
+### 2026-12-15 Ray tracing off: the default fixes are 0xeba9; C3NORT's rounds end here (the user)
+- Only bits a run showed acting on their fault are on. Bits 10 + 12 (the bathroom's daylight) stay off: with 5, 7, 8 and 15 on the
+  doorway's trail comes back (3.2 %, RT 1.2; c3nort98walkc, walke). The target: big differences, not RT to the percent.
+
 ### 2026-12-06 Core 3: larp is the base; core 2 is paused (the user)
 - Core 3 = larp (a VIctory fork, upstream branch `larp-upstream`, one commit per zip): semantic
   memory feeds, native DXR, pipelines loaded before the game starts, its settings.
@@ -35,6 +39,13 @@ Rules for agents' conduct (lock, cleanup, tests on the card) are in `CLAUDE.md`.
   of the frame is a chain. Streamline's "over 100ms" WARN is fixed by fixing those frames (c3bench7).
 - No `stage_lists`/`bind` cut (c3bench7 <= 0.8 ms a block); the ring's wait (0x1443c433c) and
   object-lock barrier (0x140527bd2) are the title's order: kept.
+
+### 2026-12-11 Core 3's recording ports on by default: C3DROPIT's set and job workers at normal (the user)
+- `CUTS_DEFAULT` adds `pass quick slabs ahead order side wake denorm join bind locks stream audio tex`
+  (c3dropit4, no frame generation: 54.0 -> 46.0 ms, over 100 ms 18.4 -> 5.0 a minute) and `level`
+  (c3ready1: -1.75 ms a frame, faster in all 6 passes, +-1.5). Off: `ready` (+0.12 on top) and the rest.
+- The crash recorder (`LARP_D3D12_DRED`) is off in play and runs; `-Extra 'LARP_D3D12_DRED=1'` for a
+  removed device. Cuts compared inside one run: `Run-Bench -Cuts a,b,c -Windows`, `runlog.py windows`.
 
 ### 2026-12-06 Core 3's mod menu and F10 benchmark (the user)
 - Z-ROX's release wins (plus5); ours: the money rows, the benchmark. Owned add-ons: none by default (C3OWNED).
@@ -202,17 +213,6 @@ Rules for agents' conduct (lock, cleanup, tests on the card) are in `CLAUDE.md`.
 - core2rq18 (on): `ul_again` 0, held ≈ let go (memory does not grow); the probe's agreement went
   from 94.1-98.4 % to 99.49-99.96 %, unexplained 727-3,022 -> 12-44 a window.
 - `VICTORY_CORE2_UPLOAD_HOLD` is on by default, `0` off. (topics/core2-recording.md "Lists' uploads"; runs core2rq17, core2rq18)
-
-### 2026-12-03 Core 2 runs trace on the RT cores (`-RtQuery all` is Run-Core2's default)
-- The game's own default (`VICTORY_RT_QUERY=all` with the builder) now also holds for the run
-  scripts. core2rqr1 (release) against core2sr2 (walks): card busy 40.6 against 51.0, the
-  ray-query programs 17.1 against 30.8 ms, frame 46.9 against 57.65; agreement 99.49-99.96 %
-  (core2rq18). `-RtQuery 0` gives the walks. (runs core2rq18, core2rqr1)
-
-### 2026-12-03 The pass's fixed-cost cuts stay off (C2CH round 4)
-- core2ch5 by turns: frame 60.2 off against 60.6 on, though head recording halved and textures fell
-  ~1 ms: the card sets the frame, not the pass. `VICTORY_CORE2_TEX_PARTIAL` fails its own check
-  (27,239 units differing, must be 0): not to be turned on. Evidence: docs/runs.md. (run core2ch5)
 
 ### 2026-12-04 A run that removes the host device stops every launch (after all4)
 - `probes\Probe-Save.ps1` writes `probes\device-lost.txt`, refusing launches until a code fix's commit deletes it; never rerun for chance (c2tex2, all4).

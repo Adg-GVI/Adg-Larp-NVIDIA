@@ -1,0 +1,13 @@
+# IrradianceCache_ShadowTrace_WithFar without ray tracing (CGBJ C3NORT, cascade.hlsli; docs/topics/ray-tracing-off.md
+# "Probe sun visibility from the cascades"): the sun's cascade atlas, CS_ShadowRenderTiledCascades' table 0 +0x360
+# (user-data dword 4); its constants come through u252 0xc00 (that program's file in this set copies them).
+t240 from 191ecaed66eea3b1 compute table 4 byte 0x360
+# Per probe stored (wave sums): one of untested (the site's own test failed), null_atlas, no_copy (no stamp yet, the
+# cascades' gate off), the cascade taken (in_c0 stays 0: cascade 1 is the finest a point takes), outside; of those in a
+# cascade the shaded (lit fraction under 0.5: stored 0), the lit fraction and the atlas's depth at the probe (x1024;
+# its mean against 191e's screen mean, 0.69 in c3nort34); dispatches (group 0). probes_c16: those of the dispatches
+# whose root constant (user-data dword 6) is 16, the second of the program's two lists; probes_c15: every other.
+counts byte 0x400 u64 probes untested null_atlas no_copy in_c0 in_c1 in_c2 in_c3 outside shaded lit_sum_x1024 texel_sum_x1024 dispatches probes_c15 probes_c16
+check untested + null_atlas + no_copy + in_c0 + in_c1 + in_c2 + in_c3 + outside <= probes
+check probes_c15 + probes_c16 <= probes
+check shaded <= in_c0 + in_c1 + in_c2 + in_c3

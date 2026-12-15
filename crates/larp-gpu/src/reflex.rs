@@ -506,33 +506,52 @@ pub(crate) fn numbers() -> String {
     )
 }
 
-/// The number a present carries: `frame`, or a new one when `frame` is not
-/// above the last present's. A record shown again presents with a number of
-/// its own, taken then; a tick numbered before it and posted after presents
-/// with the lower number. DLSS-G gives each frame number its own fence
-/// values (`dlfgPresent.cpp` `presentFrame`, sl.dlss_g 2.14.16 at
-/// 0x180048a9f: frame × 6 + 6 against the fence's last value) and skips a
-/// present whose values have passed: "Out of order frame - will skip the
-/// present" (c3bench5, twice at 74 s).
+/// The number a present carries: `frame`, or the one after the last
+/// present's when `frame` is not above it ([`renumber`]). A record shown
+/// again presents with a number of its own, taken then; a tick numbered
+/// before it and posted after presents with the lower number. DLSS-G gives
+/// each frame number its own fence values (`dlfgPresent.cpp` `presentFrame`,
+/// sl.dlss_g 2.14.16 at 0x180048a9f: frame × 6 + 6 against the fence's last
+/// value) and skips a present whose values have passed:
+/// "Out of order frame - will skip the present" (c3bench5, twice at 74 s).
 fn after_the_last(frame: u64) -> u64 {
-    let last = PRESENTED.load(Relaxed);
-    let frame = if frame > last {
-        frame
-    } else {
-        // Above the last whatever gave it (every number comes from [`LAST`]).
-        LAST.fetch_max(last, Relaxed);
-        let given = number();
+    let (given, renumbered) = renumber(frame, &PRESENTED, &LAST);
+    if renumbered {
         let n = RENUMBERED.fetch_add(1, Relaxed) + 1;
         if n <= 16 || n.is_multiple_of(100) {
             tracing::info!(
-                "Reflex: a present came with frame number {frame}, not above the last present's {last}; it carries {given} \
-                 (DLSS-G skips a present whose number is not new; {n} so far)"
+                "Reflex: a present came with frame number {frame}, not above the last present's {}; it carries \
+                 {given}, the ticks from now numbered past the frames in flight (DLSS-G skips a present whose \
+                 number is not new; {n} so far)",
+                given - 1
             );
         }
-        given
-    };
-    PRESENTED.store(frame, Relaxed);
-    frame
+    }
+    given
+}
+
+/// Frames that can stand between a tick's number and its present: those
+/// posted ([`POSTED`]), the one the submit thread is in, and the tick being
+/// run.
+const IN_FLIGHT: u64 = POSTED as u64 + 2;
+
+/// CGBJ C3NORT fg (docs/topics/core3-additions.md "Errors (C3ERRORS)"):
+/// `frame`, or where it is not above the last present's (`presented`) the
+/// number after that one, with the counter put past the frames in flight
+/// ([`IN_FLIGHT`]), so that every tick begun from then on is numbered above
+/// what those frames present with, and renumbering ends with them. Taking
+/// the counter's next number instead (to d79bd5e) put each renumbered
+/// present above the ticks in flight, whose presents then all came below it:
+/// c3nort65play renumbered every present from 52 s to its end (34,400), the
+/// ticks' numbers 2 apart. True: renumbered.
+fn renumber(frame: u64, presented: &AtomicU64, counter: &AtomicU64) -> (u64, bool) {
+    let last = presented.load(Relaxed);
+    let (given, renumbered) = if frame > last { (frame, false) } else { (last + 1, true) };
+    if renumbered {
+        counter.fetch_max(given + IN_FLIGHT, Relaxed);
+    }
+    presented.store(given, Relaxed);
+    (given, renumbered)
 }
 
 /// The present [`present_begin`] opened has been made.
@@ -581,5 +600,35 @@ mod tests {
         assert_eq!(super::RENUMBERED.load(super::Relaxed), renumbered + 2);
         let next = super::number() + 1;
         assert_eq!(super::after_the_last(next), next);
+    }
+
+    /// CGBJ C3NORT fg: after one present out of order, renumbering ends once
+    /// the frames in flight are presented (to d79bd5e every present after it
+    /// was renumbered: 349 of the next 350 in this loop).
+    #[test]
+    fn renumbering_ends_with_the_frames_in_flight() {
+        use std::sync::atomic::AtomicU64;
+        let (counter, presented) = (AtomicU64::new(0), AtomicU64::new(0));
+        let number = || counter.fetch_add(1, super::Relaxed) + 1;
+        let mut in_flight = std::collections::VecDeque::new();
+        let mut renumbered = Vec::new();
+        for step in 0..400u64 {
+            in_flight.push_back(number()); // a tick, 3 frames ahead of its present
+            let frame = match step {
+                50 => number(), // a present of its own (the loading screen, a record shown again)
+                _ if in_flight.len() > 3 => in_flight.pop_front().unwrap(),
+                _ => continue,
+            };
+            let before = presented.load(super::Relaxed);
+            let (given, again) = super::renumber(frame, &presented, &counter);
+            assert!(given > before, "{given} after {before}");
+            if again {
+                renumbered.push(step);
+            }
+        }
+        assert!(
+            !renumbered.is_empty() && renumbered.iter().all(|&s| s <= 50 + super::IN_FLIGHT),
+            "{renumbered:?}"
+        );
     }
 }

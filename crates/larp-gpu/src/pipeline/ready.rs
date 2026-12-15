@@ -163,6 +163,8 @@ fn tag() -> [u8; 32] {
     for source in [
         include_str!("host.rs"),
         include_str!("blobs.rs"),
+        include_str!("samplers.rs"),
+        include_str!("seed/samplers.txt"),
         include_str!("../pipeline.rs"),
         include_str!("../resource.rs"),
         include_str!("../shader_replace.rs"),

@@ -32,8 +32,11 @@ pub mod framewaits;
 mod aftermath;
 mod allocators;
 mod askwhy;
+mod texcut; // CGBJ C3DROPIT
+mod texearly; // CGBJ C3DROPIT
 mod texheap;
 mod barriers;
+mod cardwaits; // CGBJ C3DROPIT
 mod byteviews;
 pub mod nvprofile;
 // (ours, C3BENCH) The benchmark's host side: the trainer's marks, the title's presents between
@@ -44,6 +47,13 @@ pub mod benchrun;
 mod pix;
 mod made;
 mod heaps;
+// CGBJ C3DROPIT: host copies and heaps made ahead (cuts `slabs`, `ahead`, `sweep`).
+mod heapahead;
+mod copyslab;
+mod onemaker;
+mod onemaking;
+mod bufahead;
+mod copyline;
 mod sparse;
 // C3PORT (ours): lessons of cores 1-2 ported behind switches, with their counters.
 mod ported;
@@ -91,6 +101,8 @@ mod copystat;
 pub mod descriptor;
 pub mod device;
 mod draw;
+pub mod bindcount; // CGBJ C3DROPIT
+mod bindfast; // CGBJ C3DROPIT
 pub mod dxgi;
 pub mod fence;
 pub mod frame;
@@ -100,7 +112,10 @@ mod fillclose;
 mod formatviews;
 mod halves;
 mod defer;
+mod passahead; // CGBJ C3DROPIT
 mod apitime; // CGBJ C3MAP
+pub mod itemorder; // CGBJ C3DROPIT
+pub mod threadset; // CGBJ C3DROPIT
 mod host;
 mod windowwatch; // CGBJ C3NORT round 3
 mod indirect;
@@ -127,6 +142,7 @@ pub mod shader_replace;
 pub mod sharpen;
 pub mod hdr; // CGBJ C3HDR
 pub mod nort; // CGBJ C3NORT
+pub mod openings; // CGBJ C3NORT
 mod memory;
 // C3EXTRAS (ours, CGBJ): the picture meters (`VICTORY_METERS`).
 mod meters;
@@ -155,6 +171,7 @@ mod vmcalls;
 mod watch;
 pub mod wcheap;
 pub mod wcdemand;
+mod wckeep; // CGBJ C3DROPIT
 #[cfg(feature = "diagnostics")]
 mod writers;
 

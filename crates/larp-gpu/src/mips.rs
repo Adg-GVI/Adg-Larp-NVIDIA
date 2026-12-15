@@ -1108,6 +1108,8 @@ pub fn landed(into: Destination, ok: bool) {
             return;
         }
         Work::Change { id, shape, hosted, new, cpu, image, origin } => {
+            // CGBJ C3DROPIT: its texture is made while its bytes are detiled (`crate::texearly`).
+            crate::texearly::give(&hosted);
             let image = shifted_image(image);
             let d = detile(&shape, &hosted, new, b.offset, bytes, cpu, image.as_ref(), DETILED_BYTES, kept_check());
             (id, d, shape, new, origin)
@@ -1483,6 +1485,8 @@ fn complete(store: &mut Store, handle: u64, r: &mut Record, c: Change) {
     if c.new.0 == c.new.1 && r.shown.as_ref().is_some_and(|(first, ..)| *first == c.first) {
         return;
     }
+    // CGBJ C3DROPIT: one with no read of its own (its levels are copied on the card).
+    crate::texearly::give(&hosted);
     // Whether it will hold every piece of its levels, and their hashes.
     let mut whole = missing == 0;
     let mut hashes = c.hashes;
@@ -2148,6 +2152,7 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
     let mut ops = Vec::new();
     match (&shape, &hosted) {
         (Some(shape), Some(hosted)) if l.memory != 0 && l.size != 0 => {
+            crate::texearly::give(hosted); // CGBJ C3DROPIT
             // SAFETY: the texture's bytes, which the title's own constructor
             // gave the card as its memory: committed and readable, written
             // by the storage read before the place.

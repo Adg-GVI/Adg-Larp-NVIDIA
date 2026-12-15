@@ -29,9 +29,52 @@ pub fn set(on: bool) {
     }
 }
 
+/// Off was asked and the set was not there: the run has ray tracing on ([`runs_on`]).
+static KEPT_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the run has ray tracing on: as `asked`, but never off without a file in the set
+/// (`files`) on a card that can trace. Without the set every trace program's dispatch is dropped,
+/// and what reads their images gets whatever was in them: coloured noise over the whole picture
+/// (the user's play of 2026-12-10).
+pub fn runs_on(asked: bool, files: usize, card_lacks: bool) -> bool {
+    asked || (files == 0 && !card_lacks)
+}
+
+/// [`runs_on`] for this run, told in the log and the menu where it is not what was asked.
+pub fn choose(asked: bool) -> bool {
+    let files = crate::shader_replace::nort_counts().1;
+    let on = runs_on(asked, files, card_lacks());
+    if on != asked {
+        KEPT_ON.store(true, Ordering::Relaxed);
+        tracing::error!(
+            "ray tracing: off was asked, but its replacement shaders are not there (shader-replace-nort; \
+             LARP_SHADER_REPLACE_NORT names the folder): on for this run, not a picture with the passes missing"
+        );
+    } else if !on && files == 0 {
+        tracing::error!(
+            "ray tracing: off on a card without it, and its replacement shaders are not there (shader-replace-nort; \
+             LARP_SHADER_REPLACE_NORT names the folder): the passes that trace are missing from the picture"
+        );
+    }
+    on
+}
+
 /// Whether the run has the title's ray tracing off.
 pub fn off() -> bool {
     CHOICE.load(Ordering::Relaxed) == 2
+}
+
+/// The bench pass under way (0 before the first).
+static BENCH_PASS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// A bench segment of pass `pass` begins (`crate::benchrun`).
+pub(crate) fn bench_pass(pass: u32) {
+    BENCH_PASS.store(pass, Ordering::Relaxed);
+}
+
+/// The bench pass under way, 0 outside the benchmark (`crate::pipeline`'s skips).
+pub(crate) fn bench_pass_now() -> u32 {
+    BENCH_PASS.load(Ordering::Relaxed)
 }
 
 /// A program's dispatch dropped with the setting off: it binds a host structure and the set
@@ -63,6 +106,8 @@ pub fn status() -> String {
             "This run: off{why}; {replaced} trace programs ran from the replacement set without ray tracing ({files} \
              files in it)."
         )
+    } else if KEPT_ON.load(Ordering::Relaxed) {
+        "This run: on: the replacement shaders for off were not found (shader-replace-nort).".to_owned()
     } else {
         match crate::rt::tier() {
             0 => String::new(),
@@ -147,6 +192,15 @@ mod tests {
     fn the_card_probe_reads_this_cards_tier() {
         let tier = probe_tier().expect("a D3D12 device on the default adapter");
         assert!(tier >= NEEDED_TIER, "tier {}", tier_name(tier));
+    }
+
+    /// Off only with the set, or on a card that cannot trace.
+    #[test]
+    fn off_without_the_set_stays_on_where_the_card_can_trace() {
+        assert!(!runs_on(false, 66, false), "off with the set");
+        assert!(runs_on(false, 0, false), "no set: the passes would be dropped");
+        assert!(!runs_on(false, 0, true), "the card cannot trace");
+        assert!(runs_on(true, 0, false) && runs_on(true, 66, false) && runs_on(true, 66, true), "as asked");
     }
 
     #[test]

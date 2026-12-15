@@ -9,7 +9,10 @@
 //! asked. Unless one is named, DLSS generates where Streamline is loaded
 //! and offers it, else FSR where AMD's runtime does. Either generator works
 //! with either of the layer's upscalers: both answer the title's upscaler
-//! dispatch, which gives frame generation its inputs.
+//! dispatch, which gives frame generation its inputs. Where the settings
+//! have the title's own upscaler, which gives none, the layer's (DLSS, else
+//! FSR) answers while frame generation is asked for ([`needs_upscaler`],
+//! CGBJ C3NORT fg).
 //!
 //! The two differ in who shows the frames. With DLSS, Streamline does: the
 //! swap chain is its proxy, a frame's camera and inputs are given to it
@@ -263,9 +266,14 @@ pub fn status() -> String {
         Err(why) => return format!("Not there: {why}."),
     };
     // The layer's upscaler, whose dispatch gives the inputs: as the title
-    // was last told, without fixing what it is told first.
+    // was last told, without fixing what it is told first. CGBJ C3NORT fg:
+    // it comes on with frame generation (`crate::dlss` `upscaler_for`).
     if !crate::dlss::on() {
-        return "Needs the layer's upscaler (DLSS or FSR) on.".to_owned();
+        return format!(
+            "The layer's upscaler (DLSS, else FSR) comes on with it, as the title's own gives no depth or motion \
+             vectors: taken {}.",
+            if crate::dlss::live() { "at the title's frame reset" } else { "at the next start" }
+        );
     }
     let count = asked.min(most);
     let mut said = if (running(), generated_each()) != (Some(generator), count) {
@@ -298,6 +306,17 @@ fn fsr_version() -> String {
 /// What was asked for.
 fn asked() -> u32 {
     ASKED.load(Relaxed)
+}
+
+/// CGBJ C3NORT fg (docs/topics/core3-additions.md "Frame generation waits
+/// for steady frames"): frame generation is asked for and its generator can
+/// run. Its inputs come from the layer's answer to the title's upscaler
+/// dispatch ([`dispatched`]), so the layer answers even where the settings
+/// have the title's own (`crate::dlss` `upscaler_for`); the title's own
+/// (TAA2) gives none (c3nort65play: `upscaler=off`, asked at 394 s, never
+/// steady). Reads only what [`wanted`] does, none of `crate::dlss`.
+pub(crate) fn needs_upscaler() -> bool {
+    wanted().1 != 0
 }
 
 /// The generator asked for, and the count asked for within what it offers.
@@ -1267,6 +1286,7 @@ pub(crate) fn present(
     // CGBJ C3DLSS5: FSR switches on only once the frames are steady.
     if generated_each() == 0 && !crate::fgsettle::open() {
         crate::fgsettle::HELD.fetch_add(1, Relaxed);
+        crate::fgsettle::say_held("FSR"); // CGBJ C3NORT fg
         return false;
     }
     let mut presenting = held(&PRESENTING);
@@ -1486,6 +1506,184 @@ pub(crate) fn present(
 static SL_EACH: AtomicU32 = AtomicU32::new(0);
 static SL_EARLIER: Mutex<Option<View>> = Mutex::new(None);
 
+/// CGBJ C3NORT errors71: the last present DLSS-G was told on for.
+static LAST_ON: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// CGBJ C3NORT errors71: the presents of a stretch in which DLSS-G, told on,
+/// showed under two frames a present (the stuck count's), for its WARN.
+/// c3nort70play: 18 such WARNs, each first one of an episode (7 of 8) within
+/// about 3 s (its 90 presents) of Streamline's "FC feedback: 1"; every
+/// switch-off was followed by a present over 100 ms (the held lines'
+/// `over_100_ms=1`). Which comes first is what this says.
+#[derive(Clone, Copy)]
+struct Stretch {
+    /// Presents with one frame shown, with none; they add up to the stretch.
+    one: u32,
+    zero: u32,
+    /// Presents told reset, and carrying the last inputs (none of their own).
+    resets: u32,
+    held_over: u32,
+    /// The gap from the present told on before the stretch to its first,
+    /// and the longest between its presents.
+    gap_before_ms: f64,
+    longest_gap_ms: f64,
+    /// Streamline's pacing warnings (`crate::streamline::pacing`) by kind at
+    /// the stretch's first present: the count, and ms since the last (-1:
+    /// none yet).
+    at_start: [(u64, f64); 4],
+    /// CGBJ C3NORT fg73: when its first present was.
+    began: Option<Instant>,
+    /// CGBJ C3NORT errors77: of its presents, those while our window had not the focus as DLSS-G
+    /// judges it (`crate::windowwatch::focused`), and whether the last one had.
+    unfocused: u32,
+    focused_now: bool,
+}
+
+impl Stretch {
+    const fn new() -> Stretch {
+        Stretch {
+            one: 0,
+            zero: 0,
+            resets: 0,
+            held_over: 0,
+            gap_before_ms: 0.0,
+            longest_gap_ms: 0.0,
+            at_start: [(0, -1.0); 4],
+            began: None,
+            unfocused: 0,
+            focused_now: true,
+        }
+    }
+
+    /// CGBJ C3NORT errors77 (`docs/topics/core3-additions.md` "Frame generation waits for steady
+    /// frames"): whether the stretch is DLSS-G's own focus rule: sl.dlss_g's `shouldInterpolate`
+    /// shows no generated frame while the window has not the focus ("DLSS-G disabled: window not
+    /// focused"). c3nort76play (measured): each of its 19 WARNs had another program's window in
+    /// front (ShareX 6, claude.exe 12, SearchHost.exe 1), each stretch ended with ours in front
+    /// (19 of 19), and its 16 "interpolation state changed" pairs followed the focus.
+    /// errors77-check: only where every present of the stretch was without the focus: one that began
+    /// with ours in front began for another cause, which a later loss of the focus must not hide
+    /// (our focus is read after Streamline's present, so its own check came first).
+    fn unfocused_rule(&self) -> bool {
+        self.unfocused > 0 && self.unfocused == self.one + self.zero && !self.focused_now
+    }
+
+    const KINDS: [(crate::streamline::PacingKind, &'static str); 4] = [
+        (crate::streamline::PacingKind::FlipFeedback, "flip feedback"),
+        // CGBJ C3NORT fg73: the driver's flip feedback good again (independent flip).
+        (crate::streamline::PacingKind::FlipGood, "flip good"),
+        (crate::streamline::PacingKind::TimerReset, "frame timer reset"),
+        (crate::streamline::PacingKind::OutOfOrder, "out of order"),
+    ];
+
+    /// One more present of the stretch (`first`: it begins one) that showed
+    /// `presented` frames, `gap` after the one before.
+    fn present(
+        &mut self,
+        first: bool,
+        gap: Option<Duration>,
+        presented: u32,
+        reset: bool,
+        held_over: bool,
+        focused: bool,
+    ) -> Stretch {
+        // (Whole microseconds over 1e3: exact for whole milliseconds.)
+        let gap_ms = gap.map_or(0.0, |g| g.as_micros() as f64 / 1e3);
+        if first {
+            *self = Stretch::new();
+            self.began = Some(Instant::now());
+            self.gap_before_ms = gap_ms;
+            self.at_start = Self::KINDS.map(|(kind, _)| {
+                let (count, ago) = crate::streamline::pacing(kind);
+                (count, ago.map_or(-1.0, |d| d.as_secs_f64() * 1e3))
+            });
+        } else {
+            self.longest_gap_ms = self.longest_gap_ms.max(gap_ms);
+        }
+        if presented == 0 {
+            self.zero += 1;
+        } else {
+            self.one += 1;
+        }
+        self.resets += u32::from(reset);
+        self.held_over += u32::from(held_over);
+        self.unfocused += u32::from(!focused);
+        self.focused_now = focused;
+        *self
+    }
+
+    /// CGBJ C3NORT errors76: the title's presents a second over the stretch
+    /// (its presents but the first, over the time since the first): beside
+    /// the monitor's refresh (`over_ours`), whether a generated frame between
+    /// two of them would come closer than the display can show.
+    fn rate(&self, now: Instant) -> f64 {
+        let n = (self.one + self.zero).saturating_sub(1);
+        match self.began.map(|t| now.duration_since(t).as_secs_f64()) {
+            Some(s) if s > 0.0 && n > 0 => f64::from(n) / s,
+            _ => 0.0,
+        }
+    }
+
+    /// Per kind: the last before the stretch (ms before its first present)
+    /// and how many came in it.
+    fn pacing_words(&self) -> String {
+        Self::KINDS
+            .iter()
+            .zip(self.at_start)
+            .map(|(&(kind, name), (count, ago))| {
+                let (now, _) = crate::streamline::pacing(kind);
+                let before = if ago < 0.0 { "none before".to_owned() } else { format!("last {ago:.0} ms before") };
+                format!("{name}: {before}, {} in it", now.saturating_sub(count))
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+}
+
+static STRETCH: Mutex<Stretch> = Mutex::new(Stretch::new());
+
+/// Presents of one frame each in a row after which the stretch is told (a
+/// WARN); DLSS-G stays on.
+const SL_STUCK_AFTER: u32 = 90;
+
+/// CGBJ C3NORT errors77: what the told stretch adds while our window has not the focus
+/// ([`Stretch::unfocused_rule`]).
+const UNFOCUSED: &str = " (our window has not the focus: DLSS-G's own rule, sl.dlss_g's shouldInterpolate \
+                         shows no generated frame then, \"DLSS-G disabled: window not focused\"; it shows two again \
+                         once ours is in front)";
+
+/// CGBJ C3NORT fg73: what a present of a one-frame stretch does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stuck {
+    /// Counted.
+    Count,
+    /// The [`SL_STUCK_AFTER`]-th: the stretch is told, once; DLSS-G stays on.
+    Tell,
+}
+
+/// CGBJ C3NORT errors76 (`docs/topics/core3-additions.md` "Frame generation
+/// waits for steady frames"): the `stuck`-th present of a one-frame stretch.
+/// Until errors76 (Darner's, fg73) a stretch of [`SL_STUCK_AFTER`] in
+/// independent flip switched DLSS-G off, to be switched on again once the
+/// frames were steady (2 s), at most three times. c3nort74play (measured):
+/// each of the 11 first stretches began at a spell out of independent flip
+/// (the driver's NO_IFLIP: 8 "in it", 3 within 1.3-5.0 s before), each spell
+/// with another window in front (ShareX's region capture, SearchHost.exe,
+/// claude.exe). Of the 23 switch-offs (2 s without frame generation each),
+/// 19 were switched on again within the three tries: 12 of those showed one
+/// frame again for 90 presents (the next WARN's `tries` one more), 7 showed
+/// two frames at least once (the next WARN's `tries` back at 1); 21 of 28
+/// showed one frame again in c3nort72play. Of the 7 stretches kept on
+/// (fg73's rule, out of independent flip) 3 showed two frames again by
+/// themselves after 3.7-4.2 s, 4 went on into independent flip and were
+/// switched off at its 90th. Neither ends a stretch reliably; the switch-off
+/// costs 2 s in which DLSS-G cannot recover. So DLSS-G now stays on: the
+/// stretch is told at the 90th, and its end with its length (`ms`): the
+/// next play measures how long kept-on stretches last.
+fn stuck_step(stuck: u32) -> Stuck {
+    if stuck == SL_STUCK_AFTER { Stuck::Tell } else { Stuck::Count }
+}
+
 /// CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): the last presents
 /// Streamline saw, oldest first: the frame number each carried (its Reflex
 /// markers, constants and tags), what we told DLSS-G for it, and when.
@@ -1604,6 +1802,11 @@ fn streamline_frame(
         return false;
     }
     TITLE_FRAMES.fetch_add(1, Relaxed);
+    // CGBJ C3NORT fg: why it is held, every 10 s while it is (before "off: no
+    // inputs", which c3nort65play met at every present).
+    if !crate::fgsettle::open() {
+        crate::fgsettle::say_held("DLSS");
+    }
     // CGBJ C3ERRORS: a present with no inputs of its own while DLSS-G is on
     // carries the last ones, reset ([`inputs_for_present`]).
     let (inputs, held_over) = inputs_for_present(held(&SUBMITTED).take(), crate::streamline::dlssg_on());
@@ -1778,10 +1981,11 @@ fn streamline_frame(
     RESETS.fetch_add(u64::from(reset), Relaxed);
     GENERATED[Generator::Dlss.index()].fetch_add(u64::from(count), Relaxed);
     // How DLSS-G stands (as of the last present), each frame: a change of
-    // status is said at once, the rest every ten seconds or so. As Darner
-    // does: on, asked for 2 or more, yet showing one frame a present for
-    // SL_STUCK_AFTER presents in a row, it is switched off (on again at the
-    // next frame), at most SL_STUCK_TRIES times until it shows more again.
+    // status is said at once, the rest every ten seconds or so. On, asked
+    // for 2 or more, yet showing one frame a present for SL_STUCK_AFTER
+    // presents in a row: the stretch is told and DLSS-G stays on (CGBJ C3NORT
+    // errors76, [`stuck_step`]; Darner's switch-off and on again helped in
+    // none of c3nort74play's 12 tries).
     if let Some((status, presented, most)) = crate::streamline::dlssg_state() {
         // The panel's shown rate (F9) counts the frames Streamline added to the last present.
         crate::overlay::perf::presented_more(u64::from(presented.saturating_sub(1)));
@@ -1796,29 +2000,83 @@ fn streamline_frame(
             );
         }
         static STUCK: AtomicU32 = AtomicU32::new(0);
-        static TRIES: AtomicU32 = AtomicU32::new(0);
-        const SL_STUCK_AFTER: u32 = 90;
-        const SL_STUCK_TRIES: u32 = 3;
+        // CGBJ C3NORT fg73: of the stretch's presents, the last ones in a row with the driver's
+        // flip feedback good; errors76: the stretch told.
+        static IN_IFLIP: AtomicU32 = AtomicU32::new(0);
+        static TOLD: AtomicBool = AtomicBool::new(false);
+        // CGBJ C3NORT errors71: the gap since the last present told on.
+        let gap = {
+            let mut last = held(&LAST_ON);
+            let now = Instant::now();
+            last.replace(now).map(|t| now.duration_since(t))
+        };
         if presented >= 2 {
+            // CGBJ C3NORT fg73: a stretch told ends: how long it was, and whether the presents are in
+            // independent flip now.
             STUCK.store(0, Relaxed);
-            TRIES.store(0, Relaxed);
-        } else if TRIES.load(Relaxed) < SL_STUCK_TRIES {
-            let stuck = STUCK.fetch_add(1, Relaxed) + 1;
-            if stuck >= SL_STUCK_AFTER {
-                STUCK.store(0, Relaxed);
-                let tries = TRIES.fetch_add(1, Relaxed) + 1;
-                crate::streamline::dlssg(false, count);
-                note_present(frame, "on, then off: one frame a present for 90");
-                // CGBJ C3DLSS5: on again only once the frames are steady.
-                crate::fgsettle::close("DLSS-G showed one frame a present for 90 presents");
-                crate::fgsettle::off();
-                tracing::warn!(
-                    presents = SL_STUCK_AFTER,
-                    tries,
-                    status = format_args!("{status:#x}"),
-                    "DLSS frame generation: showed one frame a present that long; switched off to be \
-                     switched on again"
+            if TOLD.swap(false, Relaxed) {
+                let s = *held(&STRETCH);
+                tracing::info!(
+                    presents = s.one + s.zero,
+                    unfocused = s.unfocused,
+                    focused_now = crate::windowwatch::focused(),
+                    one_frame = s.one,
+                    no_frame = s.zero,
+                    ms = format_args!("{:.0}", s.began.map_or(0.0, |t| t.elapsed().as_secs_f64() * 1e3)),
+                    title_fps = format_args!("{:.1}", s.rate(Instant::now())),
+                    no_iflip_now = crate::streamline::no_iflip_for().is_some(),
+                    pacing = %s.pacing_words(),
+                    window = %crate::windowwatch::over_ours(),
+                    "DLSS frame generation: DLSS-G shows {presented} frames a present again after a stretch of one"
                 );
+            }
+            IN_IFLIP.store(0, Relaxed);
+        } else {
+            let stuck = STUCK.fetch_add(1, Relaxed).saturating_add(1);
+            let focused = crate::windowwatch::focused();
+            let stretch = held(&STRETCH).present(stuck == 1, gap, presented, reset, held_over, focused);
+            if stuck == 1 {
+                IN_IFLIP.store(0, Relaxed);
+                TOLD.store(false, Relaxed);
+            }
+            let no_iflip = crate::streamline::no_iflip_for();
+            let in_iflip = match no_iflip {
+                Some(_) => {
+                    IN_IFLIP.store(0, Relaxed);
+                    0
+                }
+                None => IN_IFLIP.fetch_add(1, Relaxed) + 1,
+            };
+            if stuck_step(stuck) == Stuck::Tell && !TOLD.swap(true, Relaxed) {
+                // CGBJ C3NORT errors76: told once, DLSS-G kept on ([`stuck_step`]); its end is told
+                // too. What the stretch's presents were (errors71), Streamline's pacing warnings before
+                // and in it, the windows over ours and the monitor's refresh beside the title's rate.
+                // errors77: while our window has not the focus it is DLSS-G's own rule (an INFO).
+                let text = format!(
+                    "DLSS frame generation: showed one frame a present for {SL_STUCK_AFTER} presents; kept on \
+                     (c3nort74play: switched off and on again it showed one frame again in 12 of 19 tries), its \
+                     end told{} presents={} unfocused={} in_iflip={in_iflip} no_iflip_ms={:.0} title_fps={:.1} \
+                     status={status:#x} one_frame={} no_frame={} resets={} held_over={} gap_before_ms={:.1} \
+                     longest_gap_ms={:.1} pacing={} window={}",
+                    if stretch.unfocused_rule() { UNFOCUSED } else { "" },
+                    stretch.one + stretch.zero,
+                    stretch.unfocused,
+                    no_iflip.map_or(0.0, |d| d.as_secs_f64() * 1e3),
+                    stretch.rate(Instant::now()),
+                    stretch.one,
+                    stretch.zero,
+                    stretch.resets,
+                    stretch.held_over,
+                    stretch.gap_before_ms,
+                    stretch.longest_gap_ms,
+                    stretch.pacing_words(),
+                    crate::windowwatch::over_ours(),
+                );
+                if stretch.unfocused_rule() {
+                    tracing::info!("{text}");
+                } else {
+                    tracing::warn!("{text}");
+                }
             }
         }
         static LAST: Mutex<Option<Instant>> = Mutex::new(None);
@@ -1944,6 +2202,93 @@ mod tests {
         assert!(!line.contains("[4 on "), "{line}");
         assert!(line.contains("19 off: no inputs"), "{line}");
         assert!(line.contains("Reflex: last number given"), "{line}");
+    }
+
+    /// CGBJ C3NORT errors71: a one-frame stretch's presents add up by kind,
+    /// its first present takes the gap before it and starts anew, and the
+    /// words name each pacing kind.
+    #[test]
+    fn a_one_frame_stretch_adds_up() {
+        use std::time::Duration;
+        let mut s = super::Stretch::new();
+        let ms = |n: u64| Some(Duration::from_millis(n));
+        s.present(true, ms(140), 1, true, false, true);
+        for n in 0..89u64 {
+            s.present(false, ms(30 + n % 5), u32::from(n % 10 != 0), false, n == 3, true);
+        }
+        let last = s.present(false, ms(20), 1, false, false, true);
+        assert_eq!(last.one + last.zero, 91);
+        assert_eq!(last.zero, 9);
+        assert_eq!((last.resets, last.held_over), (1, 1));
+        assert_eq!(last.gap_before_ms, 140.0);
+        assert_eq!(last.longest_gap_ms, 34.0);
+        let words = last.pacing_words();
+        for kind in ["flip feedback: ", "flip good: ", "frame timer reset: ", "out of order: "] {
+            assert!(words.contains(kind), "{words}");
+        }
+        assert!(last.began.is_some());
+        // A new stretch starts from nothing.
+        let again = s.present(true, None, 1, false, false, true);
+        assert_eq!((again.one, again.zero, again.gap_before_ms), (1, 0, 0.0));
+    }
+
+    /// CGBJ C3NORT errors77: a stretch whose presents all came while our window had not the focus is
+    /// DLSS-G's own focus rule (told at INFO); one begun with ours in front (errors77-check), in front
+    /// again, or always in front, is not. Its unfocused presents never exceed its presents.
+    #[test]
+    fn a_one_frame_stretch_without_the_focus_is_dlss_g_s_own_rule() {
+        let ms = Some(std::time::Duration::from_millis(30));
+        let mut s = super::Stretch::new();
+        s.present(true, ms, 1, false, false, true);
+        for n in 0..89 {
+            s.present(false, ms, 1, false, false, n < 10);
+        }
+        assert_eq!((s.one + s.zero, s.unfocused), (90, 79));
+        // errors77-check: begun with ours in front, it began for another cause: not the rule.
+        assert!(!s.unfocused_rule());
+        let mut u = super::Stretch::new();
+        for n in 0..90 {
+            u.present(n == 0, ms, 1, false, false, false);
+        }
+        assert_eq!((u.one + u.zero, u.unfocused), (90, 90));
+        assert!(u.unfocused_rule());
+        let s = &mut u;
+        // Ours in front again at the told present: not the rule.
+        let back = s.present(false, ms, 1, false, false, true);
+        assert!(!back.unfocused_rule());
+        assert!(back.unfocused <= back.one + back.zero);
+        // In front throughout: never the rule.
+        let mut f = super::Stretch::new();
+        for n in 0..90 {
+            f.present(n == 0, ms, 1, false, false, true);
+        }
+        assert!(!f.unfocused_rule() && f.unfocused == 0);
+        // A new stretch forgets the last one's focus.
+        let fresh = s.present(true, ms, 1, false, false, true);
+        assert_eq!((fresh.unfocused, fresh.focused_now), (0, true));
+        assert!(super::UNFOCUSED.contains("window not focused"));
+    }
+
+    /// CGBJ C3NORT errors76: a one-frame stretch is told once, at the
+    /// [`super::SL_STUCK_AFTER`]-th present, in independent flip or out of it,
+    /// however long it lasts, and DLSS-G is never switched off for it
+    /// (c3nort74play: 12 of 19 off/on tries showed one frame again).
+    #[test]
+    fn a_one_frame_stretch_is_told_once_and_kept_on() {
+        use super::{SL_STUCK_AFTER as N, Stuck, stuck_step};
+        let steps: Vec<Stuck> = (1..=1000u32).map(stuck_step).collect();
+        assert_eq!(steps.iter().filter(|s| **s == Stuck::Tell).count(), 1);
+        assert_eq!(steps[N as usize - 1], Stuck::Tell);
+        // The stretch's rate: its presents but the first over the time since the first.
+        let mut s = super::Stretch::new();
+        s.present(true, None, 1, false, false, true);
+        let began = s.began.expect("begun");
+        for _ in 0..90 {
+            s.present(false, Some(std::time::Duration::from_millis(25)), 1, false, false, true);
+        }
+        let rate = s.rate(began + std::time::Duration::from_millis(2_250));
+        assert!((rate - 40.0).abs() < 1e-9, "{rate}");
+        assert_eq!(super::Stretch::new().rate(began), 0.0);
     }
 
     /// CGBJ C3ERRORS (card): a present with no inputs of its own while DLSS-G

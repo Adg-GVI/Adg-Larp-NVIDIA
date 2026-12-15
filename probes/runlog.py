@@ -24,12 +24,22 @@
   python probes\\runlog.py sixty <tag> [--after S] [--exe larp.exe]
                                                        core 3's "sixty" lines: medians per switch state, checks,
                                                        bound, submit split, wait places, sampler (C3SIXTY)
+  python probes\\runlog.py windows <tag> [lead]        a bench whose cuts change every 5 s (Run-Bench -Cuts -Windows):
+                                                       the states compared at the same places, with their error (C3READY)
+  python probes\\runlog.py dropit <tag> [name]         the ports' lines (`c3dropit <name>:`), medians per bench pass
   python probes\\runlog.py sixty-passes <tag>           a bench with one cuts state a pass (Run-Bench -Cuts):
                                                        per-segment deltas against pass 1's state, noise floor
   python probes\\runlog.py pacing <tag>                 a bench's present intervals per pass and phase: median,
                                                        change, lag-1 correlation, reversals, pairs (C3LONG)
   python probes\\runlog.py presentmon <tag>             C3SHOWN: PresentMon's frames to the screen (Run.ps1 -PresentMon)
                                                        per bench segment and pass: shown intervals, change, over 50/100
+  python probes\\runlog.py light <tag>                C3NORT: the exposure (on unless VICTORY_EXPOSURE_LOG=0), the room's mean
+                                                       light, the light on the screen and the rooms' openings, by
+                                                       seconds after the load (docs/topics/ray-tracing-off.md)
+  python probes\\runlog.py counters <tag> <byte|hash> [--after S]
+                                                       C3NORT: a replacement's counter lines (`replacement counters`)
+                                                       whole: each sum, its growth since the line before, the ratios
+                                                       of names sharing a stem and every check (ghost58)
   python probes\\runlog.py --mcp                        serve the same as MCP tools (stdio)
 
 <tag> is a run's tag (core2rs) or a log's path. "The world" starts 5 s after the first
@@ -62,6 +72,14 @@ REMOVED = re.compile(r"host GPU device removed|device removed: |host device was 
 
 # Each metric: (name, line marker, regex, group -> field names). Fields are floats.
 METRICS = [
+    # (C3NORT: the title's exposure once a second, on unless VICTORY_EXPOSURE_LOG=0 (before phone59 only with =1); a higher EV is a
+    # brighter picture; logs before c3nort47 say "lower", wrongly. phone59: the seconds the EV's two slots held their bits, from then on.)
+    ("exposure", "er is brighter), multiplier", re.compile(
+        r"exposure: (?:([\d.]+) s after the load|no load's clock), world clock \d+:\d+, EV (-?[\d.]+) \((?:low|high)er is brighter\), "
+        r"multiplier ([\d.e+-]+) \(times 2\^EV (-?[\d.]+)\)(?:, scene light [^,]*, EV the same bits for (\d+) s)?"),
+     ["ev_after_load_s", "ev", "ev_multiplier", "ev_factor", "ev_held_s"]),
+    # (C3NORT: the light on the screen once a second, in a line every 30 s: the medians of its seconds.)
+    ("screenlight", "replacement counters: the light on the screen", None, None),  # parsed by screenlight()
     ("speed", "game speed:", re.compile(r", " + NUM + r" fps, step now " + NUM + " ms"), ["fps", "step_ms"]),
     # (C2FG: frame generation's line every 5 s: the title's presents a second, those generating,
     # Streamline's frames per generating present, shown a second and its ratio to the title's.)
@@ -641,16 +659,16 @@ def meters_worst(run: "Run", w: int, n: int = 3) -> list[str]:
                f"{sum(d.get('pw_unfinished', 0) for d in heads):.0f} read before the card finished; host time median "
                f"{statistics.median(host or [0.0]):.1f} ms, max {max(host or [0.0]):.1f} ms); who lines:"
                if heads else "pixel watches: none (VICTORY_PIXEL_WATCH=1 not set)")
-    out += [f"  {t}s {msg[msg.index('pixel watch'):][:220]}" for t, msg in watches[:6]]
+    out += [f"  {t}s {msg[msg.index('pixel watch'):]}" for t, msg in watches[:6]]
     named = [(t, msg) for t, _l, _g, msg in run.lines if t >= w and "pixel watch" in msg and "made dark by #" in msg and "(call " in msg]
-    out += [f"  named to a call: {t}s {msg[msg.index('pixel watch'):][:220]}" for t, msg in named[:4]]
+    out += [f"  named to a call: {t}s {msg[msg.index('pixel watch'):]}" for t, msg in named[:4]]
     # (C2PIC) the meters' watches' traces: their heads, then the working textures they name.
     traces = [(t, msg) for t, _l, _g, msg in run.lines if t >= w and "pixel watch" in msg and " trace " in msg]
     if traces:
         heads_t = [x for x in traces if "trace (" in x[1]]
         found = [x for x in heads_t if "shows no" not in x[1]]
         out.append(f"pixel watch traces: {len(heads_t)} meters' watches, {len(found)} saw the fault; their lines:")
-        out += [f"  {t}s {msg[msg.index('pixel watch'):][:300]}" for t, msg in traces[:12]]
+        out += [f"  {t}s {msg[msg.index('pixel watch'):]}" for t, msg in traces[:12]]
     return out
 
 
@@ -1841,7 +1859,51 @@ def hitches(msg: str) -> dict:
     return out
 
 
-PARSERS = {"mapparts": mapparts, "longframe": longframe, "hitches": hitches, "pace": pace, "bursts": bursts, "callparts": callparts, "rtstray": rtstray, "rtchurn": rtchurn, "rttlases": rttlases, "rtlists": rtlists, "uploads": uploads, "rtchanges": rtchanges, "leafinputs": leafinputs, "rtbuilder": rtbuilder, "rtcheck": rtcheck, "rtprobe": rtprobe, "recording": recording, "joins": joins, "cmdpool": cmdpool, "memmap": memmap, "checks": checks, "poolcensus": poolcensus, "split": split, "census": census, "time": timing, "readset": readset, "geometry": geometry, "evenwatch": evenwatch, "pagecheck": pagecheck, "cardsplit": cardsplit, "submits": submits, "waits": waits, "meters": meters, "pixelwatch": pixelwatch}
+def light_series(msg: str) -> tuple[int, dict[str, list[float | None]]]:
+    """(C3NORT) The once-a-second series of a counters' line: how many it says it has (`n`), and each by name
+    ("values" for the room's mean light); None where the pass did not run."""
+    n = re.search(r" n=(\d+)", msg)
+    out: dict[str, list[float | None]] = {}
+
+    def values(text: str) -> list[float | None]:
+        return [None if v == "-" else float(v) for v in text.split()]
+
+    if m := re.search(r' values="([^"]*)"', msg):
+        out["room_mean"] = values(m.group(1))
+    if m := re.search(r' means="([^"]*)"', msg):
+        for part in m.group(1).split("; "):
+            name, _, text = part.partition(": ")
+            out[name] = values(text)
+    return int(n.group(1)) if n else 0, out
+
+
+def cell_series(msg: str) -> tuple[int, dict[str, list[float | None]]]:
+    """(C3NORT) The once-a-second series of the line of the rooms' cells: how many it says it has, then the camera's room
+    (None: in none; room_light is that room's, so two rooms' lights are not to be compared), the cells in use, the light of the camera's room (None: in none, or not known) and the outside's (None: not known)."""
+    n = re.search(r" n=(\d+)", msg)
+    out: dict[str, list[float | None]] = {"cam_room": [], "room_cells": [], "room_light": [], "outside": []}
+    m = re.search(r' values="([^"]*)"', msg)
+    for v in (m.group(1).split() if m else []):
+        _rooms, cells, _seen, room, light, outside = v.split("/")
+        out["cam_room"].append(float(int(room, 16)) or None)
+        out["room_cells"].append(float(cells))
+        out["room_light"].append(float(light) or None)
+        out["outside"].append(float(outside) or None)
+    return int(n.group(1)) if n else 0, out
+
+
+def screenlight(msg: str) -> dict | None:
+    """(C3NORT) The medians of one line of the light on the screen; a 0 is a kind no point showed."""
+    n, series_ = light_series(msg)
+    out = {}
+    for name, v in series_.items():
+        seen = [x for x in v if x]
+        if len(v) == n and seen:
+            out["scr_" + name] = statistics.median(seen)
+    return out or None
+
+
+PARSERS = {"screenlight": screenlight, "mapparts": mapparts, "longframe": longframe, "hitches": hitches, "pace": pace, "bursts": bursts, "callparts": callparts, "rtstray": rtstray, "rtchurn": rtchurn, "rttlases": rttlases, "rtlists": rtlists, "uploads": uploads, "rtchanges": rtchanges, "leafinputs": leafinputs, "rtbuilder": rtbuilder, "rtcheck": rtcheck, "rtprobe": rtprobe, "recording": recording, "joins": joins, "cmdpool": cmdpool, "memmap": memmap, "checks": checks, "poolcensus": poolcensus, "split": split, "census": census, "time": timing, "readset": readset, "geometry": geometry, "evenwatch": evenwatch, "pagecheck": pagecheck, "cardsplit": cardsplit, "submits": submits, "waits": waits, "meters": meters, "pixelwatch": pixelwatch}
 
 
 class Run:
@@ -1980,12 +2042,12 @@ def warnings(run: Run, limit: int = 1000) -> list[str]:
     groups: dict[str, list] = {}
     for t, lvl, tgt, msg in run.lines:
         if lvl in ("WARN", "ERROR"):
-            key = f"{lvl} {tgt}: " + re.sub(r"0x[0-9a-fA-F]+|\d+(\.\d+)?", "#", msg)[:140]
+            key = f"{lvl} {tgt}: " + re.sub(r"0x[0-9a-fA-F]+|\d+(\.\d+)?", "#", msg)
             g = groups.setdefault(key, [0, t])
             g[0] += 1
     for t, line in run.raw:
         if RAW_HEAD.search(line) and not line.startswith("#"):
-            key = "RAW (unstamped): " + re.sub(r"\d+(\.\d+)?", "#", line)[:140]
+            key = "RAW (unstamped): " + re.sub(r"\d+(\.\d+)?", "#", line)
             g = groups.setdefault(key, [0, t])
             g[0] += 1
     rows = sorted(groups.items(), key=lambda kv: -kv[1][0])
@@ -2009,10 +2071,10 @@ def summary(tag: str, after: int | None = None) -> str:
     # (C2PACE round 14: core 2's window, and how it was found; none: the run is not valid.)
     for _t, _lvl, _tgt, msg in run.lines:
         if "core 2: NO WINDOW" in msg or "no room for the window of graphics memory" in msg:
-            out.append("  RUN INVALID: core 2 had no window (" + msg[:200] + ")")
+            out.append("  RUN INVALID: core 2 had no window (" + msg + ")")
             break
         if "goes into one window" in msg:
-            out.append("  core 2 window: " + msg[msg.index("goes into one window") + len("goes into one window"):].strip()[:120])
+            out.append("  core 2 window: " + msg[msg.index("goes into one window") + len("goes into one window"):].strip())
             break
     # (The world medians, one line per figure. C2PACE round 14 dropped this line by mistake; restored 2026-12-05.)
     out += [f"  {k:<16} {stats(c[k])}" for k in keys_of(c)]
@@ -2031,7 +2093,7 @@ def summary(tag: str, after: int | None = None) -> str:
     lost = [(t, msg) for t, _lvl, _tgt, msg in run.lines if REMOVED.search(msg)] + [(t, line) for t, line in run.raw if REMOVED.search(line)]
     if lost:
         t, msg = min(lost, key=lambda x: x[0])
-        out.append(f"  DEVICE REMOVED at {t} s ({len(lost)} lines): {msg[:300]}")
+        out.append(f"  DEVICE REMOVED at {t} s ({len(lost)} lines): {msg}")
     out.append("warnings and errors (by kind, numbers as #):")
     out += ["  " + w_ for w_ in warnings(run)] or ["  none"]
     return "\n".join(out)
@@ -2354,7 +2416,97 @@ def card_phases(tag: str, top: int = 12) -> str:
     return "\n".join(out)
 
 
-def grep(tag: str, pattern: str, limit: int = 20, width: int = 300, after: int | None = None) -> str:
+def cut(text: str, width: int) -> str:
+    """`text` to `width` characters, with "…" where it was cut (a cut number read as a whole one
+    once made a growing counter look like it fell, c3nort58play)."""
+    return text if width <= 0 or len(text) <= width else text[:width] + "…"
+
+
+COUNTER_SUMS = re.compile(r"(?<![\w=])([a-z][a-z0-9_]*)=(\d+)(?=\s|$)")
+COUNTER_HASH = re.compile(r"\bhash=\"?([0-9a-f]{16})")
+
+
+def block_growth(seen: list[tuple[int, int, dict[str, int]]], t: int) -> dict[str, int]:
+    """(ghost59) A hash's merged blocks (first and last second, sums): each name's growth in the entry that holds
+    second `t`, since the entry before it that has the name; a name without one before is left out."""
+    at = next((i for i, (a, b, _s) in enumerate(seen) if a <= t <= b), None)
+    if at is None:
+        return {}
+    out = {}
+    for n, v in seen[at][2].items():
+        before = next((s[n] for _a, _b, s in reversed(seen[:at]) if n in s), None)
+        if before is not None:
+            out[n] = v - before
+    return out
+
+
+def counters(tag: str, which: str, after: int | None = None) -> str:
+    """A replacement's `replacement counters` lines, picked by `byte=` (0x...) or `hash=`, read whole:
+    each sum, its growth since the line before, and every check as the line gives it. Growth per line
+    is the window's figure: the sums are since the start."""
+    run = Run(tag)
+    key = ("byte=" if which.lower().startswith("0x") else "hash=") + which.lower()
+    rows: list[tuple[int, dict[str, int], str, set[str]]] = []  # a hash's blocks log a line each, at one second: merged
+    # ghost59: every block of each hash by second, whichever `which` picks, for the checks across two blocks.
+    blocks: dict[str, list[tuple[int, int, dict[str, int]]]] = {}
+    for t, _lvl, _tgt, msg in run.lines:
+        if "replacement counters" not in msg:
+            continue
+        part = msg.split(" sums=", 1)
+        if len(part) < 2:
+            continue
+        sums_text, _, checks = part[1].partition(" checks=")
+        sums = {k: int(v) for k, v in COUNTER_SUMS.findall(sums_text)}
+        h = m.group(1) if (m := COUNTER_HASH.search(msg)) else ""
+        seen = blocks.setdefault(h, [])
+        # One second's blocks are microseconds apart: across a second's edge, the next second takes the rest.
+        if seen and t - seen[-1][1] <= 1 and not set(seen[-1][2]) & set(sums):
+            seen[-1] = (seen[-1][0], t, {**seen[-1][2], **sums})
+        else:
+            seen.append((t, t, sums))
+        if (after is not None and t < after) or not re.search(re.escape(key) + r"(?=\s|$)", msg.lower()):
+            continue
+        if rows and rows[-1][0] == t:
+            rows[-1] = (t, {**rows[-1][1], **sums}, ", ".join(c for c in (rows[-1][2], checks) if c), rows[-1][3] | {h})
+        else:
+            rows.append((t, sums, checks, {h}))
+    if not rows:
+        return f"no `replacement counters` line with {key} in {tag}"
+    names = list(dict.fromkeys(n for _t, sums, _c, _h in rows for n in sums))
+    out = [f"{tag}: {len(rows)} lines with {key}; sums since the start, then (+growth since the line before)"]
+    before: dict[str, int] = {}
+    for t, sums, checks, hashes in rows:
+        cells = []
+        for n in names:
+            v = sums.get(n)
+            if v is None:
+                cells.append(f"{n}=-")
+                continue
+            grow = v - before[n] if n in before else None
+            cells.append(f"{n}={v}" + (f" (+{grow})" if grow is not None else ""))
+        grows = {n: sums[n] - before[n] for n in names if n in sums and n in before}
+        ratio = []
+        for a in names:
+            for b in names:
+                if a != b and a.split("_")[0] == b.split("_")[0] and names.index(a) > names.index(b) and grows.get(b):
+                    ratio.append(f"{a}/{b} {grows.get(a, 0) / grows[b]:.3f}")
+        out.append(f"{t:>5}s " + "  ".join(cells) + (f"\n       window: " + ", ".join(ratio) if ratio else ""))
+        failed = [c.strip() for c in checks.split(", ") if c.strip() and "passed" not in c and c.strip() != "none stated"]
+        # settle73: 34fb's pixels answered from this frame's places (resolve_now) are some of those asked
+        # (resolve_unsettled). They are two blocks (0x638 and 0x478) of one hash: both blocks' growth of the same second,
+        # whichever block `which` picked; none where one is absent.
+        for h in sorted(hashes):
+            g = block_growth(blocks.get(h, []), t)
+            if "resolve_now" in g and "resolve_unsettled" in g and g["resolve_now"] > g["resolve_unsettled"]:
+                failed.append(f"resolve_now growth {g['resolve_now']} > resolve_unsettled"
+                              f" growth {g['resolve_unsettled']}" + (f" (hash {h})" if len(hashes) > 1 else ""))
+        if failed:
+            out.append("       CHECK " + "; ".join(failed))
+        before = {**before, **sums}
+    return "\n".join(out)
+
+
+def grep(tag: str, pattern: str, limit: int = 20, width: int = 0, after: int | None = None) -> str:
     run = Run(tag)
     rx = re.compile(pattern)
     out = []
@@ -2362,16 +2514,19 @@ def grep(tag: str, pattern: str, limit: int = 20, width: int = 300, after: int |
         if after is not None and t < after:
             continue
         if rx.search(msg) or rx.search(tgt):
-            out.append((t, f"{t:>4}s {lvl} {tgt}: {msg[:width]}"))
+            out.append((t, f"{t:>4}s {lvl} {tgt}: {cut(msg, width)}"))
     for t, line in run.raw:  # unstamped lines too (exceptions, stacks, the removal journal)
         if (after is None or t >= after) and rx.search(line):
-            out.append((t, f"{t:>4}s RAW {line[:width]}"))
+            out.append((t, f"{t:>4}s RAW {cut(line, width)}"))
     out = [s for _t, s in sorted(out, key=lambda ts: ts[0])]
     shown = out[-limit:] if limit else out
-    return (f"{len(out)} lines match; the last {len(shown)}:\n" if len(out) > len(shown) else "") + "\n".join(shown)
+    cuts = sum(1 for s in shown if s.endswith("…"))
+    head = f"{len(out)} lines match; the last {len(shown)}" if len(out) > len(shown) else f"{len(out)} lines match"
+    head += f"; {cuts} of them cut at {width} characters (width 0: whole)" if cuts else "; whole lines"
+    return head + ":\n" + "\n".join(shown)
 
 
-def named(tag: str, marker: str, pattern: str, limit: int = 20, width: int = 400, after: int | None = None) -> str:
+def named(tag: str, marker: str, pattern: str, limit: int = 20, width: int = 0, after: int | None = None) -> str:
     """The items a line names after its "first: " (split at " | "), of lines holding `marker`, that
     match `pattern`; the same item text counted once (C2PIC: the page check's named pages)."""
     run = Run(tag)
@@ -2386,7 +2541,7 @@ def named(tag: str, marker: str, pattern: str, limit: int = 20, width: int = 400
                 seen[item] = (n + 1, first)
     items = sorted(seen.items(), key=lambda kv: kv[1][1])
     shown = items[-limit:] if limit else items
-    return f"{len(items)} items match; the last {len(shown)}:\n" + "\n".join(f"{first:>4}s x{n} {item[:width]}" for item, (n, first) in shown)
+    return f"{len(items)} items match; the last {len(shown)}:\n" + "\n".join(f"{first:>4}s x{n} {cut(item, width)}" for item, (n, first) in shown)
 
 
 def runs(count: int = 12) -> str:
@@ -2491,7 +2646,7 @@ def comparable(r: dict) -> bool:
 def bench(tag: str) -> str:
     rows, summary, marks = bench_lines(tag)
     word = lambda m: m.split("s ", 1)[-1].split(" ", 1)[0]
-    out = [m[:300] for m in marks if word(m) == "start"][:1]
+    out = [m for m in marks if word(m) == "start"][:1]
     if not rows:
         return "\n".join(out + ["no `bench: result` lines (no benchmark, or the host predates them)"] + marks[-8:])
     out.append(f"{'seq':>4} {'p':>2} {'spot':<14} {'phase':<7} {'secs':>5} {'frames':>6} {'avg':>6} {'p50':>6} {'p99':>6} {'max':>7} "
@@ -2516,7 +2671,7 @@ def bench(tag: str) -> str:
                    f"{r.get('draws', '-'):>6} {r.get('drops', '-'):>6} {r.get('vram_gb', '-'):>5} {r.get('ram_gb', '-'):>5} "
                    f"{r.get('pipelines_building', '-'):>7} {flag}")
     out += [""] + summary
-    out += [m[:300] for m in marks if word(m) in ("done", "aborted")]
+    out += [m for m in marks if word(m) in ("done", "aborted")]
     return "\n".join(out)
 
 
@@ -3102,6 +3257,311 @@ def sixty_passes(tag: str) -> str:
     return "\n".join(out)
 
 
+# (C3NORT) The columns of `light`: the room's mean (b48d's fill) and meter.hlsli's means.
+LIGHT_COLS = ["cam_room", "room_cells", "room_light", "outside", "room_mean", "room_bounce", "room_lit", "out_bounce", "out_lit", "sky_lit", "store_scale"]
+
+
+def light(tag: str) -> str:
+    """(C3NORT) By 5 s after the load: the EV, the room's mean light and the light on the screen (medians of their
+    seconds), then the openings' lines, the clock's steps and what failed. The counters' lines give a value a second
+    up to the line's own time, the last one last, so a value's second is right to about 2 s."""
+    run = Run(tag)
+    load = [t for t, _l, _g, msg in run.lines if "clock: the save's world clock" in msg and " applied as " in msg]
+    zero = load[-1] if load else 0
+    rows: dict[int, dict[str, list[float]]] = {}
+    bad, failed, evs, checked = [], 0, [], 0
+
+    def put(t: float, name: str, v: float) -> None:
+        rows.setdefault(int((t - zero) // 5), {}).setdefault(name, []).append(v)
+
+    held: list[float] = []
+    for t, name, d in run.records:
+        if name == "exposure" and t >= zero:
+            put(t, "ev", d["ev"])
+            evs.append(d["ev"])
+            if "ev_held_s" in d:  # phone59 on
+                put(t, "ev_held", d["ev_held_s"])
+                held.append(d["ev_held_s"])
+    marks, cuts = [], []
+    for t, lvl, _g, msg in run.lines:
+        if "er is brighter), multiplier" in msg:
+            checked += 1
+            failed += "checks FAILED" in msg
+        cells = msg.startswith("replacement counters: the rooms' cells")
+        if cells or msg.startswith(("replacement counters: the light on the screen", "replacement counters: the room's mean light")):
+            n, named_ = cell_series(msg) if cells else light_series(msg)
+            if cells and (j := re.search(r" jumps=(\d+)", msg)):
+                far = re.search(r" far=(\d+)", msg)  # ghost59 on: the cuts over 4 m
+                cuts.append(f"{t - zero} s {j.group(1)}" + (f" (far {far.group(1)})" if far else ""))
+            for name, v in named_.items():
+                if len(v) != n:
+                    bad.append(f"{t - zero} s: {name} has {len(v)} values, the line says {n}: left out")
+                    continue
+                for i, x in enumerate(v):
+                    at = t - (n - 1 - i)
+                    if x is not None and at >= zero:
+                        put(at, name, x)
+        elif "rooms' openings" in msg or msg.startswith("clock: step") or (msg.startswith("exposure: ") and lvl == "WARN"):
+            marks.append((t, lvl, msg))
+    out = [f"run {os.path.basename(run.path)}: seconds after " + (f"the load's clock ({zero} s of the log)" if load else "the log's start (no load's clock: VICTORY_CLOCK unset)"),
+           "EV: higher is brighter; ev_held: the most seconds the EV's two slots held their bits (phone59); the others before "
+           "the exposure and the store scale (medians of 5 s; - none)",
+           "    s " + "".join(f"{c:>12}" for c in ["ev", "ev_held", *LIGHT_COLS])]
+    pick = {"cam_room": statistics.median_low, "ev_held": max}
+    for k in sorted(rows):
+        out.append(f"{5 * k:>5} " + "".join(f"{pick.get(c, statistics.median)(rows[k][c]):>12.4g}" if rows[k].get(c) else f"{'-':>12}" for c in ["ev", "ev_held", *LIGHT_COLS]))
+    if not rows:
+        out.append("  none: no exposure line and no counters' series after the load")
+    out.append(f"exposure: {checked} lines, {failed} with checks FAILED" + (f", EV {min(evs):g} to {max(evs):g} after the load" if evs else "")
+               + (f", the EV the same bits for {max(held):g} s at most" if held else ""))
+    if cuts:
+        out.append("the camera's cuts since the start, by line: " + ", ".join(cuts)
+                   + (" (far: those over 4 m, which alone stop 34fb's seed)" if any("(far " in c for c in cuts) else ""))
+    out += bad
+    # sky74: the view's turns against the room's light: in each 5 s window with the camera in one room (3 seconds or more)
+    # at one world clock (the exposure lines' minute, this window and the one before), max / min of the seconds'
+    # room_light and outside (until sky74 the outside's light was the view's rays' mean: c3nort72play room 289 at noon
+    # 1.25-1.74 in windows with turns).
+    clocks: dict[int, set[str]] = {}
+    for t, _lvl, _g, msg in run.lines:
+        if msg.startswith("exposure: ") and (c := re.search(r"world clock (\d+:\d+)", msg)):
+            clocks.setdefault(int((t - zero) // 5), set()).add(c.group(1))
+    spread = []
+    for k in sorted(rows):
+        r = rows[k]
+        rl, ou = r.get("room_light", []), r.get("outside", [])
+        if len(clocks.get(k, set()) | clocks.get(k - 1, set())) > 1:
+            continue
+        if len(set(r.get("cam_room", []))) == 1 and len(rl) >= 3 and len(ou) >= 3 and min(rl) > 0 and min(ou) > 0:
+            spread.append((5 * k, max(rl) / min(rl), max(ou) / min(ou)))
+    if spread:
+        worst = max(spread, key=lambda s: s[1])
+        tenth = sorted(s[1] for s in spread)[int(0.9 * (len(spread) - 1))]
+        out.append(f"sky74: in one room at one clock, max/min of a 5 s window ({len(spread)} windows): room_light median "
+                   f"{statistics.median(s[1] for s in spread):.3g}, 90 % {tenth:.3g}, at most {worst[1]:.3g} ({worst[0]} s); "
+                   f"outside median {statistics.median(s[2] for s in spread):.3g}, at most {max(s[2] for s in spread):.3g}")
+    # dome76: the dome's outside light against what it is made of, the title's miss light of 06bb's rays in the same
+    # counters' window (title_luma_marched_x1024 / marched, stored units x1024, over the window's store scale). The two
+    # differ by the share of rays that go up and their tint (c3nort72play 0.8-1.4); c3nort74play's runaway was 3-13 with
+    # the title's own flat.
+    marched: list[tuple[float, int, int]] = []
+    for t, _lvl, _g, msg in run.lines:
+        if "replacement counters" in msg and "hash=06bb6e728c7c99bf" in msg and " byte=0x100 " in msg:
+            sums = {k: int(v) for k, v in COUNTER_SUMS.findall(msg.split(" sums=", 1)[-1].partition(" checks=")[0])}
+            if "marched" in sums and "title_luma_marched_x1024" in sums:
+                marched.append((t - zero, sums["marched"], sums["title_luma_marched_x1024"]))
+    against = []
+    for (t0, n0, l0), (t1, n1, l1) in zip(marched, marched[1:]):
+        ks = [k for k in rows if t0 <= 5 * k < t1]
+        ou = [x for k in ks for x in rows[k].get("outside", [])]
+        sc = [x for k in ks for x in rows[k].get("store_scale", [])]
+        if n1 > n0 and l1 > l0 and ou and sc and statistics.median(sc) > 0:
+            title = (l1 - l0) / (n1 - n0) / 1024.0 / statistics.median(sc)
+            against.append((t1, statistics.median(ou) / title, max(ou) / title))
+    if against:
+        out.append("dome76: the outside's light over the title's miss light of 06bb's rays, by counters' window (median, most): "
+                   + ", ".join(f"{t:.0f} s {a:.2g}/{b:.2g}" for t, a, b in against))
+    # The openings' lines in full are long: their figures, and the first openings.
+    said = [m for m in marks if "openings to the outside" in m[2]]
+    for t, _lvl, msg in [m for m in marks if m not in said]:
+        out.append(f"{t - zero:>5} s {msg}")
+    for t, _lvl, msg in said[:6] + (said[-1:] if len(said) > 6 else []):
+        figures = " ".join(f"{k}={v}" for k, v in re.findall(r" (n|used|instances|title_list|in_title_list|against_centre|differ)=(\S+)", msg))
+        what = msg.split(" openings=", 1)[-1]
+        out.append(f"{t - zero:>5} s openings: {figures}: {cut(what, 420)}")
+    if len(said) > 7:
+        out.append(f"      ({len(said)} openings lines; the first 6 and the last shown; grep 'openings to the outside' for every one whole)")
+    return "\n".join(out)
+
+
+def _fit(rows: list[tuple[tuple, float, float]]) -> list[dict]:
+    """Least squares of `value = mean + the levels' effects` over rows of (levels, value, weight), by
+    turns (each factor's effects the weighted means of what the others leave); each factor's effects."""
+    n = len(rows[0][0])
+    eff: list[dict] = [{} for _ in range(n)]
+    for _ in range(200):
+        for k in range(n):
+            acc: dict = {}
+            for lv, v, w in rows:
+                a = acc.setdefault(lv[k], [0.0, 0.0])
+                a[0] += w * (v - sum(eff[j].get(lv[j], 0.0) for j in range(n) if j != k))
+                a[1] += w
+            eff[k] = {lev: a[0] / a[1] for lev, a in acc.items()}
+    return eff
+
+
+WINDOW_FIELDS = ("frame_ms", "rec_active", "rec_even", "rec_long_start", "rec_tail", "wait_rec", "tick", "jobs_sum",
+                 "rec_off", "submit", "card_busy", "card_idle", "sys_busy", "sys_other", "marks")
+
+
+def windows(tag: str, lead: int = 1) -> str:
+    """C3READY: a bench whose cuts changed every 5 s (`Run-Bench -Windows`): the frames (the frame
+    table's `cuts`, travel and the first `lead` passes left out, and 0.3 s after each change) by state,
+    compared at the same place of the path: interval = state + place (2.5 s of the flight) + pass, each
+    piece of one state in one place weighed by its time. `+-` is twice the standard error, from what is
+    left of each 5 s stretch. Then the sixty line's fields and the `ready` line by the state held."""
+    import csv
+    path = os.path.join(LOGS, f"bench-{tag}-frames.csv")
+    if not os.path.exists(path):
+        return f"no {path}"
+    cells: dict[tuple, list[float]] = {}
+    last = None
+    stretch, since = 0, 0.0
+    front: dict[int, list[int]] = {}
+    with open(path, newline="", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            try:
+                p, ms, at, bits = int(r["pass"]), float(r["interval_ms"]), float(r["ms"]), int(r["cuts"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if (p, bits) != last:
+                last, stretch, since = (p, bits), stretch + 1, 0.0
+            since += ms
+            if r["phase"] == "travel" or p <= lead:
+                continue
+            front.setdefault(p, []).append(1 if r.get("front") == "1" else 0)
+            if since > 300:
+                cells.setdefault((bits, (r["phase"], int(at // 2500)), p, stretch), []).append(ms)
+    if not cells:
+        return f"{tag}: no frames with their cuts"
+    # A piece's mean frame, weighed by the time flown in it.
+    rows = [((b, pl, p), sum(v) / len(v), sum(v)) for (b, pl, p, _s), v in cells.items() if len(v) >= 5]
+    eff = _fit(rows)
+    states = sorted({r[0][0] for r in rows})
+    base = states[0]
+    # What is left of each stretch once place and pass are out: the spread the states are judged by.
+    left: dict[tuple, list[float]] = {}
+    for (b, pl, p, s), v in cells.items():
+        if len(v) >= 5:
+            rest = sum(v) / len(v) - eff[1].get(pl, 0.0) - eff[2].get(p, 0.0)
+            a = left.setdefault((b, s), [0.0, 0.0])
+            a[0] += rest * sum(v)
+            a[1] += sum(v)
+    by: dict[int, list[float]] = {}
+    for (b, _s), (x, w) in left.items():
+        by.setdefault(b, []).append(x / w)
+
+    def err(b: int) -> float:
+        v = by[b]
+        return statistics.stdev(v) / len(v) ** 0.5 if len(v) > 1 else float("nan")
+
+    run = Run(tag)
+    named: dict[str, int] = {}
+    for _t, _l, _g, msg in run.lines:
+        m = re.match(r"sixty: larp's recording cuts: .*windows: (\S+) a line", msg)
+        if m:
+            named = {w: i for i, w in enumerate(m.group(1).split(","))}
+    out = [f"{tag}: cuts by 5 s, passes after {lead}; the states asked for: " + (", ".join(named) or "?"),
+           f"  {'bits':>11} {'stretches':>9} {'s':>6} {'frames':>7} {'mean ms':>8} {'p50':>6} {'p99':>6} {'>50/min':>8} "
+           f"{'against':>11} {'ms':>7} {'+-':>5}"]
+    for b in states:
+        v = sorted(x for k, c in cells.items() if k[0] == b for x in c)
+        secs = sum(v) / 1e3
+        line = (f"  {b:>#11x} {len(by[b]):>9} {secs:>6.1f} {len(v):>7} {sum(v) / len(v):>8.2f} {v[len(v) // 2]:>6.1f} "
+                f"{v[min(len(v) - 1, int(.99 * len(v)))]:>6.1f} {sum(x > 50 for x in v) / secs * 60:>8.1f}")
+        for other in [s for s in states if s < b]:
+            d = eff[0][b] - eff[0][other]
+            line += f" {other:>#11x} {d:>+7.2f} {2 * (err(b) ** 2 + err(other) ** 2) ** .5:>5.2f}"
+        out.append(line)
+    out.append("  window in front, share of frames by pass: " + " ".join(f"{p}:{sum(v) / len(v):.2f}" for p, v in sorted(front.items())))
+    began = {}
+    for t, _l, _g, msg in run.lines:
+        m = re.match(r"sixty: cuts for bench pass (\d+):", msg)
+        if m:
+            began[int(m.group(1))] = t
+    start = began.get(lead + 1, 0)
+    held: dict[str, list[dict]] = {}
+    for d in sixty_lines(run, start + 10):
+        held.setdefault(d.get("cuts", "?"), []).append(d)
+    held.pop("mixed", None)
+    short = {w: w if len(w) < 24 else "+".join(x for x in w.split("+") if not all(x in o.split("+") for o in held)) or "(common)" for w in held}
+    out += ["", "the sixty line's windows by the cuts held (mean +- twice its error; a hint only: travel included, not matched by place):",
+            f"  {'':<16}" + "".join(f"{short[w][:18] + ' n' + str(len(held[w])):>22}" for w in held)]
+
+    def cell(v: list[float]) -> str:
+        e = 2 * statistics.stdev(v) / len(v) ** .5 if len(v) > 1 else 0.0
+        return f"{statistics.fmean(v):>13.2f} +-{e:>6.2f}" if v else f"{'-':>22}"
+
+    for k in WINDOW_FIELDS:
+        out.append(f"  {k:<16}" + "".join(cell([float(d[k]) for d in held[w] if re.fullmatch(r"-?[\d.]+", d.get(k, ""))]) for w in held))
+    for field, place in (("top_rec", "0x1443c433c"), ("top_update", "0x14509898d"), ("top_update", "0x1405df645")):
+        vals = {w: [float(m.group(1)) for d in held[w] if (m := re.search(place + r":([\d.]+)", d.get(field, "")))] for w in held}
+        out.append(f"  {place[2:] + ' ' + field[4:]:<16}" + "".join(cell(vals[w]) for w in held))
+    out.append("  jobs at         " + "".join(f"{','.join(sorted({x for d in held[w] for x in re.findall(r'jobs@-?[0-9]+x[0-9]+', d.get('prio', ''))}))[:40]:>42}" for w in held))
+    ready: dict[str, list[dict]] = {}
+    bad = 0
+    for t, _l, _g, msg in run.lines:
+        if t >= start + 10 and (m := re.search(r"c3dropit ready: (.*)", msg)):
+            d = dict(re.findall(r"([a-z_]+)=(\S+)", m.group(1)))
+            ready.setdefault(d.get("on", "?"), []).append(d)
+            bad += d.get("check") != "ok"
+    if ready:
+        out += ["", f"the ready line (medians by on=; checks not ok: {bad}):"]
+        for k in next(iter(ready.values()))[0]:
+            if k in ("on", "check", "picked"):
+                continue
+            out.append(f"  {k:<16}" + "".join(f"{on + '=' + format(statistics.median(float(d[k]) for d in ds if k in d), '.10g'):>16}" for on, ds in sorted(ready.items())))
+        if "1" in ready:
+            out.append("  picked, the last line with it on: " + ready["1"][-1].get("picked", "-"))
+    return "\n".join(out)
+
+
+def dropit(tag: str, only: str | None = None) -> str:
+    """The ports' own lines (`c3dropit <name>: key=value ...`, docs/topics/dropit-ports.md), per pass of
+    a bench: each number's median over the windows wholly inside the pass (a pass begins at its line
+    `sixty: cuts for bench pass <n>: <state>`; its first 10 s are left out: the teleport and what a
+    cut hands back), words as they stand, and every check that did not say ok. `only`: one line's
+    name. Without passes the whole run is one."""
+    run = Run(tag)
+    passes: list[tuple[int, int, str]] = []
+    got: dict[str, dict[int, dict[str, list[str]]]] = {}
+    bad: list[str] = []
+    for t, _lvl, _tgt, msg in run.lines:
+        m = re.match(r"sixty: cuts for bench pass (\d+): (\S+)", msg)
+        if m:
+            passes.append((t, int(m.group(1)), m.group(2)))
+            continue
+        m = re.search(r"c3dropit ([a-z]+): (.*)", msg)
+        if not m or (only and m.group(1) != only):
+            continue
+        name, rest = m.group(1), m.group(2)
+        pairs = re.findall(r"([a-z_0-9]+)=(\S+)", rest)
+        cut = dict(pairs).get("cut")
+        name = f"{name} {cut}" if cut else name
+        at = passes[-1] if passes else (0, 0, "-")
+        check = dict(pairs).get("check", "ok")
+        if check != "ok":
+            bad.append(f"  {t:>5} s pass {at[1]} {name}: check={check}")
+        if passes and t - at[0] < 15:
+            continue
+        for k, v in pairs:
+            if k not in ("check", "cut"):
+                got.setdefault(name, {}).setdefault(at[1], {}).setdefault(k, []).append(v)
+    if not got:
+        return f"{tag}: no `c3dropit` lines" + (f" named {only}" if only else "")
+    seen = {p: st for _t, p, st in passes} or {0: "-"}
+    out = [f"{tag}: medians by pass; passes: " + ", ".join(f"{p} {st}" for p, st in seen.items())]
+    for name in sorted(got):
+        by = got[name]
+        cols = sorted(by)
+        out += ["", f"{name}:", f"  {'':<22}" + "".join(f"{'p' + str(c):>12}" for c in cols)]
+        for k in dict.fromkeys(k for c in cols for k in by[c]):
+            row = []
+            for c in cols:
+                vs = by[c].get(k, [])
+                nums = [float(v) for v in vs if re.fullmatch(r"-?\d+(\.\d+)?", v)]
+                if not vs:
+                    row.append("-")
+                elif len(nums) == len(vs):
+                    row.append(f"{statistics.median(nums):.10g}")
+                else:
+                    row.append(max(set(vs), key=vs.count)[:40])
+            if any(v not in ("0", "-") for v in row):
+                out.append(f"  {k:<22}" + "".join(f" {v:>11}" for v in row))
+    out += ["", f"checks that did not say ok: {len(bad)}"] + bad[:20]
+    return "\n".join(out)
+
+
 _FRESH: dict = {}
 
 
@@ -3164,15 +3624,16 @@ def mcp_main() -> None:
         return _fresh().card_phases(tag, top)
 
     @app.tool()
-    def run_grep(tag: str, pattern: str, limit: int = 20, width: int = 300, after_s: int | None = None) -> str:
-        """Lines of a run's log matching a regex (message or target), colour codes stripped, each cut to
-        `width` characters, the last `limit` of them, with seconds from the log's start."""
+    def run_grep(tag: str, pattern: str, limit: int = 20, width: int = 0, after_s: int | None = None) -> str:
+        """Lines of a run's log matching a regex (message or target), colour codes stripped, WHOLE (width 0,
+        the default; a width > 0 cuts each to that many characters and marks the cut with "…", and the head says
+        how many were cut), the last `limit` of them (0: all), with seconds from the log's start."""
         return _fresh().grep(tag, pattern, limit, width, after_s)
 
     @app.tool()
-    def run_named(tag: str, marker: str, pattern: str, limit: int = 20, width: int = 400, after_s: int | None = None) -> str:
+    def run_named(tag: str, marker: str, pattern: str, limit: int = 20, width: int = 0, after_s: int | None = None) -> str:
         """The items lines holding `marker` name after "first: " (split at " | ") that match the regex
-        `pattern`, each text once with how often and when first, cut to `width` (C2PIC: e.g. marker
+        `pattern`, each text once with how often and when first, whole (a width > 0 cuts, marked "…") (C2PIC: e.g. marker
         "geometry bound fresh", pattern "PUT A PASS LATER")."""
         return _fresh().named(tag, marker, pattern, limit, width, after_s)
 
@@ -3215,6 +3676,33 @@ def mcp_main() -> None:
         median, quartiles and range, and the baseline's own passes against each other (noise floor)."""
         return _fresh().sixty_passes(tag)
 
+    @app.tool()
+    def run_light(tag: str) -> str:
+        """C3NORT: by 5 s after the load the title's exposure (on unless VICTORY_EXPOSURE_LOG=0; a higher EV is a
+        brighter picture; the seconds its EV held its bits), the room's mean light and the light on the screen before
+        the exposure (rooms', the outside's, the sky's), the camera's cuts (far: over 4 m), then the clock's steps, the rooms' openings and the checks that failed."""
+        return _fresh().light(tag)
+    def run_windows(tag: str, lead: int = 1) -> str:
+        """A bench whose cuts change every 5 s inside each pass (Run-Bench -Cuts a,b,c -Windows): the
+        states' frame times compared at the same places of the path with their error, then the sixty
+        line's fields and the `ready` line by state. `lead`: passes at the start left out."""
+        return _fresh().windows(tag, lead)
+
+    @app.tool()
+    def run_counters(tag: str, which: str, after_s: int | None = None) -> str:
+        """C3NORT: one replacement's `replacement counters` lines read whole (never cut at a width):
+        `which` is its byte (0x478, 0xdd0) or hash (34fb51b8a0312e82). Each sum since the start, its growth
+        since the line before, the windows' ratios of sums sharing a stem (resolve_seeded/resolve_young),
+        and every failed check."""
+        return _fresh().counters(tag, which, after_s)
+
+    @app.tool()
+    def run_dropit(tag: str, only: str | None = None) -> str:
+        """The lines of the ports from DropItLikeItsHot (`c3dropit <name>:`) as a table: each number's
+        median per bench pass, and every check that failed. `only`: one line's name (pass, quick, copies,
+        place, lean, order, side, wake, denorm, join, cells, bind, locks, card, tex, cpu)."""
+        return _fresh().dropit(tag, only)
+
     app.run()
 
 
@@ -3235,7 +3723,7 @@ def main(argv: list[str]) -> int:
             return int(v)
         return default
 
-    after, limit, width, until = opt("--after"), opt("--limit", 20), opt("--width", 300), opt("--until")
+    after, limit, width, until = opt("--after"), opt("--limit", 20), opt("--width", 0), opt("--until")
     op, args = argv[0], argv[1:]
     if op == "runs":
         print(runs(int(args[0]) if args else 12))
@@ -3268,10 +3756,18 @@ def main(argv: list[str]) -> int:
         print(sixty(args[0], after, exe))
     elif op == "sixty-passes":
         print(sixty_passes(args[0]))
+    elif op == "light":
+        print(light(args[0]))
+    elif op == "windows":
+        print(windows(args[0], int(args[1]) if len(args) > 1 else 1))
+    elif op == "dropit":
+        print(dropit(args[0], args[1] if len(args) > 1 else None))
     elif op == "pacing":
         print(pacing(args[0]))
     elif op == "presentmon":
         print(presentmon(args[0]))
+    elif op == "counters":
+        print(counters(args[0], args[1], after))
     else:
         print(__doc__)
         return 1

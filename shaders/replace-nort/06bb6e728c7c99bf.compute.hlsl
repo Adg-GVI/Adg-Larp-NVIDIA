@@ -17,8 +17,10 @@
 // vectors (table 0 +0x840) is decoded as CS_ResolveScreenSpace (130d3d04172e5456, the same sr_tracing table
 // layout) decodes its picture, times word 0 of table 0 +0x2c0, then scaled by word 1 as the miss light is: the
 // reflection. Not marched where the title's material choice puts the reflecting surface in front of the depth
-// buffer (gi_front: table 0 +0x980's depth in front of +0xfa0's). Without the inputs every ray keeps the
-// title's miss value.
+// buffer (gi_front: table 0 +0x980's depth in front of +0xfa0's, its class-31 pixels; round 78: never a glass pane,
+// glass77's pane_edge under it counted 0 in a 19-minute play). Without the inputs every ray keeps the
+// title's miss value. t243 is the title's picture of its instances this frame (the G-buffer's, as b48d reads it at
+// its table 4 +0xbe0; refl72): a pixel's room by its instance (gi.hlsli gi_in_room_px).
 // A run must show: this hash in the set's dispatch line, the t240/t241 input lines, and against c3nort4 at
 // suburbs-south no black or white blocks on the shop windows (the same shot, bench-3-suburbs-south-look.png).
 //
@@ -56,8 +58,20 @@ Texture2DArray<float4> heap_Texture2DArray_float4(uint i) { Texture2DArray<float
 Texture1D<float4> heap_Texture1D_float4(uint i) { Texture1D<float4> r = ResourceDescriptorHeap[i]; return r; }
 RWTexture2D<float4> heap_RWTexture2D_float4(uint i) { RWTexture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
 
-#define GI_COUNTS_AT 128u
+#define GI_COUNTS_AT 256u
+// refl72: t243 is the title's picture of its instances (gi.hlsli gi_in_room_px); a far step's hit is refined.
+#define GI_INSTANCES
+#define GI_REFINE 3u
 #include "gi.hlsli"
+// round 78 (room06bb): the title's openings of its rooms to the outside at t244 (the `openings` line of the .inputs
+// file), for the camera's segment to a pixel (openings.hlsli nort_beyond_opening) and the reflected ray from it
+// (nort_ray_out, r97: nort_look). roomcells.hlsli after it, as in b48d: rc_day_seen is the picture's light at an opening.
+#define NORT_PORTAL_NEAR 0.5f  // metres past an opening's plane from which a surface lies beyond it (b48d's margin)
+#include "openings.hlsli"
+#include "roomcells.hlsli"
+// round 78: the one runtime switch (LARP_NORT_FLAGS): bit 0 room06bb, bit 1 pane06bb; r91 bit 3 skyshare06bb; r94 bit 8
+// paneroom; r97 bit 5 doorsees06bb; off keeps the old picture.
+#include "flags.hlsli"
 
 // CGBJ C3NORT gi: set where the title's material choice finds the depth at table 4 +0x980 in front of the depth at
 // +0xfa0 (its class-31 pixels with bit 26 of the normal word): the reflecting surface is not the depth buffer's,
@@ -6054,12 +6068,224 @@ void comp_main()
             // The cache's light is decoded as CS_ResolveScreenSpace (130d3d04172e5456) decodes its picture (word 0 of
             // the raw view at table 4 +0x2c0, motion vectors at table 4 +0x840), then scaled by the word the title
             // scales its miss light by (_12806, word 1 of +0x2c0). Not marched where the title's material choice
-            // puts the reflecting surface in front of the depth buffer (gi_front).
+            // puts the reflecting surface in front of the depth buffer (gi_front), nor (bit 1) where it is a pane over it
+            // that the 3 x 3 rule did not find (gi_pane_own).
             GiCtx gi_ctx = gi_ctx_make(min(_578, 999999u), _591, _163, 2112u, gi_table_word(_163, 704u, 0u));
-            GiHit gi_hit = gi_march(gi_ctx, float3(_792, _797, _800), float3(_787, _790, _785), gi_front ? 0.0f : (0.05f + 0.004f * _564), GI_T_LAST, gi_jitter(_201, _202));
+            bool gi_cam_known;
+            bool gi_cam = camera_in_room(gi_cam_known);
+            uint gi_cam_room = camera_room_number();
+            // round 78, bit 0 (room06bb; docs/topics/ray-tracing-off.md "Indoors"): with the camera in a room, the room
+            // of a reflecting surface is this frame's geometry and the title's portals, not the state b48d's probes left
+            // (the room map, the instance vote over it, room_by_depth, gi_over_out, the openness by light). A surface is
+            // the room's unless the camera's segment to it goes out through an opening of the camera's interior and it
+            // lies past that opening's plane (openings.hlsli nort_beyond_opening): its missed ray is closed in by the room
+            // unless the ray itself leaves through an opening of the camera's interior (nort_ray_out, below), a ray
+            // beyond keeps the title's miss light (the bay through the door). Off: the old classification below.
+            bool gi_by_room = nort_flag(NORT_FLAG_ROOM06BB) && gi_ctx.valid && gi_cam_known && gi_cam;
+            bool gi_beyond_open = gi_by_room && nort_beyond_opening(gi_cam_room, float3(_792, _797, _800));
+            // Over the depth buffer (refl72, water: the bounce picture there is another surface's): by the nearest of the
+            // 3 x 3 pixels around (gi.hlsli gi_over_depth). round 78, bit 1 (pane06bb): also a pane (gi_pane_own_depth:
+            // its own pixel lies behind it and no pixel of the 3 x 3 holds its depth): the 3 x 3 took Jason's arm or the
+            // door's frame beside a glass pane, so the pane's sample there was not over, was marched against his lit
+            // edge or judged by the instance behind it (the white blotch at his arm). A sample whose own pixel lies
+            // behind but whose depth a pixel of the 3 x 3 holds is an opaque surface's at a silhouette (its position a
+            // full-size subpixel's, its depth the half-size pixel's): refused as a pane (gi_pane_refused), judged by
+            // the 3 x 3. Only the panes the 3 x 3 did not find (gi_pane_own) are not marched: their reflection has no
+            // screen hit on what stands beside them, and room or sky is chosen as for the pane's other samples; water
+            // and windows the 3 x 3 finds keep their march and screen reflections. (glass77's own-pixel rule sat under
+            // gi_front, which is never a pane: removed.)
+            bool gi_over_wide = gi_over_depth(gi_ctx, float3(_792, _797, _800));
+            bool gi_by_own = nort_flag(NORT_FLAG_PANE06BB);
+            bool gi_pane_refused = false;
+            bool gi_pane = false;
+            if (gi_by_own)
+            {
+                gi_pane = gi_pane_own_depth(gi_ctx, float3(_792, _797, _800), gi_pane_refused);
+            }
+            bool gi_over = gi_over_wide || gi_pane;
+            bool gi_pane_own = gi_pane && !gi_over_wide;
+            GiHit gi_hit = gi_march(gi_ctx, float3(_792, _797, _800), float3(_787, _790, _785), (gi_front || gi_pane_own) ? 0.0f : (0.05f + 0.004f * _564), GI_T_LAST, gi_jitter(_201, _202));
+            // What the last frame showed at the hit (gi.hlsli gi_same): for a surface of a room, another one's light is
+            // not its reflection. Bit 0 off: a room's surface is told by its instance this frame and the room map where
+            // that instance shows, else its own tile, the camera in a room or not (floor71, refl72: gi_in_room_px). A
+            // surface in front of the depth buffer (gi_front) is not the one the tile tells of: from outside it stays
+            // the outside's, as before.
+            bool gi_tile_map;
+            bool gi_by_instance;
+            bool gi_px_room = gi_in_room_px(gi_ctx, float3(_792, _797, _800), gi_over, gi_cam, gi_tile_map, gi_by_instance);
+            // water76: with the camera in a room, a surface over the depth buffer (water: it reads its one room map tile,
+            // no vote) beyond every room's pixel of its facade tile is the outside's seen through an opening: its miss
+            // keeps the title's light, never closed in by a tile the map kept (gi.hlsli gi_beyond_room). Only a
+            // surface facing up (gi_faces_up): a door's pane seen from inside stays closed in by the room (refl72).
+            bool gi_over_out = gi_over && gi_cam && gi_px_room && gi_faces_up(float3(_792, _797, _800), float3(_787, _790, _785)) && gi_beyond_room(gi_ctx, float3(_792, _797, _800));
+            gi_px_room = gi_px_room && !gi_over_out;
+            // room73: with the camera outside, a room's class-31 surface in front of the depth buffer (gi_front: never a
+            // glass pane, round 78) or a pane or water over it (gi_over) beyond where
+            // the camera looks into its room (roomcells.hlsli rc_beyond_facade: a glass table, a terrarium) is judged as
+            // from inside, closed in by the room; a window's pane at the facade stays the outside's.
+            bool gi_glass_in = !gi_cam && (gi_front || gi_over) && gi_px_room && rc_beyond_facade(gi_ctx, float3(_792, _797, _800));
+            bool gi_tile = gi_px_room && (gi_cam || !gi_front || gi_glass_in);
+            // round 78, bit 0: where it applies the old classification above decides nothing: the
+            // surface is the room's unless beyond an opening.
+            gi_tile = gi_by_room ? !gi_beyond_open : gi_tile;
+            bool gi_was = gi_old(gi_hit, gi_tile);
+            // room73 (as b48d's rc_hit, room72): with the camera outside, a room's ray that met a face its surface lies
+            // behind (the house's sunlit front) met none: the room closes it in.
+            if (gi_tile && !gi_cam && gi_hit.hit && rc_behind_of(gi_ctx, float3(_792, _797, _800), float3(_787, _790, _785), gi_hit.t))
+            {
+                gi_hit.hit = false;
+                gi_hit.sky = false;
+                gi_hit.light = float3(0.0f, 0.0f, 0.0f);
+            }
             float3 gi_stored = _12809 ? float3(0.0f, 0.0f, 0.0f) : (gi_hit.light * _12806);
             gi_count(gi_hit, gi_stored, gi_title.xyz);
-            heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_81 + 416u) >> 5u) << 2u), 2147483584u) >> 2u) * 4))), 999999u))[uint2(_201, _202)] = (gi_hit.hit ? float4(gi_stored, 0.0f) : gi_title);
+            // Indoors (gi.hlsli): the title's miss light is the open sky's wherever the pixel is. Where the pixel's own
+            // bounce light is far below it the pixel is closed in, and a ray that missed the screen met what closes it
+            // in: GI_WALL of that bounce light, blended by how open the pixel is. A ray ending over the sky on the
+            // screen keeps the sky. The bounce light judged is the pixel's own surface's, never what the last frame showed
+            // in front of it (him, a moment ago: as bright as the outside, it opened a floor just uncovered to the sky;
+            // floor71): another surface's gives the place beside on its plane, else none, on any tile.
+            uint gi_own;
+            float2 gi_young;
+            float3 gi_bounced = gi_guide(gi_ctx, float3(_792, _797, _800), true, gi_own, gi_young);
+            float3 gi_last = _12809 ? float3(0.0f, 0.0f, 0.0f) : (gi_bounced * _12806);
+            float gi_miss_luma = gi_luma(gi_title.xyz);
+            // A surface of a room is closed in however bright the room is: with daylight in it the test by light would
+            // give the walls near a window the open sky's reflections. A surface over the depth buffer (water over its
+            // bed: its bounce light is the bed's) is open, the title's miss light, unless the camera and its tile are in
+            // a room (refl72: gi.hlsli gi_open_of).
+            float gi_open_by_light = gi_openness(gi_luma(gi_last), gi_miss_luma);
+            float gi_open = gi_open_of(gi_tile, gi_cam || gi_glass_in, gi_over, gi_open_by_light);
+            // room73-check: the rays the room closes in (its tile's, not open): with the camera in a room every one of its
+            // tile's; outside not a window's pane or water left the outside's, whose sky would count as the room's light.
+            bool gi_room_in = gi_tile && (gi_open < 1.0f);
+            // round 78, bit 0 (the review's ray-out test): a miss it would close in (neither a hit nor over the sky on the
+            // screen, its surface not beyond an opening) whose reflected ray leaves through an opening of the camera's
+            // interior (openings.hlsli nort_ray_out, from the surface along the ray) keeps the title's miss light: the
+            // floor by the sliding door sees the outside through it, the door on the screen or not (ray_out).
+            // r91, bit 3 (skyshare06bb): only its share of it by the ray's elevation (openings.hlsli nort_sky_share), the rest
+            // the room's light as of a ray the room closes in; one too level for any (ray_low) is closed in (the squares in the
+            // picture frame's glass: the sky's full light out of the sliding door, 3 to 7.5 degrees up). Off: the share is 1.
+            bool gi_leaves = gi_by_room && !gi_beyond_open && !gi_hit.hit && !gi_hit.sky && nort_ray_out(gi_cam_room, float3(_792, _797, _800), float3(_787, _790, _785));
+            float gi_sky_share = nort_flag(NORT_FLAG_SKYSHARE06BB) ? nort_sky_share(float3(_787, _790, _785)) : 1.0f;
+            // r97, bit 5 (doorsees06bb): the title's portal is the whole door, its drawn blind and the stiles between its panes
+            // with it. What the camera's picture shows in the opening where the ray crosses it says whether it leaves
+            // (openings.hlsli nort_look): something stands there, the room closes it in (gi_shut, ray_shut) and it takes the last
+            // lit picture's light of that place where there is one (gi_shut_light, the blind's own), else the room's light.
+            NortLook gi_look = (NortLook)0;
+            if (gi_leaves && nort_flag(NORT_FLAG_DOORSEES06BB))
+            {
+                gi_look = nort_look(gi_ctx, gi_cam_room, float3(_792, _797, _800), float3(_787, _790, _785));
+            }
+            bool gi_shut = gi_look.sees == 1u;
+            float3 gi_shut_light = (-1.0f).xxx;
+            if (gi_shut && gi_look.now)
+            {
+                gi_shut_light = rc_day_seen(gi_ctx, gi_look.p);
+            }
+            bool gi_shut_lit = all(gi_shut_light >= 0.0f);
+            bool gi_ray_out = gi_leaves && !gi_shut && (gi_sky_share > 0.0f);
+            bool gi_ray_low = gi_leaves && !gi_shut && !gi_ray_out;
+            gi_room_in = gi_room_in && !gi_ray_out;
+            bool gi_known = any(gi_last > 0.0f);
+            float gi_unit = _12806 * gi_ctx.decode; // stored units per unit of the bounce picture
+            gi_sky_put((gi_unit > 0.0f) && (gi_miss_luma > 0.0f), gi_miss_luma / max(gi_unit, 1.0e-30f));
+            // The same light before the store scale, of the rays that go up, for the rooms' cells (roomcells.hlsli): no
+            // exposure in it. sky74: into the sky dome's bin of the ray's way out, one pixel in four (the bins' 32-bit sums).
+            rc_sky_put((((_201 + _202) & 3u) == 0u), float3(_787, _790, _785), gi_luma(float3(_12807, _12813, _12818)));
+            bool gi_closed = !gi_by_room && !gi_hit.hit && !gi_hit.sky && gi_known && (gi_open < 1.0f);
+            // A room's surface without bounce light (none beside it either): GI_WALL of the room's mean as of its own
+            // light elsewhere, not the open sky's light; none while the view has no mean yet (floor71: never the sky).
+            float3 gi_mean = _12809 ? float3(0.0f, 0.0f, 0.0f) : (GI_WALL * gi_room_get() * _12806);
+            bool gi_roomed = gi_tile && gi_tests() && !gi_hit.hit && !gi_hit.sky && !gi_known && (gi_open < 1.0f);
+            gi_roomed = gi_roomed && !gi_by_room;
+            // round 78, bit 0: with the camera in a room every ray that is neither a hit nor over the sky on the screen is
+            // closed in by the room (GI_WALL of the pixel's own bounce light where known, else of the room's mean), whatever
+            // its light says of openness; only one beyond an opening or whose ray leaves through one (gi_ray_out; with
+            // bit 3 its share of it) keeps the title's miss light. gi_closed and gi_roomed (and their counters) are the old rule's alone.
+            bool gi_room_closed = gi_by_room && !gi_hit.hit && !gi_hit.sky && !gi_beyond_open && !gi_ray_out;
+            bool gi_open_beyond = gi_by_room && !gi_hit.hit && !gi_hit.sky && gi_beyond_open;
+            float3 gi_room_light = gi_known ? (GI_WALL * gi_last) : gi_mean;
+            // r94, bit 8 (paneroom; docs/topics/ray-tracing-off.md "Indoors"): for a surface over the depth buffer (a pane) that
+            // bounce light is no light of its own: what lies behind it is another surface, so gi_beside looks 16 to 64 px
+            // beside along the surface behind, takes the door's own frame where it lands on it and the view's mean, with the
+            // lamp in it, where it lands on none. At night the two lie 12 times apart and draw the frame's shifted copies on the
+            // glass. The pane takes the camera's room's cells' mean instead (rc_mean; none yet, or a doorway: gi_mean): one
+            // light for all of it. The cells hold what their surfaces give off, so no GI_WALL. r96: so for a standing pane (a door, a
+            // window). One that lies (a glass table, water: gi_faces_up) keeps the light beside it where that is known
+            // (gi_pane_kept: ray tracing's table top is dark green, the cells' mean drew it 2.3 times the wood beside it), else
+            // takes GI_WALL of the cells' mean.
+            bool gi_pane_in = nort_flag(NORT_FLAG_PANEROOM) && gi_over && gi_by_room;
+            bool gi_pane_lies = gi_pane_in && gi_faces_up(float3(_792, _797, _800), float3(_787, _790, _785));
+            bool gi_pane_kept = gi_pane_lies && gi_known;
+            bool gi_pane_cells = false;
+            if (gi_pane_in && !gi_pane_kept)
+            {
+                float3 gi_cells = float3(0.0f, 0.0f, 0.0f);
+                gi_pane_cells = (gi_cam_room != 0u) && rc_mean(gi_cam_room, gi_cells);
+                gi_cells *= gi_pane_lies ? GI_WALL : 1.0f;
+                gi_room_light = gi_pane_cells ? (_12809 ? float3(0.0f, 0.0f, 0.0f) : (gi_cells * _12806)) : gi_mean;
+            }
+            bool gi_pane_closed = gi_pane_in && gi_room_closed;
+            float4 gi_out = gi_hit.hit ? float4(gi_stored, 0.0f)
+                : gi_shut_lit ? float4(_12809 ? float3(0.0f, 0.0f, 0.0f) : (gi_shut_light * _12806), 0.0f)
+                : (gi_room_closed ? float4(gi_room_light, 0.0f)
+                : ((gi_ray_out && (gi_sky_share < 1.0f)) ? float4(lerp(gi_room_light, gi_title.xyz, gi_sky_share), 0.0f)
+                : (gi_closed ? float4(lerp(GI_WALL * gi_last, gi_title.xyz, gi_open), 0.0f)
+                             : (gi_roomed ? float4(gi_mean, 0.0f) : gi_title))));
+            gi_count_four(80u, gi_hit.hit ? 0ull : 1ull, (!gi_hit.hit && gi_hit.sky) ? 1ull : 0ull, (!gi_hit.hit && !gi_hit.sky && !gi_known) ? 1ull : 0ull, gi_closed ? 1ull : 0ull);
+            // Round 78: words 14 to 16 (0x170-0x187), after misses and threads_with_ray (their checks' right sides): bit 0's
+            // rays that leave through an opening (ray_out), of them apart those too level for any sky with bit 3 (ray_low,
+            // r91: closed in; the word was bit 1's pane_edge_refused, its samples refused as a pane at a silhouette, not
+            // counted now), and refl72's rays whose surface lies over the depth buffer's (over). The luma sums
+            // there (closed_title_luma_x1024, closed_luma_x1024) retired, and word 17 (0x188, room_luma_x1024 until
+            // then) is pane_cells, below.
+            uint64_t gi_t[6];
+            gi_t[0] = gi_ray_out ? 1ull : 0ull;
+            gi_t[1] = gi_ray_low ? 1ull : 0ull;
+            gi_t[2] = gi_over ? 1ull : 0ull;
+            gi_t[3] = gi_t[4] = gi_t[5] = 0ull;
+            gi_count_at(GI_COUNTS_AT + 112u, gi_t, 3u);
+            // round 78, bit 0: the rays it closed in (room_closed_flag, where title_luma_hits_x1024 was; gi.hlsli gi_count
+            // leaves that word to this pass), after misses (the check's right side) was added above and before bit 8's panes
+            // (pane_closed's right side).
+            uint64_t gi_l[6];
+            gi_l[0] = gi_room_closed ? 1ull : 0ull;
+            gi_l[1] = gi_l[2] = gi_l[3] = gi_l[4] = gi_l[5] = 0ull;
+            gi_count_at(0x128u, gi_l, 1u);
+            uint64_t gi_s[6];                   // r97, bit 5: ray_shut, of room_closed_flag
+            gi_s[0] = gi_shut ? 1ull : 0ull;
+            gi_s[1] = gi_s[2] = gi_s[3] = gi_s[4] = gi_s[5] = 0ull;
+            gi_count_at(0x1d8u, gi_s, 1u);
+            // The closed-in ones on a room's surface: how many. r94, bit 8: of the rays the room closes in those of a
+            // surface over the depth buffer (pane_closed, 0x198, where over_out was). Apart: the misses of a pixel the last
+            // frame showed another surface at (gi_guide's test 2 or 3: just uncovered, the floor behind him) whose light takes some of the title's miss
+            // value (floor71: the streaks, where the map's tile was still his). Not a surface over the depth buffer: the
+            // water's every pixel is "another" there (the bed's last depth) and open (refl72-check).
+            bool gi_rc = gi_closed && gi_tile;
+            // round 78: not the ones bit 0 closed in (they take no sky); the last word, where refl72's tile_overruled was,
+            // is bit 0's rays beyond an opening that keep the title's light (open_beyond).
+            bool gi_uncovered_sky = (gi_own >= 2u) && !gi_over && !gi_hit.hit && !gi_roomed && (!gi_closed || (gi_open > 0.0f)) && !gi_room_closed;
+            gi_count_four(144u, gi_rc ? 1ull : 0ull, gi_pane_closed ? 1ull : 0ull, gi_uncovered_sky ? 1ull : 0ull, gi_open_beyond ? 1ull : 0ull);
+            // r94: of pane_closed those that took the cells' mean (pane_cells, 0x188), and r96 those of a lying
+            // pane that kept the light beside it (pane_kept, 0x600, in b58eb3ca6ee46427's line); the rest the view's mean: the room has
+            // too few cells, or a doorway.
+            gi_l[0] = (gi_pane_closed && gi_pane_cells) ? 1ull : 0ull;
+            gi_count_at(0x188u, gi_l, 1u);
+            gi_l[0] = (gi_pane_closed && gi_pane_kept) ? 1ull : 0ull;
+            gi_count_at(0x600u, gi_l, 1u);
+            // room73: the rays the room closes in; the rays that take the room's mean (docs/topics/ray-tracing-off.md).
+            // The word after room_rays (0xdd8, room73's glass_in, the panes judged as from inside) is 34fb's
+            // trail_unseeded since trail79 (flag bit 6): this pass adds one word here.
+            gi_l[0] = gi_room_in ? 1ull : 0ull;
+            gi_count_at(0xdd0u, gi_l, 1u);
+            gi_l[0] = gi_roomed ? 1ull : 0ull;
+            gi_count_at(0x2f8u, gi_l, 1u);
+            // round 78, bit 1: the panes the 3 x 3 did not find, not marched (pane_own: the word glass77's dead pane_edge
+            // had, in 34992's block, which names it).
+            gi_l[0] = gi_pane_own ? 1ull : 0ull;
+            gi_count_at(0x1030u, gi_l, 1u);
+            heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_81 + 416u) >> 5u) << 2u), 2147483584u) >> 2u) * 4))), 999999u))[uint2(_201, _202)] = gi_out;
         }
     }
 }

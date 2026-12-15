@@ -92,12 +92,16 @@ static bool on_4k(ID3D12Device* device, D3D12_RESOURCE_DESC* desc, D3D12_RESOURC
     return false;
 }
 
+// CGBJ C3DROPIT (after LarpCeption f23fa82, from NoxVI; GPL-3.0): asked whether a pool may make a heap of
+// `bytes`, only where the heaps there are have no room.
+using LateGrow = int (*)(UINT64 bytes);
+
 // A texture of `desc` in `state`, placed in a piece of `info`'s size and alignment (what the device
 // answered for `desc`) of a heap, of the pool of the textures on 4 KiB with `on_small`; `how` as
-// `larp_d3d12ma_texture`'s, without the 4.
+// `larp_d3d12ma_texture`'s, without the 4. With `late` (not null) `grow` is not used: `late` says it.
 static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DESC* desc,
                      const D3D12_RESOURCE_ALLOCATION_INFO* info, bool on_small, D3D12_RESOURCE_STATES state, BOOL grow,
-                     ID3D12Resource** texture, UINT32* how) {
+                     LateGrow late, ID3D12Resource** texture, UINT32* how) {
     *texture = nullptr;
     *how = 0;
     const int target = (desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)) != 0;
@@ -113,12 +117,15 @@ static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DE
     } else {
         D3D12MA::ALLOCATION_DESC in = {};
         in.CustomPool = heaps->pools[on_small ? 2 : target];
+        if (late) grow = FALSE;
         in.Flags = grow ? D3D12MA::ALLOCATION_FLAG_NONE : D3D12MA::ALLOCATION_FLAG_NEVER_ALLOCATE;
         hr = heaps->allocator->AllocateMemory(&in, info, &piece);
         if (FAILED(hr) && !grow) {
+            // (The allocator's locks are not held here.)
+            const bool may = late && late(heaps->block);
             in.Flags = D3D12MA::ALLOCATION_FLAG_NONE;
             hr = heaps->allocator->AllocateMemory(&in, info, &piece);
-            *how = 1;
+            *how = may ? 0 : 1;
         }
     }
     if (FAILED(hr)) return hr;
@@ -151,7 +158,7 @@ extern "C" HRESULT larp_d3d12ma_texture(Heaps* heaps, ID3D12Device* device, cons
     D3D12_RESOURCE_ALLOCATION_INFO info = whole;
     if (on_4k(device, &desc, &info)) {
         *bytes = info.SizeInBytes;
-        if (SUCCEEDED(place(heaps, device, &desc, &info, true, state, grow, texture, how))) {
+        if (SUCCEEDED(place(heaps, device, &desc, &info, true, state, grow, nullptr, texture, how))) {
             *how += 4;
             *saved = whole.SizeInBytes - info.SizeInBytes;
             return S_OK;
@@ -159,7 +166,50 @@ extern "C" HRESULT larp_d3d12ma_texture(Heaps* heaps, ID3D12Device* device, cons
         desc.Alignment = 0;
     }
     *bytes = whole.SizeInBytes;
-    return place(heaps, device, &desc, &whole, false, state, grow, texture, how);
+    return place(heaps, device, &desc, &whole, false, state, grow, nullptr, texture, how);
+}
+
+// CGBJ C3DROPIT: the sizes the device answers for a description (`whole`, and `small` placed on 4 KiB
+// where `on_4k` allows it, `has_small`). They depend on the description alone: `larp_gpu::texheap` keeps
+// them per thread, so a texture of a description seen before asks the device nothing.
+struct Sizes {
+    D3D12_RESOURCE_ALLOCATION_INFO whole;
+    D3D12_RESOURCE_ALLOCATION_INFO small_;
+    INT32 has_small;
+};
+
+extern "C" HRESULT larp_d3d12ma_sizes(ID3D12Device* device, const D3D12_RESOURCE_DESC* asked, Sizes* sizes) {
+    *sizes = {};
+    D3D12_RESOURCE_DESC desc = *asked;
+    sizes->whole = device->GetResourceAllocationInfo(0, 1, &desc);
+    if (sizes->whole.SizeInBytes == UINT64_MAX) return E_INVALIDARG;
+    sizes->small_ = sizes->whole;
+    sizes->has_small = on_4k(device, &desc, &sizes->small_);
+    return S_OK;
+}
+
+// `larp_d3d12ma_texture` with `sizes` from `larp_d3d12ma_sizes` for the same description, and the budget
+// asked late (`late`). The texture lands where that function puts it: the allocator looks for room in
+// the heaps there are before it makes one, whether or not it may.
+extern "C" HRESULT larp_d3d12ma_texture_sized(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DESC* asked,
+                                                 D3D12_RESOURCE_STATES state, const Sizes* sizes, LateGrow late,
+                                                 ID3D12Resource** texture, UINT64* bytes, UINT32* how, UINT64* saved) {
+    *texture = nullptr;
+    *how = 0;
+    *saved = 0;
+    D3D12_RESOURCE_DESC desc = *asked;
+    if (sizes->has_small) {
+        desc.Alignment = D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT;
+        *bytes = sizes->small_.SizeInBytes;
+        if (SUCCEEDED(place(heaps, device, &desc, &sizes->small_, true, state, FALSE, late, texture, how))) {
+            *how += 4;
+            *saved = sizes->whole.SizeInBytes - sizes->small_.SizeInBytes;
+            return S_OK;
+        }
+        desc.Alignment = 0;
+    }
+    *bytes = sizes->whole.SizeInBytes;
+    return place(heaps, device, &desc, &sizes->whole, false, state, FALSE, late, texture, how);
 }
 
 // The bytes of the allocator's heaps of the card's own memory, and those of them in pieces taken (the

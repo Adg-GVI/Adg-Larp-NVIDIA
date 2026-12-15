@@ -358,10 +358,18 @@ pub fn ensure() -> Outcome {
     }
 }
 
+/// CGBJ C3DROPIT: a test that makes the host device and leaves the user's driver settings alone.
+#[cfg(test)]
+pub(crate) static LEAVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Before the host device is made: the setting is in this program's driver
 /// profile from here on (the module's comment). What was found or done is
 /// said in one line; a failure leaves the steps to the user.
 pub(crate) fn apply() {
+    #[cfg(test)]
+    if LEAVE.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let setting = format_args!("{SETTING:#010x}");
     match ensure() {
         Outcome::NotHere(why) => tracing::debug!(why, "NVIDIA driver profile: nothing set, no NVAPI driver settings here"),

@@ -30,6 +30,8 @@
 //! Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
 //! EXPRESS OR IMPLIED.
 
+// C3DROPIT (`cpu`): copies by blocks, behind a switch (`blocks.rs`).
+pub mod blocks;
 // C3PORT: the 64 KiB XOR modes' addresses on Series X, behind a switch (`xor.rs`).
 mod xor;
 pub use xor::{on as xor_addressing, set_on as set_xor_addressing, set_series_s};
@@ -658,7 +660,17 @@ impl Layout {
         row_pitch: usize,
         depth_pitch: usize,
     ) -> Result<(), Error> {
-        self.walk::<true>(tiled, linear, mip, slice, row_pitch, depth_pitch)
+        // C3DROPIT (`cpu`): by blocks with the cut on (`blocks.rs`).
+        let (by_blocks, counted) = blocks::mode();
+        if !counted {
+            return self.walk::<true>(tiled, linear, mip, slice, row_pitch, depth_pitch, by_blocks).map(drop);
+        }
+        let started = std::time::Instant::now();
+        let by_blocks = self.walk::<true>(tiled, linear, mip, slice, row_pitch, depth_pitch, by_blocks)?;
+        let m = &self.mips[mip as usize];
+        let bytes = m.width as usize * m.height as usize * m.depth as usize * self.desc.element_bytes as usize;
+        blocks::count(by_blocks, bytes, started.elapsed().as_nanos() as u64);
+        Ok(())
     }
 
     /// The reverse of [`Layout::detile`]: linear rows into tiled memory.
@@ -671,10 +683,11 @@ impl Layout {
         row_pitch: usize,
         depth_pitch: usize,
     ) -> Result<(), Error> {
-        self.walk::<false>(linear, tiled, mip, slice, row_pitch, depth_pitch)
+        self.walk::<false>(linear, tiled, mip, slice, row_pitch, depth_pitch, blocks::mode().0).map(drop)
     }
 
     /// Copies contiguous runs in one direction between the two layouts.
+    /// `by_blocks`: outside the tail, a block at a time. Returns whether it was.
     #[allow(clippy::too_many_arguments)]
     fn walk<const DETILE: bool>(
         &self,
@@ -684,7 +697,8 @@ impl Layout {
         slice: u32,
         row_pitch: usize,
         depth_pitch: usize,
-    ) -> Result<(), Error> {
+        by_blocks: bool,
+    ) -> Result<bool, Error> {
         let m = self.mips.get(mip as usize).ok_or(Error::Invalid)?;
         let depth = m.depth;
         let first = if self.desc.dimension == Dimension::Tex3d {
@@ -732,9 +746,14 @@ impl Layout {
                     }
                 }
             }
-            return Ok(());
+            return Ok(false);
         }
         let linear = self.desc.swizzle == Swizzle::LINEAR;
+        // C3DROPIT (`cpu`): by blocks (`blocks.rs`), the same bytes.
+        if by_blocks && !linear && m.tail.is_none() && self.blocks_fit(m, first, depth, tiled_len) {
+            self.walk_blocks::<DETILE>(src, dst, m, first, depth, row_pitch, depth_pitch, blocks::table(self));
+            return Ok(true);
+        }
         // The row and depth contribute one common base to every column, so
         // the same contiguous runs repeat on every row, including mip tails.
         let mut runs = Vec::new();
@@ -785,7 +804,7 @@ impl Layout {
                 }
             }
         }
-        Ok(())
+        Ok(false)
     }
 }
 

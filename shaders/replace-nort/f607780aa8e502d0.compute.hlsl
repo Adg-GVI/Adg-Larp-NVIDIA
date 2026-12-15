@@ -4,15 +4,28 @@
 // two queries (near, then far from the near sphere's edge) replaced by a miss; the rest is that file's code, its comments below unchanged (they describe the
 // ray-traced version). Per thread one irradiance-cache probe (its position on a cascade grid around the camera)
 // and a shadow ray from it toward the sun (a near query, then a far one); the code after writes 0.5 where the ray missed, 0 where it hit.
-// Here every probe is sunlit (0.5).
-// How it differs from the traced result: probes the sun does not reach (indoors, under bridges, in a building's
-// shadow) get the sun's bounce in the irradiance cache: indirect light too bright there. The program binds no
-// depth buffer or camera constants, so no screen-space march is possible.
-// Input wanted (not bound here): the sun's cascade shadow map and its constants (CS_ShadowRenderTiledCascades'
-// table 0 +0x360, and the cascade constants of its table 1 +0xe0: the report of C3NORT sunshadows). A probe's
-// position is exactly what a cascade lookup takes; with it the stand-in would be one compare per probe.
-// A run must show: this hash in "shader replaced ... without_ray_tracing=true", and no "has no replacement
-// without ray tracing" line for it.
+// Here (docs/topics/ray-tracing-off.md "Probe sun visibility from the cascades"): site 1 asks the title's sun
+// cascades (cascade.hlsli): the atlas CS_ShadowRenderTiledCascades 191ecaed66eea3b1 draws at its table 0 +0x360
+// (t240, the .inputs beside this file) and its constants, which that program's file in this set copies to u252
+// 0xc00..0xdcf at each dispatch (stamp 0xdfc). A probe in a cascade whose lit fraction is under 0.5 is a hit (0);
+// every other probe a miss (0.5), as before: outside the cascades, before 191e's first copy (stamp 0), the
+// cascades off (its word 60), and wherever t240 is the null view (LARP_REPLACE_INPUTS off, the source not run).
+// Site 2 (the far structure) stays a miss. The result stays the traced one's two values: the reader,
+// CS_IrradianceCache_Shade a53a7977fe762268, reads this buffer (its table 0 +0x420, by the same slot index:
+// stride times the level plus the probe) and tests 0 < v and v < 1 (0x34c4-0x3518), and
+// CS_IrradianceCache_RegisterShadowTraceRequests b2efa9e53e9aa087 writes 1.0 there for a probe it does not
+// trace (0x6c-0x88): 0, 0.5 and 1 are states, not a fraction (dxc_xs -dumpbin of both; inferred from the
+// shared index form, the binding not read in the title's code).
+// How it differs from the traced result: casters the cascades hold (the near field, to cascade 3's edge), at the
+// atlas's resolution (cascade 1 at the finest: cascade 0 also needs a per-pixel mask, cascade.hlsli); a bias of 2
+// of the cascade's texels (the bilinear compare's footprint is one texel, and a surface at up to 45 degrees to
+// the sun moves by about one more across it; the title's normal offset needs a normal a probe has not). The
+// constants are those of 191e's last dispatch: when this program runs before 191e in the frame (the first
+// dispatch lines' order in c3nort34 and the play hint so), the last frame's, with the atlas as the title left it
+// (the inputs line's `earlier_frame`). Counters at u252 0x400 (the .inputs names them).
+// A run must show: this hash in "shader replaced ... without_ray_tracing=true", no "has no replacement
+// without ray tracing" line for it, `replacement input: f607780aa8e502d0 t240 from 191ecaed66eea3b1...` with a 2D
+// texture, and its counts line every 30 s.
 //
 // f607780aa8e502d0, compute: IrradianceCache_ShadowTrace_WithFar.
 //
@@ -60,6 +73,28 @@ static uint _162;
 
 ByteAddressBuffer table_lists : register(t252, space1);
 ByteAddressBuffer view_shifts : register(t253, space1);
+
+// CGBJ C3NORT: the sun's cascades (the header). The .inputs' counts line makes the build define LARP_COUNTS and
+// larp bind u252; without it this file is the miss it was.
+#ifdef LARP_COUNTS
+globallycoherent RWByteAddressBuffer larp_counts : register(u252, space1);
+#define F607_COUNTS_AT 0x400u
+#define F607_COPY_AT 0xc00u     // CS_ShadowRenderTiledCascades' table 1 +0xe0 words 0..115 (its file in this set)
+#define F607_STAMP_AT 0xdfcu    // its copies since the start
+#define F607_BIAS_TEXELS 2.0f
+// The copy, read once per group (one wave of 32) into group memory.
+groupshared uint casc_cb[116];
+#define CASC_LOAD(off) casc_cb[(off) >> 2u]
+#include "cascade.hlsli"
+
+// Wave sums at counter k (the k-th name of the .inputs' counts line), by the wave's first active lane.
+void f607_count(uint k, uint v)
+{
+    uint s = WaveActiveSum(v);
+    if (WaveIsFirstLane() && s != 0u) { uint64_t o; larp_counts.InterlockedAdd64(F607_COUNTS_AT + 8u * k, uint64_t(s), o); }
+}
+#endif
+
 cbuffer _36_38 : register(b0, space0)
 {
     float4 _38_m0[5] : packoffset(c0);
@@ -94,6 +129,22 @@ void comp_main()
     uint _72 = _71.y;
     uint _73 = _71.z;
     uint _94 = ((gl_WorkGroupID.x + asuint(_38_m0[3u]).x) << 5u) + (((_60 & 4294967264u) + WaveGetLaneIndex()) % 32u);
+#ifdef LARP_COUNTS
+    // C3NORT: the cascades' constants into group memory, at the top level (the group is one wave; every thread
+    // meets the barrier), once 191e has copied them (its stamp) and where the atlas is bound.
+    uint casc_w, casc_h;
+    casc_atlas.GetDimensions(casc_w, casc_h);
+    bool casc_bound = casc_w > 0u;
+    uint casc_stamp_lane = 0u;
+    if (casc_bound && WaveIsFirstLane()) casc_stamp_lane = larp_counts.Load(F607_STAMP_AT);   // one load a wave
+    uint casc_stamp = casc_bound ? WaveReadLaneFirst(casc_stamp_lane) : 0u;
+    if (casc_stamp != 0u)
+    {
+        for (uint ci = gl_LocalInvocationIndex; ci < CASC_WORDS; ci += 32u) casc_cb[ci] = larp_counts.Load(F607_COPY_AT + 4u * ci);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if ((gl_WorkGroupID.x + asuint(_38_m0[3u]).x) == 0u) f607_count(12u, gl_LocalInvocationIndex == 0u ? 1u : 0u);   // dispatches
+#endif
     if (asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_72 + 64u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 999999u)).Load(min(_73, 134217727u)).x) > _94)
     {
         uint _108 = min((((_72 + 32u) >> 5u) << 2u), 2147483584u);
@@ -226,10 +277,34 @@ void comp_main()
         uint _583 = (countbits((WaveGetLaneIndex() >= 32u) ? 4294967295u : ((1u << (WaveGetLaneIndex() & 31u)) - 1u)) << 2u) >> 2u;
         _42[_583] = 4294967295u;
         bool _626;
+#ifdef LARP_COUNTS
+        bool casc_tested = false, casc_copy = false;
+        uint casc_ci = 4u;
+        float casc_l = 1.0f, casc_texel = 0.0f;
+#endif
         if (((((((0.0f <= _570) && (!(isnan(_433) || isnan(_433)))) && (!(isnan(_432) || isnan(_432)))) && (!(isnan(_434) || isnan(_434)))) && (!(isnan(_581) || isnan(_581)))) && (!(isnan(_580) || isnan(_580)))) && (!(isnan(_582) || isnan(_582))))
         {
-            // C3NORT: Site 1 (console entry 0x438) without ray tracing: a miss.
+            // C3NORT: Site 1 (console entry 0x438) without ray tracing: the sun's cascades (the header), else a miss.
+            // The probe (_433, _432, _434) is camera-relative (the near sphere's test above is about the origin),
+            // the space of 191e's positions; a hit where its lit fraction is under 0.5.
             _626 = false;
+#ifdef LARP_COUNTS
+            casc_tested = casc_bound;
+            if (casc_stamp != 0u)
+            {
+                CascCtx cc = casc_make();
+                casc_copy = cc.valid;
+                if (cc.valid)
+                {
+                    float l = casc_lit(cc, float3(_433, _432, _434), 1u, F607_BIAS_TEXELS, float((_94 * 2654435769u) >> 8u) * (1.0f / 16777216.0f), casc_ci, casc_texel);
+                    if (l >= 0.0f)
+                    {
+                        casc_l = l;
+                        _626 = l < 0.5f;
+                    }
+                }
+            }
+#endif
         }
         else
         {
@@ -276,6 +351,24 @@ void comp_main()
             }
             _724 = uint(_722);
         }
+#ifdef LARP_COUNTS
+        // C3NORT counters (the .inputs' names, in order; each check's right side added before its left): every
+        // probe stored, then one of: the atlas null, the site's own test failed (untested), no usable copy, the
+        // cascade taken (with its lit fraction and the atlas's depth at the probe, x1024) or outside them; then the
+        // shaded among those in a cascade.
+        bool casc_in = casc_tested && casc_copy && casc_ci < 4u;
+        f607_count(0u, 1u);                                                       // probes
+        f607_count(13u, _73 != 16u ? 1u : 0u);                                    // probes_c15 (the first list)
+        f607_count(14u, _73 == 16u ? 1u : 0u);                                    // probes_c16 (the second)
+        f607_count(1u, (casc_bound && !casc_tested) ? 1u : 0u);                   // untested
+        f607_count(2u, casc_bound ? 0u : 1u);                                     // null_atlas
+        f607_count(3u, (casc_tested && !casc_copy) ? 1u : 0u);                    // no_copy
+        [unroll] for (uint cc_i = 0u; cc_i < 4u; cc_i++) f607_count(4u + cc_i, (casc_in && casc_ci == cc_i) ? 1u : 0u);
+        f607_count(8u, (casc_tested && casc_copy && casc_ci >= 4u) ? 1u : 0u);    // outside
+        f607_count(9u, (casc_in && casc_l < 0.5f) ? 1u : 0u);                     // shaded
+        f607_count(10u, casc_in ? uint(casc_l * 1024.0f) : 0u);                   // lit_sum_x1024
+        f607_count(11u, casc_in ? uint(saturate(casc_texel) * 1024.0f) : 0u);     // texel_sum_x1024
+#endif
         uint _729 = asuint(asfloat(table_lists.Load<uint>((_549 >> 2u) * 4 + 0)));
         bool _731 = (_729 >> 31u) != 0u;
         uint _735 = min((_731 ? 606783u : _729), 999999u);

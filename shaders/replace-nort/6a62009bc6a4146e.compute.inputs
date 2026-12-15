@@ -1,0 +1,19 @@
+# LightMixOutputCS_Scene_Emitters without ray tracing (CGBJ C3NORT phone65-67, docs/topics/ray-tracing-off.md
+# "Indoors", the phone's screen): the translation's code; its tables' entries as the translation reads them.
+views as the translation
+# The emitter records of both lists; the adaptive ones at their ambient luma; of them those within 3 m of the camera
+# (phone71: the phone in Jason's hand), those raised to the room's light (lightmix.hlsli), those at the palette's floor
+# by the title's luma and by our final weight; of the raised those raised by the kept lift (frames without a lift of
+# their own, at full or fading: phone66; 0 all of c3nort70play); those the backlit rule raised (phone71: noon's weight x
+# noon's exposure / the frame's; lm_amb_zero and lm_fading before it, amb_zero equal to floor_before all of
+# c3nort70play). c3nort70play at 00:00 indoors by lamps: lm_floor_after / lm_floor_before 0.55 (192-222 s) and 0.24
+# (680-711 s). The next play with the phone out indoors at night: lm_near / lm_adaptive near 1, lm_backlit /
+# lm_adaptive near 1, lm_floor_after 0; at 12:00 indoors lm_backlit small (noon is the rule's own level).
+counts byte 0x1040 u64 lm_emitters lm_adaptive lm_near lm_raised lm_floor_before lm_floor_after lm_held lm_backlit
+check lm_adaptive <= lm_emitters
+check lm_near <= lm_adaptive
+check lm_raised <= lm_adaptive
+check lm_floor_before <= lm_adaptive
+check lm_floor_after <= lm_floor_before
+check lm_held <= lm_raised
+check lm_backlit <= lm_adaptive

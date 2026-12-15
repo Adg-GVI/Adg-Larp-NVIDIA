@@ -59,6 +59,33 @@ On 2026-12-02 three picture fixes passed their card tests and changed nothing in
 - **Reports keep measured apart from inferred**: say which figures come from a run (tag and line)
   and which are your reading of the code.
 
+## Picture faults: reproduce, pin, then fix (the user, 2026-12-14)
+
+C3NORT round 77 merged six picture fixes that passed every card test, and the user's next play showed every fault still
+there. The glass fix's own counter (`pane_edge`) stayed 0 for the whole 19-minute play: its code never ran. The flicker
+fix ran 1.9 million times and changed nothing. The shadow fix moved the line from 101 m to 177 m. Each fix had been
+written from reading the code; none was seen to act on its fault before the merge. The indoor faults had had a working
+reproduction all along, unused: `Work\data-nort-base`, the user's save in Jason's house. The trail behind Jason has been
+open since round 48.
+
+- **Reproduce first.** Before writing a fix, launch a run of your own that shows the fault, both in a picture and in a
+  number that measures the fault itself, not a proxy: flicker per tile with the camera still, dark blocks, a shadow's
+  edge. If you cannot reproduce it, say so and write no fix.
+  - Indoors: never where the save happens to spawn Jason (he spawns anywhere in the house). Use the user's house save
+    copy (`-DataBase Work\data-nort-base`), `VICTORY_ZROX=1`, Jason held at an exact x,y,z
+    (`VICTORY_PROBE_PLAYER=x,y,7.0`; "on the ground" puts him under the house's stilts), and fixed views
+    (`VICTORY_PROBE_VIEW`, whole seconds after `@`). The house's places are in `Work\tmp\c3nort\views78.ps1` and
+    `calib.ps1`. Measure with `viewsheet.py` and `flick.py`.
+  - Outdoors: `Run-Bench` at the spot and the hour.
+- **Pin the fault to a program by switching, not by reasoning.** Turn the suspect off or swap it in one run (an
+  `alternate:<s>` switch, or the same scripted run with each set), and the fault must come and go with it.
+- **A fix ships only when the same reproduction shows the fault's number drop and the fix's counter above 0.**
+  - A counter at 0 means the code never ran: it is not a fix.
+  - "Card tests pass" and "no regression seen" do not mean fixed.
+- **Remove before adding.** Where a stand-in's heuristic makes the fault, take it out rather than stacking a special
+  case on it.
+- **Tell the user only what the reproduction showed**, and name each fault it could not show.
+
 ## Everything lives under E:\CGBJ (the user, 2026-12-06)
 
 Core 3 (larp) is the only system: its workspace is the repository's root. Cores 1 and 2 left the

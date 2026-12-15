@@ -126,6 +126,34 @@ input after 2.8 s, but its loads took 55 s and the world came at 57.9 s: c3warm4
   new folder starts without it; one rebuilt in its place kept it (c3warm3).
 - `ID3D12ApplicationIdentity` (the same name for every build) was taken by the runtime and did not
   share the cache: a second program with the name compiled as cold as the first. Not used.
+- `LARP_DRIVER_CACHE=off` turns it off for our process alone, for a test; the files are left as they are.
+
+## Static samplers in a kept pipeline
+
+- **The driver numbers a device's static samplers in the order their root signatures are made, and a
+  pipeline's blob holds those numbers.** It takes the blob in any process. Where the samplers were
+  made in another order, the code samples with whatever has that number: a comparison sampler became a
+  linear one and gave the filtered depth. Card test, two processes: 256 of 256 compares right with the
+  same order, 0 with one other sampler made before. The driver's own cache has the right code and is
+  asked first, so the fault shows only where it is cold (an exe in a new folder, a cleared cache).
+- Threads make the title's root signatures side by side, so the order changed from start to start, and
+  with it which kept pipelines were wrong. This is not bound to ray tracing.
+- `pipeline/samplers.rs`: every sampler known is made in one root signature right after the device, in
+  a fixed order, and a pipeline's name on disk has its samplers' places in it. A blob from before has no
+  such name. 17,556 of the 88,562 pipelines have a static sampler: 1,666 compute and 1,173 drawn ones
+  are compiled once more at the menu, with those drawn on other PCs (`drawn.txt`): 10 min 19 s in
+  c3nort33, some 450 of them being there already. The 14,717 no run has drawn with stay as they are
+  (`blobs::older_serves`): drawn later, one is loaded from its old blob, and the next start, which knows
+  it as drawn, compiles it.
+- The samplers known: `seed/samplers.txt` (57; `write_the_samplers` with `LARP_CENSUS_DIR` writes it,
+  only adding at the end), then `static-samplers.txt` beside the blobs, where one met in play is added.
+  Until the next start a pipeline with a new one is neither read nor kept.
+- In the log: "static samplers: made first", and `static_samplers` in the blobs' line: made first, new,
+  pipelines not kept, and the order the run met them in (what would have numbered them).
+- **Measured** (ray tracing off, where it was the sun's shadow): c3nort27, 582,787 of 582,828 compares in
+  b48d48f8304e5bd3 gave the raw depth; c3nort30, the cascade sampler 191ecaed66eea3b1's. With the fix,
+  c3nort34 (the driver's cache off, 8,619 loaded, none compiled): 140 of 621,510, and the cascade's
+  sampler was met 14th where c3nort33, which kept the blobs, had met it 13th.
 
 ## Measuring
 
@@ -134,6 +162,15 @@ input after 2.8 s, but its loads took 55 s and the world came at 57.9 s: c3warm4
   `LARP_COLD_COMPUTE|GRAPHICS|MESH|TWINS` how many of each, `LARP_COLD_CACHES=1` the driver's cache on.
 - `warm_bench`: loading from blobs. `LARP_WARM_CACHE` (a copy: it replaces blobs its runtime refuses,
   which the game then refuses), `LARP_WARM_THREADS`, `LARP_WARM_EACH`.
+- `LARP_SKIP_PIPELINES=passes:<hash>+<hash>,none`: in a game run, the programs whose pipelines are
+  left out, one list a benchmark pass, for an A/B of what a pass costs.
+- `LARP_SKIP_PIPELINES=cycle:<s>:<list>,<list>,...` (a list `<hash>+<hash>` or `none`; C3NORT round
+  79): window k of `<s>` seconds from the world's first frame (the windows of `LARP_NORT_FLAGS`,
+  `shader_replace::world_since_ms`) skips the draws and dispatches of list k mod n; the pipelines are
+  still made. Each window's start is logged (`LARP_SKIP_PIPELINES: cycle window w (s s each, list i of
+  n) skips [...]; d draws and dispatches skipped in window w-1`: the switch's self-check). Picture
+  faults are pinned to a program with it (`docs/topics/ray-tracing-off.md` "The fixes' switch").
+  (test pipeline::tests::a_cycle_skips_its_lists_by_world_window_in_turn)
 - Built with `LARP_TEST_SDK=1` the test program runs on the Agility runtime as `larp.exe` does; it
   then needs `D3D12\` beside it.
 

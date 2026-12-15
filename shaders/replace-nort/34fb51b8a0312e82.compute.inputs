@@ -1,0 +1,27 @@
+# CS_ScreenProbes_TemporalResolve without ray tracing (CGBJ C3NORT ghost51, docs/topics/ray-tracing-off.md "The last
+# frame's light"): the translation's code; its tables' entries as the translation reads them.
+views as the translation
+# The flag: a view here (the last frame's view depth of the title's screen trace of the probe rays, as b48d's t245) =
+# blend history and new light in linear light, and seed a young pixel's new light by its settled neighbours' (ghost57:
+# their last depth read here); the null view = the title's blend in square roots, nothing seeded. Switched alone by
+# LARP_REPLACE_INPUTS=alternate:<s> with LARP_REPLACE_INPUTS_ONLY=34fb51b8a0312e82. The pixels seeded and their shares
+# are counted in 06bb's `more` line at 0xdd0.
+t245 from cb6adcc6da2613ff compute table 5 byte 0xa0
+# settle73: the room pixels (camera in a room, a room's tile, any hour) of no history (the strip a turn shows: its place
+# off the last screen, or none kept) or a young one (0xde0's resolve_young), for which this frame's mean of its surface
+# was asked (`nort_now`): resolve_unsettled; those it answered from NORT_NOW_LEAST places or more: resolve_now (at most
+# unsettled: runlog's check). No history = unsettled - young. They replace turn71's far seeds refused and their share.
+counts byte 0x478 u64 resolve_unsettled
+more byte 0x638 u64 resolve_now
+# fx78 (flags.hlsli, docs/topics/ray-tracing-off.md "The fixes' switch"): flag bit 2 (seed34fb) is a pin switch for the seed:
+# on, every pixel nort_now would be asked for (no history, or young) keeps the title's own new light and 1/N, neither
+# nort_now nor nort_seed. seed_skipped, those pixels (each once; 0 with the bit clear), is named in 06bb6e728c7c99bf's
+# counts line (word 4, 0x120): the buffer has no free word left. In on windows resolve_unsettled, resolve_now and
+# resolve_seeded grow by 0 and seed_skipped takes unsettled's place: no history = seed_skipped - young (young <=
+# seed_skipped); "no history = unsettled - young" and "young <= unsettled" hold in off windows only. In every line,
+# whichever windows it spans (the 30 s lines straddle them): no history = unsettled + seed_skipped - young.
+# trail79 (flag bit 6, trail34fb): a young pixel takes no seed (nort_seed), only nort_now at the title's 1/N.
+# trail_unseeded, the young pixels by day (day share 0.01-1, where the seed would be tried) the bit kept from the seed,
+# is named in 06bb6e728c7c99bf's more line at 0xdd0 (word 1, 0xdd8, was room73's glass_in). 0 with the bit clear or
+# with bit 2 on (which takes precedence). In bit 6's windows resolve_seeded and resolve_seed_off grow by 0;
+# resolve_young, resolve_unsettled and resolve_now as before; trail_unseeded <= resolve_young (06bb's check) in every line.

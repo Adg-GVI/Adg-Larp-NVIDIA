@@ -172,12 +172,14 @@ impl Pending {
         // asked, with `LARP_PIPELINES_KEEP_DRAWN` ([`keeps_drawn`]).
         let kept_drawn = self.keep.load(Ordering::Relaxed);
         let warming = !self.computes() && self.asked.load(Ordering::Relaxed) == u64::MAX && !kept_drawn;
+        // CGBJ C3NORT: nor is it made anew for the places of its samplers (`super::blobs::older_serves`).
+        let older = !self.computes() && !kept_drawn;
         // CGBJ C3COLD: known to have it by the title's description alone (`super::ready`), or
         // found out, and known from then on.
         let (mut made, passed) = if warming && super::ready::has(&self.key) {
             (None, true)
         } else {
-            let (made, passed) = super::blobs::unless_on_disk(warming, host);
+            let (made, passed) = super::blobs::older_serves(older, || super::blobs::unless_on_disk(warming, host));
             if passed || made.is_some() {
                 super::ready::note(&self.key, &super::blobs::last_name());
             }
@@ -199,7 +201,7 @@ impl Pending {
                 done.notify_all();
                 return;
             }
-            made = host();
+            made = super::blobs::older_serves(older, host);
         }
         let compute = made.is_some() && self.computes();
         let keep = made.is_none() || compute || {
@@ -476,7 +478,7 @@ fn siblings_of(p: &Arc<Pending>) {
                     if q.made.get().is_some() || q.asked.load(Ordering::Relaxed) != u64::MAX || Arc::ptr_eq(q, &p) {
                         continue;
                     }
-                    if super::skipped_shader(&q.shaders).is_some() || q.shaders.is_empty() {
+                    if super::skipped_for_making(&q.shaders).is_some() || q.shaders.is_empty() {
                         continue;
                     }
                     q.keep.store(true, Ordering::Relaxed);
@@ -1078,7 +1080,7 @@ fn queue(p: &Arc<Pending>) {
     if p.warmed.load(Ordering::Relaxed) {
         return;
     }
-    if super::skipped_shader(&p.shaders).is_none() && !p.shaders.is_empty() {
+    if super::skipped_for_making(&p.shaders).is_none() && !p.shaders.is_empty() {
         start(p, QUEUED);
     }
 }
@@ -1596,18 +1598,37 @@ impl Queue {
     }
 
     fn pop(&mut self) -> Option<Arc<Pending>> {
-        // A requested entry can have been claimed by a title thread ([`claim`]).
-        let requested = std::iter::from_fn(|| self.requested.pop_front())
-            .find(|p| p.queue_state.load(Ordering::Relaxed) == REQUESTED);
+        if let Some(p) = self.pop_requested() {
+            return Some(p);
+        }
         // A queued entry can have been asked for since, and claimed.
-        let p = requested.or_else(|| {
-            std::iter::from_fn(|| {
-                self.first.pop_front().or_else(|| self.queued.pop_front()).or_else(|| self.stored.pop_front())
-            })
-            .find(|p| p.queue_state.load(Ordering::Relaxed) == QUEUED)
-        })?;
+        let p = std::iter::from_fn(|| {
+            self.first.pop_front().or_else(|| self.queued.pop_front()).or_else(|| self.stored.pop_front())
+        })
+        .find(|p| p.queue_state.load(Ordering::Relaxed) == QUEUED)?;
         p.queue_state.store(MAKING, Ordering::Relaxed);
         Some(p)
+    }
+
+    /// The next one a draw or dispatch waits for.
+    fn pop_requested(&mut self) -> Option<Arc<Pending>> {
+        // A requested entry can have been claimed by a title thread ([`claim`]).
+        let p = std::iter::from_fn(|| self.requested.pop_front())
+            .find(|p| p.queue_state.load(Ordering::Relaxed) == REQUESTED)?;
+        p.queue_state.store(MAKING, Ordering::Relaxed);
+        Some(p)
+    }
+
+    /// CGBJ C3DROPIT: the next one for a worker with `busy` workers at work already: with `most`, the
+    /// limit in play ([`most_in_play`]), only one a draw waits for while as many are. Whether it was
+    /// the limit that left the queue as it is.
+    fn pop_within(&mut self, busy: u64, most: Option<u64>) -> (Option<Arc<Pending>>, bool) {
+        if most.is_some_and(|most| busy >= most) {
+            let requested = self.pop_requested();
+            let left = requested.is_none() && !(self.first.is_empty() && self.queued.is_empty() && self.stored.is_empty());
+            return (requested, left);
+        }
+        (self.pop(), false)
     }
 }
 
@@ -1642,6 +1663,27 @@ fn start(p: &Arc<Pending>, priority: u8) {
     }
 }
 
+/// CGBJ C3DROPIT, the cut `tex` (docs/topics/dropit-ports.md "Third: long frames while the city
+/// streams in"; after larping-clanker, larpcity #3740, `LARP_PLAY_COMPILERS`, GPL-3.0-or-later):
+/// how many workers make pipelines at once while the title plays. A dozen compiles or loads side
+/// by side take the processor and the memory's bandwidth the title's own threads want, for
+/// pipelines nothing waits for yet (siblings of a miss, the title's new ones). One a draw or
+/// dispatch waits for is taken by any worker, past the limit too ([`Queue::pop_within`]); the
+/// menu's hold and the loading screens have no limit.
+const MOST_IN_PLAY: u64 = 4;
+
+/// Workers making a pipeline now, from the moment it leaves the queue.
+static TAKEN: AtomicU64 = AtomicU64::new(0);
+
+/// The limit now: none with the cut off, outside the title's world, or while it is held.
+fn most_in_play() -> Option<u64> {
+    let playing = crate::texcut::on()
+        && crate::texcut::in_world()
+        && !HOLD.load(Ordering::Relaxed)
+        && !AT_PHASES.load(Ordering::Relaxed);
+    playing.then_some(MOST_IN_PLAY)
+}
+
 /// The next pipeline for a worker. CGBJ C3COLD: one of those `beyond` the usual number works only
 /// while the title is held ([`worker_count`]).
 fn next(beyond: bool) -> Arc<Pending> {
@@ -1658,8 +1700,22 @@ fn next(beyond: bool) -> Arc<Pending> {
             queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
             continue;
         }
-        if let Some(p) = queue.pop() {
+        let most = most_in_play();
+        let (popped, limited) = queue.pop_within(TAKEN.load(Ordering::Relaxed), most);
+        if let Some(p) = popped {
+            TAKEN.fetch_add(1, Ordering::Relaxed);
+            if most.is_some() {
+                crate::texcut::add(crate::texcut::N::PlayTaken, 1);
+            }
             return p;
+        }
+        if limited {
+            // (CGBJ C3DROPIT: those at work take the rest as they finish; looked at again in case
+            // the limit goes with nothing new queued.)
+            crate::texcut::add(crate::texcut::N::PlayLeft, 1);
+            queue = AVAILABLE.wait_timeout(queue, Duration::from_millis(500)).unwrap_or_else(|e| e.into_inner()).0;
+            woken = true;
+            continue;
         }
         queue = AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner());
         woken = true;
@@ -1718,6 +1774,7 @@ fn workers() -> bool {
                         WORKER_NS[0].fetch_add(ns(began - asked), Ordering::Relaxed);
                         WORKER_NS[1].fetch_add(ns(began.elapsed()), Ordering::Relaxed);
                         finished(&p);
+                        TAKEN.fetch_sub(1, Ordering::Relaxed);
                     }
                 });
             if let Err(e) = spawned {
@@ -1802,6 +1859,29 @@ mod cold_tests {
             assert!(Arc::ptr_eq(&queue.pop().unwrap(), p), "the one popped at {i}");
         }
         assert!(queue.pop().is_none());
+    }
+
+    /// CGBJ C3DROPIT: in play, with as many workers busy as may be, a worker takes one a draw waits
+    /// for and leaves the others; below the limit, and without one, it takes any.
+    #[test]
+    fn the_limit_in_play_never_holds_back_one_a_draw_waits_for() {
+        let [a, b, c] = [b"a", b"b", b"c"].map(|code| pending(&[("compute", code)]));
+        let mut queue = Queue::new();
+        for p in [&a, &b] {
+            queue.push(p, QUEUED, false);
+        }
+        queue.push(&c, REQUESTED, false);
+        let same = |got: Option<Arc<Pending>>, p: &Arc<Pending>| got.is_some_and(|got| Arc::ptr_eq(&got, p));
+        let (got, limited) = queue.pop_within(9, Some(4));
+        assert!(same(got, &c) && !limited, "the one asked for, past the limit");
+        let (got, limited) = queue.pop_within(4, Some(4));
+        assert!(got.is_none() && limited, "the others stay queued");
+        let (got, limited) = queue.pop_within(3, Some(4));
+        assert!(same(got, &a) && !limited);
+        let (got, limited) = queue.pop_within(9, None);
+        assert!(same(got, &b) && !limited);
+        let (got, limited) = queue.pop_within(9, Some(4));
+        assert!(got.is_none() && !limited, "an empty queue is waited on as ever");
     }
 
     #[test]

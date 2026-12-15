@@ -1,0 +1,23 @@
+# CS_RTDistantShadowTrace32_Tiled without ray tracing (CGBJ C3NORT shadow70, shadow71, lightshadows.hlsli NORT_DISTANT_CASCADE;
+# docs/topics/ray-tracing-off.md "Distant sun shadow from the cascades"): the sun's cascade atlas as f607 reads it; its
+# constants are this program's own (table 5 +0x180: the view 191e reads at its table 1 +0xe0).
+t240 from 191ecaed66eea3b1 compute table 4 byte 0x360
+# Per distant ray (wave sums, after comp_main; shadow73): the band that answered, c2_rays (cascade 2), c3_rays
+# (cascade 3), out_rays (past cascade 3, or no constants, gate word 60 off or no atlas: the march alone); shadowed in
+# each, by the cascade or the march (every ray the cascades leave lit is marched); out_far (shadow77: out_rays
+# past 600 m from the camera; c3_empty until then); march_hits (the march's hits where the cascades said lit). The line where the sun's
+# shadows end is where c2_shaded / c2_rays, c3_shaded / c3_rays, out_shaded / out_rays break.
+counts byte 0x1080 u64 c2_rays c3_rays out_rays c2_shaded c3_shaded out_shaded out_far march_hits
+check c2_shaded <= c2_rays
+check c3_shaded <= c3_rays
+check out_shaded <= out_rays
+check out_far <= out_rays
+check march_hits <= c2_shaded + c3_shaded + out_shaded
+# siblings75: who draws the screen's sun shadow, once a frame (lightshadows.hlsli nort_distant_lists; one block alike in
+# a1b20, 1782 and e8c9, added by the counting one of the lowest non-empty list of 18, 19, 21): frames; tiles (the title's
+# first place of list 16: lists 0-15); the tiles of list 0 (CS_ShadowRenderTiledCascades 191e), 1 (...Misc 65de), 2
+# (...CascadesCB be6c), 3 (...MiscCB 804b), 4-15 (alpha, hair, PPPC), 18-21 (the distant traces). Each tile with work is on
+# one of lists 0-15; one on 18-21 is also on one of them.
+more byte 0x1100 u64 frames tiles t_casc t_misc t_casc_cb t_misc_cb t_other t_distant
+check t_casc + t_misc + t_casc_cb + t_misc_cb + t_other <= tiles
+check t_distant <= tiles

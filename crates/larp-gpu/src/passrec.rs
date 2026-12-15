@@ -11,7 +11,7 @@
 //!   until a trigger fires (a flash in the presented picture,
 //!   `LARP_RECORD_FLASH=1`). Then the ring is read back and saved as
 //!   `record-<frame>-<n>/`.
-//! - The toggle (F8): every
+//! - The toggle (F8, or a file named `record` in the record folder): every
 //!   frame's copies go straight into read-back buffers of a pool, and a
 //!   writer thread saves each once the card has run its list, into
 //!   `record-toggle-<first frame>/`.
@@ -23,6 +23,19 @@
 //! each name lies in them ([`write_chunks`]). Nothing here changes a texture's layout for the title: a copy takes its
 //! texture from the layout the list's last use of it needs to the copy
 //! source layout and back (`crate::barriers::read_first`).
+//!
+//! Buffer views (`LARP_RECORD_BUFFERS=<most bytes a view>`, default 0: none,
+//! every record as before; CGBJ C3NORT, the light palette t0+30 of
+//! 1cd9bc634417a981): every buffer view (shader resource and unordered
+//! access) an execution's tables name, each title range once
+//! (`crate::descriptor::host::buffer_range`), is copied byte for byte before
+//! the execution, and the unordered ones again after it, from the host
+//! buffer the view's slot shows (`crate::descriptor::host::buffer_copy_watched`:
+//! the fed heap's card buffer, or the host copy of the title memory), behind
+//! a wait for everything before the copy ([`buffers`]). A view larger than
+//! the most is refused with its line, never cut: a part of a pool would read
+//! as the whole. With or without `:c`. They count into the frame's copies
+//! (`LARP_RECORD_COPIES`). `docs/topics/replay.md` "The pass recorder".
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -94,6 +107,22 @@ struct Config {
     chunk: u64,
     backlog: u64,
     session_cap: u64,
+    /// The most bytes of a buffer view copied (0: no buffer view is).
+    buffers: u64,
+    /// What a read-back chunk made must leave the PC to commit
+    /// ([`commit_room`]).
+    commit_keep: u64,
+}
+
+/// `LARP_RECORD_BUFFERS` from its text: the most bytes of one buffer view
+/// copied, decimal or `0x` hex; unset or empty: 0 (off).
+fn buffers_parse(text: Option<&str>) -> Result<u64, String> {
+    let Some(text) = text.map(str::trim).filter(|t| !t.is_empty()) else { return Ok(0) };
+    let parsed = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        Some(hex) => u64::from_str_radix(hex, 16).ok(),
+        None => text.parse::<u64>().ok(),
+    };
+    parsed.ok_or_else(|| format!("LARP_RECORD_BUFFERS={text:?} is not a number of bytes (decimal or 0x hex)"))
 }
 
 fn var<T: std::str::FromStr>(name: &str, default: T) -> T {
@@ -149,14 +178,20 @@ fn read_config() -> Option<Config> {
         chunk: mb("LARP_RECORD_CHUNK_MB", 128),
         backlog: mb("LARP_RECORD_BACKLOG_MB", 1536),
         session_cap: var("LARP_RECORD_TOGGLE_GB", 40u64).max(1) << 30,
+        buffers: buffers_parse(std::env::var("LARP_RECORD_BUFFERS").ok().as_deref()).unwrap_or_else(|why| {
+            tracing::warn!("pass recorder: {why}; no buffer view is copied");
+            0
+        }),
+        commit_keep: var("LARP_RECORD_COMMIT_KEEP_MB", 1024u64) << 20,
     };
     let watched: Vec<String> =
         c.watch.iter().map(|w| format!("{}{}", w.prefix, if w.textures { "" } else { ":c" })).collect();
     tracing::debug!(
         "pass recorder (LARP_RECORD): watching {}; the first {} executions of each a frame in full; {} frames kept, \
          ring {} MiB, at most {} texture copies and {} constant ranges ({} bytes each) a frame; flash detector {}; \
-         {} saves at most, {} frames apart; toggle pool {} MiB in chunks of {} MiB, backlog {} MiB, {} GiB a session; \
-         crop {}, depth textures {}; F8 starts and stops continuous recording",
+         {} saves at most, {} frames apart; toggle pool {} MiB at most in chunks of {} MiB made as the copies need them, \
+         each leaving the PC {} MiB to commit, given back when the toggle is off, backlog {} MiB, {} GiB a session; \
+         crop {}, depth textures {}; buffer views {}; F8 starts and stops continuous recording",
         watched.join(", "),
         c.first,
         RING_FRAMES,
@@ -177,10 +212,16 @@ fn read_config() -> Option<Config> {
         REARM,
         c.pool >> 20,
         c.chunk >> 20,
+        c.commit_keep >> 20,
         c.backlog >> 20,
         c.session_cap >> 30,
         c.crop.map_or_else(|| "none".to_owned(), |f| format!("{:?} (textures of {} texels or more a side)", f, CROP_MIN)),
         if c.depth { "copied whole" } else { "left out" },
+        if c.buffers > 0 {
+            format!("copied whole up to {} bytes a view, larger ones refused (LARP_RECORD_BUFFERS)", c.buffers)
+        } else {
+            "not copied".to_owned()
+        },
     );
     Some(c)
 }
@@ -239,7 +280,15 @@ mod at {
     pub(super) const WRITTEN_BYTES: usize = 24;
     pub(super) const LOST: usize = 25;
     pub(super) const RING_BYTES: usize = 26;
-    pub(super) const N: usize = 27;
+    pub(super) const BUFS: usize = 27;
+    pub(super) const BUF_BYTES: usize = 28;
+    pub(super) const BUF_REFUSED: usize = 29;
+    /// The toggle's read-back chunks made, given back, and not made for the
+    /// PC's commit ([`super::make_chunk`]).
+    pub(super) const CHUNKS_MADE: usize = 30;
+    pub(super) const CHUNKS_FREED: usize = 31;
+    pub(super) const COMMIT_SHORT: usize = 32;
+    pub(super) const N: usize = 33;
 }
 
 /// Since the last report.
@@ -318,6 +367,32 @@ struct ConstRange {
     card: Result<Dest, &'static str>,
 }
 
+/// A copy of a buffer view's title range (`LARP_RECORD_BUFFERS`), byte for
+/// byte from the host buffer the view's slot shows.
+struct BufCopy {
+    /// `in` (before the execution) or `out` (after it).
+    role: &'static str,
+    /// `<stage> t<slot>+<entry> buf srv|uav`.
+    place: String,
+    address: u64,
+    len: u64,
+    /// The host buffer copied from: `fed-heap`, `host-copy`, or `-`.
+    from: &'static str,
+    outcome: Result<Dest, &'static str>,
+}
+
+impl BufCopy {
+    fn tail(&self, exec: u64) -> String {
+        format!("e{exec}-{}-{}.bin", self.role, file_word(&self.place))
+    }
+}
+
+/// The index line of a buffer view's copy: `what` is `file <name>`,
+/// `refused <why>` or `- <why>`.
+fn buffer_line(what: &str, role: &str, place: &str, address: u64, len: u64, from: &str) -> String {
+    format!("  buffer {what} role {role} place {place} address {address:#x} bytes {len} from {from}")
+}
+
 struct Exec {
     id: u64,
     program: String,
@@ -335,6 +410,7 @@ struct Exec {
     full: bool,
     copies: Vec<TexCopy>,
     consts: Vec<ConstRange>,
+    bufs: Vec<BufCopy>,
 }
 
 #[derive(Default)]
@@ -399,8 +475,15 @@ struct Entry {
     dropped: bool,
 }
 
+/// A slot of the toggle's pool. Its read-back buffer is made when a copy
+/// first needs it and given back once the toggle is off and its copies are
+/// written ([`write_chunks`], [`toggle_off`]): the pool's 1 GiB of the PC's
+/// memory, all made at the first toggle and kept for the session, left the
+/// PC 0.3 GB to commit in run c3nort82buf-nort, which then ended at
+/// "memory allocation of 1144064 bytes failed" (`docs/topics/replay.md`
+/// "The pass recorder").
 struct Chunk {
-    buffer: ID3D12Resource,
+    buffer: Option<ID3D12Resource>,
     used: u64,
     /// Taken from the free chunks, and not given back yet.
     busy: bool,
@@ -501,30 +584,27 @@ fn alloc(
         let waiting: u64 = a.chunks.iter().filter(|ch| ch.busy && ch.sealed.is_some()).map(|ch| ch.used).sum();
         let fits = a.current.is_some_and(|i| a.chunks[i].used.next_multiple_of(ALIGN) + len <= c.chunk);
         let behind = waiting + QUEUED.load(Relaxed) > c.backlog;
-        if !fits {
-            seal(a);
-            let free = if behind { None } else { a.chunks.iter().position(|ch| !ch.busy) };
-            match free {
-                Some(i) => {
-                    a.chunks[i].busy = true;
-                    a.chunks[i].used = 0;
-                    a.current = Some(i);
-                }
-                None => {
-                    drop_frame(a, record_frame);
-                    return Err(if behind { "the writer was behind" } else { "the pool was empty" });
-                }
+        if behind {
+            if !fits {
+                seal(a);
             }
-        } else if behind {
             drop_frame(a, record_frame);
             return Err("the writer was behind");
         }
+        if !fits {
+            seal(a);
+            if let Err(why) = take_chunk(a, c) {
+                drop_frame(a, record_frame);
+                return Err(why);
+            }
+        }
         let i = a.current.ok_or("no chunk")?;
         let ch = &mut a.chunks[i];
+        let buffer = ch.buffer.clone().ok_or("no chunk")?;
         let offset = ch.used.next_multiple_of(ALIGN);
         ch.used = offset + len;
         ch.entries.push(Entry { offset, len, record_frame, tail, head, ordinal: None, path: None, dropped: false });
-        return Ok((ch.buffer.clone(), offset, Dest::Pool { chunk: i, offset }));
+        return Ok((buffer, offset, Dest::Pool { chunk: i, offset }));
     }
     if a.ring.is_none() && !a.ring_failed {
         a.ring = buffer(D3D12_HEAP_TYPE_DEFAULT, c.ring, D3D12_RESOURCE_STATE_COMMON).map(|buffer| Ring { buffer, cap: c.ring, head: 0 });
@@ -544,6 +624,95 @@ fn alloc(
     ring.head = pos + len;
     add(at::RING_BYTES, len);
     Ok((ring.buffer.clone(), pos % ring.cap, Dest::Ring { pos, len }))
+}
+
+/// The pool's slots at most.
+fn pool_chunks(c: &Config) -> usize {
+    (c.pool / c.chunk).max(2) as usize
+}
+
+/// Read-back chunks made when the toggle goes on: a frame's copies (some
+/// 163 MiB a frame in runs c3nort82buf-rt/-nort) fit in two, the rest are
+/// made as the copies need them.
+const START_CHUNKS: usize = 2;
+
+/// What the PC has left to commit (`GlobalMemoryStatusEx`'s available page
+/// file: the commit limit less what is committed, for every process).
+fn commit_left() -> Option<u64> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: plain data the call fills in.
+    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+    // SAFETY: a sized structure.
+    (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then_some(m.ullAvailPageFile)
+}
+
+/// Whether a read-back chunk of `chunk` bytes may be made with `left`
+/// bytes left to commit on the PC: it must leave `keep`
+/// (`LARP_RECORD_COMMIT_KEEP_MB`). A read-back buffer is the PC's memory,
+/// committed whole when made; the game's own allocations fail, and the
+/// process ends, once nothing is left to commit. Unknown: made.
+fn commit_room(left: Option<u64>, chunk: u64, keep: u64) -> bool {
+    left.is_none_or(|left| left >= chunk.saturating_add(keep))
+}
+
+/// A read-back chunk for the pool, if the PC's commit has room for it.
+fn make_chunk(c: &Config) -> Result<ID3D12Resource, &'static str> {
+    if !commit_room(commit_left(), c.chunk, c.commit_keep) {
+        add(at::COMMIT_SHORT, 1);
+        return Err("the PC had too little left to commit");
+    }
+    let made = buffer(D3D12_HEAP_TYPE_READBACK, c.chunk, D3D12_RESOURCE_STATE_COPY_DEST).ok_or("no read-back buffer")?;
+    add(at::CHUNKS_MADE, 1);
+    Ok(made)
+}
+
+/// A free slot of the pool made the current chunk: one with its read-back
+/// buffer first, else one whose buffer was given back or a new slot, its
+/// buffer made now ([`make_chunk`]).
+fn take_chunk(a: &mut Alloc, c: &Config) -> Result<usize, &'static str> {
+    let free = |a: &Alloc, made: bool| a.chunks.iter().position(|ch| !ch.busy && ch.buffer.is_some() == made);
+    let i = match free(a, true).or_else(|| free(a, false)) {
+        Some(i) => i,
+        None if a.chunks.len() < pool_chunks(c) => {
+            a.chunks.push(Chunk { buffer: None, used: 0, busy: false, sealed: None, writing: false, entries: Vec::new() });
+            a.chunks.len() - 1
+        }
+        None => return Err("the pool was empty"),
+    };
+    if a.chunks[i].buffer.is_none() {
+        a.chunks[i].buffer = Some(make_chunk(c)?);
+    }
+    let ch = &mut a.chunks[i];
+    ch.busy = true;
+    ch.used = 0;
+    a.current = Some(i);
+    Ok(i)
+}
+
+/// Gives back the read-back buffer of every chunk no copy is in (the
+/// toggle off). A list that copied into one keeps it until its reset
+/// (`HostList::keep` at the copy).
+fn release_free(a: &mut Alloc) {
+    for ch in a.chunks.iter_mut().filter(|ch| !ch.busy) {
+        if ch.buffer.take().is_some() {
+            add(at::CHUNKS_FREED, 1);
+        }
+    }
+}
+
+/// The bytes of read-back chunks alive now.
+fn pool_bytes(a: &Alloc, c: &Config) -> u64 {
+    a.chunks.iter().filter(|ch| ch.buffer.is_some()).count() as u64 * c.chunk
+}
+
+/// A list that copies into a chunk of the pool keeps the chunk's buffer
+/// until its reset: the chunk may be given back ([`release_free`]) before
+/// a list given up on ([`GIVE_UP`]) is sent after all.
+fn keep_chunk(list: &HostList, into: &ID3D12Resource, dest: &Dest) {
+    if matches!(dest, Dest::Pool { .. }) {
+        list.keep(into);
+    }
 }
 
 fn drop_frame(a: &mut Alloc, record_frame: u64) {
@@ -577,6 +746,33 @@ pub(crate) struct Token {
     id: u64,
     record_frame: u64,
     outputs: Vec<(Arc<crate::resource::HostTexture>, String, usize)>,
+    /// The unordered buffer views copied before, copied again after.
+    buf_outputs: Vec<BufOut>,
+}
+
+/// An unordered buffer view copied before the execution, for [`after`]:
+/// the host buffer, the range's byte in it, and the range.
+struct BufOut {
+    shadow: Arc<crate::shadow::Shadow>,
+    offset: u64,
+    address: u64,
+    len: u64,
+    place: String,
+    from: &'static str,
+}
+
+/// Whether `view` is a view of buffer memory other than a constant buffer
+/// (a shader resource or unordered access view of a buffer resource, or of
+/// memory placed as a buffer), and if so whether it is unordered access.
+fn buffer_view(view: &View) -> Option<bool> {
+    const BUFFER: u32 = 1;
+    let of_buffer = |r: &usize| crate::resource::buffer_bytes(*r as This).is_some();
+    match view {
+        View::Shader(r, _) if of_buffer(r) => Some(false),
+        View::Unordered(r, _, _) if of_buffer(r) => Some(true),
+        View::Placed(uav, resource, _) if resource[0] == BUFFER => Some(*uav),
+        _ => None,
+    }
 }
 
 /// The texture a view shows: the title's resource and whether it is
@@ -653,8 +849,10 @@ pub(crate) fn before(
         full,
         copies: Vec::new(),
         consts: Vec::new(),
+        bufs: Vec::new(),
     };
     let mut outputs = Vec::new();
+    let mut buf_outputs = Vec::new();
     if full {
         add(at::FULL, 1);
         let named = views();
@@ -668,6 +866,9 @@ pub(crate) fn before(
                 let place = format!("{} t{}+{} cbv", n.stage, n.slot, n.entry);
                 constants(list, c, &mut exec, place, address, size, &mut waited);
             }
+        }
+        if c.buffers > 0 {
+            buffers(list, c, &mut exec, &named, &mut waited, &mut buf_outputs);
         }
         if waited {
             // The copies' reads done before the execution may write the bytes.
@@ -716,7 +917,7 @@ pub(crate) fn before(
     exec.pos = execs.len() as u32;
     execs.push(exec);
     drop(pending);
-    Some(Token { list: list_id, id, record_frame, outputs })
+    Some(Token { list: list_id, id, record_frame, outputs, buf_outputs })
 }
 
 /// The title's clear of `resource` on `list` (`what`: its value and
@@ -743,6 +944,7 @@ pub(crate) fn clear(list: &HostList, resource: usize, what: impl FnOnce() -> Str
         full: true,
         copies: Vec::new(),
         consts: Vec::new(),
+        bufs: Vec::new(),
     };
     let mut pending = lock(&PENDING);
     let execs = pending.get_or_insert_with(HashMap::new).entry(list_id).or_default();
@@ -754,7 +956,7 @@ pub(crate) fn clear(list: &HostList, resource: usize, what: impl FnOnce() -> Str
 pub(crate) fn after(list: &HostList, token: Option<Token>) {
     let Some(token) = token else { return };
     let Some(c) = config() else { return };
-    if token.outputs.is_empty() {
+    if token.outputs.is_empty() && token.buf_outputs.is_empty() {
         return;
     }
     let copies: Vec<TexCopy> = token
@@ -762,10 +964,157 @@ pub(crate) fn after(list: &HostList, token: Option<Token>) {
         .iter()
         .map(|(tex, place, resource)| texture(list, c, tex, "out", place.clone(), *resource, token.id, token.record_frame))
         .collect();
+    // The unordered buffer views again, as the execution left them (behind
+    // a wait for it, in `buffer_copy`).
+    let mut waited = false;
+    let bufs: Vec<BufCopy> = token
+        .buf_outputs
+        .iter()
+        .map(|o| BufCopy {
+            role: "out",
+            place: o.place.clone(),
+            address: o.address,
+            len: o.len,
+            from: o.from,
+            outcome: buffer_copy(list, c, token.id, token.record_frame, &o.shadow, o.offset, o.len, "out", &o.place, &mut waited),
+        })
+        .collect();
+    // Refused after-copies count with the refused before-copies: the report's
+    // copied and refused then add up to the index's buffer lines.
+    add(at::BUF_REFUSED, bufs.iter().filter(|b| b.outcome.is_err()).count() as u64);
+    if waited {
+        // What comes after may write the bytes the copies read.
+        crate::barriers::wait(list, crate::barriers::Wait::CopyAfter);
+    }
     let mut pending = lock(&PENDING);
     if let Some(e) = pending.as_mut().and_then(|p| p.get_mut(&token.list)).and_then(|v| v.iter_mut().rev().find(|e| e.id == token.id)) {
         e.copies.extend(copies);
+        e.bufs.extend(bufs);
     }
+}
+
+/// The buffer views `named` (`LARP_RECORD_BUFFERS`), each title range
+/// once, copied before the execution; the unordered ones go into `outputs`
+/// for [`after`]. The source is the host buffer the view's slot shows
+/// (`crate::descriptor::host::buffer_copy_watched`, as `crate::draw` makes
+/// the slot): the fed heap's card buffer, else the host copy of the title
+/// memory, at the range's offset in it (`crate::shadow::Shadow::offset_in`).
+fn buffers(list: &HostList, c: &Config, exec: &mut Exec, named: &[Named], waited: &mut bool, outputs: &mut Vec<BufOut>) {
+    // Each title range once: the first view naming it, and an unordered
+    // one if any does (it is the one copied again after).
+    struct Range<'a> {
+        range: Option<(u64, u64)>,
+        first: &'a Named,
+        uav: Option<&'a Named>,
+    }
+    let mut ranges: Vec<Range> = Vec::new();
+    for n in named {
+        let Some(uav) = buffer_view(&n.view) else { continue };
+        let range = crate::descriptor::host::buffer_range(&n.view);
+        match ranges.iter_mut().find(|r| range.is_some() && r.range == range) {
+            Some(r) => {
+                if uav && r.uav.is_none() {
+                    r.uav = Some(n);
+                }
+            }
+            None => ranges.push(Range { range, first: n, uav: uav.then_some(n) }),
+        }
+    }
+    let place = |n: &Named| {
+        let uav = buffer_view(&n.view) == Some(true);
+        format!("{} t{}+{} buf {}", n.stage, n.slot, n.entry, if uav { "uav" } else { "srv" })
+    };
+    for r in ranges {
+        let (address, len) = r.range.unwrap_or((0, 0));
+        let mut copy = BufCopy { role: "in", place: place(r.first), address, len, from: "-", outcome: Err("not copied") };
+        let source = buffer_source(c, &r.first.view, r.range);
+        match source {
+            Ok((shadow, offset, from)) => {
+                copy.from = from;
+                copy.outcome = buffer_copy(list, c, exec.id, exec.record_frame, &shadow, offset, len, "in", &copy.place, waited);
+                if copy.outcome.is_ok()
+                    && let Some(u) = r.uav
+                {
+                    outputs.push(BufOut { shadow, offset, address, len, place: place(u), from });
+                }
+            }
+            Err(why) => copy.outcome = Err(why),
+        }
+        if copy.outcome.is_err() {
+            add(at::BUF_REFUSED, 1);
+        }
+        exec.bufs.push(copy);
+    }
+}
+
+/// The host buffer a buffer view's slot shows, the view's first byte in
+/// it, and which it is; or why there is none to copy from.
+fn buffer_source(
+    c: &Config,
+    view: &View,
+    range: Option<(u64, u64)>,
+) -> Result<(Arc<crate::shadow::Shadow>, u64, &'static str), &'static str> {
+    let (_, len) = range.ok_or("no range in its description")?;
+    if len == 0 {
+        return Err("no bytes");
+    }
+    // Refused whole, never cut: a part of a pool would read as the whole.
+    if len > c.buffers {
+        return Err("larger than LARP_RECORD_BUFFERS");
+    }
+    let (found, _) = crate::descriptor::host::buffer_copy_watched(view).ok_or("no range in its description")?;
+    let ((shadow, address, len), _) = found.ok_or("no host copy")?;
+    let shadow = shadow.shared();
+    let offset = shadow.offset_in(address).ok_or("not in its host copy")?;
+    if shadow.left(address) < len {
+        return Err("past its host copy's end");
+    }
+    let from = if shadow.fed() { "fed-heap" } else { "host-copy" };
+    Ok((shadow, offset, from))
+}
+
+/// Records a copy of `len` bytes from `offset` of `shadow`'s card buffer
+/// on `list`, into the ring or the pool, behind one wait for everything
+/// before it (`waited`: whether that wait is recorded already).
+#[allow(clippy::too_many_arguments)]
+fn buffer_copy(
+    list: &HostList,
+    c: &Config,
+    exec: u64,
+    record_frame: u64,
+    shadow: &Arc<crate::shadow::Shadow>,
+    offset: u64,
+    len: u64,
+    role: &'static str,
+    place: &str,
+    waited: &mut bool,
+) -> Result<Dest, &'static str> {
+    let tail = format!("e{exec}-{role}-{}.bin", file_word(place));
+    let (into, to, dest) = with_alloc(|a| {
+        frame_turn(a, record_frame);
+        if a.copies >= c.copies {
+            return Err("the frame's copies were at the cap");
+        }
+        let got = alloc(a, len, record_frame, tail, None)?;
+        a.copies += 1;
+        Ok(got)
+    })?;
+    if !*waited {
+        // Whatever wrote the bytes before, done before the copy reads them.
+        crate::barriers::wait(list, crate::barriers::Wait::Dump);
+        *waited = true;
+    }
+    // Kept alive until the list is reset (the execution's slot holds it
+    // too); a plain hold, not `hold_copy`, so the submission's plan of the
+    // list's copies is as without the recorder.
+    list.hold(Box::new(shadow.clone()));
+    keep_chunk(list, &into, &dest);
+    // SAFETY: an open list; both buffers are live and the ranges inside
+    // them (`buffer_source`; the destination is the copy's own).
+    unsafe { list.list.CopyBufferRegion(&into, to, &shadow.buffer, offset, len) };
+    add(at::BUFS, 1);
+    add(at::BUF_BYTES, len);
+    Ok(dest)
 }
 
 fn file_word(place: &str) -> String {
@@ -907,7 +1256,11 @@ fn texture(
         let got = alloc(a, len, record_frame, tail, Some(header)).map_err(|why| {
             let counter = match why {
                 "the ring was being saved" => at::FROZEN,
-                "the frame's copies were dropped" | "the writer was behind" | "the pool was empty" => at::DROPPED,
+                "the frame's copies were dropped"
+                | "the writer was behind"
+                | "the pool was empty"
+                | "the PC had too little left to commit"
+                | "no read-back buffer" => at::DROPPED,
                 _ => at::ROOM,
             };
             (why, counter)
@@ -928,6 +1281,7 @@ fn texture(
         Ok(got) => got,
         Err((why, counter)) => return refuse(copy, why, counter),
     };
+    keep_chunk(list, &into, &dest);
     fp.Offset = offset;
     let boxed = D3D12_BOX {
         left: copy.boxed[0],
@@ -1017,6 +1371,7 @@ fn card_constants(list: &HostList, exec: &Exec, k: usize, address: u64, len: u32
         crate::barriers::wait(list, crate::barriers::Wait::Dump);
         *waited = true;
     }
+    keep_chunk(list, &into, &dest);
     // SAFETY: an open list; both buffers are live and the ranges inside
     // them (checked above; the destination is the copy's own).
     unsafe { list.list.CopyBufferRegion(&into, at, &shadow.buffer, offset, u64::from(len)) };
@@ -1078,6 +1433,11 @@ pub(crate) fn submitted(list: &HostList) {
                 }
                 for k in &e.consts {
                     if let Ok(d) = &k.card {
+                        set(d);
+                    }
+                }
+                for b in &e.bufs {
+                    if let Ok(d) = &b.outcome {
                         set(d);
                     }
                 }
@@ -1178,6 +1538,13 @@ pub(crate) fn presented(frame: u64) {
             });
             add(at::PENDING_LOST, lost);
         }
+    }
+    // A file named `record` in the record folder ([`base`]) does as F8 (and
+    // is removed): scripted runs start and stop the toggle with it, since
+    // `VICTORY_KEYS` drive the stand-in input, not the host keys F8 is read
+    // from (run c3nort80rec: the scripted F8 never arrived).
+    if std::fs::remove_file(base().join("record")).is_ok() {
+        TOGGLE_ASKED.store(true, Relaxed);
     }
     if TOGGLE_ASKED.swap(false, Relaxed) {
         if TOGGLE.load(Relaxed) {
@@ -1347,9 +1714,9 @@ fn write_chunks() {
             let given_up = now > sealed + GIVE_UP;
             // A dropped copy is still the card's to write until its list ran.
             let done = ch.entries.iter().all(|e| e.ordinal.map_or(given_up, |o| o <= finished));
-            if done {
+            if done && let Some(buffer) = ch.buffer.clone() {
                 ch.writing = true;
-                ready.push((i, ch.buffer.clone(), ch.used, std::mem::take(&mut ch.entries)));
+                ready.push((i, buffer, ch.used, std::mem::take(&mut ch.entries)));
             }
         }
         ready
@@ -1390,6 +1757,10 @@ fn write_chunks() {
         with_alloc(|a| {
             let ch = &mut a.chunks[i];
             (ch.used, ch.busy, ch.sealed, ch.writing) = (0, false, None, false);
+            // The toggle off: its buffer given back, the PC's memory with it.
+            if !TOGGLE.load(Relaxed) && ch.buffer.take().is_some() {
+                add(at::CHUNKS_FREED, 1);
+            }
         });
     }
 }
@@ -1450,6 +1821,13 @@ fn save(frame: u64, named: u64, n: u32, why: &str) {
                     && valid(pos)
                 {
                     reads.push((pos % cap, len, folder.join(format!("f{}-e{}-c{k}-card.bin", e.frame, e.id)), None));
+                }
+            }
+            for b in &e.bufs {
+                if let Ok(Dest::Ring { pos, len }) = b.outcome
+                    && valid(pos)
+                {
+                    reads.push((pos % cap, len, folder.join(format!("f{}-{}", e.frame, b.tail(e.id))), None));
                 }
             }
         }
@@ -1598,7 +1976,9 @@ fn index_text(frames: &[Frame], kind: &str, why: &str, valid: Option<&dyn Fn(u64
              copy (file <name>|same-as exec <id> place <place>|refused <why>) role in|out place <place> resource <title> \
              host <host texture> format <texture format> footprint <format> size <w>x<h>x<d> box <x>,<y>,<w>,<h> pitch <p> \
              rows <r> state <hex>; constants place <place> address <hex> bytes <kept> view <size> bind <file|-> submission \
-             <file|-> card (<file>|- <why>); counted <program> <count> submissions <first>..<last>"
+             <file|-> card (<file>|- <why>); buffer (file <name>|refused <why>|- <why>) role in|out place <stage> \
+             t<slot>+<entry> buf srv|uav address <hex> bytes <n> from fed-heap|host-copy|- (LARP_RECORD_BUFFERS); \
+             counted <program> <count> submissions <first>..<last>"
         );
         let _ = writeln!(
             t,
@@ -1688,6 +2068,17 @@ fn index_text(frames: &[Frame], kind: &str, why: &str, valid: Option<&dyn Fn(u64
                     if c.submit.is_some() { format!("f{}-e{}-c{k}-submit.bin", e.frame, e.id) } else { "- (not readable)".to_owned() },
                 );
             }
+            for b in &e.bufs {
+                let what = match &b.outcome {
+                    Ok(d) => {
+                        let n = name(e, d, b.tail(e.id));
+                        if n.starts_with('-') { n } else { format!("file {n}") }
+                    }
+                    Err(why) => format!("refused {why}"),
+                };
+                t.push_str(&buffer_line(&what, b.role, &b.place, b.address, b.len, b.from));
+                t.push('\n');
+            }
         }
         for (program, n, first, last) in &f.counted {
             let _ = writeln!(t, "counted {program} {n} submissions {first}..{last}");
@@ -1718,21 +2109,32 @@ fn toggle_on(c: &Config, frame: u64) {
         tracing::warn!(error = %e, folder = %folder.display(), "pass recorder: no folder for continuous recording");
         return;
     }
+    // The first chunks now (the first frame's copies are not kept waiting
+    // on their making), the others as the copies need them (`take_chunk`).
     let made = with_alloc(|a| {
-        let want = (c.pool / c.chunk).max(2) as usize;
-        while a.chunks.len() < want {
-            match buffer(D3D12_HEAP_TYPE_READBACK, c.chunk, D3D12_RESOURCE_STATE_COPY_DEST) {
-                Some(buffer) => a.chunks.push(Chunk { buffer, used: 0, busy: false, sealed: None, writing: false, entries: Vec::new() }),
-                None => break,
+        let want = START_CHUNKS.min(pool_chunks(c));
+        let mut made = a.chunks.iter().filter(|ch| ch.buffer.is_some()).count();
+        while made < want {
+            let Ok(buffer) = make_chunk(c) else { break };
+            match a.chunks.iter().position(|ch| ch.buffer.is_none() && !ch.busy) {
+                Some(i) => a.chunks[i].buffer = Some(buffer),
+                None => a.chunks.push(Chunk { buffer: Some(buffer), used: 0, busy: false, sealed: None, writing: false, entries: Vec::new() }),
             }
+            made += 1;
         }
         a.assets.clear();
         a.dropped.clear();
         a.dropped_now = false;
-        a.chunks.len()
+        made
     });
     if made == 0 {
-        tracing::warn!("pass recorder: no read-back buffers for continuous recording");
+        tracing::warn!(
+            "pass recorder: no read-back buffers for continuous recording (the PC has {} MiB left to commit, a chunk of {} MiB \
+             must leave {} MiB: LARP_RECORD_COMMIT_KEEP_MB)",
+            commit_left().map_or_else(|| "unknown".to_owned(), |b| (b >> 20).to_string()),
+            c.chunk >> 20,
+            c.commit_keep >> 20,
+        );
         return;
     }
     SESSION_WRITTEN.store(0, Relaxed);
@@ -1743,15 +2145,22 @@ fn toggle_on(c: &Config, frame: u64) {
     let _ = writer();
     TOGGLE.store(true, Relaxed);
     tracing::debug!(
-        "pass recorder: continuous recording on from frame {first} into {} ({made} read-back chunks of {} MiB)",
+        "pass recorder: continuous recording on from frame {first} into {} ({made} read-back chunks of {} MiB made, {} at \
+         most; the PC has {} MiB left to commit)",
         folder.display(),
-        c.chunk >> 20
+        c.chunk >> 20,
+        pool_chunks(c),
+        commit_left().map_or_else(|| "unknown".to_owned(), |b| (b >> 20).to_string()),
     );
 }
 
 fn toggle_off(frame: u64, why: &str) {
     TOGGLE.store(false, Relaxed);
-    with_alloc(seal);
+    // The chunks no copy is in are given back now, the others once written.
+    with_alloc(|a| {
+        seal(a);
+        release_free(a);
+    });
     // The frames left: closed as they are (their executions were recorded
     // before the toggle went off).
     close_toggle_frames(u64::MAX);
@@ -2032,16 +2441,21 @@ pub(crate) fn line(frames: f64) {
     }
     let n: Vec<u64> = COUNTS.iter().map(|c| c.swap(0, Relaxed)).collect();
     let f = |i: usize| n[i] as f64 / frames;
-    let waiting: u64 = with_alloc(|a| a.chunks.iter().filter(|ch| ch.busy && ch.sealed.is_some()).map(|ch| ch.used).sum());
+    let (waiting, pool): (u64, u64) = with_alloc(|a| {
+        let waiting = a.chunks.iter().filter(|ch| ch.busy && ch.sealed.is_some()).map(|ch| ch.used).sum();
+        (waiting, config().map_or(0, |c| pool_bytes(a, c)))
+    });
     tracing::debug!(
         "  pass recorder, per frame: {:.1} watched executions, {:.1} in full, {:.1} counted only; texture copies {:.1} \
          ({:.1} MiB), refused {:.2} at the frame's cap, {:.2} for room, {:.2} while saving, {:.2} the list had no use of, {:.2} \
          multisampled or other, {:.2} dropped with their frame; {:.1} inputs copied before this frame, {:.1} asset \
          textures copied before this session; constant ranges {:.1} ({:.2} over the cap, {:.2} cut short), {:.1} read on \
-         the card, {:.1} not; ring {:.1} MiB a frame of {} MiB; {:.2} executions on lists never submitted; flash detector: {:.2} \
+         the card, {:.1} not; buffer views copied {:.1} ({:.2} MiB), {:.2} refused; ring {:.1} MiB a frame of {} MiB; {:.2} \
+         executions on lists never submitted; flash detector: {:.2} \
          frames read, {:.2} with no free slot, largest score {:.3}; triggers since the start: {} flashes, {} not \
          saved, {} saves written; toggle {}: {:.2} frames closed, {} dropped, {:.1} MiB queued to the writer and {:.1} \
-         written, backlog {:.1} MiB, {:.2} copies lost",
+         written, backlog {:.1} MiB, {:.2} copies lost; read-back pool {} MiB now ({} chunks made, {} given back, {} \
+         not made for the PC's commit since the last line; the PC has {} MiB left to commit)",
         f(at::WATCHED),
         f(at::FULL),
         f(at::COUNTED),
@@ -2060,6 +2474,9 @@ pub(crate) fn line(frames: f64) {
         f(at::CONSTS_CUT),
         f(at::CARD),
         f(at::CARD_NONE),
+        f(at::BUFS),
+        f(at::BUF_BYTES) / f64::from(1 << 20),
+        f(at::BUF_REFUSED),
         f(at::RING_BYTES) / f64::from(1 << 20),
         config().map_or(0, |c| c.ring >> 20),
         f(at::PENDING_LOST),
@@ -2076,5 +2493,80 @@ pub(crate) fn line(frames: f64) {
         f(at::WRITTEN_BYTES) / f64::from(1 << 20),
         (QUEUED.load(Relaxed) + waiting) as f64 / f64::from(1 << 20),
         f(at::LOST),
+        pool >> 20,
+        n[at::CHUNKS_MADE],
+        n[at::CHUNKS_FREED],
+        n[at::COMMIT_SHORT],
+        commit_left().map_or_else(|| "unknown".to_owned(), |b| (b >> 20).to_string()),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `LARP_RECORD_BUFFERS`: unset, empty and 0 are off; decimal and hex
+    /// bytes; anything else is refused (and the recorder copies no buffer).
+    #[test]
+    fn buffers_variable() {
+        assert_eq!(buffers_parse(None), Ok(0));
+        assert_eq!(buffers_parse(Some("")), Ok(0));
+        assert_eq!(buffers_parse(Some(" 0 ")), Ok(0));
+        assert_eq!(buffers_parse(Some("262144")), Ok(262_144));
+        assert_eq!(buffers_parse(Some("0x40000")), Ok(0x40000));
+        assert_eq!(buffers_parse(Some("0X1800")), Ok(6144));
+        assert!(buffers_parse(Some("256k")).is_err());
+        assert!(buffers_parse(Some("-1")).is_err());
+        assert!(buffers_parse(Some("0x")).is_err());
+    }
+
+    /// A read-back chunk is made only where the PC keeps
+    /// `LARP_RECORD_COMMIT_KEEP_MB` to commit after it: with the left of run
+    /// c3nort82buf-nort before its first toggle (1557 MiB) four chunks of 128
+    /// MiB, at its 221 s line (477 MiB) none; unknown: made.
+    #[test]
+    fn chunk_commit_room() {
+        const MIB: u64 = 1 << 20;
+        let (chunk, keep) = (128 * MIB, 1024 * MIB);
+        let mut left = 1557 * MIB;
+        let mut made = 0;
+        while commit_room(Some(left), chunk, keep) {
+            left -= chunk;
+            made += 1;
+        }
+        assert_eq!(made, 4);
+        assert!(!commit_room(Some(477 * MIB), chunk, keep));
+        assert!(commit_room(Some(chunk + keep), chunk, keep));
+        assert!(!commit_room(Some(chunk + keep - 1), chunk, keep));
+        assert!(commit_room(None, chunk, keep));
+        assert!(!commit_room(Some(u64::MAX - 1), u64::MAX, 1));
+        assert!(commit_room(Some(u64::MAX), u64::MAX, 1));
+    }
+
+    /// A buffer view's index line, as `term\bufread.py` (CGBJ C3NORT) reads
+    /// it: kept, refused and lost, and the pack name a copy gets.
+    #[test]
+    fn buffer_index_line() {
+        let b = BufCopy {
+            role: "in",
+            place: "pixel t0+30 buf srv".to_owned(),
+            address: 0x1_62d2_9c80,
+            len: 6144,
+            from: "fed-heap",
+            outcome: Err("not copied"),
+        };
+        assert_eq!(b.tail(42), "e42-in-pixel-t0-30-buf-srv.bin");
+        assert_eq!(
+            buffer_line(&format!("file f7-{}", b.tail(42)), b.role, &b.place, b.address, b.len, b.from),
+            "  buffer file f7-e42-in-pixel-t0-30-buf-srv.bin role in place pixel t0+30 buf srv address 0x162d29c80 bytes 6144 \
+             from fed-heap"
+        );
+        assert_eq!(
+            buffer_line("refused larger than LARP_RECORD_BUFFERS", "in", "compute t0+3 buf srv", 0x16d16_0000, 1_835_008, "-"),
+            "  buffer refused larger than LARP_RECORD_BUFFERS role in place compute t0+3 buf srv address 0x16d160000 bytes \
+             1835008 from -"
+        );
+        let out = BufCopy { role: "out", place: "compute t1+6 buf uav".to_owned(), ..b };
+        assert_eq!(out.tail(9), "e9-out-compute-t1-6-buf-uav.bin");
+    }
 }

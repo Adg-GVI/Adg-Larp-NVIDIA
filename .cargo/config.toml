@@ -6,3 +6,6 @@ xtask = "run --quiet --package xtask --"
 # layer asks for none, and on Windows their set-up loads every module's
 # symbols through DbgHelp and changes `_NT_SYMBOL_PATH`.
 TRACY_CLIENT_SYS_CXXFLAGS = "-DTRACY_NO_CALLSTACK"
+# libdeflate (`libdeflater`, C3DROPIT) includes <stdatomic.h>, which MSVC
+# refuses below C11.
+CFLAGS_x86_64_pc_windows_msvc = "/std:c11"

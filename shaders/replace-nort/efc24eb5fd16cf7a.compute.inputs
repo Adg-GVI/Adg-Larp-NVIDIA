@@ -1,0 +1,5 @@
+# CS_IrradianceCache_InsideGeometryCheck without ray tracing (CGBJ C3NORT, switch bit 9 roomb58e, icroom.hlsli;
+# docs/topics/ray-tracing-off.md "The irradiance cache's rooms"): b58eb3ca6ee46427's counters' block, declared alike, so
+# that the build defines LARP_COUNTS and larp binds u252 (the switch's word, the camera's room, b58e's room rays per
+# entry). This file adds only room_probes (word 12): entries it gave the camera's room. The checks are b58e's.
+counts byte 0x580 u64 dispatches rays room_rays win_luma_x1024 fills_capped no_casc marched left_casc ended_shadow hit_entry hit_exit hit_ground room_probes down_rays up_hits down_hits pane_kept room_sky t_sum_x16 hit_sunlit hit_n_up n_fallback

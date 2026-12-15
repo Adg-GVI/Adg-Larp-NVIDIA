@@ -461,6 +461,9 @@ pub(crate) struct Hosted {
     /// it: the shader-read state ([`SHADER_READ`]); with a copy source too
     /// for a loaded handle's texture ([`Hosted::for_loaded`]).
     rest: D3D12_RESOURCE_STATES,
+    /// CGBJ C3DROPIT: a texture made early, ahead of the drain, until `made` takes it, and where
+    /// making it early stands (`crate::texearly`).
+    early: crate::texearly::Slot,
     /// Diagnostics: the first title level from which every level's bytes
     /// were there at its last read that went into a copy
     /// (`crate::texlevels::NEVER_READ`, `NONE_THERE`), for `crate::texlevels`.
@@ -525,6 +528,7 @@ impl Hosted {
             left: AtomicBool::new(false),
             entries: Default::default(),
             rest: SHADER_READ,
+            early: Default::default(),
             #[cfg(feature = "diagnostics")]
             present: std::sync::atomic::AtomicU32::new(crate::texlevels::NEVER_READ),
         })
@@ -571,6 +575,7 @@ impl Hosted {
             left: AtomicBool::new(false),
             entries: Default::default(),
             rest: SHADER_READ,
+            early: Default::default(),
             #[cfg(feature = "diagnostics")]
             present: std::sync::atomic::AtomicU32::new(crate::texlevels::NEVER_READ),
         })
@@ -591,6 +596,7 @@ impl Hosted {
     /// is told that one): a mip handle's texture between its first upload
     /// and the completion of its level set.
     pub(crate) fn drained(&self) {
+        crate::texearly::drained(&self.early); // CGBJ C3DROPIT
         self.ready.store(true, Relaxed);
     }
 
@@ -609,41 +615,91 @@ impl Hosted {
     pub(crate) fn texture(&self, by: Maker) -> Option<&ID3D12Resource> {
         self.made
             .get_or_init(|| {
-                let _zone = larp_tracy::zone!("texture events: a host texture for the placement");
-                let host = crate::host::host()?;
-                let Some(texture) = crate::resource::placed_host_texture(&self.title) else {
-                    NOT_MADE.fetch_add(1, Relaxed);
-                    return None;
-                };
-                // SAFETY: plain queries on a live resource and device.
-                let (made, bytes) = unsafe {
-                    let made = texture.GetDesc();
-                    (made, host.device.GetResourceAllocationInfo(0, &[made]).SizeInBytes)
-                };
-                // What the footprints go by ([`footprints`]).
-                let d = &self.desc;
-                let unlike = (made.Dimension, made.Width, made.Height, made.DepthOrArraySize, made.MipLevels)
-                    != (d.Dimension, d.Width, d.Height, d.DepthOrArraySize, d.MipLevels)
-                    || (made.Format, made.SampleDesc.Count) != (d.Format, d.SampleDesc.Count);
-                if unlike && MADE_UNLIKE.fetch_add(1, Relaxed) == 0 {
-                    tracing::error!(
-                        ?made,
-                        described = ?d,
-                        "texture events: a host texture was made with another description than the one its levels' \
-                         footprints were worked out from (said once; counted)"
-                    );
+                // CGBJ C3DROPIT: one made early is taken, one being made early waited for; from
+                // here on none is made early (`crate::texearly`).
+                if let Some(made) = crate::texearly::take(&self.early) {
+                    return Some(made);
                 }
-                ALIVE[0].fetch_add(1, Relaxed);
-                ALIVE[1].fetch_add(bytes, Relaxed);
-                let sized = &ALIVE_BY[size_class(bytes)];
-                sized[0].fetch_add(1, Relaxed);
-                sized[1].fetch_add(bytes, Relaxed);
-                MADE[self.kind].fetch_add(1, Relaxed);
-                MADE_BY[by as usize].fetch_add(1, Relaxed);
-                Some((texture, bytes))
+                let began = crate::texcut::watched().then(std::time::Instant::now);
+                let made = self.make_texture(by);
+                if let Some(began) = began {
+                    use crate::texcut::{Longest, N, nanos, took};
+                    let (count, ns, longest) = match by {
+                        Maker::Thread => (N::AtThread, N::AtThreadNs, None),
+                        Maker::Drain => (N::AtDrain, N::AtDrainNs, Some(Longest::Drain)),
+                        Maker::Slot => (N::AtSlot, N::AtSlotNs, None),
+                    };
+                    took(count, ns, longest, nanos(began.elapsed()));
+                }
+                made
             })
             .as_ref()
             .map(|(texture, _)| texture)
+    }
+
+    /// Makes the texture (`by`: who asks), for [`Hosted::texture`] and [`Hosted::make_early`].
+    /// `None`: no host, or the host had no memory for it.
+    fn make_texture(&self, by: Maker) -> Option<(ID3D12Resource, u64)> {
+        let _zone = larp_tracy::zone!("texture events: a host texture for the placement");
+        let host = crate::host::host()?;
+        let Some(texture) = crate::resource::placed_host_texture(&self.title) else {
+            NOT_MADE.fetch_add(1, Relaxed);
+            return None;
+        };
+        // SAFETY: plain queries on a live resource and device.
+        let made = unsafe { texture.GetDesc() };
+        // (CGBJ C3DROPIT: the size its piece was cut with, with the cut `tex`: no third question.)
+        let bytes = crate::texheap::placed_bytes()
+            // SAFETY: as above.
+            .unwrap_or_else(|| unsafe { host.device.GetResourceAllocationInfo(0, &[made]).SizeInBytes });
+        // What the footprints go by ([`footprints`]).
+        let d = &self.desc;
+        let unlike = (made.Dimension, made.Width, made.Height, made.DepthOrArraySize, made.MipLevels)
+            != (d.Dimension, d.Width, d.Height, d.DepthOrArraySize, d.MipLevels)
+            || (made.Format, made.SampleDesc.Count) != (d.Format, d.SampleDesc.Count);
+        if unlike && MADE_UNLIKE.fetch_add(1, Relaxed) == 0 {
+            tracing::error!(
+                ?made,
+                described = ?d,
+                "texture events: a host texture was made with another description than the one its levels' \
+                 footprints were worked out from (said once; counted)"
+            );
+        }
+        ALIVE[0].fetch_add(1, Relaxed);
+        ALIVE[1].fetch_add(bytes, Relaxed);
+        let sized = &ALIVE_BY[size_class(bytes)];
+        sized[0].fetch_add(1, Relaxed);
+        sized[1].fetch_add(bytes, Relaxed);
+        MADE[self.kind].fetch_add(1, Relaxed);
+        MADE_BY[by as usize].fetch_add(1, Relaxed);
+        Some((texture, bytes))
+    }
+
+    /// CGBJ C3DROPIT: makes the texture ahead of the drain that needs it (`crate::texearly`'s
+    /// thread), unless it was made or is being made. Unlike [`Hosted::texture`], a making that
+    /// fails is not kept: the drain asks again, as it would have with none made early.
+    pub(crate) fn make_early(&self) -> crate::texearly::MadeEarly {
+        use crate::texearly::MadeEarly;
+        if self.made.get().is_some() {
+            return MadeEarly::Already;
+        }
+        let made = crate::texearly::make_counted(&self.early, || self.make_texture(Maker::Thread));
+        if made == MadeEarly::Made {
+            // Into `made`, unless a drain has taken it there already.
+            let _ = self.texture(Maker::Thread);
+        }
+        made
+    }
+
+    /// CGBJ C3DROPIT: what its texture will take of the card, before it is made
+    /// (`crate::texearly`'s bound). `None`: no host, or the host would not say.
+    pub(crate) fn bytes_estimate(&self) -> Option<u64> {
+        crate::texheap::bytes_for(crate::host::host()?, &self.desc)
+    }
+
+    /// Its making early (`crate::texearly`).
+    pub(crate) fn early(&self) -> &crate::texearly::Slot {
+        &self.early
     }
 
     /// The texture if it was made.
@@ -699,8 +755,10 @@ impl Hosted {
 
 impl Drop for Hosted {
     fn drop(&mut self) {
-        // (One that left before any needed it was never made.)
-        let Some(Some((texture, bytes))) = self.made.take() else { return };
+        // (One that left before any needed it was never made; CGBJ C3DROPIT: or made early, which
+        // `made` need not have taken.)
+        let early = crate::texearly::let_go(&self.early);
+        let Some((texture, bytes)) = self.made.take().flatten().or(early) else { return };
         ALIVE[0].fetch_sub(1, Relaxed);
         ALIVE[1].fetch_sub(bytes, Relaxed);
         let by = &ALIVE_BY[size_class(bytes)];
@@ -1115,33 +1173,47 @@ impl Queue {
 /// ([`make_upload`]), so that the drains are not held up by a creation;
 /// then the lock is taken again, `may` decided again, and the cut made
 /// with the new memory, which replaces the arena only if it still lacks
-/// room (another cut may have made one meanwhile; the spare is let go after
-/// the lock).
+/// room (the spare is let go after the lock). An arena is made by one thread
+/// at a time, the others wait for it (CGBJ C3DROPIT, `crate::onemaking`).
 fn upload_then<R>(len: u64, may: impl Fn(&Queue) -> bool, then: impl FnOnce(&mut Queue, Cut) -> R) -> Option<R> {
-    let want = {
+    // (Said once, by the look that cuts or by the one with the new memory.)
+    let then = std::cell::Cell::new(Some(then));
+    // `Some(None)`: it may not be cut.
+    let look = |made: Option<Made>| -> Result<Option<R>, Want> {
         let mut g = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
         let q = g.get_or_insert_with(Queue::default);
         if !may(q) {
-            return None;
+            drop(g);
+            drop(made);
+            return Ok(None);
         }
-        match q.cut(len, None) {
-            Ok((cut, _)) => return Some(then(q, cut)),
-            Err(want) => want,
-        }
-    };
-    let made = make_upload(want)?;
-    let mut g = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
-    let q = g.get_or_insert_with(Queue::default);
-    if !may(q) {
+        let (cut, spare) = q.cut(len, made)?;
+        let r = then.take().map(|then| then(q, cut));
         drop(g);
-        drop(made);
-        return None;
-    }
-    let (cut, spare) = q.cut(len, Some(made)).ok()?;
-    let r = then(q, cut);
-    drop(g);
-    drop(spare);
-    Some(r)
+        drop(spare);
+        Ok(r)
+    };
+    ARENAS
+        .find(
+            || {
+                look(None).map_err(|want| {
+                    let shared = matches!(want, Want::Arena);
+                    (want, shared)
+                })
+            },
+            make_upload,
+            |made| look(Some(made)).ok(),
+        )
+        .flatten()
+}
+
+/// The makings of the queue's arenas.
+static ARENAS: crate::onemaking::Gate = crate::onemaking::Gate::new();
+
+/// For `crate::copyline`'s line: arenas made since the last call, waits for
+/// one, their microseconds, the longest.
+pub(crate) fn arenas() -> [u64; 4] {
+    ARENAS.counts()
 }
 
 static QUEUE: Mutex<Option<Queue>> = Mutex::new(None);

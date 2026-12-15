@@ -48,6 +48,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use larp_game::subrender::{Act, By, Fill, Subrender, Table};
 
+mod cells; // CGBJ C3DROPIT
+mod order; // CGBJ C3DROPIT
+
 /// The build's recording threads, and the elements it has by slot.
 const BUILT: usize = 5;
 
@@ -107,18 +110,26 @@ impl Live {
 /// behind the build's five (two for each: `first_use_rec`, `worker_xrec`),
 /// by the record's address. A record's cells are never taken away: the
 /// title clears a record it allocates, and so are they then.
-static TRACK: std::sync::RwLock<Option<std::collections::HashMap<usize, &'static [std::sync::atomic::AtomicU64; 6]>>> = std::sync::RwLock::new(None);
+static TRACK: std::sync::RwLock<Option<std::collections::HashMap<usize, Cells>>> = std::sync::RwLock::new(None);
+type Cells = &'static [std::sync::atomic::AtomicU64; 6];
 
 /// Where record `entry` keeps pointer `kind` (0, 1) of queue slot `slot`
 /// (5 to 7).
 extern "C" fn track_cell(entry: usize, slot: usize, kind: usize) -> *const std::sync::atomic::AtomicU64 {
     let at = ((slot - BUILT) * 2 + kind).min(5);
-    if let Some(cells) = TRACK.read().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|map| map.get(&entry)) {
-        return &cells[at];
+    // CGBJ C3DROPIT: from this thread's own table first (the cut `locks`).
+    let cells = if larp_hle::sixty::cut(larp_hle::sixty::CUT_LOCKS) { cells::record(entry, cells_of) } else { cells_of(entry) };
+    &cells[at]
+}
+
+/// Record `entry`'s cells, made the first time they are asked for.
+fn cells_of(entry: usize) -> Cells {
+    if let Some(&cells) = TRACK.read().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|map| map.get(&entry)) {
+        return cells;
     }
     let mut map = TRACK.write().unwrap_or_else(|e| e.into_inner());
-    let cells = *map.get_or_insert_with(Default::default).entry(entry).or_insert_with(|| Box::leak(Box::new([const { std::sync::atomic::AtomicU64::new(0) }; 6])));
-    &cells[at]
+    let cells: Cells = *map.get_or_insert_with(Default::default).entry(entry).or_insert_with(|| Box::leak(Box::new([const { std::sync::atomic::AtomicU64::new(0) }; 6])));
+    cells
 }
 
 /// After the title cleared a record it just allocated (`entry`).
@@ -147,16 +158,23 @@ static SHADOW_VIEWS: std::sync::RwLock<Option<std::collections::HashMap<(usize, 
 /// again at every use so that it follows the title's making the views anew.
 extern "C" fn shadow_view(row: usize, scaled: usize, index: usize) -> usize {
     let key = (row, scaled >> 4, index);
-    let known = SHADOW_VIEWS.read().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|map| map.get(&key).copied());
-    let view = known.unwrap_or_else(|| {
-        let mut map = SHADOW_VIEWS.write().unwrap_or_else(|e| e.into_inner());
-        *map.get_or_insert_with(Default::default).entry(key).or_insert_with(|| Box::leak(Box::new(View([0; 32]))) as *mut View as usize)
-    });
+    // CGBJ C3DROPIT: from this thread's own table first (the cut `locks`).
+    let view = if larp_hle::sixty::cut(larp_hle::sixty::CUT_LOCKS) { cells::view(key, view_of) } else { view_of(key) };
     unsafe {
         let first = *((*(row as *const usize) + index * 8) as *const usize);
         std::ptr::copy_nonoverlapping(first as *const u8, view as *mut u8, 32);
     }
     view
+}
+
+/// An added thread's view for `key` ([`SHADOW_VIEWS`]), made the first time
+/// it is asked for.
+fn view_of(key: (usize, usize, usize)) -> usize {
+    let known = SHADOW_VIEWS.read().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|map| map.get(&key).copied());
+    known.unwrap_or_else(|| {
+        let mut map = SHADOW_VIEWS.write().unwrap_or_else(|e| e.into_inner());
+        *map.get_or_insert_with(Default::default).entry(key).or_insert_with(|| Box::leak(Box::new(View([0; 32]))) as *mut View as usize)
+    })
 }
 
 unsafe extern "C" {
@@ -436,7 +454,11 @@ extern "system" fn run_phases(list: usize, b: usize, c: usize, d: usize) -> u64 
     });
     // SAFETY: the address the detour stored, of the function's moved start.
     let original: extern "system" fn(usize, usize, usize, usize) -> u64 = unsafe { std::mem::transmute(RUN_PHASES.load(Ordering::Acquire)) };
-    original(list, b, c, d)
+    order::begin(list); // CGBJ C3DROPIT
+    let result = original(list, b, c, d);
+    // CGBJ C3DROPIT: a wake still held (the cut `order`) goes on now: nothing stays asleep.
+    order::flush(true);
+    result
 }
 
 /// The function of `reset` as it was.
@@ -680,9 +702,14 @@ pub fn recording_threads(blake3_hex: &str, base: usize) {
     }
 
     match place(s, base, tls, threads) {
-        Ok(replayed) => tracing::info!(
-            "recording threads: {threads} (index bytes {added:?} for the added ones), {replayed} setters reach each; async compute off"
-        ),
+        Ok(replayed) => {
+            tracing::info!(
+                "recording threads: {threads} (index bytes {added:?} for the added ones), {replayed} setters reach each; async compute off"
+            );
+            // CGBJ C3DROPIT: the cuts `order` and `locks`, where the run asks for them.
+            order::install(s, base, threads);
+            cells::start();
+        }
         Err(e) => tracing::warn!("recording threads: {e}; the title keeps its {BUILT}"),
     }
 }

@@ -116,7 +116,8 @@ pub fn run(
             );
         }
     }
-    let ray_tracing = larp_hle::settings::ray_tracing_choice().unwrap_or(true);
+    // Off needs its replacement shaders (`nort::choose`).
+    let ray_tracing = larp_hle::nort::choose(larp_hle::settings::ray_tracing_choice().unwrap_or(true));
     larp_hle::nort::set(ray_tracing);
     println!("ray tracing    {}", if ray_tracing { "on" } else { "off (replacement shaders without ray tracing)" });
     larp_hle::cardmem::ask(card_budget.map(|mb| mb << 20));
@@ -177,8 +178,13 @@ pub fn run(
     larp_hle::widescreen::patch(image.base());
     larp_hle::gameclock::install(image.base());
     larp_hle::gametime::install(image.base());
+    larp_hle::exposure::install(image.base()); // CGBJ C3NORT
     // CGBJ C3NORT: with ray tracing off, the title's own passes without it.
     larp_hle::rtscene::install(image.base());
+    // CGBJ C3NORT shadow77: and its last sun cascade by its own extension (LARP_LAST_CASCADE).
+    larp_hle::lastcascade::install(image.base());
+    // CGBJ C3NORT: and the openings of its rooms, for the replacements' daylight.
+    larp_hle::openings::install(image.base());
     crate::hooks::constant_uploads(&hash, image.base());
     crate::hooks::capacities(&hash, image.base());
     crate::pieces::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
@@ -196,6 +202,9 @@ pub fn run(
     crate::hooks::render_phases_create(&hash, image.base());
     crate::hooks::reflex(&hash, image.base());
     crate::sixty::install(&hash, image.base()); // CGBJ C3SIXTY
+    // CGBJ C3DROPIT: the main thread's joins wake the job workers (the cut `join`).
+    // SAFETY: the mapped title image; no title code runs yet.
+    unsafe { larp_hle::joinwake::install(&hash, image.base()) };
     crate::titlefix::install(&hash, image.base()); // CGBJ C3HANG
     crate::gtaplus::install(&hash, image.base()); // CGBJ C3OWNED
     // CGBJ C3BENCHMOD: the built-in benchmark, in every run (before or in front of the mod menu's hook).
