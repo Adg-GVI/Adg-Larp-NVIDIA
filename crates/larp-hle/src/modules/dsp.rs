@@ -28,9 +28,12 @@
 use std::ffi::c_void;
 use std::sync::Mutex;
 
+use super::dropit_cpu::{self, Count};
 use super::xasync::E_INVALIDARG;
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleModule, hle_export};
+
+mod real;
 
 const E_POINTER: HRESULT = 0x8000_4003_u32 as i32;
 const E_OUTOFMEMORY: HRESULT = 0x8007_000E_u32 as i32;
@@ -80,11 +83,13 @@ pub struct Stream {
 pub mod conv {
     use std::sync::OnceLock;
 
+    use super::real::{add_product, real_fft};
+
     /// Frames in one block.
     pub const BLOCK: usize = 1024;
     /// The transform's size, and the floats in one impulse response
     /// partition (bins 0..1024, interleaved re/im).
-    const N: usize = 2 * BLOCK;
+    pub(super) const N: usize = 2 * BLOCK;
     /// The first word of a trailing partition that is not response.
     const MARKER: u32 = 0xFFFF_ACE1;
 
@@ -152,6 +157,8 @@ pub mod conv {
         partitions: usize,
         work: Vec<C>,
         acc: Vec<C>,
+        /// `acc` interleaved, for [`Convolver::process_fast`].
+        flat: Vec<f32>,
     }
 
     impl Convolver {
@@ -169,12 +176,18 @@ pub mod conv {
                 partitions,
                 work: vec![(0.0, 0.0); N],
                 acc: vec![(0.0, 0.0); BLOCK],
+                flat: vec![0.0; N],
             })
         }
 
         /// One block: `output` is the convolution's newest 1024 samples,
-        /// scaled by the gain ramping from `gains[0]` to `gains[1]`.
-        pub fn process(&mut self, input: &[f32; BLOCK], gains: [f32; 2], output: &mut [f32]) {
+        /// scaled by the gain ramping from `gains[0]` to `gains[1]`. `fast`
+        /// may change from block to block: the spectra kept are the same up
+        /// to rounding.
+        pub fn process(&mut self, input: &[f32; BLOCK], gains: [f32; 2], output: &mut [f32], fast: bool) {
+            if fast {
+                return self.process_fast(input, gains, output);
+            }
             let fft = fft();
             let work = &mut self.work;
             for (w, &x) in work[..BLOCK].iter_mut().zip(input) {
@@ -217,6 +230,28 @@ pub mod conv {
             }
             self.pos = (self.pos + 1) % self.partitions;
         }
+
+        /// C3DROPIT (`cpu`): the same by `real.rs`'s ways.
+        fn process_fast(&mut self, input: &[f32; BLOCK], gains: [f32; 2], output: &mut [f32]) {
+            let fft = real_fft();
+            fft.forward(input, &mut self.work, &mut self.ring[self.pos * N..][..N]);
+            self.flat.fill(0.0);
+            for k in 0..self.partitions {
+                let t = (self.pos + self.partitions - k) % self.partitions;
+                add_product(&mut self.flat, &self.ring[t * N..][..N], &self.ir[k * N..][..N]);
+            }
+            fft.inverse(&self.flat, &mut self.work);
+
+            let scale = 2.0 / N as f32;
+            let [g0, g1] = gains;
+            // The second half of the samples, two in each value.
+            let samples = self.work[BLOCK / 2..BLOCK].iter().flat_map(|&(a, b)| [a, b]);
+            for (i, (out, x)) in output[..BLOCK].iter_mut().zip(samples).enumerate() {
+                let g = g0 + (g1 - g0) * i as f32 / BLOCK as f32;
+                *out = x * scale * g;
+            }
+            self.pos = (self.pos + 1) % self.partitions;
+        }
     }
 }
 
@@ -255,6 +290,7 @@ pub extern "system" fn XDspConnectWithMaximumStreamLimit(
         max_channels,
         "audio DSP: connected"
     );
+    dropit_cpu::start(); // C3DROPIT
     let dsp = Box::new(Dsp {
         max_streams,
         active: Mutex::new(0),
@@ -384,7 +420,15 @@ pub extern "system" fn XDspSubmitCommand(
                     std::slice::from_raw_parts_mut(command.output, conv::BLOCK),
                 )
             };
-            c.process(input, command.gains, output);
+            // C3DROPIT (`cpu`): still here, on the title's mixer thread, which
+            // is time critical and may wait for no thread of ours.
+            let fast = dropit_cpu::audio();
+            dropit_cpu::add(Count::Reverb, 1);
+            let since = dropit_cpu::clock();
+            c.process(input, command.gains, output, fast);
+            let (time, times) =
+                if fast { (Count::ReverbNsNew, Count::ReverbNew) } else { (Count::ReverbNsOld, Count::ReverbOld) };
+            dropit_cpu::took(since, time, times);
         } else {
             let samples = (stream.frames * stream.channels) as usize;
             // SAFETY: the title's output buffer holds one block of the stream.

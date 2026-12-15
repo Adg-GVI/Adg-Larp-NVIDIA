@@ -77,10 +77,8 @@
 //!   (lowered only, and given back their own); `-turns` every other four
 //!   lines (20 s), for an A/B inside one run (the line's `bg=`);
 //! - `LARP_SIXTY_CUTS=none|marks|feed|jobs|marks,feed,jobs|turns|passes:<s>,<s>,...`:
-//!   cuts in larp's recording ([`CUT_MARKS`], [`CUT_FEED`]), both by
-//!   default since round 6, and the title's job workers below normal
-//!   ([`CUT_JOBS`], by default since round 11) ([`CUTS_DEFAULT`],
-//!   [`cuts_init`]); `turns` none, marks, feed, both, four lines each (needs
+//!   cuts in larp's recording and what else a word of [`CUT_WORDS`] names;
+//!   on without it: [`CUTS_DEFAULT`] ([`cuts_init`]); `turns` none, marks, feed, both, four lines each (needs
 //!   `LARP_SIXTY`); `passes:` one state (`none`, or `marks`, `feed`, `jobs`
 //!   joined by `+`) a bench pass, switched at
 //!   the pass's first mark ([`bench_pass`]), so each state flies the same
@@ -90,9 +88,9 @@
 //!   every item's wall (`rec_items_by`), as `title@<function>/<int>/<slot>`.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -181,10 +179,10 @@ const BG_TURN_LINES: u64 = 4;
 
 // C3SIXTY round 4: cuts in larp's recording, each a bit of `LARP_SIXTY_CUTS`.
 /// A marker only when the program changes (`HostList::note_program`).
-pub const CUT_MARKS: u16 = 1;
+pub const CUT_MARKS: u32 = 1;
 /// The fed heap's announcement copies its bytes with the feed's lock let
 /// go (`crate::heapfeed::written`).
-pub const CUT_FEED: u16 = 2;
+pub const CUT_FEED: u32 = 2;
 /// CGBJ C3SIXTY round 11: the title's job workers run below normal priority
 /// (lowered only; [`jobs_priorities`]). On a full machine (c3bench13/14:
 /// 12.5-13 of 16 processors busy) the recording items stand off their
@@ -195,18 +193,18 @@ pub const CUT_FEED: u16 = 2;
 /// A: -3.35 ms avg a frame, all 9 warm segments faster (noise floor +1.25),
 /// `rec_off` -57 ms. On by default (round 11); works without `LARP_SIXTY`
 /// ([`jobs_install`]).
-pub const CUT_JOBS: u16 = 4;
+pub const CUT_JOBS: u32 = 4;
 /// CGBJ C3DEFER: the title's list calls are translated on companion threads
 /// of larp's, not on the title's recording threads (`crate::defer`). Off by
 /// default: alone it doubles the frames over 100 ms on the 8-core bench PC
 /// (c3help2, c3trim1); with [`CUT_CLOSE`] it gains under the noise (c3trim2).
-pub const CUT_DEFER: u16 = 8;
+pub const CUT_DEFER: u32 = 8;
 /// CGBJ C3RUNS: the copy queue's runs are worked out by a sort of the
 /// copies' destinations (`crate::host::copy_runs_sorted`, the same runs as
 /// `copy_runs`; c3merge2: `copy_runs` 5.4-6.0 ms of the submit thread a
 /// frame for ~11,000 heap copies). On by default: c3runs1 A B B A, `runs`
 /// 5.4-5.8 -> 1.7 ms, submit busy -3.7 ms, the frame unchanged.
-pub const CUT_RUNS: u16 = 16;
+pub const CUT_RUNS: u32 = 16;
 /// CGBJ C3HELP, C3TRIM: with [`CUT_DEFER`], a title thread that closes a
 /// list runs the list's queued calls past a kept tail itself then
 /// (`crate::defer::trim`), so long tails run on the eight recording threads
@@ -218,7 +216,7 @@ pub const CUT_RUNS: u16 = 16;
 /// what the companions still run competes for a full processor (15.3-15.6
 /// of 16 busy). Keeping none is the default tail (C3TRIM); off by default
 /// with [`CUT_DEFER`] (c3trim2: avg -0.75 ms, inside the noise).
-pub const CUT_CLOSE: u16 = 32;
+pub const CUT_CLOSE: u32 = 32;
 /// CGBJ C3LONG: [`CUT_DEFER`] for the recording items that run long only
 /// (the frame's critical item, c3paths1: the spans' longest item 17.8 ms a
 /// frame, of it larp's bind 10.9): an item of [`LONG_US`] or more marks its
@@ -229,22 +227,71 @@ pub const CUT_CLOSE: u16 = 32;
 /// alternate short/long as with `defer` alone (`runlog.py pacing`); on by
 /// default with [`CUT_PACE`] (C3BEAT, c3beat1; docs/topics/core3-sixty.md
 /// "Translation off the title's threads").
-pub const CUT_LONG: u16 = 64;
+pub const CUT_LONG: u32 = 64;
 /// CGBJ C3BEAT: the title's flip wait held on an even beat (`crate::pace`,
 /// docs/topics/display.md "Even pacing"): the frames' pairs that deferral
 /// makes uneven (C3LONG) shown at their mean. On by default with
 /// [`CUT_LONG`] (c3beat1, [`CUTS_DEFAULT`]).
-pub const CUT_PACE: u16 = 128;
+pub const CUT_PACE: u32 = 128;
 /// CGBJ C3PICTURE: the beat held at the picture (`crate::picpace`): the present queue waits
 /// before each picture's present until the even beat of the card's own arrivals (core 2's pacer
 /// at the picture). What is shown follows the card: c3pm2 (PresentMon) showed `long+pace`'s real
 /// frames changing 5.8-8.5 ms on screen against 3.3-4.4 without `long`, while the presents
 /// reached the host evenly (c3even1); docs/topics/display.md "Even pacing". On by default
 /// (c3pic3, on the present queue: avg -1.7 %, let-go change 0.7-2.9 ms against 4.4-14.4).
-pub const CUT_PICTURE: u16 = 256;
-const CUT_ALL: u16 = CUT_MARKS | CUT_FEED | CUT_JOBS | CUT_DEFER | CUT_RUNS | CUT_CLOSE | CUT_LONG | CUT_PACE | CUT_PICTURE;
+pub const CUT_PICTURE: u32 = 256;
+// The ports from DropItLikeItsHot (docs/topics/dropit-ports.md "What is in"): on by default but for
+// `place`, `objplace`, `lean`, `sweep`, `waits` and `rtwaits` ([`CUTS_DEFAULT`]).
+/// CGBJ C3DROPIT: the heap pass made ahead of the frame on a thread of its own (`LARP_VIEW_PASS_AHEAD`, with its catch-up).
+pub const CUT_PASS_AHEAD: u32 = 1 << 9;
+/// CGBJ C3DROPIT: the heap pass's refreshes under one lock, held copies as one shared set (`LARP_FAST_HEAP_PASS`, `LARP_HEAP_HELD_SNAP`).
+pub const CUT_QUICK: u32 = 1 << 10;
+/// CGBJ C3DROPIT: small host copies from standing heaps, one maker a copy (`LARP_COPY_SLABS`, `LARP_ONE_MAKER`).
+pub const CUT_SLABS: u32 = 1 << 11;
+/// CGBJ C3DROPIT: buffer copies and heaps made before they are needed (`LARP_BUFFER_AHEAD`, `LARP_HEAP_AHEAD`).
+pub const CUT_AHEAD: u32 = 1 << 12;
+/// CGBJ C3DROPIT: the fed heap written in place in card memory (`LARP_HEAP_DIRECT`; buffer objects: [`CUT_OBJ_PLACE`]).
+pub const CUT_PLACE: u32 = 1 << 13;
+/// CGBJ C3DROPIT: the heaviest recording items that wait on nothing taken first (`LARP_SUBRENDER_LPT`).
+pub const CUT_ORDER: u32 = 1 << 14;
+/// CGBJ C3DROPIT: the title's render and recording threads, and their companions, at the job pools' priority (`LARP_RECORD_SIDE`).
+pub const CUT_SIDE: u32 = 1 << 15;
+/// CGBJ C3DROPIT: Windows' priority boost for waking threads kept on (`LARP_PRIORITY_BOOST=keep`).
+pub const CUT_WAKE: u32 = 1 << 16;
+/// CGBJ C3DROPIT: title threads flush denormal floats (`LARP_DENORMALS=flush`).
+pub const CUT_DENORM: u32 = 1 << 17;
+/// CGBJ C3DROPIT: a title join wakes job workers for work queued (`LARP_JOIN_WAKE`).
+pub const CUT_JOIN: u32 = 1 << 18;
+/// CGBJ C3DROPIT: binds and draw state not said twice (`LARP_BIND_FAST`, `LARP_DRAW_DEDUP`, `LARP_COPY_MEMO`).
+pub const CUT_BIND: u32 = 1 << 19;
+/// CGBJ C3DROPIT: lookups on the bind path without a shared lock (`LARP_CELL_CACHE`, `LARP_TEXTURE_AT_CACHE`, `LARP_OWNED_LOCKFREE` and others).
+pub const CUT_LOCKS: u32 = 1 << 20;
+/// CGBJ C3DROPIT: the feed's and the submission's bookkeeping made cheaper (`LARP_SUBMIT_LEAN`, `LARP_LAZY_TOUCH`, `LARP_HEAPFEED_WAIT`, `LARP_TRIM`).
+pub const CUT_LEAN: u32 = 1 << 21;
+/// CGBJ C3DROPIT: streamed data read, inflated, unpacked and detiled faster (`LARP_INFLATE`, `LARP_DSTORAGE_READERS`, `LARP_BCPACK_BC7`, `LARP_DETILE_LUT`).
+pub const CUT_STREAM: u32 = 1 << 22;
+/// CGBJ C3DROPIT: audio work made cheaper or moved off the title's audio thread (`LARP_DSP_REAL_FFT`, `LARP_DSP_THREAD`, `LARP_APU_WORKERS`, `LARP_XMA_POOL`).
+pub const CUT_AUDIO: u32 = 1 << 23;
+/// CGBJ C3DROPIT: streamed textures made ahead of their upload, their sizes remembered (`LARP_TEX_EARLY`, `LARP_TEXHEAP_FAST`).
+pub const CUT_TEX: u32 = 1 << 24;
+/// CGBJ C3DROPIT: idle copies let go behind the flights, no settle (`LARP_SWEEP_BEHIND`).
+pub const CUT_SWEEP: u32 = 1 << 25;
+/// CGBJ C3DROPIT: barriers between compute passes wait for compute only (`LARP_COMPUTE_CHAIN_TEX`, `LARP_SYNC_AFTER_COMPUTE`).
+pub const CUT_WAITS: u32 = 1 << 26;
+/// CGBJ C3DROPIT: ray-tracing builds wait for the stages involved only (`LARP_RT_ENHANCED_BARRIERS`, `LARP_RT_TOP_BATCH`).
+pub const CUT_RTWAITS: u32 = 1 << 27;
+/// CGBJ C3DROPIT: buffer objects written in place in card memory (`LARP_OBJECT_DIRECT`); their copies then take no slab.
+pub const CUT_OBJ_PLACE: u32 = 1 << 28;
+/// CGBJ C3READY: with [`CUT_JOBS`], the title's job workers run at normal priority, not below it (as
+/// LarpCeption has them, docs/topics/dropit-ports.md "From LarpCeption"): still under the title's own.
+pub const CUT_LEVEL: u32 = 1 << 29;
+/// CGBJ C3READY: a recording thread passes over an item that still waits, and takes the heaviest one
+/// that does not (`crate::itemorder::pop`; LarpCeption's `LARP_LPT_DYNAMIC_POP`).
+pub const CUT_READY: u32 = 1 << 30;
+/// Every cut there is.
+const CUT_ALL: u32 = (1 << 31) - 1;
 /// The cuts' words, in their bits' order.
-const CUT_WORDS: [(&str, u16); 9] = [
+const CUT_WORDS: [(&str, u32); 31] = [
     ("marks", CUT_MARKS),
     ("feed", CUT_FEED),
     ("jobs", CUT_JOBS),
@@ -254,59 +301,75 @@ const CUT_WORDS: [(&str, u16); 9] = [
     ("long", CUT_LONG),
     ("pace", CUT_PACE),
     ("picture", CUT_PICTURE),
+    ("pass", CUT_PASS_AHEAD),
+    ("quick", CUT_QUICK),
+    ("slabs", CUT_SLABS),
+    ("ahead", CUT_AHEAD),
+    ("place", CUT_PLACE),
+    ("order", CUT_ORDER),
+    ("side", CUT_SIDE),
+    ("wake", CUT_WAKE),
+    ("denorm", CUT_DENORM),
+    ("join", CUT_JOIN),
+    ("bind", CUT_BIND),
+    ("locks", CUT_LOCKS),
+    ("lean", CUT_LEAN),
+    ("stream", CUT_STREAM),
+    ("audio", CUT_AUDIO),
+    ("tex", CUT_TEX),
+    ("sweep", CUT_SWEEP),
+    ("waits", CUT_WAITS),
+    ("rtwaits", CUT_RTWAITS),
+    ("objplace", CUT_OBJ_PLACE),
+    ("level", CUT_LEVEL),
+    ("ready", CUT_READY),
 ];
 
 /// A state of cuts by name: its words joined by `+` in [`CUT_WORDS`]'s
 /// order, or `none`.
-fn cut_name(bits: u16) -> &'static str {
-    static NAMES: OnceLock<Vec<String>> = OnceLock::new();
-    let names = NAMES.get_or_init(|| {
-        (0..=usize::from(CUT_ALL))
-            .map(|b| {
-                let words: Vec<&str> = CUT_WORDS.iter().filter(|w| b as u16 & w.1 != 0).map(|w| w.0).collect();
-                if words.is_empty() { "none".to_owned() } else { words.join("+") }
-            })
-            .collect()
-    });
-    &names[usize::from(bits & CUT_ALL)]
+fn cut_name(bits: u32) -> &'static str {
+    // (Each state named once and kept: a run names a few.)
+    static NAMES: Mutex<BTreeMap<u32, &'static str>> = Mutex::new(BTreeMap::new());
+    let bits = bits & CUT_ALL;
+    NAMES.lock().unwrap_or_else(|e| e.into_inner()).entry(bits).or_insert_with(|| {
+        let words: Vec<&str> = CUT_WORDS.iter().filter(|w| bits & w.1 != 0).map(|w| w.0).collect();
+        if words.is_empty() { "none" } else { words.join("+").leak() }
+    })
+}
+
+/// The bit of one cut's word (`none`: no bit).
+fn cut_word(word: &str) -> Option<u32> {
+    if word == "none" {
+        return Some(0);
+    }
+    CUT_WORDS.iter().find(|w| w.0 == word).map(|w| w.1)
 }
 
 /// What `LARP_SIXTY_CUTS` asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum CutsAsked {
     /// The same cuts for the whole run.
-    Fixed(u16),
+    Fixed(u32),
     /// None, marks, feed, both, four lines each, in turn (round 4; c3bench8:
     /// the turns fell on different spots, so they cannot be compared).
     Turns,
     /// C3SIXTY round 5: one state a bench pass, in the list's order (and
     /// again from its start past its end), switched at the pass's first
     /// segment mark ([`bench_pass`]): the same path flown under each.
-    Passes(Vec<u16>),
+    Passes(Vec<u32>),
+    /// CGBJ C3READY: one state a line (5 s) in a bench, the turn moved on by
+    /// one each pass ([`window_state`]), so each stretch of the path is flown
+    /// under every state: two like passes differ by 1.8 ms, the same two with
+    /// their 5 s swapped by 0.6 (c3dropit2-4). Needs `LARP_SIXTY`.
+    Windows(Vec<u32>),
 }
 
 /// One state of cuts: `none`, or `marks`, `feed`, `jobs` joined by `+`.
-fn cut_bits(text: &str) -> Option<u16> {
-    let mut bits = 0;
-    for word in text.split('+').map(str::trim) {
-        bits |= match word {
-            "none" => 0,
-            "marks" => CUT_MARKS,
-            "feed" => CUT_FEED,
-            "jobs" => CUT_JOBS,
-            "defer" => CUT_DEFER,
-            "runs" => CUT_RUNS,
-            "close" => CUT_CLOSE,
-            "long" => CUT_LONG,
-            "pace" => CUT_PACE,
-            "picture" => CUT_PICTURE,
-            _ => return None,
-        };
-    }
-    Some(bits)
+fn cut_bits(text: &str) -> Option<u32> {
+    text.split('+').map(str::trim).try_fold(0, |bits, word| Some(bits | cut_word(word)?))
 }
 
-/// The cuts without `LARP_SIXTY_CUTS` (C3SIXTY round 6): both. c3bench9's
+/// The default before the ports ([`CUTS_DEFAULT`]), since C3SIXTY round 6. c3bench9's
 /// warm passes: the fourth (none) took 1.4 ms of avg frame more than the
 /// mean of the second and third (marks+feed), 7 of 9 segments; 2.5 ms more
 /// than the third in all 9. Round 11: with [`CUT_JOBS`] (c3bench15); C3RUNS:
@@ -318,7 +381,33 @@ fn cut_bits(text: &str) -> Option<u16> {
 /// over 100 ms 5 against 3; the presents' change as even as without them,
 /// where `long` alone alternates; shots clean). C3PICTURE: with [`CUT_PICTURE`]
 /// (c3pic3, A B B A: avg 44.22 against 44.99 ms; c3pic2's shown change halved).
-pub const CUTS_DEFAULT: u16 = CUT_MARKS | CUT_FEED | CUT_JOBS | CUT_RUNS | CUT_LONG | CUT_PACE | CUT_PICTURE;
+pub const CUTS_BASE: u32 = CUT_MARKS | CUT_FEED | CUT_JOBS | CUT_RUNS | CUT_LONG | CUT_PACE | CUT_PICTURE;
+
+/// The cuts without `LARP_SIXTY_CUTS`: [`CUTS_BASE`] and, CGBJ C3DROPIT, the
+/// ports that gain together: c3dropit4 (no frame generation, three passes
+/// each) avg 45.99 against 54.01 ms, frames over 100 ms 5.0 against 18.4 a
+/// minute; c3dropit3 (with it) the same way. Not [`CUT_SWEEP`], [`CUT_WAITS`]
+/// and [`CUT_RTWAITS`] (no gain seen: c3dropit1-2), [`CUT_LEAN`] and
+/// [`CUT_OBJ_PLACE`] (less to gain than a run can show), [`CUT_PLACE`] (to be
+/// judged in a run of its own). C3READY: [`CUT_LEVEL`], the job workers at
+/// normal (c3ready1, states every 5 s: -1.75 ms a frame, all 6 passes); not
+/// [`CUT_READY`] (+0.12 on top).
+pub const CUTS_DEFAULT: u32 = CUTS_BASE
+    | CUT_LEVEL
+    | CUT_PASS_AHEAD
+    | CUT_QUICK
+    | CUT_SLABS
+    | CUT_AHEAD
+    | CUT_ORDER
+    | CUT_SIDE
+    | CUT_WAKE
+    | CUT_DENORM
+    | CUT_JOIN
+    | CUT_BIND
+    | CUT_LOCKS
+    | CUT_STREAM
+    | CUT_AUDIO
+    | CUT_TEX;
 
 /// `LARP_SIXTY_CUTS`: `none`, `marks`, `feed`, `marks,feed` (on for the
 /// run), `turns`, or `passes:<state>,<state>,...` (each state `none`,
@@ -328,27 +417,17 @@ fn cuts_parse(text: &str) -> Option<CutsAsked> {
     if text == "turns" {
         return Some(CutsAsked::Turns);
     }
-    if let Some(list) = text.strip_prefix("passes:") {
-        let states: Option<Vec<u16>> = list.split(',').map(str::trim).filter(|w| !w.is_empty()).map(cut_bits).collect();
-        return states.filter(|s| !s.is_empty()).map(CutsAsked::Passes);
+    for (form, asked) in [("passes:", CutsAsked::Passes as fn(Vec<u32>) -> CutsAsked), ("windows:", CutsAsked::Windows)] {
+        if let Some(list) = text.strip_prefix(form) {
+            let states: Option<Vec<u32>> = list.split(',').map(str::trim).filter(|w| !w.is_empty()).map(cut_bits).collect();
+            return states.filter(|s| !s.is_empty()).map(asked);
+        }
     }
     let mut bits = 0;
     let mut words = 0;
     for word in text.split([',', '+', ' ']).map(str::trim).filter(|w| !w.is_empty()) {
         words += 1;
-        bits |= match word {
-            "none" => 0,
-            "marks" => CUT_MARKS,
-            "feed" => CUT_FEED,
-            "jobs" => CUT_JOBS,
-            "defer" => CUT_DEFER,
-            "runs" => CUT_RUNS,
-            "close" => CUT_CLOSE,
-            "long" => CUT_LONG,
-            "pace" => CUT_PACE,
-            "picture" => CUT_PICTURE,
-            _ => return None,
-        };
+        bits |= cut_word(word)?;
     }
     (words > 0).then_some(CutsAsked::Fixed(bits))
 }
@@ -365,6 +444,17 @@ fn cuts_asked() -> &'static CutsAsked {
     })
 }
 
+/// CGBJ C3DROPIT: whether the run has cut `bit` on in any pass: what a cut
+/// needs that cannot go in while the title runs is made ready then, and its
+/// line is written in every pass.
+pub fn cut_asked(bit: u32) -> bool {
+    match cuts_asked() {
+        CutsAsked::Fixed(bits) => bits & bit != 0,
+        CutsAsked::Turns => bit & (CUT_MARKS | CUT_FEED) != 0,
+        CutsAsked::Passes(list) | CutsAsked::Windows(list) => list.iter().any(|bits| bits & bit != 0),
+    }
+}
+
 /// CGBJ C3SIXTY round 6: puts the cuts asked for on before the title runs
 /// and says once which hold (`sixty: larp's recording cuts: ...`), with or
 /// without `LARP_SIXTY` (`apps/larp`'s `sixty::install`).
@@ -373,12 +463,20 @@ pub fn cuts_init() {
     SAID.call_once(|| {
         let asked = cuts_asked();
         CUTS_NOW.store(cuts_state(0, asked), Relaxed);
+        crate::threadset::cuts_known(); // CGBJ C3DROPIT
         let set = std::env::var("LARP_SIXTY_CUTS").ok();
         let how = match (asked, &set) {
             (_, Some(t)) if cuts_parse(t).is_none() => format!("the default; LARP_SIXTY_CUTS={t:?} not read"),
-            (_, None) => "the default; LARP_SIXTY_CUTS=none for none, =marks+feed for the job workers as the title has them".to_owned(),
+            (_, None) => format!(
+                "the default; LARP_SIXTY_CUTS=none for none, ={} without the ports from DropItLikeItsHot",
+                cut_name(CUTS_BASE)
+            ),
             (CutsAsked::Fixed(_), Some(_)) => "LARP_SIXTY_CUTS".to_owned(),
             (CutsAsked::Turns, Some(_)) => "LARP_SIXTY_CUTS=turns: none, marks, feed, both, 20 s each".to_owned(),
+            (CutsAsked::Windows(list), Some(_)) => format!(
+                "LARP_SIXTY_CUTS=windows: {} a line, in turns through a bench",
+                list.iter().map(|&b| cut_name(b)).collect::<Vec<_>>().join(",")
+            ),
             (CutsAsked::Passes(list), Some(_)) => format!(
                 "LARP_SIXTY_CUTS=passes: {} a bench pass",
                 list.iter().map(|&b| cut_name(b)).collect::<Vec<_>>().join(",")
@@ -391,37 +489,58 @@ pub fn cuts_init() {
 /// The cuts for line `n` (from 0): fixed; with turns none, marks, feed,
 /// both, each for [`BG_TURN_LINES`] lines (by passes: set by the passes,
 /// [`bench_pass`]; the list's first here).
-fn cuts_state(n: u64, asked: &CutsAsked) -> u16 {
+fn cuts_state(n: u64, asked: &CutsAsked) -> u32 {
     match asked {
         CutsAsked::Fixed(bits) => *bits,
-        CutsAsked::Turns => (n / BG_TURN_LINES % 4) as u16 & (CUT_MARKS | CUT_FEED),
-        CutsAsked::Passes(list) => list[0],
+        CutsAsked::Turns => (n / BG_TURN_LINES % 4) as u32 & (CUT_MARKS | CUT_FEED),
+        CutsAsked::Passes(list) | CutsAsked::Windows(list) => list[0],
     }
 }
 
 /// The cuts of bench pass `pass` (from 1) under `list`.
-fn pass_state(list: &[u16], pass: u32) -> u16 {
+fn pass_state(list: &[u32], pass: u32) -> u32 {
     list[(pass.max(1) as usize - 1) % list.len()]
+}
+
+/// The cuts of line `line` (from 0) of bench pass `pass` (from 1) under
+/// `list`: in turn, each pass beginning one further on.
+fn window_state(list: &[u32], pass: u32, line: u32) -> u32 {
+    list[(pass.max(1) as usize - 1 + line as usize) % list.len()]
+}
+
+/// The lines since the bench pass began ([`CutsAsked::Windows`]).
+static CUT_WINDOW: AtomicU32 = AtomicU32::new(0);
+
+/// The cuts on now as their bits (a bench's frame table).
+pub(crate) fn cuts_now() -> u32 {
+    CUTS_NOW.load(Relaxed)
+}
+
+/// Whether the cuts change at each line, and then whether the window under
+/// way held another state too (a pass began in it).
+pub(crate) fn cuts_by_window() -> Option<bool> {
+    matches!(cuts_asked(), CutsAsked::Windows(_)).then(|| CUTS_MIXED.load(Relaxed))
 }
 
 /// The cuts on through the window under way ([`CUTS_DEFAULT`] until
 /// [`cuts_init`] reads `LARP_SIXTY_CUTS`).
-static CUTS_NOW: AtomicU16 = AtomicU16::new(CUTS_DEFAULT);
+static CUTS_NOW: AtomicU32 = AtomicU32::new(CUTS_DEFAULT);
 static CUT_LINES: AtomicU64 = AtomicU64::new(0);
 /// The cuts changed inside the window under way (a pass began in it).
 static CUTS_MIXED: AtomicBool = AtomicBool::new(false);
 /// The bench pass whose cuts are on (0 before the first).
 static CUT_PASS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// Tests: the cuts on from now.
+/// Tests: the cuts `bits` on too from now (never off again: the other tests
+/// of the process run beside this one).
 #[cfg(test)]
-pub(crate) fn test_cuts(bits: u16) {
-    CUTS_NOW.store(bits, Relaxed);
+pub(crate) fn test_cuts(bits: u32) {
+    CUTS_NOW.fetch_or(bits, Relaxed);
 }
 
 /// Whether cut `bit` is on now (read on the recording path: one load).
 #[inline]
-pub fn cut(bit: u16) -> bool {
+pub fn cut(bit: u32) -> bool {
     CUTS_NOW.load(Relaxed) & bit != 0
 }
 
@@ -431,16 +550,23 @@ pub fn cut(bit: u16) -> bool {
 /// first mark (its travel), said in one line (`sixty: cuts for bench pass
 /// <n>: <state>`, which runlog's `sixty-passes` reads).
 pub fn bench_pass(pass: u32) {
-    let CutsAsked::Passes(list) = cuts_asked() else { return };
+    let asked = cuts_asked();
+    let (CutsAsked::Passes(list) | CutsAsked::Windows(list)) = asked else { return };
     if CUT_PASS.swap(pass, Relaxed) == pass {
         return;
     }
-    let bits = pass_state(list, pass);
+    CUT_WINDOW.store(0, Relaxed);
+    let bits = if matches!(asked, CutsAsked::Windows(_)) { window_state(list, pass, 0) } else { pass_state(list, pass) };
     if CUTS_NOW.swap(bits, Relaxed) != bits {
         CUTS_MIXED.store(true, Relaxed);
     }
-    let (jobs_low, _) = jobs_priorities(bits & CUT_JOBS != 0);
-    tracing::info!("sixty: cuts for bench pass {pass}: {} (job workers lowered {jobs_low})", cut_name(bits));
+    let (jobs_low, _) = jobs_priorities(jobs_at(bits));
+    crate::threadset::switched(); // CGBJ C3DROPIT
+    tracing::info!(
+        "sixty: cuts for bench pass {pass}: {} (job workers lowered {jobs_low}{})",
+        cut_name(bits),
+        jobs_at(bits).map_or_else(String::new, |at| format!(" to {at}"))
+    );
 }
 
 // Program markers of the draws set and passed over (`CUT_MARKS`), since
@@ -661,6 +787,11 @@ fn cuts_step() -> &'static str {
                 let _ = CUTS_NOW.compare_exchange(held, list[0], Relaxed, Relaxed);
             }
         }
+        // CGBJ C3READY: the pass's next turn.
+        CutsAsked::Windows(list) if CUT_PASS.load(Relaxed) != 0 => {
+            let line = CUT_WINDOW.fetch_add(1, Relaxed) + 1;
+            CUTS_NOW.store(window_state(list, CUT_PASS.load(Relaxed), line), Relaxed);
+        }
         _ => CUTS_NOW.store(cuts_state(n, asked), Relaxed),
     }
     if mixed { "mixed" } else { cut_name(held) }
@@ -734,6 +865,13 @@ fn register(tid: u32, role: Role, entry: usize) {
 
 fn registered(tid: u32) -> Option<(Role, usize)> {
     REGISTRY.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|r| r.get(&tid).copied())
+}
+
+/// CGBJ C3DROPIT: every thread of the registry with its role (some may have
+/// ended), for `crate::threadset`.
+pub(crate) fn role_threads() -> Vec<(u32, Role)> {
+    let registry = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+    registry.as_ref().map(|r| r.iter().map(|(&tid, r)| (tid, r.0)).collect()).unwrap_or_default()
 }
 
 /// CGBJ C3ERRORS: thread `tid`'s role and title function, for a stall's
@@ -1088,7 +1226,14 @@ pub fn slept(began: Instant, returned: Instant) -> u64 {
 /// `WaitForMultipleObjects`; `larp-hle` `waits.rs`): `wait` makes it; its
 /// time goes to the thread's role and, for a frame thread's wait that
 /// blocked, to its place (the first title frame outside the wrappers).
+/// CGBJ C3DROPIT: and to the recording item it is made in, with [`CUT_ORDER`]
+/// (`crate::itemorder`).
 pub fn title_wait<R>(wait: impl FnOnce() -> R) -> R {
+    crate::itemorder::inside(|| title_wait_timed(wait))
+}
+
+#[inline(always)]
+fn title_wait_timed<R>(wait: impl FnOnce() -> R) -> R {
     // CGBJ C3MAP: the title's blocking wait on the timeline, with its place.
     let zone = larp_tracy::zone!("title wait");
     if zone.on() {
@@ -1126,6 +1271,13 @@ fn wait_place() -> u32 {
         .unwrap_or(0)
 }
 
+/// Whether a wait just made on this thread was for a segment of the command
+/// memory the recording items share (`FUN_1400049b0` and its one caller in a
+/// recording thread, `FUN_144d9f450`).
+pub(crate) fn waits_for_memory() -> bool {
+    matches!(wait_place(), 0x49B0..0x4B31 | 0x4D9_F450..0x4D9_F4E2)
+}
+
 /// This thread's processor cycles so far.
 fn my_cycles() -> u64 {
     let mut c = 0;
@@ -1139,12 +1291,15 @@ fn my_cycles() -> u64 {
 /// [`CUT_LONG`], an item whose draw list ran long queues its list calls
 /// ([`defer_item`]).
 pub fn rec_item<R>(ring_item: usize, item: impl FnOnce() -> R) -> R {
-    if !cut(CUT_LONG) {
+    // CGBJ C3DROPIT: or with [`CUT_ORDER`] (C3READY: [`CUT_READY`]), which weighs each item.
+    if !cut(CUT_LONG | CUT_ORDER | CUT_READY) {
         return rec_item_timed(ring_item, item);
     }
-    let key = long_key(item_key(ring_item));
+    let watch = crate::itemorder::Watch::begin(); // CGBJ C3DROPIT
+    let long = cut(CUT_LONG);
+    let key = item_word(ring_item);
     let seq = ITEM_SEQ.fetch_add(1, Relaxed);
-    let deferred = key != 0 && long_marked(key, seq);
+    let deferred = long && key != 0 && long_marked(key, seq);
     let outer = DEFER_ITEM.replace(deferred);
     let t0 = Instant::now();
     let result = rec_item_timed(ring_item, item);
@@ -1153,10 +1308,20 @@ pub fn rec_item<R>(ring_item: usize, item: impl FnOnce() -> R) -> R {
     if deferred {
         LONG_DEFERRED.fetch_add(1, Relaxed);
     }
-    if key != 0 && wall >= if deferred { LONG_KEEP_US } else { LONG_US } {
+    if long && key != 0 && wall >= if deferred { LONG_KEEP_US } else { LONG_US } {
         long_mark(key, seq);
     }
+    // CGBJ C3DROPIT: by this thread's processor time, not the wall `long` marks by.
+    if let Some(watch) = watch {
+        watch.end(key);
+    }
     result
+}
+
+/// CGBJ C3READY: the items the recording threads have begun since the start
+/// (with any of the cuts of [`rec_item`]).
+pub(crate) fn items_begun() -> u64 {
+    ITEM_SEQ.load(Relaxed)
 }
 
 /// CGBJ C3LONG: an item of this long (us) on the title's thread marks its
@@ -1192,6 +1357,16 @@ fn long_key(key: ItemKey) -> u64 {
         return 0;
     }
     u64::from(key.0) | u64::from(key.1 & 0x7FFF) << 32 | u64::from(key.2 & 0xFFFF) << 47 | 1 << 63
+}
+
+/// CGBJ C3DROPIT: the ring item at `item` as one word ([`long_key`]: the
+/// function's offset its low 32 bits), and a word's name in the lines.
+pub(crate) fn item_word(item: usize) -> u64 {
+    long_key(item_key(item))
+}
+
+pub(crate) fn word_name(word: u64) -> String {
+    key_name(long_unkey(word))
 }
 
 fn long_unkey(word: u64) -> ItemKey {
@@ -1504,7 +1679,7 @@ fn tsc() -> u64 {
 }
 
 /// A thread's name (`SetThreadDescription`), empty if none.
-fn description(handle: HANDLE) -> String {
+pub(crate) fn description(handle: HANDLE) -> String {
     let mut text: *mut u16 = std::ptr::null_mut();
     // SAFETY: a thread handle with query rights; the text is freed below.
     unsafe {
@@ -1599,7 +1774,7 @@ fn live_title_role(role: Role) -> bool {
 }
 
 /// A role's short name in the line.
-fn role_name(role: usize) -> &'static str {
+pub(crate) fn role_name(role: usize) -> &'static str {
     ["unknown", "render", "rec", "submit", "update", "jobs", "other", "relay", "land", "pipelines", "larp", "d3dbg", "host"]
         .get(role)
         .copied()
@@ -2387,30 +2562,45 @@ fn bg_priorities(low: bool) -> usize {
 /// and the priority the title gave it.
 static JOBS_LOWERED: Mutex<Option<HashMap<u32, (usize, i32)>>> = Mutex::new(None);
 
-/// [`CUT_JOBS`]: with `low`, every job worker of the registry at a priority
-/// of the normal band above `THREAD_PRIORITY_BELOW_NORMAL` (0 to 2) runs at
-/// it (one at or under it is left, and so is the one the title runs time
-/// critical, 15: what it does is not known; one found above it again, the
-/// title having set its own since, is lowered again);
+/// The priority the cuts `bits` keep the title's job workers at: none (the
+/// title's own), below normal, or with [`CUT_LEVEL`] normal.
+fn jobs_at(bits: u32) -> Option<i32> {
+    use windows_sys::Win32::System::Threading::{THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL};
+    (bits & CUT_JOBS != 0)
+        .then_some(if bits & CUT_LEVEL != 0 { THREAD_PRIORITY_NORMAL } else { THREAD_PRIORITY_BELOW_NORMAL })
+}
+
+/// [`CUT_JOBS`]: with a priority `at` ([`jobs_at`]), every job worker of the
+/// registry at a priority of the normal band above
+/// `THREAD_PRIORITY_BELOW_NORMAL` (0 to 2) runs at it (one under it is left,
+/// and so is the one the title runs time critical, 15: what it does is not
+/// known; one found above it again, the title having set its own since, is
+/// lowered again, and one the other state of [`CUT_LEVEL`] lowered goes to
+/// this one's);
 /// without, each lowered one gets the title's priority back. Never above the
-/// title's own. Returns the workers lowered and those lowered again now.
-fn jobs_priorities(low: bool) -> (usize, usize) {
+/// title's own. Returns the workers kept and those lowered again now.
+fn jobs_priorities(at: Option<i32>) -> (usize, usize) {
     use windows_sys::Win32::System::Threading::{
-        GetThreadPriority, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_QUERY_INFORMATION,
-        THREAD_SET_INFORMATION,
+        GetThreadPriority, SetThreadPriority, THREAD_QUERY_INFORMATION, THREAD_SET_INFORMATION,
     };
     let mut lowered = JOBS_LOWERED.lock().unwrap_or_else(|e| e.into_inner());
     let lowered = lowered.get_or_insert_with(HashMap::new);
-    if !low {
-        for (_, (handle, own)) in lowered.drain() {
+    let Some(at) = at else {
+        lowered.retain(|&tid, &mut (handle, own)| {
+            // (One at normal for a making has its lowered priority back after
+            // it: the next call's. CGBJ C3DROPIT.)
+            if crate::onemaking::at_normal(tid) {
+                return true;
+            }
             // SAFETY: our own handle with set rights; the title's priority.
             unsafe {
                 SetThreadPriority(handle as HANDLE, own);
                 CloseHandle(handle as HANDLE);
             }
-        }
+            false
+        });
         return (0, 0);
-    }
+    };
     let ids: Vec<u32> = REGISTRY
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -2419,11 +2609,16 @@ fn jobs_priorities(low: bool) -> (usize, usize) {
         .unwrap_or_default();
     let mut again = 0;
     for tid in ids {
-        if let Some(&(handle, _)) = lowered.get(&tid) {
+        if crate::onemaking::at_normal(tid) {
+            continue;
+        }
+        if let Some(&(handle, own)) = lowered.get(&tid) {
             // SAFETY: our own handle with query and set rights.
             unsafe {
-                if lowered_from(GetThreadPriority(handle as HANDLE))
-                    && SetThreadPriority(handle as HANDLE, THREAD_PRIORITY_BELOW_NORMAL) != 0
+                let now = GetThreadPriority(handle as HANDLE);
+                if let Some(to) = kept_at(now, own, at)
+                    && SetThreadPriority(handle as HANDLE, to) != 0
+                    && now > to
                 {
                     again += 1;
                 }
@@ -2438,7 +2633,7 @@ fn jobs_priorities(low: bool) -> (usize, usize) {
         // SAFETY: our own handle with query and set rights.
         unsafe {
             let own = GetThreadPriority(handle);
-            if keeper_lowers(&description(handle), own) && SetThreadPriority(handle, THREAD_PRIORITY_BELOW_NORMAL) != 0 {
+            if keeper_lowers(&description(handle), own) && SetThreadPriority(handle, own.min(at)) != 0 {
                 lowered.insert(tid, (handle as usize, own));
             } else {
                 CloseHandle(handle);
@@ -2446,6 +2641,14 @@ fn jobs_priorities(low: bool) -> (usize, usize) {
         }
     }
     (lowered.len(), again)
+}
+
+/// What a job worker kept already, at `now`, is set to: the lower of the
+/// title's `own` and `at`, if it is in the band the keeper sets (-1 to 2) and
+/// not there.
+fn kept_at(now: i32, own: i32, at: i32) -> Option<i32> {
+    let to = own.min(at);
+    ((-1..=2).contains(&now) && now != to).then_some(to)
 }
 
 /// Whether [`CUT_JOBS`] lowers a job worker at `priority`: normal to
@@ -2478,13 +2681,16 @@ pub fn jobs_install(base: usize) {
         let mut said = false;
         loop {
             std::thread::sleep(std::time::Duration::from_secs(5));
-            let (low, again) = jobs_priorities(cut(CUT_JOBS));
+            let bits = CUTS_NOW.load(Relaxed);
+            let (low, again) = jobs_priorities(jobs_at(bits));
+            crate::threadset::step(); // CGBJ C3DROPIT
             if low > 0 && !said {
                 said = true;
                 tracing::info!(
                     low,
                     again,
-                    "sixty: the title's job workers run below normal priority (CUT_JOBS; LARP_SIXTY_CUTS=marks+feed leaves them as the title has them)"
+                    "sixty: the title's job workers run {} priority (CUT_JOBS; LARP_SIXTY_CUTS=marks+feed leaves them as the title has them)",
+                    if bits & CUT_LEVEL != 0 { "at normal" } else { "below normal" }
                 );
             }
         }
@@ -2576,6 +2782,7 @@ pub(crate) fn report() {
     if on() == 0 {
         return;
     }
+    crate::threadset::step(); // CGBJ C3DROPIT
     let Some((busy, process, hz, window)) = census() else {
         // The baseline: the sums so far are dropped with it.
         let _ = take_sums();
@@ -2593,7 +2800,7 @@ pub(crate) fn report() {
     let bg_held = bg_step();
     let cuts_held = cuts_step();
     // C3SIXTY round 11: the job workers' priorities kept as the cuts say.
-    let (jobs_low, jobs_again) = jobs_priorities(cut(CUT_JOBS));
+    let (jobs_low, jobs_again) = jobs_priorities(jobs_at(CUTS_NOW.load(Relaxed)));
     let frames = intervals.len().max(1) as f64;
     let ms_of = |cycles: u64| cycles as f64 / hz * 1e3 / frames;
     let per = |us: u64| us as f64 / 1e3 / frames;
@@ -3188,6 +3395,28 @@ mod tests {
         assert!(!keeper_lowers("", -1) && !keeper_lowers("", 15));
     }
 
+    /// C3READY: the job workers at normal with `level`, below it without;
+    /// from either to the other, never over the title's own.
+    #[test]
+    fn the_job_workers_go_from_one_level_to_the_other() {
+        assert_eq!(jobs_at(0), None);
+        assert_eq!(jobs_at(CUT_LEVEL), None);
+        assert_eq!(jobs_at(CUT_JOBS), Some(-1));
+        assert_eq!(jobs_at(CUT_JOBS | CUT_LEVEL), Some(0));
+        // One of the title's at 2: to 0 or -1, and back down when found up again.
+        assert_eq!((kept_at(-1, 2, 0), kept_at(0, 2, -1), kept_at(2, 2, 0)), (Some(0), Some(-1), Some(0)));
+        assert_eq!((kept_at(0, 2, 0), kept_at(-1, 2, -1)), (None, None));
+        // Left alone outside the band, whatever set them there.
+        assert!([-15, -2, 15].iter().all(|&now| kept_at(now, 2, 0).is_none()));
+        assert_eq!(cuts_parse("jobs+level"), Some(CutsAsked::Fixed(CUT_JOBS | CUT_LEVEL)));
+        assert_eq!(cut_name(CUT_ORDER | CUT_READY), "order+ready");
+        // One state a line, each pass beginning one further on.
+        assert_eq!(cuts_parse("windows:jobs,jobs+level,none"), Some(CutsAsked::Windows(vec![CUT_JOBS, CUT_JOBS | CUT_LEVEL, 0])));
+        let turns = |pass| (0..4).map(|line| window_state(&[7, 8, 9], pass, line)).collect::<Vec<_>>();
+        assert_eq!([turns(1), turns(2), turns(3), turns(4)], [[7, 8, 9, 7], [8, 9, 7, 8], [9, 7, 8, 9], [7, 8, 9, 7]]);
+        assert_eq!(CUT_WORDS.iter().fold(0, |all, w| all | w.1), CUT_ALL);
+    }
+
     /// `LARP_SIXTY_BG`: its values, and its turns of four lines.
     #[test]
     fn the_background_switch_reads_and_turns() {
@@ -3215,9 +3444,9 @@ mod tests {
         // C3SIXTY round 6: both are the default; `none` switches them off.
         assert_eq!(cuts_parse("none"), Some(Fixed(0)));
         assert_eq!(cuts_parse("none,marks"), Some(Fixed(CUT_MARKS)));
-        assert_eq!(CUTS_DEFAULT & !(CUT_LONG | CUT_PACE | CUT_PICTURE), CUT_MARKS | CUT_FEED | CUT_JOBS | CUT_RUNS);
+        assert_eq!(CUTS_BASE & !(CUT_LONG | CUT_PACE | CUT_PICTURE), CUT_MARKS | CUT_FEED | CUT_JOBS | CUT_RUNS);
         assert!([0, 1, 2].iter().all(|&p| lowered_from(p)) && [-2, -1, 15].iter().all(|&p| !lowered_from(p)));
-        let turns: Vec<u16> = (0..18).map(|n| cuts_state(n, &Turns)).collect();
+        let turns: Vec<u32> = (0..18).map(|n| cuts_state(n, &Turns)).collect();
         assert_eq!(turns[..4], [0; 4]);
         assert_eq!(turns[4..8], [CUT_MARKS; 4]);
         assert_eq!(turns[8..12], [CUT_FEED; 4]);
@@ -3245,25 +3474,35 @@ mod tests {
         assert_eq!(CUTS_DEFAULT & CUT_RUNS, CUT_RUNS);
         assert_eq!(cuts_parse("passes:marks+feed+jobs+runs"), Some(Passes(vec![all | CUT_RUNS])));
         assert_eq!(cut_name(all | CUT_RUNS), "marks+feed+jobs+runs");
-        assert_eq!(cut_name(CUT_ALL & !CUT_CLOSE & !CUT_LONG & !CUT_PACE & !CUT_PICTURE), "marks+feed+jobs+defer+runs");
+        let nine = (1 << 9) - 1;
+        assert_eq!(cut_name(nine & !CUT_CLOSE & !CUT_LONG & !CUT_PACE & !CUT_PICTURE), "marks+feed+jobs+defer+runs");
         // C3HELP: the drain at close, read by name.
-        let six = CUT_ALL & !CUT_LONG & !CUT_PACE & !CUT_PICTURE;
+        let six = nine & !CUT_LONG & !CUT_PACE & !CUT_PICTURE;
         assert_eq!(cuts_parse("passes:marks+feed+jobs+defer+runs+close"), Some(Passes(vec![six])));
         assert_eq!(cut_name(six), "marks+feed+jobs+defer+runs+close");
         // C3LONG and C3BEAT: on by default together (c3beat1), read by name;
         // every state named.
         let before = all | CUT_RUNS;
-        assert_eq!(CUTS_DEFAULT, before | CUT_LONG | CUT_PACE | CUT_PICTURE);
+        assert_eq!(CUTS_BASE, before | CUT_LONG | CUT_PACE | CUT_PICTURE);
         assert_eq!(cuts_parse("passes:marks+feed+jobs+runs+long"), Some(Passes(vec![before | CUT_LONG])));
         assert_eq!(cut_name(before | CUT_LONG), "marks+feed+jobs+runs+long");
-        assert_eq!(cut_name(CUT_ALL), "marks+feed+jobs+defer+runs+close+long+pace+picture");
+        assert_eq!(cut_name(nine), "marks+feed+jobs+defer+runs+close+long+pace+picture");
         // C3PICTURE: the beat at the picture, on by default (c3pic3), read by name.
-        assert_eq!(cuts_parse("passes:marks+feed+jobs+runs+long+pace+picture"), Some(Passes(vec![CUTS_DEFAULT])));
+        assert_eq!(cuts_parse("passes:marks+feed+jobs+runs+long+pace+picture"), Some(Passes(vec![CUTS_BASE])));
         assert_eq!(cut_name(CUT_LONG | CUT_PICTURE), "long+picture");
-        assert_eq!(cuts_parse("passes:marks+feed+jobs+runs+long+pace"), Some(Passes(vec![CUTS_DEFAULT & !CUT_PICTURE])));
-        assert_eq!(cut_name(CUTS_DEFAULT), "marks+feed+jobs+runs+long+pace+picture");
+        assert_eq!(cuts_parse("passes:marks+feed+jobs+runs+long+pace"), Some(Passes(vec![CUTS_BASE & !CUT_PICTURE])));
+        assert_eq!(cut_name(CUTS_BASE), "marks+feed+jobs+runs+long+pace+picture");
+        // C3DROPIT: the ports on by default (c3dropit3-4), and those that are not.
+        let off = CUT_DEFER | CUT_CLOSE | CUT_PLACE | CUT_OBJ_PLACE | CUT_LEAN | CUT_SWEEP | CUT_WAITS | CUT_RTWAITS
+            | CUT_READY;
+        assert_eq!(jobs_at(CUTS_DEFAULT), Some(0));
+        assert_eq!((CUTS_DEFAULT & CUTS_BASE, CUTS_DEFAULT), (CUTS_BASE, CUT_ALL & !off));
         assert_eq!(cut_name(0), "none");
-        assert!((0..=CUT_ALL).all(|b| cut_bits(cut_name(b)) == Some(b)));
+        assert!((0..=nine).all(|b| cut_bits(cut_name(b)) == Some(b)));
+        // Every word has a bit of its own, and each reads back beside the default cuts.
+        assert_eq!(CUT_WORDS.iter().fold(0, |a, w| a ^ w.1), CUT_ALL);
+        assert!(CUT_WORDS.iter().all(|w| cut_bits(cut_name(CUTS_DEFAULT | w.1)) == Some(CUTS_DEFAULT | w.1)));
+        assert_eq!(cut_bits("marks+nothing"), None);
         // C3RECALL (removed: c3recall1, 1.4 % of builds): the word is not read.
         assert_eq!(cuts_parse("recall"), None);
         assert_eq!(cuts_parse("passes:"), None);

@@ -22,6 +22,7 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D_Fxc",
     "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
@@ -37,7 +38,10 @@ cc = "1"
 
 [features]
 # Debugging switches (frame capture, the host debug layer, per-draw data).
-diagnostics = []
+diagnostics = ["capture"]
+# Frame capture alone (`capture.rs`): a frame's operations, targets and
+# grid cells, without the rest of diagnostics.
+capture = []
 # NVIDIA's Aftermath (`aftermath.rs`): off in every build unless asked for.
 aftermath = []
 

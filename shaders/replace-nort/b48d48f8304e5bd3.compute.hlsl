@@ -59,7 +59,139 @@ Texture1D<float4> heap_Texture1D_float4(uint i) { Texture1D<float4> r = Resource
 RWBuffer<float4> heap_RWBuffer_float4(uint i) { RWBuffer<float4> r = ResourceDescriptorHeap[i]; return r; }
 
 #define GI_COUNTS_AT 0u
+#define GI_ROOMS
 #include "gi.hlsli"
+
+// CGBJ C3NORT: the rooms of an instance, read as the title reads them for the probe's own pixel (its _875 below):
+// the instance (48 bytes at table 4 +0x620, its word 12's high half a record of 32 bytes at +0x100, word 8: bits
+// 8-20 a room, 21-31 a portal, 2047 none); the portal (20 bytes at +0x520: a point in the probes' space, the
+// room on its normal's far side, the normal octahedral in two 16-bit halves). Room 0 is the outside.
+struct NortRooms
+{
+    bool portal;
+    uint a;             // the instance's room; with a portal the room behind its normal
+    uint b;             // the room the portal's normal points to
+    float3 at;
+    float3 n;
+};
+
+NortRooms nort_rooms(uint table4, uint instance)
+{
+    NortRooms r;
+    r.portal = false;
+    r.a = 0u;
+    r.b = 0u;
+    r.at = float3(0.0f, 0.0f, 0.0f);
+    r.n = float3(0.0f, 0.0f, 0.0f);
+    if (instance == 65535u)
+    {
+        return r;
+    }
+    uint record = (asuint(gi_table_word(table4, 1568u, instance * 48u + 12u)) >> 16u) * 32u;
+    uint w = asuint(gi_table_word(table4, 256u, record + 8u));
+    r.a = (w >> 8u) & 8191u;
+    uint p = w >> 21u;
+    if (p != 2047u)
+    {
+        uint at = p * 20u;
+        r.portal = true;
+        r.at = float3(gi_table_word(table4, 1312u, at), gi_table_word(table4, 1312u, at + 4u), gi_table_word(table4, 1312u, at + 8u));
+        r.b = asuint(gi_table_word(table4, 1312u, at + 12u)) & 8191u;
+        uint o = asuint(gi_table_word(table4, 1312u, at + 16u));
+        float u = 3.05180437862873077392578125e-05f * float(o & 65535u) - 1.0f;
+        float v = 3.05180437862873077392578125e-05f * float(o >> 16u) - 1.0f;
+        float z = 1.0f - abs(u) - abs(v);
+        float f = saturate(-z);
+        r.n = normalize(float3(u + ((u >= 0.0f) ? -f : f), v + ((v >= 0.0f) ? -f : f), z));
+    }
+    return r;
+}
+
+bool nort_is_room(uint room)
+{
+    return (room != 0u) && (room < 8190u);
+}
+
+static uint nort_table4 = 0u;   // the pass's user-data dword 4, for gi_room_px
+
+// Whether the surface at a pixel is a room's: its instance's (the title's picture of them, table 4 +0xbe0), and with
+// a portal a room on both sides (a street door's faces look outside too).
+bool gi_room_px(uint2 px)
+{
+    float4 t = heap_Texture2D_float4(min(gi_table_slot(nort_table4, 3040u), GI_NULL_SLOT)).Load(int3(px, 0));
+    NortRooms r = nort_rooms(nort_table4, (uint(255.0f * t.w) << 8u) | uint(255.0f * t.z));
+    return nort_is_room(r.a) && (!r.portal || nort_is_room(r.b));
+}
+
+#define NORT_PORTAL_NEAR 0.5f  // metres from its portal's plane within which a pixel's ray is judged by the plane
+
+// Whether a ray from p along d goes to the side of its instance's portal that is a room.
+bool nort_by_portal(uint table4, uint instance, float3 p, float3 d)
+{
+    NortRooms own = nort_rooms(table4, instance);
+    return own.portal && (abs(dot(own.at - p, own.n)) < NORT_PORTAL_NEAR) && nort_is_room((dot(d, own.n) < 0.0f) ? own.a : own.b);
+}
+
+#ifndef NORT_METER_ONLY
+#include "openings.hlsli"
+#include "roomcells.hlsli"
+// CGBJ C3NORT fill80: the run's switch (flags.hlsli, docs/topics/ray-tracing-off.md "The fixes' switch"), after gi.hlsli
+// (its gi_counts): bit 11 (nodayb48d, with r87's day gate); r88's bit 15 (stilldome) is roomcells.hlsli rc_dome_step's
+// only rule since r90. fill80's bits 7 and 8, removals of the room's fill and the day rays' lookup beyond, are retired
+// (r87: neither is in the base; bit 7 is r94's daycells: a cell of the rooms never lit by day does not answer by day,
+// roomcells.hlsli rc_fill_light, rc_take; r97: once settled, rc_settle, and the openings' light in the cells, rc_window); r96:
+// bits 4 and 15 (flatfill, lampcap) hold a cell's light by night; r86's bit 12 (shareb48d, the seen day ray's learned share) is removed in r88; bit 12
+// is r95's seenday (with bits 10 and 11): the camera's picture through an opening lights a room without a light of its own
+// (rc_day_ray) and the thin surfaces in it (rc_thin_ray; docs/topics/ray-tracing-off.md "The seen day").
+#include "flags.hlsli"
+
+// The size of a cell of the title's primary probes' grid at p (the raw view at table 4 +0x380, as the lookup below reads
+// it): the finest level that holds p, twice its half extents over its cells.
+float3 nort_probe_cell(uint table4, float3 p)
+{
+    uint levels = clamp(asuint(gi_table_word(table4, 896u, 1836u)), 1u, 8u);
+    uint at = 0u;
+    [loop]
+    for (uint l = 0u; l < levels; l++)
+    {
+        at = 16u * l;
+        float k = gi_table_word(table4, 896u, 1212u + at);
+        float3 u = float3(mad(k, p.x, gi_table_word(table4, 896u, 1200u + at)), mad(k, p.y, gi_table_word(table4, 896u, 1204u + at)),
+            mad(gi_table_word(table4, 896u, 1292u + at), p.z, gi_table_word(table4, 896u, 1208u + at)));
+        if (all(abs(u) <= 1.0f))
+        {
+            break;
+        }
+    }
+    float2 half_size = float2(gi_table_word(table4, 896u, 1052u + at), gi_table_word(table4, 896u, 1132u + at));
+    float2 cells = float2(float(asuint(gi_table_word(table4, 896u, 1032u))), float(asuint(gi_table_word(table4, 896u, 1036u))));
+    return (2.0f * half_size / max(cells, 1.0f)).xxy;
+}
+
+// Where the title's second try looks where its first found no probe to weigh (its point 1.73 half cells on along the
+// ray). For a day ray looked up beyond its opening (CGBJ C3NORT ghost51): the pixel plus one half-cell step along the
+// ray, the point the title's first try at the pixel weighs the probes' direction and stored distance from (its cells it
+// takes at the pixel itself; the second try takes both at one point). Beyond an opening the camera does not face the
+// cells may not be asked for, so hold no probe (inferred from CS_Primary_ResetVirtualTable da2f's code), and the try 1.73
+// half cells further out finds none either (c3nort50off, camera in room 225: 0.08-0.63 stored a day ray moved, 3.5-12.6
+// kept at the pixel, b48d's counters). Unlike the title's lookup at the pixel no try follows: where this one finds no
+// probe either, the ray takes 0 (the title would go on 1.73 half cells).
+float3 nort_again(bool moved, float3 pixel, float3 at, float3 half_cell)
+{
+    return moved ? (pixel + half_cell) : float3(mad(1.73205077648162841796875f, half_cell.x, at.x),
+        mad(1.73205077648162841796875f, half_cell.y, at.y), mad(1.73205077648162841796875f, half_cell.z, at.z));
+}
+
+// Where the title's code below looks the probes' light up (its _460, _464, _448 with ray tracing on).
+#define NORT_X nort_from.x
+#define NORT_Y nort_from.y
+#define NORT_Z nort_from.z
+#else
+#define NORT_X _460
+#define NORT_Y _464
+#define NORT_Z _448
+#endif
+#include "meter.hlsli"
 
 static uint3 gl_WorkGroupID;
 static uint gl_LocalInvocationIndex;
@@ -104,6 +236,55 @@ void comp_main()
     // those with a ray before any branch (gi.hlsli gi_count_entry).
     bool gi_with_ray = asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_83 + 192u) >> 5u) << 2u), 2147483584u) >> 2u) * 4))), 999999u)).Load(_155).x) > _86;
     gi_count_entry(gi_with_ray);
+    if (all(gl_WorkGroupID == 0u))
+    {
+        nort_meter(_160, _86);
+#ifndef NORT_METER_ONLY
+        nort_casc_copy(_83, _86);
+#endif
+    }
+#ifndef NORT_METER_ONLY
+    // The rooms' cells (roomcells.hlsli): the last frame's light taken in by the first 32 groups, 32 rooms' numbers each.
+    RcFrame rc = rc_frame();
+#ifdef LARP_COUNTS
+    rc.daycells = nort_flag(NORT_FLAG_DAYCELLS);       // r94, switch bit 7
+    rc.flatfill = nort_flag(NORT_FLAG_FLATFILL);       // r96, switch bits 4 and 15
+    rc.lampcap = nort_flag(NORT_FLAG_LAMPCAP);
+#endif
+    uint rc_cam = rc_camera();
+    bool rc_inside_known;
+    bool rc_inside = camera_in_room(rc_inside_known);
+    // r87, switch bit 11 (roomcells.hlsli nort_daygate): the first lane of group 0 takes b957's L0 of the camera's room's
+    // lights into the latch; every wave reads whether the camera's room passes (the day off with bit 11).
+    bool nort_day_gate = false;
+    bool nort_day_none = false;                        // r95: the room has no light of its own
+#ifdef LARP_COUNTS
+    if (nort_flag(NORT_FLAG_NODAYB48D))
+    {
+        if (all(gl_WorkGroupID == 0u) && (gl_LocalInvocationIndex == 0u))
+        {
+            nort_daygate_latch(rc_cam);
+        }
+        nort_day_gate = nort_daygate(rc_cam, nort_day_none);
+        // r97, switch bit 7: whether the room's daylight has settled, and the mark a cell answers by.
+        if (rc.daycells)
+        {
+            rc_settle(rc, all(gl_WorkGroupID == 0u) && (gl_LocalInvocationIndex == 0u), rc_inside_known, rc_inside, rc_cam);
+        }
+        // r95, switch bit 12 (with 11, and 10 where the room has no light of its own): whose light the day bins hold.
+        rc_seenday(rc, nort_flag(NORT_FLAG_SEENDAY), rc_inside, rc_cam, nort_day_gate, nort_day_none, nort_flag(NORT_FLAG_PLACEDGATE));
+    }
+#endif
+    if (rc.valid && (gl_WorkGroupID.y == 0u) && (gl_WorkGroupID.x < 32u))
+    {
+        // The camera's constants as the pass reads them below (_280), for the cells the camera sees through.
+        uint rc_e = gi_table_slot(_83, 288u);
+        bool rc_top = (rc_e >> 31u) != 0u;
+        uint rc_shift = rc_top ? (rc_e << 4u) : view_shifts.Load<uint>((min((min(rc_e, 2097151u) << 2u), 2147483584u) >> 2u) * 4);
+        GiCtx rc_view = gi_ctx_make(rc_top ? GI_HEAP_VIEW : rc_e, rc_shift, _160, 2080u, gi_table_word(_160, 1216u, 0u));
+        rc_take(rc, rc_view, gl_WorkGroupID.x, WaveGetLaneIndex(), gi_table_word(_160, 736u, 4u), rc_inside, rc_cam);
+    }
+#endif
     if (gi_with_ray)
     {
         uint _193 = asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_83 + 352u) >> 5u) << 2u), 2147483584u) >> 2u) * 4))), 999999u)).Load(min((asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_83 + 320u) >> 5u) << 2u), 2147483584u) >> 2u) * 4))), 999999u)).Load(_155).x) + _86), 134217727u)).x);
@@ -350,7 +531,63 @@ void comp_main()
         {
             _914 = _873;
         }
+#ifndef NORT_METER_ONLY
+        // CGBJ C3NORT: a room pixel's ray that goes out through an opening of its room to the outside takes the title's
+        // light of the outside: region 0, as a pixel outside has it. The ray stands for its cone (a 64th of the sphere):
+        // one whose cone the opening covers in part takes that share of the outside's light (ghost59 D1), so an
+        // opening's edge does not flip a probe's rays from fill to day as the title turns their directions each frame.
+        NortOpening nort_day;
+        nort_day.t = 0.0f;
+        nort_day.place = 0u;
+        nort_day.tag = 0u;
+        nort_day.n = float3(0.0f, 0.0f, 0.0f);
+        nort_day.c = 0.0f;
+        nort_day.inside = false;
+        nort_day.bin = 0u;
+        if (nort_is_room(_875))
+        {
+            nort_day = nort_opening_cone(_875, float3(_460, _464, _448), float3(_581, _595, _563), NORT_CONE_TAN);
+        }
+        bool nort_out = nort_day.t > 0.0f;
+        // r86, switch bit 11 (nodayb48d; docs/topics/ray-tracing-off.md "The day gate"): with the camera in a room no
+        // ray of a room's pixel is a day ray: no lookup beyond its opening, no second try at the pixel. Such a ray keeps
+        // the title's region and takes the fill along it (the room's cells to GI_T_LAST, else the room's light) or its
+        // hit, as a room ray that leaves through no opening (hits through the glass still bring the outdoors in); the
+        // daylight comes from the window lights (bit 9). Counted: day_switched (word 7). r87: only where the camera's
+        // room's cache lights bring the day in (nort_day_gate: b957's L0 of its lights, roomcells.hlsli nort_daygate);
+        // where they do not (the bathroom: its day rays are its only daylight, c3nort86room) the day rays stay.
+        // Counted: day_gated (word 15).
+        bool nort_day_off = false;
+        bool nort_day_gated = false;
+#ifdef LARP_COUNTS
+        bool nort_day_asked = nort_out && rc_inside && nort_flag(NORT_FLAG_NODAYB48D);
+        nort_day_off = nort_day_asked && nort_day_gate;
+        nort_day_gated = nort_day_asked && !nort_day_gate;
+        nort_out = nort_out && !nort_day_off;
+#endif
+        uint _918 = nort_out ? 0u : ((0u != ((!_907) ? 1u : _914)) ? 8189u : _875);
+        // By day the probes around a point beyond the opening give it. Around the pixel the house's own probes count too
+        // (without ray tracing every cell has region 0), and their rays, marched through the sun's cascades, know the
+        // roof but no wall and no window.
+        // Every day ray is looked up the same way: no ray carries another lookup's light for a measurement (one in 64 kept
+        // the pixel's, about 100 times the others' light in the kitchen of c3nort50off: fireflies). Where the probes beyond
+        // give none, the title's second try looks from the pixel's first-try point (nort_again).
+        // room73: only with the camera in a room. From outside the probes beyond an opening are those the camera sees
+        // outdoors, not those it would see through the opening from the room (c3nort72play from the deck: day_moved_back /
+        // day_moved 0.22-0.32 against 0.5-0.92 inside, the room's bounce 5-7 times inside's): the day ray takes its bin's
+        // light kept from inside (rc_day_kept below), else the title's lookup at the pixel.
+        float3 nort_from = float3(_460, _464, _448);
+        bool nort_moved = false;
+        bool nort_back = false;
+        if (nort_out && rc.valid && rc_inside && (rc_day_share(rc.sky) > max(gi_jitter(_198, _199), 0.01f)))
+        {
+            float3 nort_at = nort_from + float3(_581, _595, _563) * nort_day.t;
+            nort_from = nort_beyond(nort_day, nort_from, float3(_581, _595, _563), nort_probe_cell(_160, nort_at));
+            nort_moved = true;
+        }
+#else
         uint _918 = (0u != ((!_907) ? 1u : _914)) ? 8189u : _875;
+#endif
         uint _929 = asuint(asfloat(table_lists.Load<uint>((min((((_83 + 576u) >> 5u) << 2u), 2147483584u) >> 2u) * 4)));
         bool _931 = (_929 >> 31u) != 0u;
         uint _932 = min((_931 ? 606783u : _929), 999999u);
@@ -681,9 +918,9 @@ void comp_main()
                 _1432 = _1391;
                 _1433 = _1392;
             }
-            uint _1435 = asuint(mad(_1004, _464, _986));
-            uint _1437 = asuint(mad(_1004, _460, _977));
-            uint _1439 = asuint(mad(_1013, _448, _995));
+            uint _1435 = asuint(mad(_1004, NORT_Y, _986));
+            uint _1437 = asuint(mad(_1004, NORT_X, _977));
+            uint _1439 = asuint(mad(_1013, NORT_Z, _995));
             uint _1443;
             _1443 = 0u;
             bool _17740;
@@ -726,9 +963,9 @@ void comp_main()
                     {
                         _1441 = _1442;
                         _1443 = _1444;
-                        _1445 = asuint(mad(asfloat(heap_ByteAddressBuffer(_956).Load<uint>((min(((_17169 < _968) ? _17133 : _17169), 2147483584u) >> 2u) * 4)), _448, asfloat(heap_ByteAddressBuffer(_956).Load<uint>((min(((_17152 < _968) ? _17151 : _17152), 2147483584u) >> 2u) * 4))));
-                        _1447 = asuint(mad(_17168, _464, asfloat(heap_ByteAddressBuffer(_956).Load<uint>((min(((_17143 < _968) ? _17142 : _17143), 2147483584u) >> 2u) * 4))));
-                        _1449 = asuint(mad(_17168, _460, asfloat(heap_ByteAddressBuffer(_956).Load<uint>((min(((_17134 < _968) ? _17132 : _17134), 2147483584u) >> 2u) * 4))));
+                        _1445 = asuint(mad(asfloat(heap_ByteAddressBuffer(_956).Load<uint>((min(((_17169 < _968) ? _17133 : _17169), 2147483584u) >> 2u) * 4)), NORT_Z, asfloat(heap_ByteAddressBuffer(_956).Load<uint>((min(((_17152 < _968) ? _17151 : _17152), 2147483584u) >> 2u) * 4))));
+                        _1447 = asuint(mad(_17168, NORT_Y, asfloat(heap_ByteAddressBuffer(_956).Load<uint>((min(((_17143 < _968) ? _17142 : _17143), 2147483584u) >> 2u) * 4))));
+                        _1449 = asuint(mad(_17168, NORT_X, asfloat(heap_ByteAddressBuffer(_956).Load<uint>((min(((_17134 < _968) ? _17132 : _17134), 2147483584u) >> 2u) * 4))));
                         continue;
                     }
                     else
@@ -897,9 +1134,9 @@ void comp_main()
                         {
                             _1757 = _1758;
                             _1759 = _1760;
-                            _1761 = asuint(mad(_17118, _464, asfloat(heap_ByteAddressBuffer(_956).Load<uint>((min(((_17093 < _968) ? _17092 : _17093), 2147483584u) >> 2u) * 4))));
-                            _1763 = asuint(mad(_17118, _460, asfloat(heap_ByteAddressBuffer(_956).Load<uint>((min(((_17084 < _968) ? _17082 : _17084), 2147483584u) >> 2u) * 4))));
-                            _1765 = asuint(mad(asfloat(heap_ByteAddressBuffer(_956).Load<uint>((min(((_17119 < _968) ? _17083 : _17119), 2147483584u) >> 2u) * 4)), _448, asfloat(heap_ByteAddressBuffer(_956).Load<uint>((min(((_17102 < _968) ? _17101 : _17102), 2147483584u) >> 2u) * 4))));
+                            _1761 = asuint(mad(_17118, NORT_Y, asfloat(heap_ByteAddressBuffer(_956).Load<uint>((min(((_17093 < _968) ? _17092 : _17093), 2147483584u) >> 2u) * 4))));
+                            _1763 = asuint(mad(_17118, NORT_X, asfloat(heap_ByteAddressBuffer(_956).Load<uint>((min(((_17084 < _968) ? _17082 : _17084), 2147483584u) >> 2u) * 4))));
+                            _1765 = asuint(mad(asfloat(heap_ByteAddressBuffer(_956).Load<uint>((min(((_17119 < _968) ? _17083 : _17119), 2147483584u) >> 2u) * 4)), NORT_Z, asfloat(heap_ByteAddressBuffer(_956).Load<uint>((min(((_17102 < _968) ? _17101 : _17102), 2147483584u) >> 2u) * 4))));
                             continue;
                         }
                         else
@@ -1034,7 +1271,7 @@ void comp_main()
                                         precise float _1961 = 0.5f + float(_1895);
                                         precise float _1965 = _1958 * _1488;
                                         precise float _1969 = _1960 * _1488;
-                                        precise float _1973 = (-0.0f) - _464;
+                                        precise float _1973 = (-0.0f) - NORT_Y;
                                         precise float _1974 = _1973 - _1528;
                                         precise float _1976 = _1961 * _1959;
                                         uint _1981 = 1040u + _1954;
@@ -1051,18 +1288,18 @@ void comp_main()
                                         float _2048 = asfloat(heap_ByteAddressBuffer(min(_2027 ? 606783u : _2025, 999999u)).Load<uint>((min(((_2041 < _2040) ? 8u : _2041), 2147483584u) >> 2u) * 4));
                                         float _2050 = mad(_2004, mad(((_1958 == 0.0f) || _1522) ? 0.0f : _1965, 2.0f, -1.0f), _2000.y);
                                         float _2051 = mad(_2004, mad(((_1960 == 0.0f) || _1522) ? 0.0f : _1969, 2.0f, -1.0f), _2000.x);
-                                        precise float _2052 = (-0.0f) - _460;
+                                        precise float _2052 = (-0.0f) - NORT_X;
                                         precise float _2053 = _2052 - _1524;
-                                        precise float _2054 = (-0.0f) - _448;
+                                        precise float _2054 = (-0.0f) - NORT_Z;
                                         precise float _2055 = _2054 - _1532;
                                         float _2056 = mad(asfloat(heap_ByteAddressBuffer(_956).Load<uint>((min(((_2007 < _968) ? _2005 : _2007), 2147483584u) >> 2u) * 4)), mad(((_1961 == 0.0f) || (_1959 == 0.0f)) ? 0.0f : _1976, 2.0f, -1.0f), _2000.z);
                                         precise float _2057 = _1974 + _2050;
-                                        precise float _2058 = _2050 - _464;
+                                        precise float _2058 = _2050 - NORT_Y;
                                         precise float _2059 = _2053 + _2051;
-                                        precise float _2060 = _2051 - _460;
+                                        precise float _2060 = _2051 - NORT_X;
                                         precise float _2061 = _2055 + _2056;
                                         precise float _2062 = _2057 * _2057;
-                                        precise float _2063 = _2056 - _448;
+                                        precise float _2063 = _2056 - NORT_Z;
                                         float _2065 = mad(_2061, _2061, mad(_2059, _2059, _2062));
                                         float _2066 = rsqrt(_2065);
                                         float _2067 = sqrt(_2065);
@@ -1277,9 +1514,18 @@ void comp_main()
                     bool _17986;
                     if (0.0f == _2474)
                     {
-                        float _2508 = mad(1.73205077648162841796875f, _1524, _460);
-                        float _2510 = mad(1.73205077648162841796875f, _1528, _464);
-                        float _2511 = mad(1.73205077648162841796875f, _1532, _448);
+#ifndef NORT_METER_ONLY
+                        // CGBJ C3NORT ghost51: a day ray whose probes beyond its opening gave nothing takes its pixel's.
+                        float3 nort_next = nort_again(nort_moved, float3(_460, _464, _448), nort_from, float3(_1524, _1528, _1532));
+                        nort_back = nort_moved;
+                        float _2508 = nort_next.x;
+                        float _2510 = nort_next.y;
+                        float _2511 = nort_next.z;
+#else
+                        float _2508 = mad(1.73205077648162841796875f, _1524, NORT_X);
+                        float _2510 = mad(1.73205077648162841796875f, _1528, NORT_Y);
+                        float _2511 = mad(1.73205077648162841796875f, _1532, NORT_Z);
+#endif
                         uint _2513 = asuint(mad(_1004, _2508, _977));
                         uint _2515 = asuint(mad(_1004, _2510, _986));
                         uint _2517 = asuint(mad(_1013, _2511, _995));
@@ -8454,17 +8700,242 @@ void comp_main()
                             float _16925 = asfloat(_16877);
                             precise float _16926 = _16911 * _16925;
                             float _16929_title = (_16914 || (_16925 == 0.0f)) ? 0.0f : _16926;
+#ifdef NORT_METER_ONLY
+                            float3 gi_out = float3(_16917_title, _16923_title, _16929_title);
+#else
                             // CGBJ C3NORT gi: the probe ray marched on the screen (gi.hlsli); on a hit the bounce from the
                             // cache, decoded as CS_ScreenProbes_EvaluateRayRequests decodes its screen hits (word 0 of the
                             // raw view at table 4 +0x4c0, motion vectors at table 4 +0x820), then scaled by the word the
                             // title scales its miss light by (_16911, word 1 of table 4 +0x2e0).
                             GiCtx gi_ctx = gi_ctx_make(min(_283, 999999u), _295, _160, 2080u, gi_table_word(_160, 1216u, 0u));
+                            // The pixel's room (_875: 0 outside, 8190 and 8191 the title's own marks). With the camera in a
+                            // room the march of a pixel of no room also looks for a room's surface behind its steps.
+                            bool gi_room = (_875 != 0u) && (_875 < 8190u);
+                            bool gi_cam_known;
+                            bool gi_cam = camera_in_room(gi_cam_known);
+                            nort_table4 = _160;
+                            gi_rooms_ask = gi_cam && !gi_room;
                             GiHit gi_hit = gi_march(gi_ctx, float3(_460, _464, _448), float3(_581, _595, _563), 0.1f + 0.004f * _268, (_943 > 0.0f) ? _943 : GI_T_LAST, gi_jitter(_198, _199));
+                            // What the last frame showed at the hit (gi.hlsli gi_same): a wall he stood before a moment ago
+                            // does not take his light; the room's stands in.
+                            bool gi_read = gi_room && gi_tests() && (gi_hit.hit || gi_hit.refused_old);
+                            bool gi_was = gi_old(gi_hit, gi_room);
+                            // room72 (roomcells.hlsli rc_hit): a room's ray that met a face its pixel lies behind (from
+                            // outside, the house's sunlit front) met none: the room's light stands in, wherever the camera is.
+                            RcHit rc_met = rc_hit(gi_room && gi_hit.hit, gi_ctx, float3(_460, _464, _448), float3(_581, _595, _563), gi_hit.t);
+                            bool rc_behind = rc_met.behind;
+                            if (rc_behind)
+                            {
+                                gi_hit.hit = false;
+                                gi_hit.light = float3(0.0f, 0.0f, 0.0f);
+                            }
                             float3 gi_stored = _16914 ? float3(0.0f, 0.0f, 0.0f) : (gi_hit.light * _16911);
                             gi_count(gi_hit, gi_stored, float3(_16917_title, _16923_title, _16929_title));
-                            float _16917 = gi_hit.hit ? gi_stored.x : _16917_title;
-                            float _16923 = gi_hit.hit ? gi_stored.y : _16923_title;
-                            float _16929 = gi_hit.hit ? gi_stored.z : _16929_title;
+                            // Indoors (gi.hlsli): a pixel in a room takes the sky the camera sees where its ray ends there,
+                            // else the room's mean light with a share of its own.
+                            uint gi_own;
+                            float2 gi_young;
+                            float3 gi_bounced = gi_guide(gi_ctx, float3(_460, _464, _448), gi_room, gi_own, gi_young);
+                            float3 gi_last = _16914 ? float3(0.0f, 0.0f, 0.0f) : (gi_bounced * _16911);
+                            bool gi_sky = gi_room && !gi_hit.hit && gi_hit.sky;
+                            // r95, switch bit 12 (roomcells.hlsli rc_thin_ray): a ray from the back of a thin surface in an opening of the
+                            // camera's room (the blind at the deck's door; _588 and 119 < _198, the title's own test) takes the daylight
+                            // behind it in full: no cone, no test of what the camera sees there (it sees the blind).
+                            float3 nort_thin_light;
+                            bool nort_thin = rc_thin_ray(rc, _875, _588, _198, float3(_460, _464, _448), float3(_581, _595, _563), gi_hit, gi_sky, _16911, nort_thin_light);
+                            // A ray through an opening of its room (openings.hlsli): blocked before it by what the march
+                            // met, through it where the march ended beyond it, else a day ray. Blocked and through only a ray
+                            // that itself goes through it: one whose cone alone reaches it meets the wall beside it.
+                            bool gi_blocked = nort_out && nort_day.inside && (gi_hit.refused_face || gi_hit.refused_off) && (gi_hit.t < nort_day.t);
+                            bool gi_day = nort_out && !gi_hit.hit && !gi_hit.sky && !gi_blocked && !((gi_was || rc_behind) && (gi_hit.t < nort_day.t));
+                            // r86 review: a ray switch bit 11 (nodayb48d) took off the day still goes through its opening:
+                            // a hit or the sky beyond it is the outside's (not in the room's mean, not a room cell's test).
+                            bool gi_through = (nort_out || nort_day_off) && nort_day.inside && (gi_hit.sky || (gi_hit.hit && (gi_hit.t > nort_day.t)));
+                            // The mean is the light of the room's own surfaces: what lies beyond an opening comes in by the rays
+                            // that go there, not by every ray that leaves the screen. Only hits on a room's surface (room72: from
+                            // outside the sky and the street a room's rays met made the mean the outside's, 517-1377 against 2-30).
+                            bool gi_put = gi_room && gi_hit.hit && rc_met.room && !gi_through;
+                            gi_room_put(gi_put, gi_hit.light);
+                            gi_indoor_put(gi_room, _875 == 0u);
+                            roommap_put(float2(_365 * _304, _385 * _313), gi_room, _875 == 0u);
+                            // room73: with the camera outside, where the camera's ray to a room's pixel came in through an
+                            // opening of its room (the facade, roomcells.hlsli rc_facade_put): one ray in sixteen of a pixel.
+                            // 06bb, aab1 and 36f0 judge what lies beyond it as from inside.
+                            rc_facade_put(rc, gi_room && !rc_inside && ((_198 & 15u) == 2u), _875, float3(_460, _464, _448),
+                                dot(gi_ctx.r2, float3(_460, _464, _448)), float2(_365 * _304, _385 * _313));
+                            // water76: with the camera in a room, the same words take the farthest view depth of a room's
+                            // pixel (roommap.hlsli room_inner_put): two rays of a pixel. 06bb's water beyond it is the outside's.
+                            room_inner_put(rc.n, rc.valid && rc_inside && ((_198 & 63u) == 2u), gi_room,
+                                dot(gi_ctx.r2, float3(_460, _464, _448)), float2(_365 * _304, _385 * _313));
+                            // What the ray meets off the screen (roomcells.hlsli): the first cell of the room that faces it, else the
+                            // room's light; the mean of the view's own rays only until the room has cells (rc_fill_light; with
+                            // switch bit 7 a cell never lit by day gives the room's light by day). A pixel of no room looks
+                            // in the camera's room. Pixels of another interior put nothing in; with the camera outside every room's
+                            // do, but an instance with a portal (room72: roomcells.hlsli rc_learns).
+                            float3 gi_old = gi_room_get();
+                            uint rc_own_room = gi_room ? _875 : (gi_cam ? rc_cam : 0u);
+                            float3 rc_at = float3(_460, _464, _448) + rc.at;
+                            uint4 rc_s = uint4(0u, 0u, 0u, 0u);
+                            uint rc_made = 0u;
+                            float rc_win = 0.0f;
+                            uint rc_test = 0u;
+                            if (rc.valid && gi_room && !_16914 && ((_198 & 15u) == 0u) && rc_learns(rc_inside, rc_cam, _875, !rc_inside && nort_rooms(_160, _607).portal))
+                            {
+                                float3 rc_l = rc_own(gi_ctx, float2(_365 * _304, _385 * _313), rc_test);
+                                bool rc_lit = all(rc_l >= 0.0f);
+                                uint rc_r = 0u;
+                                if (!rc.hold && rc_lit)
+                                {
+                                    float3 rc_n = float3(_474, _478, _482);
+#ifdef LARP_COUNTS
+                                    // r97, switch bit 7: what the day rays bit 11 took off would have brought by one bounce.
+                                    if (rc.daycells && nort_day_gate && rc_inside && (_875 == rc_cam))
+                                    {
+                                        rc_win = RC_WINDOW * rc.sky * rc_window(_875, float3(_460, _464, _448), rc_n);
+                                        rc_l += rc_win;
+                                    }
+#endif
+                                    rc_r = rc_put(rc, _875, rc_at + 0.05f * rc_n, rc_n, rc_l * _16911);
+                                }
+                                rc_made = (rc_r == 1u) ? 1u : 0u;
+                                rc_s = uint4(1u, rc.hold ? 1u : 0u, (!rc.hold && !rc_lit) ? 1u : 0u, (rc_r == 2u) ? 1u : 0u);
+                            }
+                            bool rc_asks = (rc_own_room != 0u) && (gi_room || gi_rooms_ask) && !gi_hit.hit && !gi_hit.sky && !_16914;
+                            // One ray in sixteen that did meet the screen, past the walk's first metres: what the cells would have given
+                            // it, for the counters.
+                            bool rc_tests = gi_room && gi_hit.hit && !gi_through && !_16914 && ((_198 & 15u) == 1u) && (gi_hit.t > RC_FROM + 0.25f);
+                            float3 rc_light = gi_old;
+                            bool rc_cell = false;
+                            bool rc_typical = false;
+                            bool rc_unlearnt = false;
+                            if (rc.valid && (rc_asks || rc_tests))
+                            {
+                                rc_light = rc_fill_light(rc, rc_own_room, rc_at, float3(_581, _595, _563), nort_out ? nort_day.t : GI_T_LAST, gi_old,
+                                    rc_cell, rc_typical, rc_unlearnt);
+                            }
+                            float3 gi_mean = _16914 ? float3(0.0f, 0.0f, 0.0f) : (rc_light * _16911);
+                            bool rc_knows = rc_cell || rc_typical || any(gi_mean > 0.0f);   // a room known to be black stays black
+                            bool gi_filled = gi_room && !gi_hit.hit && !gi_hit.sky && !gi_day && !nort_thin && rc_knows;
+                            float3 gi_title = float3(_16917_title, _16923_title, _16929_title);
+                            // A pixel of no room (a door's or a window's frame) seen from inside: its missed ray goes into the
+                            // room where a step passed before a room's surface, or by the side of its own portal it goes to.
+                            // With ray tracing it meets the room's walls, so it takes their light, not the open sky's.
+                            bool gi_miss_out = gi_rooms_ask && !gi_hit.hit && !gi_hit.sky && !nort_thin && rc_knows;
+                            bool gi_in_portal = false;
+                            if (gi_miss_out)
+                            {
+                                gi_in_portal = nort_by_portal(_160, _607, float3(_460, _464, _448), float3(_581, _595, _563))
+                                    || nort_frame_in(float3(_460, _464, _448), float3(_581, _595, _563));
+                            }
+                            bool gi_in = gi_miss_out && (gi_hit.in_room || gi_in_portal);
+                            float3 gi_filling = rc_cell ? gi_mean : gi_fill(gi_mean, gi_last);
+                            bool rc_fills = rc_asks && (gi_filled || gi_in || gi_day);
+                            bool rc_tested = rc_tests && rc_cell;
+                            uint64_t rc_w[6];           // r97, switch bit 7: win_luma_x1024, the openings' light put in the cells
+                            rc_w[0] = gi_fix(rc_win > 0.0f, rc_win.xxx);
+                            rc_w[1] = rc_w[2] = rc_w[3] = rc_w[4] = rc_w[5] = 0ull;
+                            gi_count_at(0x598u, rc_w, 1u);
+                            rc_count(rc_s, uint4(rc_made, rc_fills ? 1u : 0u, (rc_fills && rc_cell) ? 1u : 0u, (rc_fills && rc_typical) ? 1u : 0u),
+                                (rc_fills && rc_unlearnt) ? 1u : 0u, gi_fix(rc_tested, gi_stored), gi_fix(rc_tested, gi_mean));
+                            // A day ray takes the title's light of the outside where the camera sees through the opening there,
+                            // the room's where it sees a blind or a shut door, and the share the opening last let through
+                            // where the camera does not see the place or the ray's cone alone reaches it (the wall beside it
+                            // is no blind); of that its cone's share (nort_day.c), the rest the fill.
+                            uint gi_seen = 0u;
+                            float gi_share = 0.0f;
+                            if (gi_day)
+                            {
+                                if (nort_day.inside)
+                                {
+                                    gi_seen = nort_opening_seen(gi_ctx, float3(_460, _464, _448) + float3(_581, _595, _563) * nort_day.t, nort_day.n);
+                                }
+                                if (gi_seen != 0u)
+                                {
+                                    nort_open_put(nort_day.place, nort_day.tag, gi_seen == 2u);
+                                }
+                                // (r86's switch bit 12, shareb48d, the learned share for a seen crossing too, is removed
+                                // in r88: no effect in c3nort88room, the stile's steps 0 % with bit 11.)
+                                gi_share = (gi_seen == 0u) ? nort_open_get(nort_day.place, nort_day.tag) : ((gi_seen == 2u) ? 1.0f : 0.0f);
+                            }
+                            // The outside's light of a day ray looked up beyond its opening, kept by the opening and the ray's
+                            // way out (roomcells.hlsli rc_day_*, ghost59 D2): the title's probes there are gathered anew each
+                            // frame, so one frame's lookup swings, and a young pixel (Jason's always are) shows that swing.
+                            // Every such ray puts its own; once its bin has settled it takes the bin's, by this frame's outside.
+                            // room73: with the camera outside a day ray puts nothing and takes its bin's light as kept from
+                            // inside, so the room's light is the one it has with the camera in it.
+                            // r95, switch bit 12: in the room rc_seenday names the bins hold what the camera's picture shows through the
+                            // opening (put by the rays bit 11 took off the day too), and the second try's rays take it.
+                            RcDayRay gi_dr = rc_day_ray(rc, gi_ctx, nort_day, _875, float3(_460, _464, _448), float3(_581, _595, _563), rc_inside,
+                                gi_day, nort_moved, nort_back, nort_day_off, gi_seen, _16911, gi_title);
+                            float3 gi_daylight = gi_dr.light;
+                            float3 gi_out = nort_thin ? nort_thin_light : (gi_hit.hit || gi_sky) ? gi_stored
+                                : (gi_day ? lerp(gi_filling, gi_daylight, gi_share * nort_day.c)
+                                          : ((gi_filled || gi_in) ? gi_filling : (gi_blocked ? float3(0.0f, 0.0f, 0.0f) : gi_title)));
+                            uint64_t gi_a[8];
+                            gi_a[0] = gi_room ? 1ull : 0ull;
+                            gi_a[1] = (gi_room && gi_hit.hit) ? 1ull : 0ull;
+                            gi_a[2] = gi_sky ? 1ull : 0ull;
+                            gi_a[3] = gi_filled ? 1ull : 0ull;
+                            gi_a[4] = (_875 == 0u) ? 1ull : 0ull;
+                            gi_a[5] = nort_day_gated ? 1ull : 0ull;  // r87: day_gated (bit 11's gate kept the day; was fill80's room_unfilled)
+                            gi_a[6] = rc_behind ? 1ull : 0ull;     // room72: room_behind (was goes_in_title_luma_x1024)
+                            gi_a[7] = gi_fix(gi_filled, gi_out);
+                            gi_count_more(80u, gi_a);
+                            gi_count_day(gi_day ? 1ull : 0ull, gi_fix(gi_day, gi_out), (gi_day && (gi_seen != 0u)) ? 1ull : 0ull);
+                            // The day rays whose probes beyond gave nothing (the second try at the pixel, nort_again) and
+                            // those rays' light (stored, as day_luma counts it): day_back_luma / day_moved_back is the second
+                            // try's light a ray. r88: word 22 (day_moved, the day rays looked up beyond: equal to day_rays in
+                            // every line of c3nort88room-nort) is fill_room_luma_x1024, the light of the filled rays whose
+                            // fill came from the room's mean (rc_typical: no cell met; after fill_luma, its right side), so a
+                            // run tells their light a ray (/ 0x768's fills_room) from the fills from a cell. Word 24 (r87's
+                            // day_shared, bit 12, removed) is roomcells.hlsli's dome_rail_x1024 (r90), not summed here.
+                            // r95: words 21 and 23 (outside_luma_x1024 and room_hit_luma_x1024, the light of the pixels of no room and of
+                            // the room's hits, until then) are thin_rays and thin_luma_x1024, bit 12's rays from the back of a blind.
+                            uint64_t gi_b[6];
+                            gi_b[0] = gi_fix(gi_in, gi_out);
+                            gi_b[1] = gi_fix(gi_day && nort_back, gi_out);
+                            gi_b[2] = gi_in ? 1ull : 0ull;
+                            gi_b[3] = nort_thin ? 1ull : 0ull;
+                            gi_b[4] = gi_fix(gi_filled && rc_typical, gi_out);
+                            gi_b[5] = gi_fix(nort_thin, gi_out);
+                            gi_count_at(GI_COUNTS_AT + 144u, gi_b, 6u);
+                            uint64_t gi_c[6];
+                            gi_c[0] = (gi_day && (gi_seen == 2u)) ? 1ull : 0ull;
+                            gi_c[1] = 0ull;
+                            gi_c[2] = 0ull;
+                            gi_c[3] = 0ull;
+                            gi_c[4] = 0ull;
+                            gi_c[5] = 0ull;
+                            gi_count_at(GI_COUNTS_AT + 200u, gi_c, 1u);
+                            // The day rays whose probes beyond gave nothing, the rays that ended beyond an opening, and what went
+                            // into the room's mean (stored units; docs/topics/ray-tracing-off.md "Indoors"). Bytes 0xd8-0xf0;
+                            // room_steps (gi_room_put) before them, day_kept_off (gi_count_kept) after.
+                            gi_count_four(0xd8u, (gi_day && nort_back) ? 1ull : 0ull, gi_through ? 1ull : 0ull, gi_fix(gi_put, gi_stored), gi_put ? 1ull : 0ull);
+                            // The rays with the picture's daylight (r95, day_own; word 3 was day_edge) and how far the day rays that took
+                            // their bin's kept light of the title's lay from it (ghost59): after day_moved_back, the right side of
+                            // their check, as the counters' copies read them. r86: word 7 (day_kept, MEASURED equal to day_rays) is day_switched: the rays switch bit
+                            // 11 took off the day (nort_day_off).
+                            gi_count_kept(gi_dr.own, gi_dr.kept && !gi_dr.own, nort_day_off, gi_title, gi_daylight);
+                            // A room's pixels' reads of the last frame's light that were tested, and those refused: the
+                            // marched hits', their own bounce light's and those of them a place beside stood in for
+                            // (docs/topics/ray-tracing-off.md "The last frame's light"; 06bb's `.inputs` file names them). The
+                            // young histories' count that followed is retired: 34fb counts its young and seeded pixels there (ghost57).
+                            uint64_t gi_l[6];
+                            gi_l[0] = gi_read ? 1ull : 0ull;
+                            gi_l[1] = gi_was ? 1ull : 0ull;
+                            gi_l[2] = (gi_room && (gi_own != 0u)) ? 1ull : 0ull;
+                            gi_l[3] = (gi_room && (gi_own >= 2u)) ? 1ull : 0ull;
+                            gi_l[4] = (gi_room && (gi_own == 3u)) ? 1ull : 0ull;
+                            gi_l[5] = 0ull;
+                            gi_count_at(0x2d0u, gi_l, 5u);
+                            // r96, switch bits 4 and 15: fills_capped, of b48d's rays filled from a cell (fills_cell, above) those
+                            // whose cell held more than the switch let it give.
+                            gi_l[0] = (rc_fills && rc_capped) ? 1ull : 0ull;
+                            gi_count_at(0x5a0u, gi_l, 1u);
+#endif
+                            float _16917 = gi_out.x;
+                            float _16923 = gi_out.y;
+                            float _16929 = gi_out.z;
                             float _16931 = min(_16917, 0.0f);
                             float _16939 = ((asuint(_16917) & 2147483647u) > 2139095040u) ? min(_16931, 65408.0f) : max(_16931, min(max(_16917, 0.0f), 65408.0f));
                             uint _16940 = asuint(_16939);

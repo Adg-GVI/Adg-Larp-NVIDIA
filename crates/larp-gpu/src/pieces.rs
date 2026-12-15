@@ -585,22 +585,36 @@ fn make_upload(want: Want) -> Option<Made> {
 /// with the lock let go ([`make_upload`]), so that a submission's [`take`]
 /// is not held up by a creation; then the lock is taken again and the cut
 /// made with the new memory, which replaces the current buffer only if that
-/// still lacks room (another cut may have made one meanwhile; the spare is
-/// let go after the lock).
+/// still lacks room (the spare is let go after the lock). An upload buffer is
+/// made by one thread at a time, the others wait for it (CGBJ C3DROPIT,
+/// `crate::onemaking`).
 fn upload(len: u64) -> Option<Cut> {
-    let want = {
+    let look = |made: Option<Made>| -> Result<Cut, Want> {
         let mut g = state();
-        match g.get_or_insert_with(State::default).cut(len, None) {
-            Ok((cut, _)) => return Some(cut),
-            Err(want) => want,
-        }
+        let (cut, spare) = g.get_or_insert_with(State::default).cut(len, made)?;
+        drop(g);
+        drop(spare);
+        Ok(cut)
     };
-    let made = make_upload(want)?;
-    let mut g = state();
-    let (cut, spare) = g.get_or_insert_with(State::default).cut(len, Some(made)).ok()?;
-    drop(g);
-    drop(spare);
-    Some(cut)
+    ARENAS.find(
+        || {
+            look(None).map_err(|want| {
+                let shared = matches!(want, Want::Upload);
+                (want, shared)
+            })
+        },
+        make_upload,
+        |made| look(Some(made)).ok(),
+    )
+}
+
+/// The makings of the pieces' upload buffers.
+static ARENAS: crate::onemaking::Gate = crate::onemaking::Gate::new();
+
+/// For `crate::copyline`'s line: upload buffers made since the last call,
+/// waits for one, their microseconds, the longest.
+pub(crate) fn arenas() -> [u64; 4] {
+    ARENAS.counts()
 }
 
 /// `n` units from the first free run that has them.

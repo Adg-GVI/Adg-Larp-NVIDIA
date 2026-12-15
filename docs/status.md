@@ -1,4 +1,4 @@
-# Status (edited in place by the orchestrating session; last 2026-12-10)
+# Status (edited in place by the orchestrating session; last 2026-12-11)
 
 What is true now. History of how it got here: `docs/history/`. Runs: [runs.md](runs.md).
 Decisions in force: [decisions.md](decisions.md). Agents put status text in their reports; the
@@ -19,11 +19,11 @@ orchestrating session folds it in here. Figures name their run; anything else is
   4296x1800, meters; the bench (real world, F10 Benchmark page, Run-Bench `-Core 3`); larpplay3's errors
   fixed from causes; DLSS 5 through NGX DLSSNR (off by default; in the game since dlss5fix2) and frame generation after
   steady frames; C3PORT's switches and `LARP_SIXTY` (off). Topics core3*.md.
-- The frame is a chain at the recording's pace, the processor full (13 of 16 busy). C3SIXTY r10-11:
-  XMA cut; the title's job workers below its recording threads (cut `jobs`, on: c3bench15 -3.35 ms
-  on all 9 segments); C3RUNS on; `defer` off; C3LONG + C3BEAT on (`long+pace`: items of 8 ms+
-  deferred, the flip wait on an even beat): c3beat2 (play path) -5.6..-6.7 ms a phase, over 100
-  ms 9 against 15. Next: Streamline's frame-timer resets, frame generation's switch-offs.
+- The frame is a chain at the recording's pace, the processor full. On: cut `jobs` (c3bench15 -3.35 ms),
+  C3RUNS, `long+pace` (c3beat2 -5.6..-6.7 ms a phase), C3DROPIT's ports (c3dropit4 54.0 -> 46.0 ms,
+  no frame generation), job workers at normal (`level`, c3ready1 -1.75 ms); `defer`, `ready` off; crash
+  recorder off ([dropit-ports.md](topics/dropit-ports.md)). Next: Streamline's frame-timer resets,
+  frame generation's switch-offs.
 - **Native (DLAA) is whole (dlss5fix2-3), at most 4096 a side ([display.md](topics/display.md));** 20-22 fps.
 - Mod menu: Z-ROX plus5 (their free camera, Key bindings; ours the money rows, the benchmark, the
   Xbox button); hotkeys off but F4, its clash check names our F10 keys (page v6); the F3 panel goes
@@ -31,8 +31,16 @@ orchestrating session folds it in here. Figures name their run; anything else is
 - The hang (c3bench5): a title lookup with no exit (C3HANG guard in, unconfirmed). Open: pixel watch; frame recorder.
 - **Input (C3TRUEKEYS, 2026-12-10, [controls.md](topics/controls.md)):** truekeys' native keys and mouse, its
   keybinds, F10 > Keys (truekeys3-6); driving, shooting and a real pad not seen in a run.
-- **RT off (C3NORT, 2026-12-10, [ray-tracing-off.md](topics/ray-tracing-off.md)):** F10 switch, off by
-  itself below tier 1.1 (c3nort14); screen-space GI and reflections (c3nort11); card +0.18 ms (c3nort13).
+- **RT off (C3NORT, merged to main 2026-12-15 (a1b83e3), [ray-tracing-off.md](topics/ray-tracing-off.md)):** F10 switch, off by
+  itself below tier 1.1. Default fixes `LARP_NORT_FLAGS` 0xeba9. The play exe does not have this merge until it is rebuilt.
+  - Fixed, each shown by switching in one run: the glass, mirror and stove window flashing and the squares in the picture frame
+    (c3nortroom91); ghosts and specks in the door's glass at night, lamp shadows washed out (c3nortnight96); the deck door's
+    reflection on the floor, the living room's light by day after a night load (c3nortr97d, c3nortr97n); Jason's trail at the
+    doorway 3.7 -> 1.5 %, RT 1.2 (c3nort98walkc, c3nort98walke).
+  - Open: the bathroom far too dark by day (bits 10 + 12 fix it, off: with the living room's fixes they bring the trail back, why
+    is not known); 0xeba9 itself run at noon only; the glow on the gloves, the blocks on the bathroom window and the far
+    treeline's flicker not reproduced; the window's reveal dark, the rug at the sill, the kitchen darker and pinker than RT's;
+    long frames of 0.2-0.7 s (c3nortnight96, c3nort98walk, c3nort98walke), cause not traced; outdoors not looked at since round 77.
 - **Pipelines (C3COLD, [pipelines.md](topics/pipelines.md)):** all 102,843 at a first launch's menu (38 min);
   warm: input after 3.8 s, world at 42.0 (before 19.4, 45.0). Next: the title's own 25.4 s of loading.
 
@@ -44,22 +52,9 @@ orchestrating session folds it in here. Figures name their run; anything else is
 - **Frame (rb8a/rb8b, two flights)**: bench p50 30.7/30.2 ms, avg 33.8/33.4; card busy 23.6, idle
   for work ~10 a frame. Early read-backs (C2FRAME, on with two flights) cut p1_rb_wait_ms 57 -> 48
   without a frame gain; what the card waits for is C2FRAME 3. One flight: p50 33.5 (rb1a).
-- **Picture faults** (check24-36 shots; the ranked list against the Xbox picture is in
-  topics/picture-faults.md):
-  - Key Lento near tree as floating sticks: pixel variant 6539386a whose leaf texture is shown at
-    level 3, where its alpha holds no opaque block (check26/28, measured). Its streamer entries
-    (cap 3) sit where their own votes put them, tier 0, and the view and our copy follow
-    (check35); near askers ask tier 0-1 (check39). The tier is FUN_144f4fbd0's box distance
-    against thresholds from f x s^2 x viewer +0xc30 (C2TEX 28, code); its call is now hooked per
-    ask. Lead: the viewer's height 1080 against 1440 targets (inferred). Likely also the user's
-    low-quality trees and ground.
-  - Black road patch at Key Lento (8 of 25 runs): a world-fixed spot without sun or sky light,
-    albedo intact; not the decals (check30-36). Lead: kept RT triangles past 2^20 (inferred);
-    `VICTORY_CORE2_RT_FAR=1` rides along until a patch run names the level (C2GEO 21).
-  - Stretched draws (check36 road, check39 beach shapes, check40 wedge over two thirds of the
-    view): read as raster calls with a stray vertex; `VICTORY_CARD_CENSUS=1` (C2GEO 22) weighs
-    every call per census and at each shot. Beach water-edge mosaic: intermittent, cause open.
-  - Flying cables (vertical lines, Key Lento circle) back in check38; dark leaf cards, minimap box.
+- **Picture faults** (check24-39) left open with core 2: the Key Lento tree and road patch, stretched draws, flying
+  cables; the details are in this file's git history before 2026-12-15 and topics/picture-faults.md.
+
 ## Goal
 
 The title (`game_scarlett_master.exe`) on this PC (RTX 5090, 16 hardware threads) at native 60
@@ -144,7 +139,7 @@ C3VIEWS and C3FPS merged; C3NORT merged 2026-12-10. Core 2's unmerged WIP stays 
 
 ## Next steps
 
-1. Evenness: C3PICTURE on, confirmed (c3pic4); DLSS-G one-frame switch-offs; regions WindowBefore.
+1. Evenness: C3PICTURE on (c3pic4); DLSS-G one-frame switch-offs; WindowBefore (C3TAKES: asker).
    Core 3's next play (f3bffb8): map opens (C3MAPCRASH); C3HITCH 2's "siblings of misses" `in_time`
    vs `late`, long frames >= 150 ms named (14:37 play: 2 >= 500 ms); C3VIEWS `shapes` flat.
 2. Sizes: output 3440x1440, render 1080p (2580x1080); DLSS SR once the card is under budget.

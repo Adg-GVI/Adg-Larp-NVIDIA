@@ -38,6 +38,15 @@ pub fn set(g: &Game<'_>, on: bool) {
 }
 // Credit rule: whoever reuses or rewrites this part, by hand or with an AI tool, credits KLVS and Z-ROX.
 
+/// The clock was set from the menu (Morning, Noon, Evening, Night): while the hold is on it holds the new
+/// time, not the one it had when the switch went on (CGBJ C3NORT: Night at 1349 s of the user's play
+/// log was put back to the held 12:00 within half a second, and the room was judged at noon).
+pub fn clock_set(g: &Game<'_>) {
+    if TASK.lock().is_some() {
+        set(g, true);
+    }
+}
+
 /// Reset everything / Unload: the hold goes (the clock runs again).
 pub fn reset(g: &Game<'_>) {
     if TASK.lock().is_some() {

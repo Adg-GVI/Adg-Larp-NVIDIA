@@ -1,0 +1,22 @@
+# CS_ColorDownsample's last step without ray tracing (CGBJ C3NORT, docs/topics/ray-tracing-off.md "Indoors"): the
+# translation's code; its tables' entries as the translation reads them.
+views as the translation
+# One a dispatch of the last step: the camera in one of the title's rooms, or outside; the rest, dispatches - camera_room -
+# camera_outside, is in an interior at no one room (the marks 8190 and 8191: a doorway; camera_marks until r94).
+# fills_unlearnt (0x780, r94, was camera_marks; b48d's, LARP_NORT_FLAGS bit 7, daycells): of fills_cell the rays whose cell was
+# never lit by day and so gave the room's light for more than half; 0 with the bit off, at night and once every cell met was
+# seen by day.
+# Then the rooms' cells (roomcells.hlsli; b48d48f8304e5bd3 adds them, whose 32 names are used up): pixels asked for
+# their light, held back (a cut, a jump of the outside's light), unlit, without a place; cells made; rays filled, from
+# a cell, from the room's light; frames; cells given back because the camera saw through them, all given back; cells seen
+# again after 150 frames or more, of those the same within 1.25 times; the light of rays that hit the screen and what the cells say of the same rays.
+counts byte 0x768 u64 dispatches camera_room camera_outside fills_unlearnt cell_samples cell_held cell_unlit cell_dropped cells_made fills fills_cell fills_room cell_frames cells_empty cells_freed cells_again cells_again_same known_luma_x1024 guessed_luma_x1024
+check camera_room + camera_outside <= dispatches
+check fills_unlearnt <= fills_cell
+check cell_held + cell_unlit + cell_dropped <= cell_samples
+check cells_made <= cell_samples
+check fills_cell + fills_room <= fills
+check cells_freed <= cells_made
+check cells_empty <= cells_freed
+check cells_again <= cell_samples
+check cells_again_same <= cells_again

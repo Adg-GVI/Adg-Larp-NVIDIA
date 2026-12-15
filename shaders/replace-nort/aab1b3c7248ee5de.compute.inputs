@@ -1,0 +1,16 @@
+# CS_Alpha_Schedule without ray tracing (CGBJ C3NORT, docs/topics/ray-tracing-off.md "Indoors"): the translation's code;
+# its tables' entries as the translation reads them.
+views as the translation
+# The scene's device depth behind a cell (the sky's 0: a cell before the sky is not sent, blocks58), as
+# 36f04a4ed0ad1d9b and b48d48f8304e5bd3 read it (the title runs one variant by size).
+t241 from 57e22fc89b753d80 compute table 5 byte 0x20
+t242 from 3102e95d21de2555 compute table 5 byte 0x20
+# Cells of the see-through things' volume before the scene's depth (visible): lit from the primary probes without a ray
+# (probe_lit, -2), or on the list CS_GatherAlphaVBuffer 36f04a4ed0ad1d9b traces (listed); of the listed, those the title
+# gives to the primary probes and this file sends because they are a room's (room_sent); of the probe-lit, those before
+# a room's tile it keeps at -2 because the sky lies behind them (room_sky). visible - probe_lit - listed (a search that
+# came to no end): none expected.
+counts byte 0x740 u64 visible probe_lit listed room_sent room_sky
+check probe_lit + listed <= visible
+check room_sky <= probe_lit
+check room_sent <= listed

@@ -2,6 +2,17 @@
 
 Newest first. One entry per item. Grep before trying something.
 
+## 2026-12-11 Decision retired (core 2 removed): Core 2 runs trace on the RT cores (`-RtQuery all` is Run-Core2's default)
+- The game's own default (`VICTORY_RT_QUERY=all` with the builder) now also holds for the run
+  scripts. core2rqr1 (release) against core2sr2 (walks): card busy 40.6 against 51.0, the
+  ray-query programs 17.1 against 30.8 ms, frame 46.9 against 57.65; agreement 99.49-99.96 %
+  (core2rq18). `-RtQuery 0` gives the walks. (runs core2rq18, core2rqr1)
+
+## 2026-12-11 Decision retired (core 2 removed): The pass's fixed-cost cuts stay off (C2CH round 4)
+- core2ch5 by turns: frame 60.2 off against 60.6 on, though head recording halved and textures fell
+  ~1 ms: the card sets the frame, not the pass. `VICTORY_CORE2_TEX_PARTIAL` fails its own check
+  (27,239 units differing, must be 0): not to be turned on. Evidence: docs/runs.md. (run core2ch5)
+
 ## 2026-12-06 Core 2's queue and pass defaults (moved from decisions.md when core 2 paused)
 - In force for `VICTORY_CORE=2`. Passes before the present off (core2ch4: ~0.3 a frame, each 17 ms,
   the present's pass waited behind it); `VICTORY_CORE2_LAND_THREADS` 4 (core2ch3: 8 no better);

@@ -60,6 +60,9 @@ use crate::host::{CopyClass, CopyUp};
 use crate::shadow::Shadow;
 use crate::staging::{Made, Piece, Staging, Want};
 
+pub(crate) mod place; // CGBJ C3DROPIT (cut `place`)
+mod takewait; // CGBJ C3DROPIT (cut `lean`)
+
 /// What the title's announcement was (for the counts only).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -278,12 +281,29 @@ static QUEUED: AtomicBool = AtomicBool::new(false);
 /// then ranges refused (in the card's own memory) and their bytes; ranges
 /// dropped before the card buffer was made and their bytes; reads of title
 /// memory that faulted and went through the kernel; microseconds the
-/// feed's lock was held by announcements.
-static COUNTS: [AtomicU64; 2 * EVENTS + 6] = [const { AtomicU64::new(0) }; 2 * EVENTS + 6];
+/// feed's lock was held by announcements ([`timed`]); ranges written in
+/// place and their bytes (cut `place`: no copy queued for them).
+static COUNTS: [AtomicU64; 2 * EVENTS + 8] = [const { AtomicU64::new(0) }; 2 * EVENTS + 8];
 const REFUSED: usize = 2 * EVENTS;
 const DROPPED: usize = 2 * EVENTS + 2;
 const FAULTED: usize = 2 * EVENTS + 4;
 const HELD_US: usize = 2 * EVENTS + 5;
+const IN_PLACE: usize = 2 * EVENTS + 6;
+
+/// CGBJ C3DROPIT: how many of an announcement's lock sections the time of
+/// one stands for: each is timed, or with cut `lean` one in [`TIMED_EACH`]
+/// (0: section `n` is not timed). Either way the sum is the time held.
+fn timed(lean: bool, n: u64) -> u64 {
+    match lean {
+        false => 1,
+        true if n.is_multiple_of(TIMED_EACH) => TIMED_EACH,
+        true => 0,
+    }
+}
+const TIMED_EACH: u64 = 64;
+
+/// The lock sections so far with the cut on. Changed under the feed's lock.
+static SECTIONS: AtomicU64 = AtomicU64::new(0);
 
 fn count(at: usize, n: u64) {
     COUNTS[at].fetch_add(n, Ordering::Relaxed);
@@ -396,7 +416,9 @@ fn make_deferred() -> u64 {
         for (from, data, len, parity) in d.drain(..) {
             take(from, data as *mut u8, len);
             bytes += len as u64;
-            PENDING.0[parity].fetch_sub(1, Ordering::AcqRel);
+            if PENDING.0[parity].fetch_sub(1, Ordering::SeqCst) == 1 {
+                takewait::wake();
+            }
         }
         bytes
     })
@@ -410,15 +432,7 @@ fn turn_parity() -> usize {
 /// At a send, with the lock let go: waits until the copies reserved under
 /// `parity` are made (microseconds: a copy of a range).
 fn wait_pending(parity: usize) {
-    let mut spins = 0u32;
-    while PENDING.0[parity].load(Ordering::Acquire) != 0 {
-        spins += 1;
-        if spins < 64 {
-            std::hint::spin_loop();
-        } else {
-            std::thread::yield_now();
-        }
-    }
+    takewait::until(|| PENDING.0[parity].load(Ordering::SeqCst) == 0);
 }
 
 /// No upload memory could be made for a range of the heap: it did not go
@@ -475,6 +489,10 @@ pub(crate) fn fill(shadow: &Arc<Shadow>) -> bool {
                 "the fed graphics heap's check (LARP_HEAP_CHECK=1): title memory against what went up, at each flip and at \
                  each list's submission over the ranges its binds read"
             );
+        }
+        // CGBJ C3DROPIT: written in place from here on where that is safe.
+        if let Some(map) = shadow.fed_map() {
+            place::start(map, end - start);
         }
         feed.heap = Some(Heap { start, end, shadow: shadow.clone() });
         // (Before the range: a caller that finds the range finds the copy.)
@@ -572,9 +590,18 @@ pub fn written(address: usize, len: usize, event: Event) {
     let mut refused = false;
     // CGBJ C3SIXTY round 4: the copies made with the lock let go (cut `feed`).
     let defer = crate::sixty::cut(crate::sixty::CUT_FEED);
+    // CGBJ C3DROPIT (cut `lean`): the clock read for one section in
+    // [`TIMED_EACH`], and no list of the pieces of a range that meets none of
+    // the card's own.
+    let lean = crate::sixty::cut(crate::sixty::CUT_LEAN);
     loop {
         let mut feed = feed();
-        let held = std::time::Instant::now();
+        let n = SECTIONS.load(Ordering::Relaxed);
+        if lean {
+            SECTIONS.store(n + 1, Ordering::Relaxed);
+        }
+        let weight = timed(lean, n);
+        let held = (weight != 0).then(std::time::Instant::now);
         let mut section = 0u64;
         let Some(heap) = &feed.heap else {
             drop(feed);
@@ -587,14 +614,21 @@ pub fn written(address: usize, len: usize, event: Event) {
         // The range that wants upload memory, and where it begins.
         let mut wanted: Option<(Want, usize)> = None;
         if from < to {
-            let pieces = outside(from, to, &feed.cards_own);
+            let own = &feed.cards_own;
+            let alone = lean && own.get(own.partition_point(|&(_, b)| b <= from)).is_none_or(|&(a, _)| a >= to);
+            let cut = if alone { Vec::new() } else { outside(from, to, own) };
+            let pieces: &[(usize, usize)] = if alone { &[(from, to)] } else { &cut[..] };
+            if alone {
+                TRIMMED.fetch_add(1, Ordering::Relaxed);
+            }
             let mut kept = 0;
-            for (a, b) in pieces {
-                match feed.queue(start, a, b, &mut made, defer) {
-                    Ok(()) => {
+            for &(a, b) in pieces {
+                match feed.put(start, a, b, &mut made, defer) {
+                    Ok(queued) => {
                         kept += b - a;
-                        count(2 * event as usize, 1);
-                        count(2 * event as usize + 1, (b - a) as u64);
+                        let at = if queued { 2 * event as usize } else { IN_PLACE };
+                        count(at, 1);
+                        count(at + 1, (b - a) as u64);
                         // With the check: the differing runs this covers are stated.
                         #[cfg(feature = "diagnostics")]
                         if let Feed { follow, model: Some(model), .. } = &mut *feed {
@@ -619,11 +653,16 @@ pub fn written(address: usize, len: usize, event: Event) {
             section = kept as u64;
         }
         drop(feed);
-        let held_us = held.elapsed().as_micros() as u64;
-        count(HELD_US, held_us);
+        let held_us = held.map_or(0, |t| t.elapsed().as_micros() as u64 * weight);
+        if weight != 0 {
+            count(HELD_US, held_us);
+        }
+        let writing = place::writing();
         if defer {
             make_deferred();
         }
+        place::make_writes();
+        place::wrote(writing);
         crate::sixty::fed(held_us, section);
         // Made for a range that came out otherwise: dropped unlocked.
         drop(made.take());
@@ -637,6 +676,15 @@ pub fn written(address: usize, len: usize, event: Event) {
         }
         at = a;
     }
+}
+
+/// CGBJ C3DROPIT (cut `lean`): announcements whose pieces were not listed,
+/// since the last line.
+static TRIMMED: AtomicU64 = AtomicU64::new(0);
+
+/// For cut `lean`'s line: [`TRIMMED`], and the sends' waits that slept.
+pub(crate) fn take_lean() -> (u64, u64) {
+    (TRIMMED.swap(0, Ordering::Relaxed), takewait::take_slept())
 }
 
 /// The layer itself wrote title memory `[at, at + len)` on the CPU (a value
@@ -1556,7 +1604,7 @@ pub(crate) fn report(frames: f64) {
 /// queue was sent, and the submissions put behind it: `crate::host`
 /// `copy_line`.)
 pub(crate) fn line(frames: f64) {
-    let c: [u64; 2 * EVENTS + 6] = std::array::from_fn(|i| COUNTS[i].swap(0, Ordering::Relaxed));
+    let c: [u64; 2 * EVENTS + 8] = std::array::from_fn(|i| COUNTS[i].swap(0, Ordering::Relaxed));
     if !made() {
         return;
     }
@@ -1583,7 +1631,7 @@ pub(crate) fn line(frames: f64) {
          ({:.2}), the record pool {:.1} ({:.2}), views' instance lists {:.1} ({:.2}), writes of ours {:.1} ({:.2}); ranges refused in the card's own \
          memory {:.2} ({:.3} MB), dropped before \
          the card buffer was made {:.2} ({:.3} MB); the feed's lock held by announcements {:.0} microseconds; reads of \
-         title memory that faulted {:.2}",
+         title memory that faulted {:.2}; written in place with no copy queued {:.1} ({:.2} MB)",
         w.0,
         w.1,
         f.0,
@@ -1608,8 +1656,11 @@ pub(crate) fn line(frames: f64) {
         mb(c[DROPPED + 1]),
         n(c[HELD_US]),
         n(c[FAULTED]),
+        n(c[IN_PLACE]),
+        mb(c[IN_PLACE + 1]),
     );
     lie_line(frames);
+    place::line(frames);
 }
 
 /// How the copies of the sends since the last line lie in the card buffer
@@ -1685,13 +1736,22 @@ pub(crate) fn queued() -> bool {
     QUEUED.load(Ordering::Acquire)
 }
 
+/// CGBJ C3DROPIT (cuts `place`, `objplace`): whether [`send`] is for every submission,
+/// copies queued or not: the run may write the heap or objects in place, whose marks
+/// are numbered by the submissions' cuts (`place`).
+pub(crate) fn cuts() -> bool {
+    place::asked()
+}
+
 /// Ahead of host submission `number`'s lists: every copy queued so far goes
 /// to the copy queue (`Host::copy_send`), in the order queued, the staging
 /// pieces taken by `number`. The submission's queue goes behind them where
 /// its lists are sent (`Host::behind_copies`).
 pub(crate) fn send(host: &crate::host::Host, number: u64) {
-    let (queued, buffer, parity) = {
+    let (queued, buffer, parity, open) = {
         let mut feed = feed();
+        // CGBJ C3DROPIT: the submission is cut here.
+        let open = place::cut(number);
         QUEUED.store(false, Ordering::Release);
         let queued = std::mem::take(&mut feed.queued);
         // CGBJ C3SIXTY round 4: copies of these made with the lock let go.
@@ -1700,14 +1760,17 @@ pub(crate) fn send(host: &crate::host::Host, number: u64) {
             feed.staging.taken(q.arena, number);
         }
         let Some(heap) = &feed.heap else { return };
-        (queued, heap.shadow.buffer.clone(), parity)
+        (queued, heap.shadow.buffer.clone(), parity, open)
     };
+    // The writes in place decided before the cut are made before its lists
+    // go, and before a copy queued behind one goes to the copy queue.
+    let t0 = crate::host::send_tsc();
+    place::wait(&open);
     if queued.is_empty() {
         return;
     }
     // Every copy reserved before the turn is made before the copy queue
     // reads its upload memory (cut `feed`; none are reserved without it).
-    let t0 = crate::host::send_tsc();
     wait_pending(parity);
     let t1 = crate::host::send_tsc();
     crate::host::send_part(crate::host::SendPart::Wait, t1.wrapping_sub(t0));
@@ -1739,6 +1802,16 @@ pub(crate) fn send(host: &crate::host::Host, number: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CGBJ C3DROPIT: with the cut `lean` the sections timed stand for all of
+    /// them, so the time held is no smaller for being sampled.
+    #[test]
+    fn the_sections_timed_stand_for_all() {
+        for lean in [false, true] {
+            assert_eq!((0..64 * TIMED_EACH).map(|n| timed(lean, n)).sum::<u64>(), 64 * TIMED_EACH);
+        }
+        assert_eq!((0..64 * TIMED_EACH).filter(|&n| timed(true, n) != 0).count(), 64);
+    }
 
     /// CGBJ C3SIXTY round 4 (cut `feed`): a send waits for the copies
     /// reserved before its turn, made by their thread with the lock let go;

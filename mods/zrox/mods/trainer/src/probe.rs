@@ -14,6 +14,12 @@
 //! (views split by `/` or `;`: the run scripts split their settings at `;`, so use `/` there).
 //! Metres and degrees; yaw is the SDK's heading (`zrox::look_direction`): 0 looks north (+y), 90
 //! west (-x), 180 south, 270 (or -90) east; pitch is up, negative looks down.
+//!
+//! `VICTORY_PROBE_WALK=<x1,y1,z1>/<x2,y2,z2>@<seconds>` walks the held point instead: the player is
+//! placed exactly at point 1 (not on the ground, and `VICTORY_PROBE_PLAYER` is not used), and while
+//! the views are shown the point goes from 1 to 2 and back, linearly, `<seconds>` each way, set
+//! each hook call (a move, with the walk's velocity, the player facing along it). Each leg's start
+//! is logged ("probe walk leg n ..."). The player stays invincible and the clock stopped.
 
 use alloc::format;
 use alloc::string::String;
@@ -34,16 +40,24 @@ const PLACED_MS: u64 = 2_000;
 const STILL_M: f32 = 0.3;
 /// The camera is shown at the latest this long after the teleport, settled or not.
 const PLACE_MOST_MS: u64 = zrox::TELEPORT_WAIT_MS + 5_000;
+/// An exact place counts as reached when he stops within this many metres (then he is set on it);
+/// else the walk is given again, at most [`PLACE_TRIES`] walks in all.
+const PLACED_WITHIN_M: f32 = 1.0;
+const PLACE_TRIES: u32 = 4;
+/// The longest an exact placement's walks take, from the walk's start.
+const WALK_MOST_MS: u64 = 45_000;
 /// The view the game drew from is logged this long after each view's start.
 const CONFIRM_MS: u64 = 1_000;
 /// The most views (and so marker files).
 pub const MAX_VIEWS: usize = 64;
 
-/// One view: where the camera is and where it looks (radians).
+/// One view: where the camera is and where it looks (radians); or, with `follow` (the switch's
+/// word `follow`), the gameplay camera behind the player (`at` and `look` unused).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
     pub at: Vec3,
     pub look: Rotation,
+    pub follow: bool,
 }
 
 /// The parsed switch.
@@ -78,12 +92,20 @@ pub fn parse(text: &str) -> core::result::Result<Spec, &'static str> {
     }
     let mut out = Vec::new();
     for part in views.split(['/', ';']).map(str::trim).filter(|p| !p.is_empty()) {
+        if part.eq_ignore_ascii_case("follow") {
+            out.push(View { at: Vec3::ZERO, look: Rotation { pitch: 0.0, roll: 0.0, yaw: 0.0 }, follow: true });
+            continue;
+        }
         let v = numbers(part).ok_or("a view is not five numbers x,y,z,yaw,pitch")?;
         let [x, y, z, yaw, pitch] = v[..] else { return Err("a view is not five numbers x,y,z,yaw,pitch") };
         if !(-89.0..=89.0).contains(&pitch) {
             return Err("pitch is -89 to 89 degrees");
         }
-        out.push(View { at: Vec3::new(x, y, z), look: Rotation { pitch: pitch.to_radians(), roll: 0.0, yaw: crate::benchcam::wrap(yaw.to_radians()) } });
+        out.push(View {
+            at: Vec3::new(x, y, z),
+            look: Rotation { pitch: pitch.to_radians(), roll: 0.0, yaw: crate::benchcam::wrap(yaw.to_radians()) },
+            follow: false,
+        });
     }
     if out.is_empty() {
         return Err("no view");
@@ -101,6 +123,78 @@ pub fn parse_place(text: &str) -> Option<Place> {
         [x, y, z] => Some(Place::Exact(Vec3::new(x, y, z))),
         _ => None,
     }
+}
+
+/// The walk (`VICTORY_PROBE_WALK`): the held point goes from `from` to `to` and back, `leg_ms` each way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Walk {
+    pub from: Vec3,
+    pub to: Vec3,
+    pub leg_ms: u64,
+    /// `VICTORY_PROBE_GAIT=walk|run|<blend 0.1-3>`: the player walks each leg themself, with the
+    /// title's walk task (on the navigation mesh, animated, stopping at the point), given at the
+    /// leg's start; the leg's seconds are then the time each way including the wait at the end.
+    /// `None`: the held point is moved each hook call (no walk animation).
+    pub blend: Option<f32>,
+}
+
+/// Parses `VICTORY_PROBE_GAIT`: `walk` (1), `run` (2), or the move blend ratio 0.1 to 3.
+pub fn parse_gait(text: &str) -> Option<f32> {
+    match text.trim() {
+        t if t.eq_ignore_ascii_case("walk") => Some(1.0),
+        t if t.eq_ignore_ascii_case("run") => Some(2.0),
+        t => t.parse::<f32>().ok().filter(|b| (0.1..=3.0).contains(b)),
+    }
+}
+
+/// The fastest walk: the SDK refuses a velocity above 300 m/s.
+const WALK_MOST_MPS: f32 = 300.0;
+
+/// Parses `VICTORY_PROBE_WALK=<x1,y1,z1>/<x2,y2,z2>@<seconds>` (points split by `/` or `;`).
+pub fn parse_walk(text: &str) -> core::result::Result<Walk, &'static str> {
+    let (points, secs) = text.trim().rsplit_once('@').ok_or("no @<seconds> after the two points")?;
+    let secs = secs.trim().parse::<f32>().ok().filter(|s| s.is_finite()).ok_or("the seconds after @ are not a number")?;
+    if secs < 0.1 {
+        return Err("a leg must take at least 0.1 s");
+    }
+    let mut out = Vec::new();
+    for part in points.split(['/', ';']).map(str::trim).filter(|p| !p.is_empty()) {
+        let v = numbers(part).ok_or("a point is not three numbers x,y,z")?;
+        let [x, y, z] = v[..] else { return Err("a point is not three numbers x,y,z") };
+        out.push(Vec3::new(x, y, z));
+    }
+    let [from, to] = out[..] else { return Err("the walk is not two points") };
+    let leg_ms = (secs * 1000.0 + 0.5) as u64;
+    if (to - from).length() * 1000.0 / leg_ms as f32 > WALK_MOST_MPS {
+        return Err("the walk is faster than 300 m/s");
+    }
+    Ok(Walk { from, to, leg_ms, blend: None })
+}
+
+impl Walk {
+    /// Where the point is `elapsed_ms` after the walk began, its velocity (m/s), and the leg (even:
+    /// from 1 to 2, odd: back).
+    pub fn at(&self, elapsed_ms: u64) -> (Vec3, Vec3, u64) {
+        let leg = elapsed_ms / self.leg_ms;
+        let frac = (elapsed_ms % self.leg_ms) as f32 / self.leg_ms as f32;
+        let (a, b) = if leg % 2 == 0 { (self.from, self.to) } else { (self.to, self.from) };
+        (a + (b - a) * frac, (b - a) * (1000.0 / self.leg_ms as f32), leg)
+    }
+
+    /// Where leg `leg` goes.
+    pub fn toward(&self, leg: u64) -> Vec3 {
+        if leg % 2 == 0 {
+            self.to
+        } else {
+            self.from
+        }
+    }
+}
+
+/// The heading along a velocity on the ground plane, if it moves there.
+pub fn heading_along(v: Vec3) -> Option<f32> {
+    let flat = Vec3::new(v.x, v.y, 0.0);
+    (flat.length() > 1e-3).then(|| zrox::heading_of(flat))
 }
 
 /// `VICTORY_PROBE_WEATHER`: a name of `zrox::weather` (case ignored) or a hash (`0x...`).
@@ -169,9 +263,10 @@ enum Phase {
     /// For play and a player standing still.
     Waiting(Settle),
     /// Teleported at `since`; for the player to settle.
-    Placing { since: u64, settle: Settle },
-    /// The camera shows view `k` since `since` (the first since `first`).
-    Showing { cam: Camera, k: usize, first: u64, since: u64, confirmed: bool, anchor: Vec3 },
+    Placing { since: u64, settle: Settle, tries: u32 },
+    /// The camera shows view `k` since `since` (the first since `first`); the player is held at
+    /// `anchor`, or on the walk (in its leg `leg`, `u64::MAX` before the first) from `first`.
+    Showing { cam: Camera, k: usize, first: u64, since: u64, confirmed: bool, anchor: Vec3, leg: u64 },
 }
 
 /// Reads the switches; with `VICTORY_PROBE_VIEW` set, runs the probe scene once play has begun.
@@ -185,6 +280,39 @@ pub fn register(m: &mut Mod) {
         }
     };
     let place = zrox::host::env_var("VICTORY_PROBE_PLAYER").and_then(|t| parse_place(&t));
+    let blend = zrox::host::env_var("VICTORY_PROBE_GAIT").and_then(|t| {
+        let b = parse_gait(&t);
+        if b.is_none() {
+            zrox::log!("probe: VICTORY_PROBE_GAIT '{t}' not used: not walk, run or a blend ratio 0.1 to 3");
+        }
+        b
+    });
+    let walk = zrox::host::env_var("VICTORY_PROBE_WALK").and_then(|t| match parse_walk(&t) {
+        Ok(w) => Some(Walk { blend, ..w }),
+        Err(e) => {
+            zrox::log!("probe: VICTORY_PROBE_WALK '{t}' not used: {e}");
+            None
+        }
+    });
+    if let Some(w) = walk {
+        zrox::log!(
+            "probe: walk from ({:.2}, {:.2}, {:.2}) to ({:.2}, {:.2}, {:.2}) and back, {:.1} s each way ({:.2} m/s), {}, from the first view on; the player placed exactly at its start{}",
+            w.from.x,
+            w.from.y,
+            w.from.z,
+            w.to.x,
+            w.to.y,
+            w.to.z,
+            w.leg_ms as f32 / 1000.0,
+            (w.to - w.from).length() * 1000.0 / w.leg_ms as f32,
+            match w.blend {
+                Some(b) => format!("walked by the title's walk task at blend {b:.1} (VICTORY_PROBE_GAIT)"),
+                None => String::from("the held point moved each hook call"),
+            },
+            if place.is_some() { " (VICTORY_PROBE_PLAYER not used)" } else { "" }
+        );
+    }
+    let place = walk.map(|w| Place::Exact(w.from)).or(place);
     let weather = zrox::host::env_var("VICTORY_PROBE_WEATHER").and_then(|t| parse_weather(&t));
     let dir = zrox::host::env_var("VICTORY_RUN_DIR").unwrap_or_default();
     // Markers of an earlier run would start the GPU side's recording at once.
@@ -205,7 +333,7 @@ pub fn register(m: &mut Mod) {
         let dir = dir.clone();
         let mut phase = Phase::Waiting(Settle::default());
         g.every(1, move |g| {
-            if let Err(e) = step(g, &spec, place, weather, &dir, started, &mut phase) {
+            if let Err(e) = step(g, &spec, place, walk, weather, &dir, started, &mut phase) {
                 // (Errors are common while the player is being swapped or loaded: said once a view.)
                 static SAID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
                 if SAID.fetch_add(1, core::sync::atomic::Ordering::Relaxed) < 8 {
@@ -218,7 +346,8 @@ pub fn register(m: &mut Mod) {
     });
 }
 
-fn step(g: &Game<'_>, spec: &Spec, place: Option<Place>, weather: Option<u32>, dir: &str, started: u64, phase: &mut Phase) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+fn step(g: &Game<'_>, spec: &Spec, place: Option<Place>, walk: Option<Walk>, weather: Option<u32>, dir: &str, started: u64, phase: &mut Phase) -> Result<()> {
     let now = g.now_ms();
     match phase {
         Phase::Waiting(settle) => {
@@ -232,19 +361,56 @@ fn step(g: &Game<'_>, spec: &Spec, place: Option<Place>, weather: Option<u32>, d
             zrox::log!("probe: play seen, player at ({:.1}, {:.1}, {:.1}); placing them at {to:?}", pos.x, pos.y, pos.z);
             match to {
                 Place::Ground(x, y) => me.teleport_to_ground(x, y)?,
-                Place::Exact(at) => me.teleport(at)?,
+                // Indoors he walks there by the title's own navigation, through the doors: a teleport
+                // out of another room left him drawn in none of the fixed views (c3nort79trail2, from
+                // the bathroom), though his position read the place (docs/topics/trainer.md "Probe").
+                Place::Exact(at) => {
+                    let _ = me.clear_tasks();
+                    let given = me.go_to(at, zrox::Gait::Run).is_ok();
+                    zrox::log!("probe: placement 1: tasks cleared, walk to the place {}", if given { "given" } else { "REFUSED" });
+                }
             }
-            *phase = Phase::Placing { since: now, settle: Settle::default() };
+            *phase = Phase::Placing { since: now, settle: Settle::default(), tries: 1 };
         }
-        Phase::Placing { since, settle } => {
+        Phase::Placing { since, settle, tries } => {
             let me = g.player()?;
             let pos = me.position()?;
             let settled = now.saturating_sub(*since) >= PLACED_MS && settle.still_for(now, pos, PLACED_MS);
-            if !settled && now.saturating_sub(*since) < PLACE_MOST_MS {
+            let most = if matches!(place, Some(Place::Exact(_))) { WALK_MOST_MS } else { PLACE_MOST_MS };
+            if !settled && now.saturating_sub(*since) < most {
                 return Ok(());
+            }
+            // An exact place must be where he stands once he has stopped: within PLACED_WITHIN_M he is
+            // set on it (a step inside the room he walked into); else the walk is given again, up to
+            // PLACE_TRIES walks.
+            if let Some(Place::Exact(at)) = place {
+                let off = (pos - at).length();
+                if off > PLACED_WITHIN_M {
+                    if *tries < PLACE_TRIES && now.saturating_sub(*since) < most {
+                        *tries += 1;
+                        zrox::log!(
+                            "probe: placement {tries}: player stopped at ({:.2}, {:.2}, {:.2}), {off:.2} m from the place; walk given again",
+                            pos.x,
+                            pos.y,
+                            pos.z
+                        );
+                        let _ = me.clear_tasks();
+                        let _ = me.go_to(at, zrox::Gait::Walk);
+                        *settle = Settle::default();
+                        return Ok(());
+                    }
+                    zrox::log!("probe: placement NOT reached after {tries} walks: player {off:.2} m from the place; going on");
+                } else {
+                    me.teleport(at)?;
+                    zrox::log!("probe: placement reached after {tries} walks: stopped {off:.2} m from the place, set on it");
+                }
             }
             let _ = me.set_invincible(true);
             let _ = me.set_velocity(Vec3::ZERO);
+            // Facing the walk's first leg, so its first steps are the same in every run.
+            if let Some(h) = walk.and_then(|w| heading_along(w.to - w.from)) {
+                let _ = me.set_heading(h);
+            }
             g.freeze_clock(true);
             if let Some(w) = weather {
                 let _ = g.set_weather(w);
@@ -259,13 +425,63 @@ fn step(g: &Game<'_>, spec: &Spec, place: Option<Place>, weather: Option<u32>, d
             );
             let cam = show(g, &spec.views[0], None)?;
             in_place(spec, dir, 0);
-            *phase = Phase::Showing { cam, k: 0, first: now, since: now, confirmed: false, anchor: pos };
+            *phase = Phase::Showing { cam, k: 0, first: now, since: now, confirmed: false, anchor: pos, leg: u64::MAX };
         }
-        Phase::Showing { cam, k, first, since, confirmed, anchor } => {
-            // The player stays where they were put.
+        Phase::Showing { cam, k, first, since, confirmed, anchor, leg } => {
             if let Ok(me) = g.player() {
-                let _ = me.set_position(*anchor);
-                let _ = me.set_velocity(Vec3::ZERO);
+                match walk {
+                    // The player walks each leg themself (the title's walk task, given once at the
+                    // leg's start); the log says how far from the leg's start point they began it.
+                    Some(w @ Walk { blend: Some(b), .. }) => {
+                        let (_, _, now_leg) = w.at(now.saturating_sub(*first));
+                        if now_leg != *leg {
+                            *leg = now_leg;
+                            let to = w.toward(now_leg);
+                            let from = w.toward(now_leg + 1);
+                            let at = me.position().unwrap_or(Vec3::ZERO);
+                            let given = me.go_to(to, zrox::Gait::Blend(b)).is_ok();
+                            zrox::log!(
+                                "probe walk leg {now_leg} from ({:.2}, {:.2}, {:.2}), {:.2} m from its start point, toward ({:.2}, {:.2}, {:.2}): walk task {}",
+                                at.x,
+                                at.y,
+                                at.z,
+                                (at - from).length(),
+                                to.x,
+                                to.y,
+                                to.z,
+                                if given { "given" } else { "REFUSED" }
+                            );
+                        }
+                    }
+                    // The player walks the line: a move each hook call (not a warp, so the game keeps
+                    // their motion), the walk's velocity between calls, facing along it.
+                    Some(w) => {
+                        let (at, vel, now_leg) = w.at(now.saturating_sub(*first));
+                        let _ = me.move_to(at);
+                        let _ = me.set_velocity(vel);
+                        if let Some(h) = heading_along(vel) {
+                            let _ = me.set_heading(h);
+                        }
+                        if now_leg != *leg {
+                            *leg = now_leg;
+                            let to = w.toward(now_leg);
+                            zrox::log!(
+                                "probe walk leg {now_leg} from ({:.2}, {:.2}, {:.2}) toward ({:.2}, {:.2}, {:.2})",
+                                at.x,
+                                at.y,
+                                at.z,
+                                to.x,
+                                to.y,
+                                to.z
+                            );
+                        }
+                    }
+                    // The player stays where they were put.
+                    None => {
+                        let _ = me.set_position(*anchor);
+                        let _ = me.set_velocity(Vec3::ZERO);
+                    }
+                }
             }
             if !cam.exists() {
                 zrox::log!("probe: the game removed the camera; shown again at view {k}");
@@ -296,23 +512,25 @@ fn step(g: &Game<'_>, spec: &Spec, place: Option<Place>, weather: Option<u32>, d
     Ok(())
 }
 
-/// Shows `view`: on `cam` if given (moved at once), else on a new camera.
+/// Shows `view`: on `cam` if given (moved at once), else on a new camera. A `follow` view keeps
+/// the camera but hands the screen to the gameplay camera; the next fixed view takes it back.
 fn show(g: &Game<'_>, view: &View, cam: Option<Camera>) -> Result<Camera> {
     let cam = match cam {
-        Some(c) => {
-            c.set_position(view.at)?;
-            c.set_rotation(view.look)?;
-            c
-        }
-        None => {
-            let c = g.create_camera(view.at, view.look, FOV)?;
-            if let Err(e) = g.render_cameras(&c, 0) {
-                c.destroy();
-                return Err(e);
-            }
-            c
-        }
+        Some(c) => c,
+        None => g.create_camera(if view.follow { g.rendered_camera().position } else { view.at }, view.look, FOV)?,
     };
+    if view.follow {
+        g.stop_rendering_cameras(0)?;
+        return Ok(cam);
+    }
+    cam.set_position(view.at)?;
+    cam.set_rotation(view.look)?;
+    if !g.cameras_rendering() {
+        if let Err(e) = g.render_cameras(&cam, 0) {
+            cam.destroy();
+            return Err(e);
+        }
+    }
     Ok(cam)
 }
 
@@ -320,7 +538,11 @@ fn show(g: &Game<'_>, view: &View, cam: Option<Camera>) -> Result<Camera> {
 fn in_place(spec: &Spec, dir: &str, k: usize) {
     let v = spec.views[k];
     let (yaw, pitch) = degrees(v.look);
-    let line = format!("probe view {k} in place at ({:.1}, {:.1}, {:.1}) yaw {yaw:.1} pitch {pitch:.1}", v.at.x, v.at.y, v.at.z);
+    let line = if v.follow {
+        format!("probe view {k} in place at the gameplay camera (follow)")
+    } else {
+        format!("probe view {k} in place at ({:.1}, {:.1}, {:.1}) yaw {yaw:.1} pitch {pitch:.1}", v.at.x, v.at.y, v.at.z)
+    };
     let written = marker::write(dir, &marker_name(k), line.as_bytes());
     zrox::log!("{line}; marker {}", if written { "written" } else { "NOT written" });
 }
@@ -482,6 +704,83 @@ mod tests {
         assert_eq!(parse_place("-2347.3,-5534.0,7"), Some(Place::Exact(Vec3::new(-2347.3, -5534.0, 7.0))));
         assert_eq!(parse_place("1"), None);
         assert_eq!(parse_place("a,b"), None);
+    }
+
+    #[test]
+    fn a_walk_is_two_exact_points_and_the_seconds_each_way() {
+        let w = parse_walk("-2347.3,-5534.0,7.0/-2352.3,-5534.0,7.0@5").unwrap();
+        assert_eq!(w.from, Vec3::new(-2347.3, -5534.0, 7.0));
+        assert_eq!(w.to, Vec3::new(-2352.3, -5534.0, 7.0));
+        assert_eq!(w.leg_ms, 5_000);
+        let w = parse_walk(" 1,2,3 ; 4,5,6 @ 2.5 ").unwrap();
+        assert_eq!((w.from, w.to, w.leg_ms), (Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0), 2_500));
+    }
+
+    #[test]
+    fn bad_walks_are_refused() {
+        assert!(parse_walk("").is_err());
+        assert!(parse_walk("1,2,3/4,5,6").is_err(), "no seconds");
+        assert!(parse_walk("1,2/4,5@5").is_err(), "z is needed");
+        assert!(parse_walk("1,2,3@5").is_err(), "one point");
+        assert!(parse_walk("1,2,3/4,5,6/7,8,9@5").is_err(), "three points");
+        assert!(parse_walk("1,2,3/4,5,6@0").is_err());
+        assert!(parse_walk("1,2,3/4,5,6@-1").is_err());
+        assert!(parse_walk("1,2,3/4,5,6@nan").is_err());
+        assert!(parse_walk("1,2,x/4,5,6@5").is_err());
+        assert!(parse_walk("0,0,0/1000,0,0@1").is_err(), "faster than the SDK takes");
+    }
+
+    #[test]
+    fn the_walk_goes_to_the_second_point_and_back_linearly() {
+        let w = parse_walk("0,0,7/-4,0,7@2").unwrap();
+        let near = |a: Vec3, b: Vec3| (a - b).length() < 1e-4;
+        let (p, v, leg) = w.at(0);
+        assert!(near(p, w.from) && leg == 0);
+        assert!(near(v, Vec3::new(-2.0, 0.0, 0.0)), "4 m in 2 s toward -x");
+        let (p, _, _) = w.at(1_000);
+        assert!(near(p, Vec3::new(-2.0, 0.0, 7.0)), "half way");
+        let (p, v, leg) = w.at(2_000);
+        assert!(near(p, w.to) && leg == 1 && near(v, Vec3::new(2.0, 0.0, 0.0)), "at 2, turned back");
+        let (p, _, _) = w.at(3_000);
+        assert!(near(p, Vec3::new(-2.0, 0.0, 7.0)));
+        let (p, _, leg) = w.at(4_000);
+        assert!(near(p, w.from) && leg == 2, "at 1 again, out again");
+        assert_eq!(w.toward(0), w.to);
+        assert_eq!(w.toward(1), w.from);
+        // z is held exactly throughout.
+        assert!((0..8_000).step_by(37).all(|t| w.at(t).0.z == 7.0));
+    }
+
+    #[test]
+    fn the_player_faces_along_the_walk() {
+        let w = parse_walk("0,0,7/-4,0,7@2").unwrap();
+        // Out toward -x is west (90 degrees), back is east (-90).
+        let out = heading_along(w.at(500).1).unwrap();
+        let back = heading_along(w.at(2_500).1).unwrap();
+        assert!((out - FRAC_PI_2).abs() < 1e-4);
+        assert!((back + FRAC_PI_2).abs() < 1e-4);
+        // A walk straight up or a still point turns nobody.
+        assert_eq!(heading_along(Vec3::new(0.0, 0.0, 1.0)), None);
+        assert_eq!(heading_along(Vec3::ZERO), None);
+    }
+
+    #[test]
+    fn follow_is_the_gameplay_camera_between_fixed_views() {
+        let s = parse("1,2,3,0,0/follow/ FOLLOW /4,5,6,90,-10@60").unwrap();
+        assert_eq!(s.views.iter().map(|v| v.follow).collect::<Vec<_>>(), [false, true, true, false]);
+        assert_eq!(s.views[3].at, Vec3::new(4.0, 5.0, 6.0));
+        assert!(parse("follower").is_err());
+    }
+
+    #[test]
+    fn the_gait_is_walk_run_or_a_blend_ratio() {
+        assert_eq!(parse_gait("walk"), Some(1.0));
+        assert_eq!(parse_gait(" Run "), Some(2.0));
+        assert_eq!(parse_gait("1.5"), Some(1.5));
+        assert_eq!(parse_gait("0"), None);
+        assert_eq!(parse_gait("4"), None);
+        assert_eq!(parse_gait("stroll"), None);
+        assert_eq!(parse_walk("0,0,7/0,-3,7@7.5").unwrap().blend, None, "the held point unless VICTORY_PROBE_GAIT says");
     }
 
     #[test]

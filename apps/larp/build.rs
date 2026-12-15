@@ -7,7 +7,7 @@
 //! sources: each `<16 hex>.<stage>.hlsl` into `<16 hex>.<stage>.dxil` when
 //! that is missing or older than the source or than any include (`*.hlsli`,
 //! `*.h` under `shaders/`); and a `.views`, `.interface` or `.inputs` (CGBJ C3NORT) file beside a
-//! source is copied beside the output; a source whose `.inputs` file has a `counts` line is
+//! source is copied beside the output, and taken out of it once its source is gone; a source whose `.inputs` file has a `counts` line is
 //! compiled with `LARP_COUNTS` defined (and again when that file changes). A file that fails, or is misnamed,
 //! fails the build.
 //!
@@ -168,6 +168,17 @@ fn replacements(set: &str, folder: &str) {
     let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
     files.sort();
     std::fs::create_dir_all(&out).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
+    // CGBJ C3NORT r97: a copied `.views`, `.interface` or `.inputs` whose source is gone while its program's `.hlsl` stays is
+    // taken out: an old `.inputs` would still declare its counters' bytes, another file's by now (0873f80dd84a3c5c's).
+    for made in std::fs::read_dir(&out).into_iter().flatten().flatten().map(|e| e.path()) {
+        if matches!(made.extension().and_then(|e| e.to_str()), Some("views" | "interface" | "inputs"))
+            && let Some(source) = made.file_name().map(|n| sources.join(n))
+            && !source.exists()
+            && source.with_extension("hlsl").exists()
+        {
+            std::fs::remove_file(&made).unwrap_or_else(|e| panic!("{}: {e}", made.display()));
+        }
+    }
     let mut include = None;
     newest_include(&shaders, &mut include);
     let mut compiler: Option<PathBuf> = None;

@@ -7,8 +7,14 @@
 //! frees through two entries of its class (`xmem_extheap_alloc_vfn`,
 //! `xmem_extheap_free_vfn`).
 //! Nothing of the title's needs a byte of the heap
-//! outside a live allocation, and none relies on an allocation's memory
-//! being cleared.
+//! outside a live allocation, and none can rely on an allocation's memory
+//! being cleared: the console does not clear it. `XMemVirtualAlloc` hands
+//! out pages of 2 MiB uninitialised (the GDK's "memory manager technical
+//! details"), the title commits the heap with one such call at start
+//! (title+0x1E1D4D6), and its two entries (title+0x221A620, +0x53EA000)
+//! and the range list under them (+0x10CA6D0, +0x53EA050, which call
+//! nothing) write the allocator's own table only, so a range handed out
+//! again holds what its last allocation left.
 //!
 //! So the heap is only reserved here ([`on_demand`], asked by
 //! `XMemVirtualAlloc`), at a size no quality option reaches, and the two
@@ -98,7 +104,13 @@ pub fn allocated(allocator: usize, at: usize, len: usize) {
     let len = len.max(1);
     let (from, to) = (at & !(PAGE - 1), (at + len).next_multiple_of(PAGE));
     let mut live = live();
+    let keep = crate::wckeep::keeps(heap(), give_back); // CGBJ C3DROPIT
     live.insert(at, len);
+    if keep && crate::wckeep::taken(from, to) {
+        let now = COUNTS[0].fetch_add((to - from) as u64, Relaxed) + (to - from) as u64;
+        COUNTS[1].fetch_max(now, Relaxed);
+        return;
+    }
     let started = std::time::Instant::now();
     // SAFETY: pages of the heap's reservation; committing a committed page
     // leaves it as it is.
@@ -111,8 +123,26 @@ pub fn allocated(allocator: usize, at: usize, len: usize) {
         tracing::error!(at = format_args!("{at:#x}"), len, %error, "write-combined heap: an allocation's pages could not be committed");
         return;
     }
+    if keep {
+        crate::wckeep::committed(from, to);
+    }
     let now = COUNTS[0].fetch_add((to - from) as u64, Relaxed) + (to - from) as u64;
     COUNTS[1].fetch_max(now, Relaxed);
+}
+
+/// The heap's reservation.
+fn heap() -> (usize, usize) {
+    (RANGE[0].load(Relaxed), RANGE[1].load(Relaxed))
+}
+
+/// Gives the pages `[from, to)` back to the host: whole pages of the heap's reservation that no live
+/// allocation reaches, under the live allocations' lock (none is handed them meanwhile).
+fn give_back(from: usize, to: usize) {
+    let started = std::time::Instant::now();
+    // SAFETY: as the caller has it (above).
+    unsafe { VirtualFree(from as *mut _, to - from, MEM_DECOMMIT) };
+    COUNTS[DECOMMIT_NS].fetch_add(started.elapsed().as_nanos() as u64, Relaxed);
+    COUNTS[DECOMMITS].fetch_add(1, Relaxed);
 }
 
 /// The allocator object `allocator` is about to free the allocation at
@@ -122,6 +152,7 @@ pub fn freeing(allocator: usize, at: usize) {
         return;
     }
     let mut live = live();
+    let keep = crate::wckeep::keeps(heap(), give_back); // CGBJ C3DROPIT
     let Some(len) = live.remove(&at) else {
         return;
     };
@@ -134,13 +165,12 @@ pub fn freeing(allocator: usize, at: usize) {
     // asked for, and a page two allocations share was counted by each.
     COUNTS[0].fetch_sub(((at + len).next_multiple_of(PAGE) - (at & !(PAGE - 1))) as u64, Relaxed);
     if from < to {
-        let started = std::time::Instant::now();
-        // SAFETY: whole pages of the heap's reservation that no live
-        // allocation reaches; the allocator has not freed the range yet,
-        // so none is handed it meanwhile.
-        unsafe { VirtualFree(from as *mut _, to - from, MEM_DECOMMIT) };
-        COUNTS[DECOMMIT_NS].fetch_add(started.elapsed().as_nanos() as u64, Relaxed);
-        COUNTS[DECOMMITS].fetch_add(1, Relaxed);
+        // (The allocator has not freed the range yet, so none is handed it meanwhile.)
+        if keep {
+            crate::wckeep::freed(&live, from, to, give_back);
+        } else {
+            give_back(from, to);
+        }
     }
 }
 
@@ -203,4 +233,56 @@ fn install() {
     ONCE.call_once(|| unsafe {
         AddVectoredExceptionHandler(1, Some(outside));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::System::Memory::{MEM_RELEASE, MEM_RESERVE, MEMORY_BASIC_INFORMATION, PAGE_READWRITE, VirtualQuery};
+
+    /// CGBJ C3DROPIT: on a reservation of the test's own, what a free leaves committed serves the next
+    /// allocation there with what was in it; with the cut off it is given back, kept pages too.
+    #[test]
+    fn a_frees_pages_serve_the_next_allocation_with_the_cut_on() {
+        const LEN: usize = 1 << 20;
+        // SAFETY: a reservation of our own, released below.
+        let base = unsafe { VirtualAlloc(std::ptr::null(), LEN, MEM_RESERVE, PAGE_READWRITE) } as usize;
+        assert_ne!(base, 0);
+        let is_committed = |at: usize| {
+            let mut m = MEMORY_BASIC_INFORMATION::default();
+            // SAFETY: a plain query into memory of ours.
+            unsafe { VirtualQuery(at as *const _, &mut m, size_of_val(&m)) };
+            m.State == MEM_COMMIT
+        };
+        let owner = 0x77;
+        let cut = |on: bool| crate::texcut::tests::ON.set(Some(on));
+        arm(owner);
+        reserved(base, LEN, PAGE_READWRITE);
+        cut(false);
+        allocated(owner, base, 3 * PAGE);
+        assert!(is_committed(base + 2 * PAGE) && !is_committed(base + 3 * PAGE));
+        freeing(owner, base);
+        assert!(!is_committed(base), "given back with the cut off");
+        cut(true);
+        allocated(owner, base, 3 * PAGE);
+        // SAFETY: committed just now.
+        unsafe { (base as *mut u32).write(7) };
+        freeing(owner, base);
+        assert!(is_committed(base) && crate::wckeep::kept_bytes() == 3 * PAGE as u64, "kept");
+        allocated(owner, base, 2 * PAGE);
+        // SAFETY: committed above, and kept.
+        assert_eq!(unsafe { (base as *const u32).read() }, 7);
+        assert_eq!(crate::wckeep::kept_bytes(), PAGE as u64, "the third page stays kept");
+        cut(false);
+        allocated(owner, base + 8 * PAGE, PAGE);
+        assert!(!is_committed(base + 2 * PAGE), "kept pages go back once the cut is off");
+        assert!(is_committed(base) && is_committed(base + 8 * PAGE));
+        freeing(owner, base);
+        freeing(owner, base + 8 * PAGE);
+        assert!(!is_committed(base) && !is_committed(base + 8 * PAGE));
+        arm(0);
+        RANGE[0].store(0, Relaxed);
+        // SAFETY: the reservation above; nothing names it any more.
+        unsafe { VirtualFree(base as *mut _, 0, MEM_RELEASE) };
+    }
 }

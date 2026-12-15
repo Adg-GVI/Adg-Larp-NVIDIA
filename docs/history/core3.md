@@ -2,6 +2,782 @@
 
 Newest first. One entry per item. Grep before trying something.
 
+## 2026-12-15 C3NORT r98: the runs of r94-r97, the default is 0xeba9 (bits 5, 7, 8, 15 adopted; 10 + 12 not)
+- Bathroom (c3nortroom95, bits 10 + 12, **off**): EV -2.88 -> -6.65, RT -6.52; its blind stays dark (24, RT 81).
+- Living room at noon (c3nortr97d, r97n, with 10 + 12 on), the table before the exposure: day load 8.1 -> 5.5, night load 2.7 -> 4.7, RT 4.74.
+- The door on the floor (bit 5): blind / pane 1.09 -> 0.31 (RT 0.46), stile / pane 0.97 -> 0.58 (RT 0.56).
+- Night (c3nortnight96): door ghost 5.4 -> 1.0, specks 309 -> 1, the tabletop 1.35 (RT 1.41); light inside the chair's shadow
+  25 -> 9 % of the lit floor (RT 5 %) with bit 15; bit 4 confirms the cells' lamp light as the cause.
+- Walk, the doorway floor after Jason passes (c3nort98walkc, walke; 98walk, walkb void): 0x0 3.7 %, 0x6a09 0.8-0.9, 10 + 12
+  alone 0.9, 5 + 7 + 8 + 15 alone 1.5, all six 3.2, RT 1.2: 10 + 12 stay off. The clash is not pinned.
+- Open: status.md "RT off".
+
+## 2026-12-15 C3NORT r97: the rooms' light by the settled day (bit 7), what stands in an opening (bit 5) (card tests only, not run)
+- Measured: the same view and mask, before the exposure: 2.73 after a night load (c3nortr94a), 8.1 after a day load (room91), RT
+  4.74; a day load's first seconds 600-780, then 12 (c3nortpf1): cells out of view kept it.
+- Bit 7 also (roomcells.hlsli `rc_settle`, `RC_LIT_INSIDE`): inside, a cell answers by day only with light got 480 frames after
+  coming in or the gate's opening; `rc_window` puts the openings' light into the cells (0.04 fitted, `win_luma_x1024`).
+- Bit 5 `doorsees06bb` (openings.hlsli `nort_look`): a reflected ray asks the picture, else what was learnt, what stands in the
+  opening; a blind or stile closes it (`ray_shut`). The floor showed the door as one sheet: blind / pane 1.02, RT 0.46.
+- Out: `casc0873` (no effect in c3nort80pin). Not built: the rug's flicker at the sill (not pinned), the grain.
+- Run: `Work\tmp\c3nort\r94a.ps1` from 00:00 and from 12:00, masks 0x6a89, 0x6aa9, against c3nortpf4-rt, the TV off.
+
+## 2026-12-15 C3NORT r96: a lying pane keeps its light (bit 8), two switches for the lamp's glow (bits 4, 15) (card tests only, not run)
+- Bit 8 made the glass tabletop 2.28 times its surroundings (RT 1.41, 1.40 without; c3nort93night): a lying pane keeps the light
+  beside it (`pane_kept`), else takes `GI_WALL` of the cells' mean; a door's pane takes the mean as before. `panewall` is out.
+- The glow within 2 m of the lamp, 2-4 times RT's (c3nortpf5), cause not pinned: by night bit 4 `flatfill` (the pin: a cell gives
+  its room's mean) and bit 15 `lampcap` (4 times it at most), `fills_capped` (`rc_fill_light`).
+- Refuted: that we drop the lamp's shadow: RT's first midnight view has none either; no patch of the title's distance rule.
+- Out: `edges559d` (`settled_mixed` 0 in 12 runs). `nort flags by word`: 30 sums; `checks across the lines` bounds sums of
+  different lines. Run: `Work\tmp\c3nort\r96\night96.ps1` (0x6a09, 0x6b09, 0x6b19, 0xeb09 at 00:00).
+
+## 2026-12-15 C3NORT r95: the daylight the picture shows through an opening (bit 12 `seenday`), bit 3 in the default (card tests only, not run)
+- c3nortroom91: in 0x6e01 the bathroom's day rays come back but carry 0.08 a ray (0.90 at 0x0): all fall to the second try at
+  the pixel, where bit 13's tags leave no probe of region 0 (inferred). EV -3.05, RT -6.53.
+- Part A (a room without a light of its own): the day bins hold the last frame's lit picture at the crossing; a day ray of the
+  second try takes its bin, else half of the outside's (`day_own`); only from an outside of 300 up (review: c3nort93night's
+  living room has no window light at night either). Part B (window lights past the gate): rays 120-127 of a thin surface's
+  probe within 0.3 m of an opening take the bin in full (`thin_rays`): the dull blind at the deck's door.
+- The latch tells no light (0) from not known yet (1); a bin's tag names its source. `nort flags by word`: 24 sums.
+- Default 0x6a09 (bit 3: no square left in the frame's glass, room91). `oldprobe` is out: room91 pinned it (kitchen 2.03 % to 0.00 %).
+- Not built (refuted or not pinned): a share of the day rays by the door, the sill's pulse. Run: `Work\tmp\c3nort\r95\room95.ps1`.
+
+## 2026-12-15 C3NORT r94: cells learnt at night (bit 7), the pane's light at night (bits 8, 15) (card tests only, not run)
+- Bit 7 `daycells` (roomcells.hlsli `RC_LIT_BY_DAY`, `rc_fill_light`; icroom.hlsli): a cell never lit at an outside of 300 or
+  more gives the room's light by day, all of it from 900. c3nortpf4 (loaded at night, noon at 30 s) kept dark rooms.
+- Bit 8 `paneroom` (06bb): a pane's closed ray takes the room's cells' mean, not `gi_beside`'s light (the door's frame or the
+  view's mean, 12 times apart at night: the ghosts in the glass, c3nortpf5); bit 15 `panewall`: times `GI_WALL`.
+- Counters: `fills_unlearnt` for `camera_marks`; `pane_cells`, `pane_closed` for `split_refused`, `over_out`, which went to
+  b58e's free words 0x598, 0x5a0. `nort flags by word` gives 19 sums. No retired bit is left; the default stays 0x6a01.
+- Review: no mark in a held frame (a cell in view at a time skip was marked with the night's light and stayed dark).
+- Not built: r92's `keephouse` (cells lost on an outing). Unconfirmed until `Work\tmp\c3nort\r94a.ps1` and `r93\night93.ps1`.
+
+## 2026-12-15 C3NORT r90: the primary probes' regions by this frame's entry, the sky dome's bins out of view stay (not run)
+- c3nortpf2a (cycle of six masks, camera still): the glass's flashing (vase, oven window, mirror, shelf) comes and goes with
+  bit 13 alone (the vase 75 % of tiles over 6 levels, 0 % at 0x4a01).
+- 3592 put each probe's region by last frame's table (`_859`), fb35 takes by this frame's number (the gather list's .y; the
+  title numbers the entries anew each frame, 715da27a0501263f). Now both by the list's .y; bit 14 by the region just found.
+  Bit 12 is `oldprobe`, the old put, for the run that pins it. Counters `tag_takes`, `tag_turned`.
+- The sky dome (roomcells.hlsli): no mean step for the bins out of view, bit 15 retired; a far cut moves them only where 4
+  or more bins in view go one way by over 1 log2; the rail needs 4 measured bins (`dome_rail_x1024`). c3nort89room's drift.
+- Removed: bit 12 `ownopening` (no effect in c3nort89room), `ipr_first_out`, `ipr_open_share`, two counters.
+- r91: the squares in the picture frame's glass come and go with bit 0 (c3nortpf2a). New bit 3 `skyshare06bb`, off in the
+  default: the sky by the ray's elevation (`ray_low`). The log: ten sums by word (`nort flags by word`). Run: `room91.ps1`.
+
+## 2026-12-15 C3NORT r88: the adopted bits by default (0x6a01); bits 10, 12, 15 new (card tests only)
+- Default: `LARP_NORT_FLAGS` unset is `0x6a01` (bits 0, 9, 11, 13, 14; c3nort86room, 87walk/88walk, 88room); `0x0` the
+  old path. Removed (neutral in c3nort88room): bit 10 `roomlightb58e` with a53a7977fe762268's replacement, bit 12
+  `shareb48d`, b58e's `room_lit*`, 3592's `ic_none` and `down_rays`.
+- Bit 10 `placedgate` (b957): the day gate leaves out the camera's fill light (`gate_fill`); the bathroom's gate stood on it.
+- Bit 12 `ownopening` (3592): a room ray goes out only through the camera's room's own opening, by its learned share
+  (`open_share_x1024`, `closed_other`): the mirror's door 1.73 against RT 0.97.
+- Bit 15 `stilldome` (roomcells.hlsli): the dome's bins out of view keep their light (`dome_held_x1024`): the outside
+  3800 -> 6400 with the camera still. Not done: widening bit 10 to closed IC entries (efc2's region store unfound).
+- Unconfirmed until `Work\tmp\c3nort\room89.ps1` shows each counter above 0 and its fault's number move.
+
+## 2026-12-15 C3NORT r87: bit 10 from 1.25 m, bit 11 behind a day gate, bit 14 the closed primary rooms (not run)
+- Removed: bit 14 `young06bb` (no effect in c3nort87walk), fill80's bits 7 and 8 (retired, refused), 3592's part of
+  bit 10, the counters that moved by 0 (3592's `ic_inside`..`ic_region_off`, `eye_blocked`, `null_atlas`, `no_copy`).
+- Bit 10: b58e's light walks from `ICR_FROM` (the probe's own cell lit the table dim); `room_lit` per ray.
+- Bit 11: only where the camera's room's cache lights reach L0 20 (b957ea3d24638c72 in the set, `nort_daygate`);
+  bits 11 and 12 count apart (`day_gated`, `day_shared`) and may be set together.
+- Bit 14 `closedprimary`: 3592's probes of the camera's room are closed but for its openings (`ipr_goes_out`).
+- Card tests only; run `Work\tmp\c3nort\room87.ps1`. Unconfirmed until `gate_over`, `room_lit`, `closed_rays` move.
+
+## 2026-12-15 C3NORT r86: r85's bits 10-12 removed; IC rays take the room's light (10), no day rays inside (11), the stile's share (12), the trail (14) (not run)
+- Removed (c3nort85room): 10 `young34fb`, 11 `fewefc2` (no effect on their faults), 12 `roomhitb58e` (the table 0.856 to 0.063).
+- 10 `roomlightb58e`: b58e's (with 13, 3592's) ray meeting the camera's room first stays a miss in the title's light form
+  with the met cell's light (`icr_light`, `icr_word`); a53a7977fe762268 / 2fe078146e7045ff join the set as the run's
+  translation and take it for the sky (`room_lit` 0x630, `room_lit_luma_x1024` 0x600, `primary_lit` 0x6f0, was `ic_null`).
+- 11 `nodayb48d` (the far side's light; its rays through the glass stay `gi_through`), 12 `shareb48d` (the stile's
+  speckle): b48d; `day_switched` 0x38 (was `day_kept`).
+- 14 `young06bb` (the doorway floor's wash, pinned to 06bb's old rule in c3nort86walkpin): a fresh pixel of the camera's room
+  closed in by this frame's portals (`room_closed_flag`, as bit 0's). Runs: `room86.ps1`, `walk86.ps1`.
+
+## 2026-12-15 C3NORT r85: four fixes behind switch bits 10-13, from the finders' reports (not run)
+- 10 `young34fb` (fault f, the shadows under the table): 34fb's young pixel keeps the title's new light (no `nort_now`,
+  no seed); counter `seed_skipped`. 11 `fewefc2` (fault d, the bathroom): efc2 tags with more than 15 room rays (`room_few`,
+  0x600, was `jumps_in`). 12 `roomhitb58e` (the window side's overshoot with bit 9): b58e's ray that meets the room first
+  ends there, its record carrying the room for a53a (`room_sky` 0x608, `room_ended` 0x630; were `jumps_out`, `ground_waves`).
+- 13 `roomprimary` (fault g, the dark mirror; the title's 6ae44005 and fb35 ISA): fb351395fc26d2d8 (CS_Primary_InsideGeometryCheck)
+  in the set as its translation; 3592 gives each primary probe the camera's room unless beyond an opening (`iproom.hlsli`,
+  state 0x5b1d0, `STATE_BYTES` 0x9b1d0); `primary_walked` / `primary_tagged` (3592's words 2, 3; were `missed`, `title_hits`).
+- Fault e (the window gap's pulse): no new bit; its finder's fix is bit 0 (`room06bb`), already there. DXIL without
+  counts of 34fb, 3592, b58e, efc2 is HEAD's byte for byte (dxc 1.10). Run: `Work\tmp\c3nort\room85.ps1`.
+
+## 2026-12-15 C3NORT icroom: the irradiance cache's entries take the camera's room (switch bit 9, `roomb58e`)
+- Cause (ISA of b957, efc24eb5, 29cb081b, 535f8a95; c3nort82buf): b957 counts a cache cell for a room's light only where
+  its region is the room; InsideGeometryCheck efc24eb5 writes the region from the resolves' hit count and nearest hit,
+  which without ray tracing stay 0 (b58e: `rays == missed`), so every cell is region 0 and the window lights get SH 0.
+- Fix: b58e walks each ray through the camera's room's cells (`icroom.hlsli`, as `rc_along`) and counts per entry at
+  0x4b1d0; efc24eb5 (now in the set: the translation) gives an entry with more than 31 the camera's room. Counters
+  `room_rays` (0x590, was `missed`) and `room_probes` (0x5e0, was `up_rays`), 0 with the bit off. The tail of every
+  openings reader carries the origin (`origin_tail`). b58e's DXIL without counts is HEAD's byte for byte (dxc 1.10).
+- Not run yet: `Work\tmp\c3nort\rec83.ps1` (cycle:20:0,0x200 at the table view, bursts in each window).
+
+## 2026-12-15 C3NORT bufrec OOM: the toggle's read-back pool made as needed, given back, kept off the PC's commit limit
+- Measured (c3nort82buf-nort): "memory allocation of 1144064 bytes failed" at 225 s, a second after its second toggle.
+  Private bytes were flat (24.9 GB from 200 s to 221 s, host copies 6670 alive 978 MB): no growth, no leak. The first
+  toggle (198 s) added 1040 MB, the pool's 8 chunks of 128 MiB of the PC's memory, kept for the session (c3nort82buf-rt:
+  "diagnostics 1024" in the PC's memory from 227 s to 319 s). The PC's commit left fell from 1557 MB to 271-477 MB.
+- c3nort82buf-rt went as low as 141 MB left and lived; c3nort81pin-nort (same pool, toggles) had 1.1-1.3 GB left at 24.6 GB private.
+- Fix (passrec.rs): two chunks at the toggle, the others as copies need them, each only where the PC keeps
+  `LARP_RECORD_COMMIT_KEEP_MB` (1024) to commit; given back once the toggle is off and written; lists keep a chunk until
+  their reset. Report line: pool MiB, chunks made, given back, not made, the PC's commit left. Not run yet.
+
+## 2026-12-14 C3NORT bufrec: the pass recorder copies buffer views (`LARP_RECORD_BUFFERS`)
+- Why: the RT-only window-side light enters 1cd9bc634417a981 through its light palette t0+30, written by the title's
+  CS_Scene_Lights ab619d0b from the irradiance cache our b58e/f607 fill; no record held it (passrec copied textures and
+  constant ranges only), so the palette, light records and cache light were inferred, never measured.
+- `LARP_RECORD_BUFFERS=<most bytes a view>` (default 0: off, records as before): every buffer view the tables name,
+  each title range once, copied before the execution and the unordered ones again after, from the host buffer the slot
+  shows (fed heap or host copy); a view over the most is refused with its line, never cut. Line `buffer ...` in
+  index.txt, bytes in the packs ([replay.md](../topics/replay.md) "The pass recorder").
+- Unit tests of the variable and the line; diag build. Not run yet (Work\tmp\c3nort\rec82.ps1, reader term\bufread.py).
+
+## 2026-12-14 C3NORT fill80: b48d's room fill and lookup beyond as switch bits 7 and 8 (removals, to pin)
+- Measured (c3nort80rec-rt/-nort, recan rep-*.txt): the lit scene before the composers is ours/RT 0.35-0.40 on the window
+  side, 1.8-2.9 on the far side, flat and bluish; b48d: `room_filled/room` 0.498, every day ray looked up beyond.
+- Bit 7 `nofillb48d`: a room's non-opening fill ray keeps the title's own miss light (`gi_title`); `room_unfilled` at
+  0x78 (was `room_special` = threads_with_ray - room - outside). Bit 8 `nobeyondb48d`: no `nort_beyond`, the title's
+  lookup at the pixel (region 0) as before noon48; `day_unmoved` at 0xc0 (was `goes_in_portal`). Both 0 with the bit off.
+- dxc 1.10: b48d's build without counters is HEAD's byte for byte; with counters, HEAD's once the flags read false and
+  the two words count as before. Not run yet: the run cycles 0x0, 0x80, 0x100, 0x180 at the table view.
+
+## 2026-12-14 C3NORT trail79: the seed's neighbours' history out of a young pixel (switch bit 6, `trail34fb`)
+- Measured (c3nort79walk, view 0 76-211 s and view 3 from 481 s, trail.py): the floor's tail behind the walking Jason
+  is 2.5 % (2.31-2.70) and fades in 0.86 s with nothing skipped; with 34fb frozen (skip list 2) 0.44 %, 0.22 s; every
+  other skip leaves it. Flags 0x0 all run: seed and nort_now on; seeded/young 0.98-0.99, seed_off/seeded 0.12-0.14.
+- Inferred (34fb's code): the title refuses a just-uncovered pixel's history (class test) and starts it at N 1; our
+  `nort_seed` puts its neighbours' history there, 1 - (k + 1)/30 of what is stored at k frames, half at 15, then
+  fading at 1/15 a frame: the light the place around him had as he left, held about a second.
+- Bit 6: a young pixel takes no seed, only `nort_now` and the title's 1/N (bit 2 also takes `nort_now` out).
+  Counter `trail_unseeded` at 0xdd8 (06bb's room73 `glass_in` retired; it read 0 all of c3nort79walk). The counting
+  build (34fb's only one) is HEAD's byte for byte once the bit's test and the 0xdd8 add are taken out (dxc 1.10).
+- Not yet run. The run must show trail.py's |tail| down toward 0.3-0.8 % with `trail_unseeded` > 0 in bit 6's windows.
+
+## 2026-12-14 C3NORT round 78 after its cold review: bit 3 retired, case counters, `cycle`
+- Bit 3 `him_b48d` removed (now `spare`, a mask with it refused): c3nort78in0's meter points (`560/560/4/4/2` at 71 s,
+  his head over a fifth of the frame) show Jason's pixels have an instance and a room, so it never acted on him.
+- Bit 0 keeps the title's miss for a ray that leaves through an opening (`ray_out`, 0x170: the floor by the door was
+  closed in); bit 1 takes a pane only where no 3 x 3 pixel holds its depth (`pane_edge_refused`, 0x178: silhouettes);
+  bit 2 gates the no-history pixels' `nort_now` too. `settled_mixed` (559d 0x1d0) and `in_casc_marches` (0873 0x1d8)
+  count their case with the bit on or off; `split_refused` (0x188). `closed_luma_x1024`, `room_luma_x1024` retired.
+- `LARP_NORT_FLAGS=cycle:<s>:<m0>,..` (1-8 masks): window k takes mask k mod n.
+- Still not seen in a run (`ray-tracing-off.md` "The fixes' switch").
+
+## 2026-12-14 C3NORT round 78: every fix behind one in-run switch
+- Why: round 77's six fixes passed every card test and the user's next play (c3nort78play) showed every fault still
+  there. glass77's `pane_edge` stayed 0 for 19 minutes (measured, 1138 s): its rule sat under 06bb's `gi_front`, the
+  title's class-31 test, which is never a glass pane. The flicker fix ran 1.9 M times and changed nothing.
+- What: `LARP_NORT_FLAGS` (`flags.hlsli`, `alternate:<s>:<mask>`, off by default), one word at 0x4b1c0: 0 `room06bb`
+  (closed in unless beyond an opening), 1 `pane06bb` (a sample by its own pixel), 2 `seed34fb` (no seed for a young
+  pixel), 3 `him_b48d` (him does not clear the map), 4 `edges559d` (no variance shortcut), 5 `casc0873` (no march in
+  cascades 0-2), each with a counter; `LARP_CASCADE2` (cascade 2's far end). b48d alone numbers the openings' tail.
+- From the code only; no fix seen in a run. Awaits the A/B run (`ray-tracing-off.md` "The fixes' switch").
+
+## 2026-12-14 C3NORT glass-check77: only a speck without history takes the pane's light; the white square counted
+- Checked glass77 (code, no run). glass77's `nort_uncovered` gave every lit store without history the ring's mean (the
+  pixel's own sample left out): a highlight of two samples (2000 in a ring of 433.7, top 3000) went to 433.7, which the
+  title's history weight then holds. Now only a speck by the floor's test (over 4x that light and over its top) takes it.
+- `pane_edge_room` measured against refl77's depth path in this tree, not 76play's vote: replaced. 34992's words now
+  `tr1_no_history` (0x1020, lit stores without history) and `tr1_uncovered` (0x1038, of them the specks taken: the white
+  squares); tr1_specks + tr1_uncovered is 76play's tr1_specks. Test `an_empty_alpha_sample_takes_this_frame_s_light`.
+
+## 2026-12-14 C3NORT refl77: a pixel's room by its own depth, not a room map tile that flips (boxes, the door's frame)
+- The user (c3nort76play, by day indoors): boxes flicker on the glass door's lower half, a window and the floor before
+  the door; white blotches flash on the open sliding door's frame at noon. Not measured: no counter shows the map's flips.
+- Code (inferred): a map tile (18 x 15 px) is its last probe's surface (b48d `roommap_put`), so one showing floor and deck
+  flips as probes move, and 34fb's blend, aab1/36f0's cells and 06bb's closed light against the title's sky with it.
+- Now, the camera in a room and water76's room depth kept, 06bb, 34fb, aab1 and 36f0 judge a pixel (the scene behind a
+  cell) by its own depth: within the room's farthest pixel of its facade tile (+0.5 m, 10 %) the room's, beyond it the
+  outside's; a tile of no room's pixel (him, the bay: -0) tells nothing, the old rules decide (`room_by_depth`, check).
+- 06bb's `not_marched` (0 since 70 s) is `map_flips` (b48d's map changes). Tests: the map's, `a_pixel_s_room_is_its_instance_s`,
+  `a_room_s_see_through_cells_go_on_the_list` extended. Open: 06bb writes no hit distance (the trace's t, -1 a miss).
+
+## 2026-12-14 C3NORT lights77: a bright thing a ray passes behind lights nothing (traffic lights at night)
+- The user (c3nort76play, night drive at 00:00): traffic lights "very blurry and overpowering with light", a sign glowing.
+- Measured: not 6a62 (862-923 s lm_raised 0, lm_backlit 0; adaptive 0.4 % of records, all at the title's floor before and
+  after); EV at 00:00 +0.35..+0.53 as 72play's (no ray-traced night run to set it against). 06bb's hits 31-53 times the
+  title's miss light of the same rays (180-253 against 4.7-5.8 x1024 a hit), by day 0.003-0.9: a lit street under a dark
+  sky gives that too, so not proof. Inferred (code): a step's sweep let every ray passing behind a lens take its light.
+- gi.hlsli `gi_thin_bright` (b48d, 06bb): a hit over 8x the origin's light, from a step before in front, stands only if 6
+  halvings cross it within its own thickness (lights-check77: from a step behind a surface they closed on that surface
+  and lost the wall the ray went into behind it). Test `a_bright_thing_the_ray_passes_behind_lights_nothing`.
+  Unconfirmed: against c3nort77night0 (the same flight), 06bb's hit_luma_x1024/hits in the flight under half (112).
+
+## 2026-12-14 C3NORT shadow77: the title's last cascade 1.75 times as far by its own extension; a far receiver's march
+- Measured, c3nort76play 08:00 (954-1106 s): shadowed share cascade 2 / 3 / past 3: a1b20 0.59-0.93 / 0.50-0.71 /
+  0.05-0.12, 1782 0.59-0.97 / 0.21-0.62 / 0.01-0.20; noon a1b20 0.35-0.91 / 0.04-0.28 / 0-0.14; `c3_empty` 0-0.009 of c3_rays.
+- Read (ghidra): 0x14146da20 sizes the five split distances a frame; where the entity tracker sets 0x1484ddd90 the last only
+  is times `extendedlastcascadescale` (1.75). `lastcascade.rs`: with ray tracing off that branch always taken, our scale
+  (`LARP_LAST_CASCADE`), cascades 0-2 untouched; `sun cascades:` every 5 s. Not found: what keeps small casters out of 3.
+- `nort_march`: from a receiver past 64 m, 12 points up to a quarter of its distance (<= 128 m), 8 beyond (test: a caster
+  30-40 m along the ray from 400 m, every ray; before about 6 in 10). `c3_empty` became `out_far` (past 3, beyond 600 m).
+- Unconfirmed: needs a run at 08:00 (`grep <tag> "sun cascades"`, `counters <tag> 0x1080`). Where the line says the tracker
+  "asked", the title had the extension already (shadow-check77: the line, not this run, says whether the drive had it).
+
+## 2026-12-14 C3NORT errors77: DLSS-G's focus rule and the desktop's windows named; the exposure before a frame; the title's park
+- c3nort76play (measured): 45 "FC feedback: 1", each with another program's window over ours (33 ShareX region captures to the second of its hotkeys, 1 ShareX notice, 11 the Start menu, which `over_ours` missed: z-order bands; the window in front now counts). With one named: INFO, else WARN; our own process's windows never count (check).
+- 19 "one frame a present" WARNs: sl.dlss_g's `shouldInterpolate` (FUN_18004bca0, rea) shows no generated frame without the focus ("DLSS-G disabled: window not focused", 32+ lines; retail has no `runWhenNoFocus`); 19 of 19 had another program in front, 19 ended with ours. `windowwatch::focused` (Streamline's `hasFocus`): such a stretch is INFO with `unfocused=` (check: only where every present of it was unfocused; the WARNs were ShareX 6, claude.exe 12, SearchHost 1).
+- Exposure WARN at 8 s: EV 0, scene 0 0 0, multiplier 1.0 both slots until 51 s (no frame measured, the white point before the visual settings; FUN_1428f8850); c3nort77base the same, 10-48 s, all before the load. Not judged until a measured frame was read, the settings' 11.2 was seen (check: the load's clock needs VICTORY_CLOCK), or 10 s after the load.
+- windowwatch WARN at 15 s: the window thread parked by the title (FUN_140126820 Sleep(1) on DAT_14745563c while FUN_143239250 runs FUN_142473850), 5.0 s; INFO when the stack says so and Windows does not count it hung (else, or once it does, a WARN).
+- Measured only (still WARN): frame timer resets (4) and the skipped sync present (361 s, 4 ms after a focus loss) add our last presents and the focus. All focus and interpolation lines told (were cut at 32, 194 s).
+- Tests: `windowwatch::tests::{the_title_s_own_park_of_its_window_thread_is_known_by_its_stack, the_focus_is_judged_as_streamline_judges_it, the_window_in_front_over_ours_counts_once}`, `dlssfg::tests::a_one_frame_stretch_without_the_focus_is_dlss_g_s_own_rule`, `streamline::tests::dlss_g_s_focus_rule_and_interpolation_changes_are_noted`, `exposure::tests::an_unmeasured_pair_before_the_first_frame_is_not_judged`.
+
+## 2026-12-14 C3NORT glass77: a pane is over the depth buffer by its own pixel; uncovered glass takes its pane's light
+- The user (c3nort76play): white squares flash on glass at Jason's edge; lines on the glass table; white down the door's edge.
+- Measured (34992, 30 s windows): tr1_specks 0.4-1.8 % of tr1_pixels, after / before 0.42-0.94; none names an edge.
+- Cause (code, inferred, unmeasured): 06bb judges a surface over the depth buffer by the nearest of 3 x 3 (water's rule); a
+  pane's sample beside Jason or the door's frame was not over, so judged by the instance behind the pane (the outside):
+  its miss took the outside's light, the pane's others the room's. 34992 stored a pixel without history (just uncovered)
+  as its lone sample and filled black ones from one sample. Fix: `gi_over_own_depth` for gi_front; `nort_uncovered`, the fill
+  of >= 2 samples. Counters (34992's block): 06bb's pane_edge (was tr1_spiked); the rest as glass-check77 left them.
+  Tests extended. The table's lines: only inferred (the door's edge reflected). Unconfirmed.
+
+## 2026-12-14 C3NORT dome-check76: the dome's bins out of view held within 1.5 log2 of those in view
+- Checked dome76 (code, no run). Measured in c3nort74play: the runaway is the dome's own (its output against 06bb's title
+  miss light: 13 times at 257, 622 and 653 s). Not the cause: the dome's words +12 have no other writer (rc_day_take
+  stores +0..+11 and the banks +16..+79; the facade is +44/+76). The 32-bit sums hold 2.1 M rays a bin a step.
+- Inferred only: the c-weighted shared change. No counter names it. dome76 removes it, but nothing pulls a bin out of
+  view back while it stays out (a still camera at a wall: half the dome unmeasured for minutes).
+- Fix: such a bin is kept within RC_DOME_RAIL (1.5 log2) of the kept light of the bins measured now (of their measures
+  on a jump), back 0.1 log2 a frame. Test `bins_out_of_view_stay_within_the_sky_s_range`: the west half set 16 times,
+  the outside's light 4 times before, 2^0.75 after.
+
+## 2026-12-14 C3NORT water-check76: only a surface facing up leaves the room; a door's pane from inside stays closed in
+- Checked water76 (code, no run): its cause is not in c3nort74play's data (no counter splits `over` by room tile); the
+  tile is 18 x 15 render px (2288 x 960), 27 x 22.5 on the 3440 x 1440 screen, not 13 x 15: the size match is loose.
+- Found: a pane seen from inside (a glass door, a window) is over the depth buffer too; where it fills a facade tile
+  (107 x 90 screen px) b48d puts only -0 there, so water76 gave its middle tiles the open sky's miss in place of the room.
+- Fix: `gi_faces_up` (gi.hlsli): the half vector of the camera's way and the ray within 60 degrees of world up. Water and
+  table tops pass; vertical and downward panes stay the room's. Test extended (op 7). Unconfirmed, as water76.
+- Open: for one frame after a fast turn a glass table on a tile that showed only the bay reads -0 (beyond): its miss
+  takes the title's light for that frame (`over_out` counts it with the water).
+
+## 2026-12-14 C3NORT dome76: the sky dome's bins out of view follow the sky, not the view's spread; no at-once moves
+- Measured (c3nort74play, flashbangs indoors): outside 3.3e3 -> 6.6e4 -> 192 over 205-225 s, cell_held 60 % of 196-226 s
+  with 4 cuts (the dome's jump-hold); 575-655 s still (no cuts, held 0-5 %) 7.7 times in 30 s to the half's 6.55e4,
+  while 06bb's title miss light held (closed_title_luma/closed_in 1.9e4-2.5e4). runlog `light` line dome76: outside over
+  it, 72play 0.8-1.6, 74play up to 13.
+- Cause (code, Python model): sky74 moved every bin by the c-weighted mean of measured - kept of the bins in view, at
+  once from 0.03; bins out of view had no anchor and summed each frame's spread (tinted half: 161 times in 400 frames).
+- Fix: a bin in view steps 0.2 (at most 0.1 log2 a frame); the others move by the mean step of bins measured now and at
+  the step before (the kept word's low bit); at once only on a far cut or all such bins off > 2 log2 one way. Test
+  `the_dome_follows_the_sky_not_the_view_s_spread`; twice the sky now over a second.
+
+## 2026-12-14 C3NORT glass-check76: the title's own specks on glass clamped; what glass76's counters can name
+- Checked glass76 (code, no run): the title's weighing (_614, _6615 with _6562 = _1104 = _328 on the store path) is
+  matched; its test figures hold by hand (6, 8.4, 9, 754.5). Unproven: c3nort74play has no counter naming its cause.
+- Found: the floor stores exactly the light it compares with, so tr1_specks could never see a speck we store; it saw
+  only the title's own lit stores. Those (a half-size firefly the title's resolve passes: the see-through cells' sky,
+  the specks since c3nort36) glass76 left as they were.
+- Changed: such a store (over 4x the pane's light about it and over all its samples but the brightest) is scaled
+  to that sample's luma, both stores (packed too); tr1_specks counts it. Check: tr1_specks + tr1_dark_before <= pixels.
+- Open: the floor's step (a store just under 1/4 jumps to the full light beside one just over) is counted by neither.
+
+## 2026-12-14 C3NORT errors76: the exposure judged by a whole pair; DLSS-G kept on in a one-frame stretch; pacing told
+- Measured (c3nort74play): the 18 "FC feedback: 1" spells each had another window in front: 8 ShareX region captures (to the second of the hotkeys in ShareX's log), 9 SearchHost.exe, 1 claude.exe. All 11 first one-frame stretches began at one; of 23 switch-offs (2 s without FG each) 19 were switched on again: 12 showed one frame again for 90 presents, 7 two frames at least once (next `tries` back at 1); of 7 kept-on stretches 3 ended by themselves after 3.7-4.2 s, 4 were switched off later (errors-check76's count).
+- `dlssfg`: no switch-off; one WARN at the 90th present ("kept on ..., its end told", `title_fps`, `in_iflip`), an INFO at its end. `over_ours` adds the monitor's Hz and whether the window in front is hidden/cloaked. Open: why DLSS-G drops the generated frame in independent flip (its fps beside the Hz will say whether too close).
+- RSYNC "Flip queue is empty" (3 ERROR, 691.38 s SL clock, 18 ms before NO_IFLIP, claude.exe in front): sl.dlss_g `FUN_180063c00` `notifyFrameFlipped` got a flip with no present queued. Not settled; Streamline's `rsync.cpp`/`dlfgPresent.cpp`/`flipMetering.cpp` information now logged (32 a line): sl.dlss_g's "RSYNC: Flush." is logged at level 1 (`SL_LOG_INFO`, rea), so it passes our `log_level` 1.
+- Exposure (title code): FUN_140b96aa0 puts the EV in the slot at the index, FUN_140428180 turns it, FUN_1428f8850 makes that slot's multiplier later in the update; in between the slot read pairs a new EV with an old multiplier. The 76 "another white point" lines and the FAILED at 689 s (10.48) fell where the EV moved fast (the dome's 685 s glare made it move; not the cause). Inferred: the run logged no override weights, and 10.48 = 11.2 x 2^-0.095 fits a 2-frame EV step only by assumption; the FAILED line now names the other slot. Now the other slot's whole pair is judged, looks for up to ~250 ms, another white point only under the title's override (weights logged).
+- Not fixed: the 663 s long frame (mesh pipeline 11534336... "loaded from its blob" 346 ms on a Recording thread); "Frame rate over 100 ms": 663 s that frame, 5 of 9 1.1-2 s after a ShareX capture.
+- Tests: `exposure::tests::a_slot_between_its_ev_and_its_multiplier_is_judged_by_the_frame_before_s_pair`, `dlssfg::tests::a_one_frame_stretch_is_told_once_and_kept_on`, `streamline::tests::dlss_g_s_pacing_information_is_told_by_its_line`, `windowwatch::tests::a_window_over_ours_is_named`.
+
+## 2026-12-14 C3NORT water76: water seen from a room is the outside's beyond the room's pixels, not by one map tile
+- The user (c3nort74play): from inside, dark 8-16 px squares over the bay through the door, open or shut; fine outside.
+- Measured (06bb, camera in room 673, 531-653 s): `over` 0.81-0.85 of marched rays (45.7M of 56.2M at 562 s); room 129
+  (135-196 s) 0.32-0.49. No counter split them by room tile: whether they were closed in is not in the log.
+- Inferred (code): with the camera in a room `gi_open_of` closes a surface over the depth buffer on a room's tile, and
+  `gi_in_room_px` gives it its one tile (no instance vote); b48d writes no tile without a probe and a frame's tile is the
+  last probe's, so stale or mixed tiles (18 x 15 render px) close water rays in: 0.6 of the bed's light or the room's mean.
+- Fix: b48d, the camera in a room, puts per facade tile the farthest view depth of a room's pixel, negated (`room_inner_put`;
+  the facade's readers see none); 06bb's water beyond it by 0.5 m and 10 % is out of the room (`gi_beyond_room`).
+  `over_out` (0x198, was `room_closed_outside`). Test `water_seen_from_a_room_keeps_the_title_s_miss`. Unconfirmed.
+
+## 2026-12-14 C3NORT glass76: TR1's light about a pixel weighed as the title's filter weighs it; no single-sample floor
+- The user (c3nort74play): "random particles" on the glass table and all glass, from outside and inside while turning.
+- Measured (34992, c3nort74play): glass73's floor (dim stores: tr1_dark_before - tr1_zero_out_before) took 0.4-4.4 % of
+  the layer's pixels a 30 s window inside and out (3.1M of 411M at 104 s, 2.2M of 50M at 287 s); fills 0.1-0.3 %;
+  tr1_size_differs 0 in every window (the views are the title's half size). 06bb glass_in grew only outside (74-135, 562 s).
+- Cause (code, inferred, unmeasured): the title's filter weighs each sample u by 1 / (1 + luma(u) x _327) and its store
+  turns the blend back; `nort_now_fill` took the linear mean of the nearest ring with any sample, so one bright sample
+  carried it and the floor (store < 1/4 of it) stored that, a fresh set of pixels each frame.
+- `nort_now_fill`: the title's weighing, the brightest of 3+ left out, rings added until `least` samples; the floor needs 2.
+  Counters: tr1_specks (0x1028: a store over 4x the light about it), tr1_spiked (0x1030: glass73's floor would have made one); tr1_size_differs, tr1_no_history gone.
+
+## 2026-12-14 C3NORT siblings75: 191e's siblings take the distant answer too; who draws the drive is counted
+- Asked: replace 191e's siblings (65de, be6c, 804b) so their tiles take the distant answer past the cascades.
+- Read (console code, `larp shader-info --disasm`): the title's 25 tile lists (0c02 clears, 9991 words, eae3 counts,
+  1b66 args, b8f3 fills); lists 0-3 = 191e, 65de Misc, be6c CascadesCB, 804b MiscCB. All four read table 0 +0x6e0
+  behind the same `& 0x2004` gate and blend; Misc (wholly past the cascades) takes it whole. No sibling replaced: past
+  cascade 2 the screen shows our distant answer whoever draws the tile; the line is where that answer turns lit.
+- Added: `nort_distant_lists` (lightshadows.hlsli) counts the lists once a frame at 0x1100 (`more`, alike in a1b20,
+  1782, e8c9); e8c9 counts its rays with a1b20 at 0x1080. Unconfirmed: needs a play (`counters <tag> 0x1100`).
+- Checked: lists 4-7 and four PPPC programs carry the same gate and 0x6e0 read; a tile without bit 2 or 13 has no
+  distant answer anywhere (Misc past the cascades: lit), `t_misc + t_misc_cb - t_distant` > 0 bounds those.
+
+## 2026-12-13 C3NORT sky-check74: the dome's sectors 32, not 8; the test's fan off the sectors' bounds
+- sky74's test fan had its edges exactly on the 8 sectors' bounds, so every bin was seen whole or not at all. A view's rays
+  end inside a bin; after a wide turn the only bins seen before and now are such edges, and their part's slope was taken as
+  the whole dome's change, at once. Python model of `rc_dome_step` with the fan turned 20 degrees: 8 sectors 1.13 times
+  between views (test sky), 1.34 (a sky like 08:00's 2.75x); doubled sky 1.92/1.82. 32 sectors (128 bins, 384 of the 512
+  free words): 1.004 / 1.003, doubled 2.001; random look about 1.01-1.03 (8 sectors 1.06-1.15, before sky74 1.16-2.04).
+- `rc_dome_step` in two passes of 16 `[loop]` turns of 8 unrolled bins (no 128-arrays in a lane); the test's fan turned
+  20 degrees (fails with 8 sectors). First built with an unroll count of 8 on the 128 bins: dxc 1.10 emitted 8 turns and
+  no rest (DXIL: 8 bins' loads, 16 exchanges), so only bins 0-7 (south-west, lowest band) counted; a camera that never
+  looked there never knew the outside's light and held every frame (11 `rooms_tests::` failed; the sunlit ones looked
+  west). The sky74 test now refuses `[unroll(` in the set; the day-ray test doubles the head as it is (the dome's).
+
+## 2026-12-13 C3NORT casc74: cascade 3 is drawn, without the small casters; the march looks close to its start
+- Measured, c3nort72play noon (345-436 s): cascade 3 shadowed 0.08-1.5 % of a1b20's rays (cascade 2 >= 17-35 %), 0.4-0.7 %
+  of 1782's (>= 49-53 %); at the house (132-254 s) 3.7-19 %, at 08:00 32-46 %. 191e ran no group from 315 to 436 s
+  (0x480 dispatches +0, 0-47 a window from 132 s; at 08:00 up to 1067): its indirect args sit beside those of 65de113e23fa4fdd,
+  be6ce5d849d51127 and 804b342cb4b9d1e9 (cap62off: +0x20, +0x40, +0x60); inferred, uncounted: those took the drive's tiles.
+- cap62off: the atlas is cleared and all four quarters drawn each frame before a1b20 and 191e (254 draws into cascade 3);
+  cascade 3 has no empty texel (cascade 2: 18.5 %), houses and trees in it, but 8 kinds of program draw into it against 47
+  into cascade 2. Inferred: cars and props cast nothing beyond cascade 2; their noon shadow lies within metres of the ray's
+  start, where the march put 3 of 32 points. Not established: why cascade 3 answers near 0 at noon (191e's constants: only
+  a view's first 16 bytes are in the ops file). `nort_march`: 12 points over the first 16 m. Test: a car's shadow at noon.
+
+## 2026-12-13 C3NORT sky74: the outside's light a room takes is the sky dome's, not the view's; no settle
+- The user (c3nort72play): after fast turns the light on walls took too long to settle; wanted right at once.
+- Measured (rooms' cells line, room 289, noon): outside 5612 -> 5184 -> 4320 -> 6716 over 246-262 s, room_light 23.1 -> 22.4 -> 17.5 -> 28.4 with it; 5 s windows with turns 1.17-1.73 max/min room light, 1.10-1.56 outside; still windows 1.01. New `runlog.py light` line `sky74`: 90 % of windows 1.49 (72play), 1.50 (70play), 1.55 (65play).
+- Cause (code): `rc_sky_step` took the geometric mean of the rays 06bb cast that frame (the view's), eased 0.2 a frame outside e^0.18; every cell's day part, the day bins and 34fb's day share are per unit of it, so a turn moved the whole room, then it eased.
+- `rc_sky_put`/`rc_dome_step`: one pixel in four of 06bb's upward rays into 32 bins of way out (4 equal-area bands x 8 sectors; the day bins' free word); all bins move by the rays' mean of measured - kept of bins in view (at once from 0.03 log2, else that share, at least 0.05), a bin in view steps 0.1 to its own; the light is the mean over all 32 (unmeasured bins at their ring's mean). The room slot's mean takes a change over 2 % at once. RC_BAND gone; 0x1198-0x11a3 free.
+- Test `a_room_s_light_does_not_follow_where_the_camera_looks` (east/west 1.55x sky; turns within 5 %; twice the sky twice at once); `unseen_cells_follow_the_outside` by views. Inferred, open: a ring's first look about moves the light once (simulated 0.80 east then west); a pixel class's tint in the title's miss light (06bb bit 28 of t352 x +328) is not taken out.
+
+## 2026-12-13 C3NORT room73: a room's glass and light seen from outside judged as from inside (the facade)
+- The user (c3nort72play): from the deck the glass table and terrarium glared, right at once on stepping in. Measured, camera outside (60-100 s) against room 289 inside (105-140 s): room_mean 200-516 against 8-15, room_bounce 0-1518 against 36-71 (light report); b48d day_moved_back / day_moved 0.22-0.32 against 0.5-0.92, a room's ray's stored light about 1760 against 240; 36f0 camera_in 0 and room_tile 15k-22k of 3.6M-4.8M missed cells (tint 0.9 of the sky); aab1 room_sent 0.
+- Inferred cause: the camera gates. 06bb gave a room's pane in front of or over the depth buffer the open sky with the camera outside; 36f0/aab1 left a room's cells the sky's or the probes'; b48d's day rays looked up the deck's probes beyond each opening, which from inside are mostly out of view.
+- Fix: b48d puts the facade (per tile of 32 x 16, the farthest view depth where its ray to a room's pixel came through an opening of the room; the day bins' free word, emptied with their banks). Beyond it 06bb's panes, aab1's and 36f0's cells are judged as from inside; a window's pane stays the outside's. Outside, 06bb's room rays refuse hits on faces they lie behind; b48d's day rays take their bin as kept inside, no lookup beyond.
+- Counters: 06bb room_luma_x1024 (was over_by_light), room_rays and glass_in at 0xdd0 (were reflected_tested/old; room_rays the rays the room closes in, `gi_room_in`: no pane or water left the outside's, whose sky would read as the room's); 36f0 judged_in (was camera_in); b48d's check day_kept <= day_moved dropped. Test: `a_room_s_glass_seen_from_outside_is_judged_from_inside`; aab1's list test extended.
+
+## 2026-12-13 C3NORT fg73: one frame a present comes out of independent flip; DLSS-G kept on there, the windows over ours named
+- c3nort72play (measured): 37 WARN in 16 episodes (tries 1/2/3: 16/12/9); each first stretch had "FC feedback: 1" in it (15) or 1.3 s before (1); 21 of 28 off/on tries showed one frame again, each after 2.05-3.6 s held off (`gap_before_ms`); "Frame rate over 100 ms" (5) fell in no stretch.
+- "FC feedback: n" is `NvAPI_D3D12_SetFlipConfig`'s `flipConfigFeedbackMask`; 1 = `NVAPI_FLIP_CONFIG_FEEDBACK_NO_IFLIP` (Streamline's `nvapi.h`; sl.dlss_g `FUN_18005f130`: warned at the first bad answer after 30 good, "Achieved 'good' FC feedback state", an information, at the 30th good after it).
+- errors71's "a present over 100 ms after every switch-off" was ours: `fgsettle` kept no time while open, so the first present after a switch-off was timed from the gate's opening (25 of 25 held lines `over_100_ms=1`). `Clock::close` now times it from the switch-off's present.
+- `dlssfg::stuck_step`: out of independent flip (`streamline::no_iflip_for`) DLSS-G stays on (WARN "kept on until they are"); switched off only after 90 one-frame presents in it. Each flip feedback, "good" again (INFO, with the spell's ms) and each long stretch's end name the windows over ours (`windowwatch::over_ours`: foreground, overlapping uncloaked windows by process and class, monitor cover).
+- Inferred, open: what composes the window (an overlay, a screenshot tool's notice?). Tests: `fgsettle::tests::the_present_after_a_switch_off_is_timed_from_it`, `dlssfg::tests::a_one_frame_stretch_out_of_independent_flip_stays_on`, `streamline::tests::independent_flip_is_lost_from_a_bad_answer_to_the_next_good_state`, `windowwatch::tests::a_window_over_ours_is_named`.
+
+## 2026-12-13 C3NORT glass73: TR1's fill by the title's half size; a dim store takes this frame's light; no halved history
+- The user (c3nort72play): from inside, dark 8-16 px squares over the bay seen through windows (blinds' edges always,
+  the middle as the camera pitches). Measured (34992, camera in room 289, 170-465 and 500-720 s): `tr1_zero_out_after`
+  / `tr1_pixels` 0.001-0.012, after / before 0.68-0.91 (glass71's aim <= 0.3); 0.53-0.54 in the last two (outside).
+  The fill failed most where c3nort65play's (upscaler off) left 0.19-0.28; 70play and 72play ran DLSS 67 % (fg68).
+- Cause (code, inferred): `nort_now_fill` placed its rings by the light view's own size; the title reads its half-size
+  views by its constants' half size (_129, _130); views outsizing the frame put the rings elsewhere. Also the moved
+  fill halved the history and the title's 0.98 weight held such a block dark; dim stores were never counted.
+- tr1fill.hlsli: rings by the title's half size; `NORT_TR1_DECAY` 1; `nort_floor`: a lit store under 1/4 of this frame's
+  light's luma takes it. Counters: `tr1_dark_before` (0x1008), `tr1_size_differs` (0x1028) replace the samples' sums.
+
+## 2026-12-13 C3NORT shadow73: every distant ray the cascades leave lit is marched; a far step's swept depth is the caster's
+- The user (c3nort72play): driving, the sun's shadows end at the same distance as before shadow71. Measured, the shadowed
+  share per band (casc_hits - c3_shaded bounds cascade 2's): a1b20 at 08:00 (747-808 s) cascade 2 >= 46-58 %, 3 32-46 %,
+  past 3 (march) 4-8 %; 1782 at noon (345-436 s) cascade 2 >= 49-53 %, 3 0.4-0.7 %, past 3 2-4 %. The line is where 3 or
+  the march takes over. Inferred: cascade 3 holds no small caster (noon: nothing), the march came in only from 0.36 of it,
+  and its 10 m cap on a step's depth stepped over hills and blocks its 50-100 m far steps entered.
+- `lightshadows.hlsli`: cascades first, then the march for every lit ray (32 points); thickness 1 m + 5 % + the depth swept away from the camera.
+  Sums renamed: c2_rays c3_rays out_rays c2_shaded c3_shaded out_shaded c3_empty march_hits. Test extended.
+- Next drive by day: the three shares without a break (each >= half the one before); `c3_empty/c3_rays` near 1 at noon
+  says the title draws cascade 3 empty. Unconfirmed.
+
+## 2026-12-13 C3NORT settle73: a pixel a turn shows takes this frame's mean of its surface, not one frame of the probes
+- The user (c3nort72play): after a fast turn the light on walls and floors settles over a moment; wanted right at once.
+- Code: 34fb stores a pixel of no history (its place off the last screen: the strip a turn shows) as its new light came,
+  N 1, then 1/N; none of it was seeded or counted (resolve_young is the on-screen branch only). Measured: young pixels'
+  light lay 0.14-0.25 off their neighbours' mean by window (resolve_seed_off / seeded); turn71's far share 0.48-0.66.
+- `nort_now`: such a pixel and a young one (N <= 14, any hour, camera in a room, room tile) take this frame's mean of
+  their own and >= 4 places 16-128 px off in 8 ways (depth 10 %, normal 0.9, material bits 0x47); the seed's history
+  mean held within 1.25 of it. 0x478/0x638 now `resolve_unsettled`, `resolve_now` (were turn71's far pair).
+- Test `a_pixel_without_history_takes_this_frame_s_mean_of_its_surface`. Next play, fast turns indoors: now / unsettled
+  >= 0.9, unsettled - young > 0 (neither shows the settle); seed_off now compares with the surface mean. Unconfirmed.
+
+## 2026-12-13 C3NORT refl72: a room's floor by its instance this frame; water over its bed takes the title's miss
+- Floor (code, floor71's checker): 06bb's room came from b48d's map, a frame late: the band Jason uncovered read his tile
+  (outside) and could take the sky. 06bb's t243 is now the title's instance picture (b48d's table 4 +0xbe0, this frame;
+  its 7 inputs were taken, t243 was the unread two-frame bounce): `gi_in_room_px` takes the map's word over 25 places of
+  the same instance that showed the same surface last frame (t245), else the tile. No buffer input: `nort_rooms` stays b48d's.
+- Water (`l71/water-design.md`, measured there): `gi_over_depth` (3 x 3 nearest), `gi_open_of`: over the bed it is open.
+  `GI_REFINE` 3 halvings of a far step's hit (islands smeared up). Counters `over`, `over_by_light`, `tile_overruled`;
+  `uncovered_sky` leaves out water (its bed's last depth made every water miss one: refl-check).
+- Tests `a_pixel_s_room_is_its_instance_s`, `a_surface_over_the_depth_takes_the_title_s_miss`, `a_far_hit_is_refined_by_halving`.
+  Next play, deck: `uncovered_sky` / misses near the inside level, `tile_overruled` > 0; bay: `over` / rays >= 0.5, closed < 0.03.
+
+## 2026-12-13 C3NORT room72: a room seen from outside takes the room's light, not the house front's
+- Measured (c3nort70play, before the store scale): camera outside (60-125 s) room_mean 517-1377, room_bounce 767-2178;
+  in room 97 2-30 and 32-72. b48d, stored per room ray, 70-101 s (scale 0.0039): day rays 1.94, fills 0.98, hits 0.12
+  (64/32/4 %); 162-192 s inside 0.28, 0.05, 0.01 (~0.0095). Outside 65 % of day rays from the probes beyond, inside 8 %.
+- Cause (code, inferred): from outside a room's rays run behind the house front; the march met its sunlit face; the
+  view's mean took those hits and the sky; cells learnt only inside, so the fills took that mean (outside's light).
+- `rc_hit`: a hit on a face its pixel lies behind is none (room's cell or mean); the mean takes hits on rooms'
+  surfaces only (no sky); `rc_learns`: outside, rooms' pixels but a portal's teach the cells. `room_behind` at 0x80.
+- Test: `a_room_seen_from_outside_takes_the_light_it_takes_inside` (30 before, 0.3 inside). Day rays unchanged: 497 of
+  the outside's 777 decoded a room ray, so room_bounce outside stays some 14x inside's until they are (room-check).
+
+## 2026-12-13 C3NORT lamps72: lamps and local lights cast shadows with ray tracing off; a receiver does not shadow itself
+- Cause (code): the five CS_TraceShadowRays files' march never ran (the depth's signs until shadow71, then held off by
+  `NORT_LIGHT_MARCH`): every lamp ray a miss. c3nort70play has no count of them; cap62off/on (noon) no dispatch.
+- The march takes the title's ray as is (07c9: origin 1-5 cm off along the normal, t max to the light's sample point
+  less its radius), 16 points to a tenth short of the light. New: a hidden point whose depth lies on the receiver's
+  own plane (raw depth affine around the origin's pixel, read once, at the first hidden point) is no hit; without it a
+  grazing ray over a floor hit within a pixel of its origin (card test, 64 px). Define removed.
+- Counters: afeea's block 0x1140 (no ray in c3nort70play), declared alike by the five; the set takes such a block as
+  shared. Test: `a_lamp_s_ray_is_shadowed_by_what_stands_between_only`. Next play, at night indoors: `hits` / `marched`
+  > 0, `hits_at_origin` / `hits` < 0.1. Unconfirmed.
+
+## 2026-12-13 C3NORT glass71: a miss on a pane reprojects at the pane; the fill reaches 8 half texels, not 32
+- Picture 19 (c3nort70play): bright and dark 16 x 16 blocks on the glass door. Measured: room 97 130-255 s
+  `tr1_zero_out_after` / before 0.72-0.84; `tr1_miss_samples` / `tr1_pixels` 2.3-2.9; cap62off (the phone indoors at noon, not
+  the door): 94 % of the layer's half-size distances -1 (miss), 0.02 % above 0; cap62on 39 % and 57 %, 53 % unlit.
+- Cause (inferred from 34992's code): history reprojects at the four samples' shortest distance + the pane, a miss
+  10000, so off the place was the far scene's; moving, it left the pane, the +96 mask rejected whole blocks, and
+  glass69's rings up to 32 carried one far light over them. Now `nort_miss_t`: 0 for a pane >= 1 m off (10000 nearer,
+  the held phone); rings 1-8. `tr1_no_history` now counts every layer pixel. Test: `an_empty_alpha_sample_takes_this_frame_s_light`.
+- Risk (inferred): glass 1 m or more off that moves with the camera (the player's car driving) now reprojects as if
+  still; watch `tr1_zero_out_before` / `tr1_pixels` driving (c3nort70play 314-650 s, outdoors: 0.001-0.006).
+
+## 2026-12-13 C3NORT errors71: no host copy reads a taken buffer; asks of gone buffers do not hold a take; the one-frame WARN says its stretch
+- c3nort70play 116 s ERROR (measured): `shadow.rs` `copy` read 0x15c7ea140+89644 of the window 0x15c400000 over seven taken buffers. Cause (inferred): `Batch::add` joins a submission's asks of a window into one span. `Shadow::copy` now copies `regions::outside_taken` only.
+- 2 WARN "taken under a window ... may not have run" (530, 623 s, measured): every ask in flight was `draw.rs` `heap_pass` after the let-go of that very range, in its frame, 2 and 6 frames before the take. `judge_take_gone`: such asks, at most `ASK_FLIGHT_FRAMES` after the let-go, give INFO `taken_after_gone_asks`. The title frees the memory through `gbuf_release_parts` from the present's 8-slot ring (`FUN_1424846d0`).
+- 18 WARN "one frame a present" (measured): 7 of 8 episodes began within about 3 s of "FC feedback: 1", one after "Frame rate over 100 ms". After every switch-off a present took over 100 ms. The cause is open: the WARN now carries the stretch's presents by kind, gaps, and Streamline's pacing warnings before and in it (`streamline::pacing`).
+- Tests: `regions::errors71_tests`, `shadow::c3errors_tests::asks_of_gone_buffers_do_not_keep_a_take_in_flight`, `streamline::tests::pacing_warnings_are_told_apart`, `dlssfg::tests::a_one_frame_stretch_adds_up`.
+
+## 2026-12-13 C3NORT phone71: a screen is backlit: the picture shows it as at noon at any hour
+- Pictures 22, 23 (c3nort70play): the phone at 00:00 by lamps dimmer than at 12:00. Measured: room 513 88.5 at 12:00
+  (EV -7.34), 0.012 at 00:00 (EV -0.66); lm_floor_after / lm_floor_before 0.55 (192-222 s), 0.24 (680-711 s).
+- Cause: the picture shows weight x 2^EV (6a62's exposure e is the 1 x 1 texture at table 0 +3136, x = 2^y, y the EV:
+  cap62off 0.01658 = 2^-5.914); the weight follows the room, the exposure stops at EV ~0: night 0.39 of noon (inferred).
+- lightmix.hlsli `nort_lm_backlit` at both lists' weight: within 3 m of the camera (camera-relative place: record +0
+  plus table 1 +256 +192), or in a room, at least W(K x 88, 2^-7.335) x 2^-7.335 / 2^EV (K the branch's, as the lift's),
+  at most 2.2. lm_amb_zero and lm_fading became lm_near and lm_backlit; lm_floor_after counts only emitters at the floor
+  before too. Next play, phone out at night: lm_backlit / lm_adaptive near 1, floor_after 0.
+
+## 2026-12-13 C3NORT shadow71: the distant march runs (the depth's signs); it comes in before cascade 3 fades
+- Pictures 20, 21 (c3nort70play, day drive): a line at a fixed distance past which shadows end. Measured: a1b20 march_hits
+  0 of 479,776,888 rays (outside 111,526,128), 1782 0 of 201,916,096, e8c9 0 of 28,564,345: no march ever hit.
+- Cause (code): the depth is reversed (sky 0), so b8 < 0 and b12 + 1 - d < 0 (07c9 `_958` > 0 as is, a1b20 its |.|); the
+  march asked `near_ > 0` and den > 0, so `c.ok` was false and it returned at once. Shadows ended at cascade 3's fade.
+- lightshadows.hlsli: lin = |b8 / (d1 - |d|)|, near |b8| / max(|b12|, |d1|); the march's weight over 0.36-0.42 of cascade
+  3 (191e's order: distant in, then the cascades' fade 0.42-0.48). The local lights' march stays a miss (`NORT_LIGHT_MARCH`).
+- Counters (same block): screen3 is `c3_shaded` (added last), march_hits only rays outside the cascades. Unconfirmed until
+  a day drive shows march_hits / outside > 0.05, at least half c3_shaded / in_c3, and no line.
+
+## 2026-12-13 C3NORT turn71: a fast turn's wall patches: the seed's far rings only behind him
+- The user (c3nort70play, day, room 97/513): after a fast mouse turn blotchy lighter patches of a few hundred px on the
+  walls, an even darker wall once settled. Code: ghost59's rings of 256/512 px seeded any young pixel whose 16-128 gave
+  none, by depth within 10 % alone: a wall the turn shows (history's place off the screen, or refused as the camera moved)
+  took another surface's light (window side, sunlit floor) for 14/15 of its first frame, held at 1/15 a frame. Inferred:
+  the run has no turn split (seeded/young 0.34-0.99, seed_off 0.15-0.22 by window); b48d's fills, hits and days alike.
+- 34fb nort_seed: 256/512 only where the last frame hid the pixel's place behind something nearer (its last depth there
+  under 0.9 of its own: him); else its new light as it came. Counters resolve_far_refused, resolve_far_share_x1024 at
+  0x478/0x638 replace ghost58's strip pairs. Next play, fast turns by day: refused > 0, share / refused over 0.55
+  confirms (noise alone 0.50-0.52); under 0.45 the raw new light was the brighter: the fix is wrong-way, look at b48d.
+
+## 2026-12-13 C3NORT floor71: a room's floor seen from the deck reflects the room, not the sky where he just stood
+- The user's video (day, camera on the deck): bright grainy streaks on the room's floor in the pixels he just uncovered;
+  gone a few steps inside. Cause (code): 06bb's `gi_in_room_tile` closed a room's surface in only with the camera in a
+  room; outside, the test by light decided, and `gi_guide` (room off) gave a just-uncovered pixel his light (outdoor),
+  so it opened to the sky's miss light, raw where the title's denoiser has no history. Measured (c3nort70play): every
+  window with the camera outside has `room_closed` 0 (70-131 s, 314-650 s) while the meter shows rooms' surfaces.
+- Fix: the tile decides wherever the camera is (1 m rule only in a room; a pane in front, `gi_front`, by the camera's as
+  before: shop windows); 06bb's guide never takes another surface's light (beside on its plane, else none); a room's
+  surface with none takes the room's mean. Counters `room_closed_outside`, `uncovered_sky` (were `_luma`/`_bounce_x1024`).
+- Next play, deck into a lit room: `room_closed_outside` > 0, `uncovered_sky` / misses as low as inside. Unconfirmed.
+
+## 2026-12-13 C3NORT fg68: frame generation brings the layer's upscaler; the gate says what holds it; Reflex renumbering ends
+- Cause (c3nort65play, measured): `upscaler=off`, so the title ran its own TAA2 and made no FidelityFX dispatch. Frame generation takes its inputs only from the layer's answer to that dispatch (`dlssfg::dispatched`), so the steady-frames gate never opened (asked at 394 s, nothing to 1088 s), and nothing logged why.
+- A: while frame generation is asked for, `dlss.rs` `upscaler_for` answers the title's own with DLSS, else FSR, at `upscaler_mode`, by the frame reset. Switched off, the title's own comes back by the same reset. settings.ini is untouched, and the menu texts say so.
+- B: `fgsettle::say_held` logs every 10 s while frame generation is asked and the gate is shut: the presents by kind (no_inputs, pipelines_being_made, over_100_ms, kept; they add up) and the upscaler answering. It reads that upscaler without fixing it (`in_use_said`).
+- C: `reflex.rs` `renumber`: an out-of-order present carries last + 1, and the counter moves past the frames in flight (`IN_FLIGHT` 6). Until now it took the counter's next number, and every later present was renumbered (34,400 in c3nort65play).
+- Tests: `dlss::tests::frame_generation_brings_the_layers_upscaler`, `frame_generation_off_gives_the_settings_choice_back`, `fgsettle::tests::held_presents_add_up_by_kind`, `reflex::tests::renumbering_ends_with_the_frames_in_flight`. Unconfirmed until a play shows the `for_frame_generation=true` line, the FidelityFX context and "frames are steady".
+
+## 2026-12-13 C3NORT shadow70: the distant sun shadow takes the title's cascades before the march (the red line)
+- With ray tracing off the sun's shadows ended at a fixed distance. Code: 191e takes cascade 3 only where word 140 is
+  not 3 and multiplies by the distant trace past 0.36 of cascades 0-2, exactly the pixels a1b2/1782/e8c9/afee trace;
+  the screen march finds little there. Captures cap62on/off: cascade 3 drawn in both, before the shadow list.
+- lightshadows.hlsli `NORT_DISTANT_CASCADE`: cascade 2 where it holds the ray's end, else 3 (191e's atlas at t240, the
+  program's own constants at table 5 +0x180), shadowed with chance 1 - lit; the march past cascade 3, blended in over
+  its fade 0.42-0.48; night or no atlas: the march. Counters 0x1080-0x117f (8 sums a file; adds in the sums' order).
+- COUNTS_BYTES 0x1180: the cells' head 0x1180, hold 0x11b4, kept lift 0x11b8, cells 0x11c0, day bins 0x411c0
+  (STATE_BYTES 0x4b1c0); 34fb's loads and the tests' pins with them. Unconfirmed until a day drive shows screen3,
+  in_c3 and casc_hits and no line.
+
+## 2026-12-13 C3NORT glass69: TR1's black stores beside a moving frame take this frame's light, not the history's place
+- Pictures 17, 18 (c3nort65play, off): dark blocks of about 16 render px beside the glass door's frame bars, moving.
+  34992's counters (30 s lines, 528-1078 s): 2.26-2.93 of 4 gathered samples per layer pixel are misses with no light;
+  before / pixels 0.002-0.008; after / before 0.017-0.60 (0.186-0.284 in the last three windows); checks passed.
+- Code (inferred): the title rejects its history per 16 x 16 block of last frame's layers (table +96); a miss
+  reprojects at 10000, so glass beside a moving bar loses its history in 16-px steps; phone63's fill read the history
+  at the pixel's own place (the bar's 0), which stays on the screen as the scene moves: the trails.
+- tr1fill.hlsli `nort_fill`: this frame's half-size light of the same pane (10 % in depth) on the nearest ring of
+  1-32 texels x +704 words 0 and 1 (the filter's and the store's scale), else the reprojected history, halved. Counters
+  tr1_fill_now (was tr1_history_fill), tr1_fill_history at 0x1038; after + now + history = before.
+
+## 2026-12-13 C3NORT phone67: the phone's screen takes the room's light at any hour (lamps at night)
+- The user: at 19:00 indoors with lamps on the screen went back to the game's dim value. phone65-66's lift was day x
+  room luma, and night (day's share < 0.01, a factor copied from 34fb's seed gate, no reason of its own) faded it.
+- The room's light is the room's at any hour: the cells take the lit picture (t240, lamps included) as day x outside
+  + lamp, and rc_take's mean uses this frame's outside light (c3nort65play room 225: 3.0 at 12:00, 0.024-0.08 at 19:00).
+- lightmix.hlsli: lift = room luma (K 1 cache, pi SH), no day factor or night fade; hold and outdoor fade stay. A
+  noon-learnt room does not lift to daylight at night: the day part follows the outside, the lamp part keeps < 0.25
+  (unseen_cells_follow_the_outside, lamps_by_day_...); the view's mean (< 6 cells) catches up in about 1 s (inferred).
+- Next play, indoors at 19:00 with lamps, phone out: lm_raised / lm_adaptive near 1, lm_floor_after / lm_floor_before
+  < 0.01; outdoors lm_raised 0 after the 60-frame fade.
+
+## 2026-12-13 C3NORT phone66: the phone's screen keeps its lift (no black flicker)
+- c3nort65play: the phone bright by day but flickering black; lm_floor_after / lm_floor_before 0.034, 0.010, 0.004
+  by day in room 225 (frames whose own lift failed), 0.48 / 0.32 at 194-254 s (outside's light 0.025, clock 19:00).
+- lightmix.hlsli keeps the lift (day x room luma) at u252 0x10b8 (free in the cells' head), stamped with group 0's room
+  slot frame (b48d's bind) by 6a62's first group. A frame without its own (unknown room or sky, no room light) takes it
+  120 frames, then it fades over 60; known outdoors or at night (known sky) it fades over 60 at once. The far-jump bit
+  no longer stops the lift. Nothing kept: the title's. Counters lm_held, lm_fading replace lm_*_lit_x1024 (0 all run).
+- Next play, phone out indoors by day: lm_floor_after / lm_floor_before < 0.01, lm_held > 0 where frames lose it.
+
+## 2026-12-13 C3NORT phone65: an adaptive emitter by day in a room takes the room's light (the phone's screen)
+- cap62off/on: the phone's draw 909d7b7af414d9e0 multiplies its emissive by the palette 6a62009bc6a4146e writes; an
+  adaptive emitter weighs base x max(0.0002, 2.2 x t(L)), L the ambient luma (cache x 1/pi, or b957's SH); off, a
+  room's cache holds about no light: the floor, 0.17 against 51.8 (302x).
+- New file from the run's translation (Cache\shaders f7\0abaf623..., PSV0 equal): by day with the camera in a room L
+  becomes max(L, K x day x the room's luma) (lightmix.hlsli; K pi on the SH's branch, 1 on the cache's, from the
+  units of b48d's miss light and 34fb's store scale: inferred; only the picture against rays on checks it). Else
+  the title's, bit for bit. Counters lm_* at 0x1040: COUNTS_BYTES 0x1080; cells' head 0x1080, cells 0x10c0.
+- Next play, phone out indoors by day: lm_raised / lm_adaptive > 0 (0 outdoors, at night); lm_floor_after /
+  lm_floor_before <= 0.5.
+
+## 2026-12-13 C3NORT phone63: the phone's glass takes its history where TR1 would store black
+- cap61 (frame 7345, off): the glass a5d8 adds 34992f2b65a789a5's packed light (0x1340), 0 at all 296 specks.
+- The brief's cause (`!(0 < _1257)`) cannot fire for a pixel with a layer: _1257 adds the layer's depth; a word
+  0xFFFFFFFF is distance 0 there, a negative distance 10000. The zeros come from the blend: no sample with light
+  (b795's give-up: distance 0, light 0; d2b1 class 0; 06bb's misses, -1) and no or a black history (inferred).
+- New file from the run's translation (Cache\shaders entry, PSV0 two bytes off the offline one): where a layer pixel
+  would store black it stores the lit 3 x 3 mean of its history, decoded and scaled (tr1fill.hlsli). Counters
+  tr1_* at 0x1000: COUNTS_BYTES 0x1040, the rooms' cells' head moved to 0x1040, cells 0x1080, day bins 0x41080.
+- Next play, phone out indoors by day: tr1_zero_out_after / tr1_pixels near 0 with tr1_zero_out_before > 0.
+
+## 2026-12-13 C3NORT phone60: see-through cells within 1 m of the camera in a room take the room's light
+- The user's pair (pictures 13, 14): the phone indoors at noon is dark with black specks with ray tracing off,
+  readable with it on. The phone's glass is a see-through surface: with it on its gather ray hits the room; off,
+  36f0 removed its cells (light 0 in CS_ShadeAlpha, label_10E44) or dimmed them to 1/31 of the sky's.
+- Now (always on): a missed cell within NORT_NEAR_ROOM (1 m) before a surface is in the camera's room whatever its
+  tile, and takes its own bounce light, else the light beside it, over the sky's (gi.hlsli nort_near_tint, the
+  off-tile formula). aab1 sends such cells to 36f0's list; 06bb's gi_in_room_tile counts them. Counters near,
+  near_own, near_t_x1024 (36f0). A run must show near > 0, near_own/near >= 0.95, the screen readable.
+
+## 2026-12-13 C3NORT ghost59: the day light steadied at its source (b48d D1/D2); the seed through quick turns
+- c3nort59play (pictures 11, 12): copies only on quick turns; blotchy glow on Jason's tank top. Captures: the new light
+  swings 0.10-0.23 (16-24 px) and 0.17-0.35 (100-200 px) frame to frame by day; Jason (title class 1) never settles.
+- D1: a day ray takes its cone's share of the opening (no yes/no flip at edges). D2: the outside's light a day ray
+  looks up is kept per opening x 16 directions (roomcells.hlsli rc_day_*, state 0x41040-0x4b03f), per unit of the
+  outside's light, EMA as the cells; reset on a new opening or a far cut. Counters day_edge, day_kept, day_kept_off.
+- Seed: far cuts (> 4 m, openings.rs FAR) alone stop it; places of 1 frame count; of the pixel's title class; rings
+  256/512 where 16-128 give none. Phone: exposure line in every play (EV's held seconds); its dark screen open.
+- A run must show: day_kept/day_moved high by day, resolve_seed_off/seeded from 0.22 to <= 0.10, across/pairs to 0.50.
+
+## 2026-12-13 C3NORT blocks58: glass blocks over the sky; aab1 keeps a cell with the sky behind it
+- The user's 7.webp (night, room 129, glass door): blocks of the room map's 128 x 64 tiles, only over the sky through
+  the pane. b48d writes no tile without a probe, so tiles over the sky keep stale room bits; aab1 then sends their -2
+  cells to 36f0, which gives a cell before the sky the open sky at full tint. Inferred from the code; 06bb not_marched 0.
+- aab1 reads the scene's depth (t241, else t242, as 36f0) and keeps -2 where it is 0 (`room_sky` at 0x760, was `other`).
+- A run must show: aab1's t241/t242 lines bound; `room_sky` > 0 indoors with sky through glass, 0 outdoors; 36f0's
+  inside and kept-sky counts fall; no blocks over the sky when the camera moves.
+
+## 2026-12-13 C3NORT ghost58: the seed's prior by the pixel's age; a cut, not the outside's light, stops it
+- c3nort58play/58play2 and the user's 6.png (08:00): a pale outline kept. The copies are 34fb's per-pixel age contours
+  (block sd 0.18-0.33 over 16 px, 0.04-0.13 over 256), not a frame-wide error; ghost57 left 1/(4N) of the first frame's
+  light, and holds after jumps of the outside's light left 13-27 % of young pixels unseeded (58play2).
+- Prior = day x (most/N - 1): by full day a young pixel's new light enters at 1/most, as a settled pixel's. The seed
+  stops only on a camera's jump or an unknown sky (bit 1 of b48d's hold word). Toy model k-steps 0.003-0.009 (57: 0.019-0.048).
+- `resolve_seed_off_x1024` grows (my "falls" was runlog grep cutting lines). New: `resolve_pairs`, `_across_above` (0x478/0x638).
+- A run must show: by day seeded/young >= 0.95 with <= 1 cut a window; across_above / pairs <= 0.53 (57: 0.56-0.62); at
+  19:00 and night seeded 0; a day F7 capture k1 <= 0.02.
+
+## 2026-12-12 C3NORT ghost57: the shadow images behind Jason found in 34fb; young pixels seeded by day
+- The user's F7 captures (c3nort57play: 4188/4735 OFF, 5075 ON): copies of his outline on bright walls lie on 34fb's
+  frames contours, first in its output (contour/mid 1.40/1.66/1.25; depth, albedo, 1171/3811 flat), OFF too. Each
+  strip he uncovers keeps its first frame's new light at 1/N; by day it swings 9-15 % a frame (the k = 1 steps).
+- `nort_cap` replaced by `nort_seed`: by day (prior 3 x day share; none at 19:00, sky 0.12-0.15, nor while b48d's hold
+  word says a cut), a growing or reset pixel of N <= 14 takes (3 x mean + new) / 4, mean the N-weighted history of the
+  places 16-128 px beside it with N >= 2. Modelled on the captures: k = 1 steps 0.034-0.046; a soft 7-9 % band follows.
+- A run must show: by day `resolve_seeded` / `resolve_young` >= 0.95, `resolve_seed_off_x1024` / seeded 100-135; at
+  19:00 seeded 0 with young > 0; a day F7 capture k1 <= 0.045, k2-k6 <= 0.03 (floor 0.013). Dusk (sky 4-40): no run yet.
+- Not done: 34fb's new light (placed f67, s1+120) has no raw in a capture; b48d's near-Jason halo (5075).
+
+## 2026-12-12 C3NORT: frame capture without diagnostics (the capture build)
+- A feature `capture` (diagnostics includes it) carries F7, `frame-<n>-ops.txt`, target dumps and cells;
+  `probes\Build.ps1 -Capture` builds release code with it (`--profile capture`), the rest of diagnostics off.
+- Outside a captured frame a command asks `capture::armed` (a load or two); the key's line is at info.
+- Left to diagnostics: draw bytes, the black-frame probe, the lines of dropped draws, barriers, waits and
+  the title's region copies (replay.md "The capture build").
+- Why: the diagnostics build ran 4.2 fps in the world (c3nort54off; release 32.9): with DRED on (Run.ps1)
+  it writes every draw's op text, and its content checks hash title memory each frame. The capture build
+  ran 43 fps (c3nort55off). Scripted keys can count from the load (`VICTORY_KEYS_FROM=load`).
+- The trail runs c3nort55off/56off showed no trail (young/settled 0.81-1.30); 34fb's `nort_cap` held 17 %
+  of young light at noon and at 19:00 alike: not trail-specific, still unconfirmed.
+
+## 2026-12-12 C3TAKES: window asks before a take name their caller and order
+
+- c3ready1's one WARN kind, "a buffer is taken under a window ... asked for its bytes in frames
+  whose lists may not have run", 7 times: each ask was exactly a buffer let go in its frame, and
+  every line named `host.rs` `buffer_copy_watched` as the asker, so no run could say whether a
+  draw read it or a view was made again. The lookups pass their caller on now, let-gos are
+  numbered and the asks ordered against them ([card-memory.md](../topics/card-memory.md)
+  "Windows asked before a take"). Measurement only; no fix until a run names the asker.
+
+## 2026-12-11 C3NORT ghost53: the resolve holds a young pixel to its settled neighbours (noon trail candidate)
+- Refuted from the code: the bent cones (1171, 3811) are made each frame from depth and normals, no ray input, no history.
+- Measured (c3nort50off, 164-194 s): 97 % of b48d's room fills take a cell (no own light, no test); refused hits 72 and
+  test-2 rays 1,184 a frame of 138,600 (the tests run in even windows only: at most twice that while they run). b48d's
+  own substitutions for a surface just uncovered are too few for 2-5 times.
+- 34fb with its flag: a pixel of 6 frames or fewer, below its class's most, takes its new light at most 1.25 times the
+  brightest history 16-128 px beside it (depth within 0.1, 8 frames on). Counted at 0xde0 (`resolve_held*`,
+  `resolve_kept*`), where b48d's young count was (retired). A cause after 34fb it cannot touch. Candidate; not yet run.
+
+## 2026-12-11 C3NORT ghost51: one lookup for every day ray, the resolve in linear light (noon trail candidates)
+- The user's picture during c3nort50off (kitchen, noon): nested outlines behind Jason, the place just left brightest and
+  grainy, darker step by step. First seen in c3nort48off; no earlier noon run with ray tracing off had him walking
+  (47off: the idle camera), so whether it came with noon48 is not known.
+- Measured (c3nort50off, b48d's counters, camera in room 225): moved day rays 0.08-0.63 stored, kept ones 3.5-12.6; the
+  kept rays, about 1 in 1,100, carried 22-28 % of the room's light in the 112 s and 143 s lines (fireflies). Inferred
+  (dxc_xs of da2f): cells the camera does not face are not asked for, so beyond such an opening no probe stands.
+- Now every day ray takes one lookup; where the probes beyond give nothing, the second try is the pixel's first-try point.
+- 34fb (the resolve) in the set: with its t245 bound, the camera in a room and a room's tile, it blends linearly, not in
+  square roots above 1 (a model: 0.60-0.86 of the mean settled at noon). Candidates; not yet run.
+
+## 2026-12-11 C3NORT ghost49: the last frame's light only of the same surface, ray tracing off (a candidate)
+- The user, run c3nort48off: ghosting on Jason while moving, "Trail behind him". Stills 6 s apart cannot show it.
+- From the code: our reads of the last frame's light had no test of what stood there then; the title's own screen trace
+  cb6adcc6da2613ff has one (1/16 of the depth). t243 is the texture 34fb51b8a0312e82 last read, not the one it wrote.
+- The march, the cells and the fills of a room's pixel now test against the last frame's depth (t245) and take the same
+  plane's light beside it, the bounce light comes from the history's other texture (t246, `pair`).
+- The stills' strips are brighter than floor and figure (6-29 %): old light of him would darken them; not the trail's fix:
+  it stayed in c3nort50off (the user's picture; whether these inputs were on then is not known).
+- `young_luma` over `young_beside_luma` (c3nort50off 0.41-0.82): just uncovered (`gi_guide`: same surface, 1-2 frames,
+  12 or more beside on its plane) darker than settled, against 34fb's square roots; unexplained (t246, t247 one frame's?).
+  Left out: reflections' hit distance and motion, march hits' moving signal, the sky at the march's end. Not run-confirmed.
+
+## 2026-12-11 C3READY: LarpCeption's ready-first recording and job workers at normal, measured
+- Read at a521335 ([dropit-ports.md](../topics/dropit-ports.md) "From LarpCeption"). Cuts `ready`, `level`;
+  the crash recorder off unless asked for. Their storage workers below normal are left out.
+- An item's counter is a broadcast a job sets (`FUN_1400317f0`), not one item's permit: a rule built on
+  the latter would have kept the heaviest lists back; caught by its own tests.
+- Taking ahead only with 4 or more of the 11 shared 256 KiB command segments left: one late item could
+  otherwise wait for segments the earlier ones give back only when submitted.
+- c3ready1 (states every 5 s, `Run-Bench -Windows`, `runlog.py windows`): `level` -1.75 +-0.96 ms,
+  `ready` +0.12 on top (+-1.5 by shuffling the labels). The recording's wait fell 7 ms, the frame did not.
+  `level` is on by default (the user), `ready` off.
+
+## 2026-12-11 DropItLikeItsHot read for frame-time ports (nothing ported)
+- Its 1.3.2 (2409bb1) and commits read against our main; the list: [dropit-ports.md](../topics/dropit-ports.md).
+- First: the heap pass ahead of the frame, small copies from standing heaps, the fed heap written in place,
+  the heaviest recording items first, and the thread set, raised priorities included (the user).
+- The title's own code (`FUN_1443c38a0`) lets items that wait on nothing be queued in another order.
+- c3beat1 read again: with `long+pace` lighting ends the span alone for 1.1 ms (8.3 without, c3paths1), the
+  submit thread is as long as the span; 530 heap passes of 16 ms or more in 4.5 min, half of it making copies.
+
+## 2026-12-11 C3NORT: a room's light kept by cells in the world (`roomcells.hlsli`), ray tracing off
+- Cause: the one mean of the view's own rays followed the view: 0.022 to 3.5 in one room at 19:00 over the idle camera's
+  cuts (c3nort45off), 190 to 460 at noon (46off).
+- A model of a room refused: the first design's drop rule (units with the exposure in them), means of logarithms, walks by
+  fixed steps (5 times too bright at a lamp), a ray taking the cell it leaves (0.42-1.97 of true by view).
+- c3nort47off: evening and night near ray tracing's pictures; over cuts at 00:00 1.6 times, at 19:00 9 (a lamp counts
+  once seen); cells seen again within 1.25 times: 104 of 413 (0.8 was asked). Its first seconds of noon had no daylight.
+- Confirmed there: the dark room whitened the windows (same view: EV -2.7 to -6.0, white 4.6 to 1.3 % as daylight came).
+- c3nort47on (the meter with rays): noon's room 22 of bounce light against 26 off, EV -5.97 against -6.02.
+
+## 2026-12-11 C3NORT: daylight into rooms with ray tracing off: the title's own portals as openings
+- Measured (c3nort45off, noon): 91.9 % of 84.7 M room rays filled, at 0.098 against 15.0 outside; the mean 594 to 0.7 in
+  about 8 s. Correction: it does not settle at what the lamps sustain; noon's is 25-38 times 19:00's, the same lamps.
+- Correction: indoors 191ecaed66eea3b1 is bound and gets no groups, so the cascades' constants were never copied and the
+  marched probes held pure sky. b48d copies them now where 191e does not run.
+- b48d: a ray out through an opening (an enabled portal between a room and room 0) takes the outside's light; frames at an
+  opening take the room's; hits beyond one leave the mean. 06bb: a room's tile is closed in however bright.
+- New: a meter of the light on the screen (both modes), the exposure's log, `LARP_NORT_OPENINGS_AFTER`, `runlog.py light`.
+- c3nort46off: noon's room mean 460-470 (45off 0.55-0.85), windows see-through. No part without: the room came at 41 s.
+- Correction: a HIGHER EV is a brighter picture (the multiplier is the white level: 6.5e4 outside at noon, 44 at 19:00).
+
+## 2026-12-11 C3NORT: rooms with ray tracing off: the specks' own cells, the room's light late, white frames
+- Measured (c3nort38, 44in): the specks stayed; 12 steps of 100,000 rays took one ray in six of 7.2 M put; pixels of no
+  room 9.69 of bounce light against 0.23. Not yet run: all below; that the -2 cells and the frames are these is inferred.
+- aab1's -2 cells are lit from the primary probes and never reached 36f0; now listed indoors (its file, the room map).
+- dxc split `WaveActiveCountBits(ok)` over the branch on ok; count and light are one sum now; 16,000 rays a step of 0.25.
+- b48d: rays of no room's pixels that go into a room take its light (a march step before its surface, or the portal).
+- The camera's room comes from the title's constants: b0095eb50222e808, not 23d507cbb6a22e86 (the same block, but the
+  title's FUN_1414681a0 sets byte 0x8c and the room only for the last step). 0x1fff outside, so byte 0xc0 tells indoors.
+- `VICTORY_CLOCK_STEPS` (gameclock.rs) changes the time during a run (topics/workflow.md).
+- Dropped: a cap in 2561 alone (cabb also lights sprites), a jump-and-rest state machine for the mean, the ray's last step.
+
+## 2026-12-11 C3NORT: the primary probes' rays marched through the sun's cascades (3592), hits ask for their cells
+- Measured (c3nort42off): b58e's march works (46 % hits, 6.0 m) and the white balance did not move (t11 14.0 kK, 41off
+  the same): it, and b48d's misses, read the primary cache, whose gather 3592 still missed every ray.
+- From 2fe0's ISA: inside the levels a hit takes light only from irradiance-cache cells, made where a gather's hit asks.
+- Now 3592 marches as b58e does (distance, record with the probe's region) and both ask for the title's cell
+  (icact.hlsli; its test runs the title's own block beside it). Counters: 3592 at 0x640, with what the cells were
+  before; f607's probes by list; 191e's texel (0,1) in place of (1,0)'s bins.
+- From 23d5's ISA: a hit between a probe and the camera drops the probe; none left is 6500 K (`eye_blocked`, `t11_5k_7k`).
+- Run c3nort43off/on: t11 14.0 to 9.7 kK (on 7.8), LUT b/r 0.870 to 0.905 (on 0.930), sky B-R +12.7 to +23 (on +30).
+  Open: t11 wanders 600 K in a window (on 25-40); `ic_none` is 1.00 on as well, so the `ic_*` counts read wrong.
+
+## 2026-12-11 C3NORT: the irradiance cache's rays marched through the sun's cascades (b58e)
+- Measured (c3nort41off): 191e's white-balance probe estimate >= 13 K in 100 % of reads (on: 7-9 K in 43 %), LUT
+  centre b/r 0.870 (on 0.899); shade too bright and blue. Inferred from code: b58e's misses give a53a only sky.
+- Now b58e marches a missed ray through the cascade atlas (icmarch.hlsli, t240 as f607): an entry (lit to shadow)
+  or exit (shadow to lit, an underside) within 0.5-3 m is a hit, a wave's ground plane for rays ending in shadow;
+  its t into the distance tile, a surface record (atlas normal, grey 6/31, region 0) at +320. Counters at 0x580.
+- Picked over a screen march with a statistical fill (virtual occluders in the probe distances, flicker) and
+  AmbientMap SH for misses (visibility one scalar per column, needs a run's translation of a53a). Run c3nort42off: above.
+
+## 2026-12-11 C3NORT: the replacements' counters in the card's memory, two copies read back
+- Measured (c3nort40on/off, LARP_CARD_TIMES): off, b48d48f8304e5bd3 4.49 ms a frame (2.18 in c3nort13b, before the
+  room mean, indoor share and more counters); graphics queue 27.60 off, 23.47 on. That ~34 64-bit atomics a wave
+  in system memory over the bus; run c3nort41off: b48d 0.154 ms, graphics queue 20.96 off against 25.64 on.
+- Now a committed buffer in the card's memory, `globallycoherent` in the shaders, the shared state read once a wave;
+  each second an early and a late copy (a copy-to-copy barrier between) into the pair the newest landed does not
+  hold; checks read left sides early, right late. `lost` copies counted; no first copy in 5 s is INFO, then WARN.
+  A copy behind a legacy UAV barrier read wrong sums on the card (its test); an enhanced global barrier reads them.
+- 191e also counts the white balance's estimates by 2000 K bins and 052a's baked LUT centre (t241, `texture3d`:
+  a new `.inputs` word, the null view 3D); (0,0), (0,1) and the size sums left out for the 32-name limit.
+
+## 2026-12-10 C3NORT: rooms at night, and the specks indoors with ray tracing off
+- The user's "night" screenshot was at noon: Z-ROX's freeze put the held 12:00 back within 0.5 s of Night
+  (play log 1349 s). The trainer now holds a time set from the menu while the freeze is on.
+- The room fill was 1.6-4x the mean of the light put into it: a pixel's own light (up to 4x) lifted it.
+  Own light may now only darken; the mean steps every 100,000 rays, steps counted (c3nort36-38: at or under).
+- The specks were CS_GatherAlphaVBuffer_WithFar's missed cells taking the sky. A tint toward the room's light
+  left them brighter than the walls (c3nort37). Now removed indoors (b48d's room share over 0.5; c3nort38:
+  share 0.88, removed 1.00). Corrected 2026-12-11: its shots are full of specks; other cells light them (inferred, above).
+- Test runs start at 00:00 but the game folder's Z-ROX settings.toml holds freeze at 12:00 after ~16 s.
+- c3nort35 had no VICTORY_AUTOSTART: 150 s at the start screen.
+
+## 2026-12-10 C3NORT: the sun's shadow missing in some starts: kept pipelines and the samplers' order
+- Cause: a pipeline's blob holds its static samplers' numbers, which the driver gives in the order of their
+  making; threads made that another one at every start (pipelines.md "Static samplers in a kept pipeline").
+- Now made first in one order, with the places in the blobs' names. c3nort34: raw 140 of 621,510, shade whole.
+- Ruled out on the way, each on the card: the compare's program, the sampler's words, the texture's kind and view,
+  sampler heaps' size and order, root signatures raced by threads, 1,620 cold compiles beside it (20 processes). A compare by hand
+  (c3nort26) hid it. What gave it away: programs compiled anew were right, those loaded were not.
+- A first version compiled 17,556 anew at the menu (c3nort31, stopped: "38 min"); now the drawn and compute ones.
+- The run scripts pin `shaders/replace` to a frozen folder: an edit there reaches no run; one in `replace-nort` does.
+- WARN of c3nort33/34: frame-rate notice 29x, window watch 2x, long frame 1x, flip metering 1x, auto-start 1x.
+
+## 2026-12-10 C3NORT: rooms lit with ray tracing off
+- Cause (c3nort16's counters): a room's miss light is exactly 0 without ray hits, while reflections and dust
+  took the open sky. Now the room's own mean light, and no sky where a pixel is closed in (topic "Indoors").
+- Failed: 0.7 of the pixel's last bounce light (c3nort16, near black); 0.95 of it (c3nort17, ran away to 176);
+  a mean every wave moves itself (c3nort18: moves lost, over 90 s to settle).
+- c3nort19: walls, tiles, floor lit; light level; faint dust specks left (16 % of cells black). c3nort20/21: the street as before (dark 0-3.9 %).
+- Open: the tree's sun shadow missing in one street shot (c3nort21, topic "State").
+- WARN: window watch 1x in each; long frame 1x (c3nort19, 20), 5x (21); frame-rate notice 16x, 21x (20, 21).
+
+## 2026-12-10 C3NORT: the play found no replacement shaders with ray tracing off
+- The user: "all colourful sparkly crap". `probe-play.log`, its second start (off): "no set without ray
+  tracing", 13 trace programs dropped. `GTA6_Larp.bat` did not name the folder, and larp looked beside
+  the exe and two folders up, not in `target\`. My runs all had it from `Run.ps1`.
+- Now the bat names it, larp finds it itself, and off without the set stays on (`nort::choose`).
+- Run c3nort15 (their settings, a copy of their indoor save): 15 programs of the set ran, 0 dropped, no
+  coloured noise. Indoors still wrong: near-black walls, white patches on the floor (topic "State").
+- WARN of c3nort15: window watch 1x.
+
 ## 2026-12-10 C3DLSS5: DLSS 5 on the picture; native (DLAA) whole at any size
 - The user: DLSS 5 "seems not applied". It was not: Streamline starts NGX first and was not given the
   folder of `nvngx_dlssnr.dll`. Now given; what it changes is metered (core3-additions.md "DLSS 5").
@@ -163,7 +939,7 @@ Newest first. One entry per item. Grep before trying something.
 - The miss passes count `threads` and `threads_with_ray` at their top (06bb's block now at 0x80),
   the counters line names `binds`; `LARP_REPLACE_INPUTS=0|alternate:<s>` switches the inputs by
   window for an in-run A/B; the window watch (`windowwatch.rs`) names the swap chain's window and
-  says when its thread stops answering, with its stack (topics/ray-tracing-off.md "The window watch").
+  says when its thread stops answering, with its stack (topics/workflow.md "The window watch").
 
 ## 2026-12-09 C3NORT: counters for replacements (`counts` in `.inputs`, u252 space1)
 - For the miss passes' march: a `counts byte <hex> u64 <names>` line and `check` lines in `.inputs`;

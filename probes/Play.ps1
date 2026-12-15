@@ -30,9 +30,9 @@ $env:LARP_DLSS_PATH = 'E:\CGBJ-deps\streamline-v2.14.16\bin\x64'
 $env:LARP_STREAMLINE_DIR = 'E:\CGBJ-deps\streamline-v2.14.16\bin\x64'
 # DLSS 5's runtime (NVIDIA's signed nvngx_dlssnr.dll; on with the dlss5 setting or LARP_DLSS5=1).
 $env:LARP_DLSS5_PATH = 'E:\CGBJ-deps\ngx-sdk-dlnr-2\lib\Windows_x86_64\rel'
-# Device-removed data: a removal names the faulting command, program and address
-# (play-20261206-023701 lost the device with no breadcrumbs).
-$env:LARP_D3D12_DRED = '1'
+# Device-removed data (a removal names the faulting command, program and address) only when
+# asked for, -Extra 'LARP_D3D12_DRED=1': it costs every frame (docs/topics/workflow.md).
+Remove-Item Env:LARP_D3D12_DRED -ErrorAction SilentlyContinue
 foreach ($kv in ($Extra -split ';' | Where-Object { $_ -match '=' })) {
   $k, $v = $kv -split '=', 2; Set-Item "env:$($k.Trim())" $v.Trim()
 }

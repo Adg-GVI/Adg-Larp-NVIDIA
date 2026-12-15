@@ -1,0 +1,8 @@
+# CS_TraceShadowRays_Quarter without ray tracing (CGBJ C3NORT lamps72): the local lights' march; the five CS_TraceShadowRays files'
+# one block, alike in each (what the sums are: 07c93bfb77fecebb.compute.inputs).
+counts byte 0x1140 u64 rays marched camera_off hits left self_kept hits_at_origin far_rays
+check camera_off + marched <= rays
+check hits + left <= marched
+check self_kept <= marched
+check hits_at_origin <= hits
+check far_rays <= rays

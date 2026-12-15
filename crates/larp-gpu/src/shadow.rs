@@ -52,6 +52,9 @@ use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 use crate::host::{HostList, host};
 use crate::watch::PAGE;
 
+mod objdirect; // CGBJ C3DROPIT (cut `objplace`)
+pub(crate) use objdirect::{object_counts, objects_asked};
+
 /// A title buffer's host copy.
 pub(crate) struct Shadow {
     pub(crate) buffer: ID3D12Resource,
@@ -132,6 +135,9 @@ pub(crate) struct Shadow {
     /// but its truth is title memory, whose bytes go up to it at its first
     /// use and at each close of a write lock on it.
     uploaded: Option<Arc<crate::bufobj::Object>>,
+    /// CGBJ C3DROPIT (cut `place`): of a buffer object's copy in card memory
+    /// the CPU maps: where, and what orders writes there.
+    direct: Option<objdirect::Direct>,
     /// Of a taken buffer's copy: a readback object (`crate::copyback`),
     /// whose ranges the lists declare written are copied back into title
     /// memory behind their submission.
@@ -140,6 +146,9 @@ pub(crate) struct Shadow {
     /// write-combined heap's buffers), and at which generation
     /// (`crate::finals`).
     held: crate::finals::Held,
+    /// CGBJ C3DROPIT: the standing piece `buffer` is (`crate::copyslab`),
+    /// which goes back when the copy goes; none for a committed buffer.
+    slab: Option<crate::copyslab::Slab>,
 }
 
 /// The host heap a copy's buffer is placed over, whole, and the buffers
@@ -151,6 +160,10 @@ struct Lines {
     /// CGBJ C3ERRORS: lines of the heap before the copy's buffer
     /// ([`front_lines`]).
     front: u64,
+    /// CGBJ C3DROPIT (cut `place`): where the CPU maps the copy's buffer, if
+    /// the heap is one it maps (written by `crate::heapfeed::place` alone,
+    /// never read).
+    map: Option<usize>,
     /// By line (below 0: in the front): the buffer from that line to the
     /// heap's end. Made at the first view that needs the line and kept
     /// while the copy stands.
@@ -1724,6 +1737,17 @@ impl Shadow {
         self.owned
     }
 
+    /// CGBJ C3DROPIT: the buffer object it is the uploaded copy of, if any
+    /// (`crate::host::heapspans`: the open-lock note of [`Shadow::owned_use`]).
+    pub(crate) fn uploaded_object(&self) -> Option<&Arc<crate::bufobj::Object>> {
+        self.uploaded.as_ref()
+    }
+
+    /// CGBJ C3DROPIT: the bytes [`Shadow::refresh`] asks for of `len` at `address`.
+    pub(crate) fn refresh_len(&self, address: u64, len: u64) -> u64 {
+        len.min(self.start + self.len - address)
+    }
+
     /// An ask of `list` for `asked` bytes at `address` (by `ask`) of a copy
     /// whose card buffer is the layer's ([`Shadow::only_held`]): nothing to
     /// bring up to date; the copy, and with it its buffer, lives until the
@@ -1825,8 +1849,10 @@ impl Shadow {
             fed: false,
             lines: None,
             uploaded: None,
+            direct: None,
             readback: None,
             held: Default::default(),
+            slab: None,
         }
     }
 
@@ -1872,9 +1898,13 @@ impl Shadow {
             }
             buffer
         });
-        let buffer = match pooled {
-            Some(buffer) => buffer,
-            None => host()?.uav_buffer(crate::hostmem::Pool::Copies, size)?,
+        // CGBJ C3DROPIT: a readback object's bytes go up by a path of their
+        // own (`Host::small_send`): never a piece that its first upload
+        // would have to fill.
+        let piece = || !window && crate::copyback::readbacks::of(start as usize, len as usize).is_none();
+        let (buffer, slab) = match pooled {
+            Some(buffer) => (buffer, None),
+            None => crate::copyslab::card_buffer(crate::copyline::Made::Owned, size, piece)?,
         };
         crate::host::name(&buffer, || format!("title memory {start:#x}+{len:#x}, the GPU's"));
         // SAFETY: a live buffer.
@@ -1882,6 +1912,7 @@ impl Shadow {
         let mut shadow = Shadow::new(buffer, std::ptr::null_mut(), gpu, start, len);
         *shadow.watched.get_mut() = NOT_WATCHED;
         shadow.window = window;
+        shadow.slab = slab;
         shadow.owned = true;
         shadow.taken = !window && crate::regions::in_taken(start as usize, len as usize);
         OWNED_LIVE[0].fetch_add(1, Ordering::Relaxed);
@@ -1925,7 +1956,18 @@ impl Shadow {
         let size = len.next_multiple_of(1 << 16);
         // CGBJ C3ERRORS: the heap's front lines before the copy's buffer.
         let front = front_lines();
-        let (buffer, heap) = host()?.uav_buffer_in_heap(crate::hostmem::Pool::FedHeap, size, front << 16)?;
+        // CGBJ C3DROPIT (cut `place`): in card memory the CPU maps, if the run
+        // may write it in place and the host has such heaps.
+        let mapped = crate::heapfeed::place::heap_asked()
+            .then(|| host()?.uav_buffer_in_mapped_heap(crate::hostmem::Pool::FedHeap, size, front << 16))
+            .flatten();
+        let (buffer, heap, map) = match mapped {
+            Some((buffer, heap, map)) => (buffer, heap, Some(map as usize)),
+            None => {
+                let (buffer, heap) = host()?.uav_buffer_in_heap(crate::hostmem::Pool::FedHeap, size, front << 16)?;
+                (buffer, heap, None)
+            }
+        };
         crate::host::name(&buffer, || format!("the title's graphics heap {start:#x}+{len:#x}, fed in the card's memory"));
         // SAFETY: a live buffer.
         let gpu = unsafe { buffer.GetGPUVirtualAddress() };
@@ -1933,8 +1975,14 @@ impl Shadow {
         *shadow.watched.get_mut() = NOT_WATCHED;
         shadow.owned = true;
         shadow.fed = true;
-        shadow.lines = Some(Lines { heap, bytes: size, front, made: Mutex::new(Vec::new()) });
+        shadow.lines = Some(Lines { heap, bytes: size, front, map, made: Mutex::new(Vec::new()) });
         Some(shadow)
+    }
+
+    /// CGBJ C3DROPIT (cut `place`): where the CPU maps the fed heap's card
+    /// buffer, if it does.
+    pub(crate) fn fed_map(&self) -> Option<usize> {
+        self.lines.as_ref()?.map
     }
 
     /// Whether the copy's bytes can be had in a buffer on another element
@@ -2062,7 +2110,19 @@ impl Shadow {
     fn uploaded_copy(object: Arc<crate::bufobj::Object>) -> Option<Shadow> {
         let (start, len) = (object.start as u64, object.len as u64);
         let size = len.next_multiple_of(1 << 16);
-        let buffer = host()?.uav_buffer(crate::hostmem::Pool::Copies, size)?;
+        // CGBJ C3DROPIT (cut `objplace`): in card memory the CPU maps, as the fed
+        // heap's ([`Shadow::fed_copy`]); otherwise a standing piece with the
+        // cut `slabs`. Never both: a piece's clearing is a queued write.
+        let mapped = objdirect::objects_asked()
+            .then(|| host()?.card_mapped_buffer_as(crate::hostmem::Pool::Copies, size, true))
+            .flatten();
+        let (buffer, direct, slab) = match mapped {
+            Some((buffer, map)) => (buffer, Some(objdirect::Direct::new(map)), None),
+            None => {
+                let (buffer, slab) = crate::copyslab::card_buffer(crate::copyline::Made::Object, size, || true)?;
+                (buffer, None, slab)
+            }
+        };
         crate::host::name(&buffer, || format!("buffer object {start:#x}+{len:#x}, uploaded"));
         // SAFETY: a live buffer.
         let gpu = unsafe { buffer.GetGPUVirtualAddress() };
@@ -2070,6 +2130,8 @@ impl Shadow {
         *shadow.watched.get_mut() = NOT_WATCHED;
         shadow.owned = true;
         shadow.uploaded = Some(object);
+        shadow.direct = direct;
+        shadow.slab = slab;
         UPLOADED_LIVE[0].fetch_add(1, Ordering::Relaxed);
         UPLOADED_LIVE[1].fetch_add(size, Ordering::Relaxed);
         Some(shadow)
@@ -2931,10 +2993,28 @@ impl Shadow {
         bytes
     }
 
-    /// Copies title memory `[from, to)`, cut to the buffer, into the copy.
+    /// Copies title memory `[from, to)`, cut to the buffer, into the copy;
+    /// the bytes copied. CGBJ C3NORT errors71 (docs/topics/card-memory.md
+    /// "Windows asked before a take"): the parts in taken buffers are left
+    /// out (`crate::regions::outside_taken`): their bytes are the taken
+    /// buffer's copy on the card, and an ask there finds that copy. A
+    /// window's refresh joins a submission's asks of it into one span
+    /// (`crate::host` `Batch::add`), which can lie over taken buffers between
+    /// them: c3nort70play at 116 s read 0x15c7ea140+89644 of the window
+    /// 0x15c400000+4 MiB over seven taken buffers (the ERROR "title memory
+    /// read inside a buffer the GPU owns", reader this function).
     fn copy(&self, from: usize, to: usize) -> usize {
         let (start, end) = (self.start as usize, (self.start + self.len) as usize);
         let (from, to) = (from.max(start), to.min(end));
+        if from < to && crate::regions::touches_taken(from, to - from) {
+            return crate::regions::outside_taken(from, to).into_iter().map(|(a, b)| self.copy_part(a, b)).sum();
+        }
+        self.copy_part(from, to)
+    }
+
+    /// [`Shadow::copy`] of `[from, to)`, inside the buffer.
+    fn copy_part(&self, from: usize, to: usize) -> usize {
+        let start = self.start as usize;
         #[cfg(feature = "diagnostics")]
         if from < to {
             crate::regions::read(from, to);
@@ -3201,8 +3281,8 @@ impl Shadow {
     }
 }
 
-/// Diagnostics. Nothing here changes a copy or counts as a use of it.
-#[cfg(feature = "diagnostics")]
+/// Diagnostics and captures. Nothing here changes a copy or counts as a use of it.
+#[cfg(feature = "capture")]
 impl Shadow {
     /// Where shaders find the copy: "card" (a card side), "mapped" (the
     /// card's memory the CPU maps), "fed" (the graphics heap fed in the
@@ -3504,12 +3584,14 @@ fn insert(resource: usize, start: u64, len: u64, class: Registered) {
     if take.is_some() {
         // CGBJ C3ERRORS, C3REGIONS (docs/topics/card-memory.md "Windows
         // asked before a take"): a window over the buffer is judged by the
-        // asks that met the buffer's bytes and when ([`judge_take`]): none
+        // asks that met the buffer's bytes and when (`judge_take_gone`): none
         // (beside it), only in frames whose lists have run (they read the
         // memory before the buffer, as the console did), or one whose lists
         // may not have (they read title memory where the console reads the
-        // buffer). From now on an ask in the buffer finds the buffer's copy
-        // (told above); one that meets it is `window_over_taken`.
+        // buffer), unless each such was a view of a buffer let go before it
+        // (C3NORT errors71: `judge_take_gone`). From now on an ask in the
+        // buffer finds the buffer's copy (told above); one that meets it is
+        // `window_over_taken`.
         let near: Vec<((u64, u64), Arc<Shadow>)> = {
             let loose = LOOSE.lock().unwrap_or_else(|e| e.into_inner());
             loose
@@ -3752,12 +3834,16 @@ fn first_sends(
 /// bytes, whichever threads make them. Upload memory is made with the lock
 /// let go (`crate::staging`): the submitting thread waits for this lock.
 fn owned_upload(shadow: &Arc<Shadow>, why: Upload) {
+    // CGBJ C3DROPIT (cut `place`): written into the copy in place, where safe.
+    if matches!(why, Upload::Written) && objdirect::written(shadow) {
+        return;
+    }
     let mut made: Option<crate::staging::Made> = None;
     loop {
         let mut sends = OWNED_SENDS.lock().unwrap_or_else(|e| e.into_inner());
         match sends.staging.cut_from(shadow.len, &mut made) {
             Ok(piece) => {
-                owned_upload_held(sends, piece, shadow, why);
+                owned_upload_held(sends, piece, shadow, why, None);
                 // (Made for another length: dropped unlocked.)
                 drop(made);
                 return;
@@ -3794,14 +3880,21 @@ fn no_upload(shadow: &Shadow) {
 /// [`owned_upload`] with [`OWNED_SENDS`] held already (`sends`) and the
 /// piece of upload memory cut in that same section (`piece`, of
 /// `shadow.len` bytes at least).
+///
+/// CGBJ C3DROPIT: `whole`, for the first upload of a copy whose standing
+/// piece held another one (`crate::copyslab` `Slab::fill`): that many bytes
+/// go up, the copy's and zeros after them, as a new buffer holds (`piece` is
+/// of as many).
 fn owned_upload_held(
     mut sends: std::sync::MutexGuard<'static, Sends>,
     piece: crate::staging::Piece,
     shadow: &Arc<Shadow>,
     why: Upload,
+    whole: Option<u64>,
 ) {
     let len = shadow.len;
     let crate::staging::Piece { buffer: upload, offset, data, arena } = piece;
+    objdirect::queued(shadow); // CGBJ C3DROPIT
     // SAFETY: the upload memory's mapping, `len` bytes at least.
     let into = unsafe { std::slice::from_raw_parts_mut(data, len as usize) };
     match &shadow.uploaded {
@@ -3850,7 +3943,32 @@ fn owned_upload_held(
             }
         }
     }
-    sends.sends.push(OwnedSend { copy: shadow.clone(), upload, offset, len, arena });
+    let whole = whole.unwrap_or(len);
+    // SAFETY: the piece's mapping, `whole` bytes of it ours.
+    unsafe { zero_rest(data, len, whole) };
+    sends.sends.push(OwnedSend { copy: shadow.clone(), upload, offset, len: whole, arena });
+    OWNED_WAITING.store(true, Ordering::Release);
+}
+
+/// CGBJ C3DROPIT: zeros from byte `len` to byte `whole` at `data`.
+///
+/// # Safety
+/// `data` is written by the caller alone, for `whole` bytes.
+pub(crate) unsafe fn zero_rest(data: *mut u8, len: u64, whole: u64) {
+    if whole > len {
+        // SAFETY: the caller's.
+        unsafe { std::ptr::write_bytes(data.add(len as usize), 0, (whole - len) as usize) };
+    }
+}
+
+/// CGBJ C3DROPIT: over a copy whose standing piece held another one, and
+/// whose first upload brings none of the title's bytes: the `whole` zeros of
+/// `zeros` (`crate::copyslab` `Slab::fill`), as a new buffer holds, queued
+/// before the copy is in the table. Takes [`OWNED_SENDS`] for the queuing
+/// alone: nothing is made, read or written, so nothing can fail.
+fn zeros_up(shadow: &Arc<Shadow>, zeros: ID3D12Resource, whole: u64) {
+    let mut sends = OWNED_SENDS.lock().unwrap_or_else(|e| e.into_inner());
+    sends.sends.push(OwnedSend { copy: shadow.clone(), upload: zeros, offset: 0, len: whole, arena: None });
     OWNED_WAITING.store(true, Ordering::Release);
 }
 
@@ -3871,6 +3989,7 @@ pub(crate) fn owned_sends(number: u64) -> Vec<OwnedSend> {
     let sends = std::mem::take(&mut s.sends);
     for send in &sends {
         s.staging.taken(send.arena, number);
+        objdirect::taken(&send.copy, number); // CGBJ C3DROPIT
     }
     sends
 }
@@ -4268,6 +4387,9 @@ fn note_small(shadow: &Shadow) {
     }
 }
 
+/// CGBJ C3DROPIT: a title buffer's copy made before its first use.
+pub(crate) mod ahead;
+
 /// How [`lookup`] makes a title buffer's copy: decided under the table's
 /// read lock, made with no lock held.
 enum Plan {
@@ -4336,6 +4458,10 @@ static LOST: AtomicU64 = AtomicU64::new(0);
 /// What its making counted (the host's account of its memory, the copies
 /// alive, the bytes of copies in the card's memory, the small copies) its
 /// drop takes back (`impl Drop for Shadow`).
+///
+/// CGBJ C3DROPIT: with cut `slabs` one thread makes it and the others that
+/// want the same wait for it (`crate::onemaker`); with cut `ahead` it may be
+/// made already ([`ahead::ready`]), and is stored here as one made here is.
 #[track_caller]
 fn lookup(address: u64, len: u64, end: u64) -> Option<Arc<Shadow>> {
     // Upload memory made for a copy's first upload ([`first_sends`]),
@@ -4405,8 +4531,18 @@ fn lookup(address: u64, len: u64, end: u64) -> Option<Arc<Shadow>> {
             (key, Seen::of(entry), plan)
         };
         let bytes = seen.end - key.0;
+        // (The fed heap's copy has a lock of its own, [`fed_for`].)
+        let _maker = match plan {
+            Plan::Fed(..) => None,
+            _ => match crate::onemaker::turn(seen.making(key.0), false) {
+                crate::onemaker::Turn::Make(maker) => maker,
+                _ => continue 'ask,
+            },
+        };
         // Made with no lock held.
+        let ready = ahead::ready(key, &seen, &plan);
         let copy = match plan {
+            _ if ready.is_some() => ready?,
             Plan::Uploaded(object) => Arc::new(Shadow::uploaded_copy(object)?),
             Plan::Owned => Arc::new(Shadow::owned_copy(key.0, bytes, false)?),
             Plan::Fed(from, to) => match fed_for(key.0, bytes, from, to) {
@@ -4446,8 +4582,10 @@ fn lookup(address: u64, len: u64, end: u64) -> Option<Arc<Shadow>> {
             // submission, queued before another thread can find the copy
             // ([`first_sends`]).
             let first = copy.uploaded.is_some() || (entry.taken && entry.upload && copy.taken);
+            // CGBJ C3DROPIT: over a piece that held another copy, whole.
+            let fill = copy.slab.as_ref().and_then(|s| s.fill());
             let sends = if first && !no_memory {
-                match first_sends(copy.len, &mut upload) {
+                match first_sends(fill.as_ref().map_or(copy.len, |f| f.1), &mut upload) {
                     Ok(sends) => Some(sends),
                     Err(want) => {
                         // Nothing stored: both locks let go while it is made.
@@ -4463,6 +4601,12 @@ fn lookup(address: u64, len: u64, end: u64) -> Option<Arc<Shadow>> {
             } else {
                 None
             };
+            let whole = fill.as_ref().map(|f| f.1);
+            if sends.is_none()
+                && let Some((zeros, whole)) = fill
+            {
+                zeros_up(&copy, zeros, whole);
+            }
             if let Some(object) = &copy.uploaded {
                 object.first_use();
             }
@@ -4479,7 +4623,7 @@ fn lookup(address: u64, len: u64, end: u64) -> Option<Arc<Shadow>> {
             entry.shadow = Some(copy.clone());
             drop(map);
             match sends {
-                Some((sends, piece)) => owned_upload_held(sends, piece, &copy, Upload::First),
+                Some((sends, piece)) => owned_upload_held(sends, piece, &copy, Upload::First, whole),
                 None if first => no_upload(&copy),
                 None => {}
             }
@@ -4551,7 +4695,7 @@ fn fed_for(start: u64, len: u64, from: u64, to: u64) -> Option<Arc<Shadow>> {
 /// see, the one in the PC's memory then the CPU's side ([`card_for`]).
 fn mirrored(start: u64, len: u64) -> Option<Shadow> {
     let size = len.next_multiple_of(1 << 16);
-    let (buffer, data) = host()?.shared_buffer(crate::hostmem::Pool::Copies, size)?;
+    let (buffer, data, slab) = crate::copyslab::pc_buffer(size)?;
     crate::host::name(&buffer, || format!("title buffer {start:#x}+{len:#x}"));
     let (buffer, card) = match card_for(size) {
         Some(on_card) => {
@@ -4581,6 +4725,7 @@ fn mirrored(start: u64, len: u64) -> Option<Shadow> {
         SMALL[0].fetch_add(1, Ordering::Relaxed);
     }
     shadow.card = card;
+    shadow.slab = slab;
     Some(shadow)
 }
 
@@ -4676,11 +4821,17 @@ struct AskTime {
     frame: u64,
     started: u64,
     by: &'static std::panic::Location<'static>,
+    /// CGBJ C3TAKES: the let-gos so far (`crate::regions::let_gos`), which
+    /// names the buffer let go before it that held it.
+    gones: u64,
+    /// CGBJ C3TAKES: the last other caller that asked the same range
+    /// ([`WindowAsks::note`] keeps one record a range).
+    earlier: Option<&'static std::panic::Location<'static>>,
 }
 
 /// CGBJ C3REGIONS: a window's asks by range ([`Shadow::asks`]), each with
 /// its latest time, at most [`WINDOW_ASKS`]: a buffer taken under the
-/// window is judged by the asks that met its bytes ([`judge_take`]), not by
+/// window is judged by the asks that met its bytes ([`judge_take_gone`]), not by
 /// the span of all of them (the play run of 2026-12-07: 10 of its 12 takes
 /// lay between asks of a window asked over 0x15ce47be0..0x15cec8e42).
 #[derive(Default)]
@@ -4709,7 +4860,9 @@ impl WindowAsks {
     /// than [`ASK_KEEP_FRAMES`], then the oldest.
     fn note(&mut self, at: u64, end: u64, time: AskTime) {
         if let Some(t) = self.by_range.get_mut(&(at, end)) {
-            *t = time;
+            // C3TAKES: the asker before, if another, so a line names both.
+            let earlier = if t.by == time.by { t.earlier } else { Some(t.by) };
+            *t = AskTime { earlier, ..time };
             return;
         }
         if self.by_range.len() >= WINDOW_ASKS {
@@ -4758,6 +4911,11 @@ enum AtTake {
     /// One did in frames whose lists may not have run, or a record dropped
     /// for room may have.
     InFlight,
+    /// CGBJ C3NORT errors71: those in frames whose lists may not have run
+    /// were each made after the let-go of a buffer that held all of it (a
+    /// view of a gone buffer: `crate::regions::taken_after_gone_asks`); the
+    /// others ran. `since`: frames from the newest such ask to the take.
+    AfterLetGo { since: u64 },
 }
 
 /// Whether the lists of an ask at `t` have run, at a take in `frame` with
@@ -4767,12 +4925,39 @@ fn ran(t: &AskTime, frame: u64, finished: u64) -> bool {
     frame > t.frame + ASK_FLIGHT_FRAMES && finished > t.started
 }
 
+/// [`judge_take_gone`] with no ask a view of a gone buffer (the tests of
+/// C3REGIONS).
+#[cfg(test)]
+fn judge_take(asks: &WindowAsks, hull: [u64; 2], start: u64, end: u64, frame: u64, finished: u64) -> AtTake {
+    judge_take_gone(asks, hull, start, end, frame, finished, |_, _, _: &AskTime| false)
+}
+
 /// CGBJ C3REGIONS: a buffer taken at `[start, end)` in `frame` (submissions
 /// finished up to `finished`) under a window with these asks, all of which
-/// span `hull` (`[lowest, highest)`, empty if none).
-fn judge_take(asks: &WindowAsks, hull: [u64; 2], start: u64, end: u64, frame: u64, finished: u64) -> AtTake {
+/// span `hull` (`[lowest, highest)`, empty if none), where
+/// `gone(at, end, time)` says whether an ask of `[at, end)` at `time` came
+/// after the let-go, at most [`ASK_FLIGHT_FRAMES`] frames before it, of a
+/// buffer that held all of it (`crate::regions::held_by_let_go`). CGBJ C3NORT
+/// errors71: such an ask is a view of a buffer already gone (c3nort70play's
+/// two WARNs: `draw.rs`'s heap pass picking a slot that still held it); the
+/// title's lists do not read a released buffer, and a list that held it
+/// before reads the memory from before the take, as the console does: from
+/// the take on nothing copies title memory into the window there
+/// ([`Shadow::copy`]). It does not keep the take in flight.
+#[allow(clippy::too_many_arguments)]
+fn judge_take_gone(
+    asks: &WindowAsks,
+    hull: [u64; 2],
+    start: u64,
+    end: u64,
+    frame: u64,
+    finished: u64,
+    gone: impl Fn(u64, u64, &AskTime) -> bool,
+) -> AtTake {
     let met = asks.meeting(start, end);
-    if met.iter().any(|(_, t)| !ran(t, frame, finished)) {
+    let flight: Vec<&((u64, u64), AskTime)> = met.iter().filter(|(_, t)| !ran(t, frame, finished)).collect();
+    let all_gone = flight.iter().all(|((a, e), t)| gone(*a, *e, t));
+    if !all_gone {
         return AtTake::InFlight;
     }
     // A record dropped for room meets the buffer as far as the span says.
@@ -4781,6 +4966,9 @@ fn judge_take(asks: &WindowAsks, hull: [u64; 2], start: u64, end: u64, frame: u6
     if dropped.is_some_and(|d| !ran(&d, frame, finished)) {
         return AtTake::InFlight;
     }
+    if let Some((_, t)) = flight.first() {
+        return AtTake::AfterLetGo { since: frame - t.frame };
+    }
     match met.first().map(|(_, t)| t).or(dropped.as_ref()) {
         Some(t) => AtTake::Before { since: frame - t.frame },
         None => AtTake::Beside,
@@ -4788,15 +4976,23 @@ fn judge_take(asks: &WindowAsks, hull: [u64; 2], start: u64, end: u64, frame: u6
 }
 
 /// For a log line: the asks `met` (newest first, at most 6): each range,
-/// the frame of its latest time and its asker; and what they span (the
-/// buffer's `[start, end)` if none).
+/// the frame of its latest time, its asker and the other one before it
+/// (C3TAKES: the layer's line that asked, passed down by track-caller), and
+/// the buffer let go before it that held it all, else how many let-gos
+/// came before it; and what they span (the buffer's `[start, end)` if
+/// none).
 fn asks_words(met: &[((u64, u64), AskTime)], start: u64, end: u64) -> (String, (usize, usize)) {
     let from = met.iter().map(|(k, _)| k.0).min().unwrap_or(start);
     let to = met.iter().map(|(k, _)| k.1).max().unwrap_or(end);
     let mut words: Vec<String> = met
         .iter()
         .take(6)
-        .map(|((at, end), t)| format!("{at:#x}+{:#x} last in frame {} by {}", end - at, t.frame, t.by))
+        .map(|((at, end), t)| {
+            let earlier = t.earlier.map_or_else(String::new, |e| format!(" (before it by {e})"));
+            let after = crate::regions::asked_after_let_go(*at as usize, *end as usize, t.gones)
+                .unwrap_or_else(|| format!("after {} let-gos", t.gones));
+            format!("{at:#x}+{:#x} last in frame {} by {}{earlier} {after}", end - at, t.frame, t.by)
+        })
         .collect();
     if met.len() > 6 {
         words.push(format!("{} more", met.len() - 6));
@@ -4814,21 +5010,25 @@ impl Shadow {
     }
 
     /// CGBJ C3REGIONS: a buffer taken at `[start, end)` lies under this
-    /// window: said as [`judge_take`] finds it.
+    /// window: said as [`judge_take_gone`] finds it.
     fn take_under(&self, window: (u64, u64), start: u64, end: u64, frame: u64, finished: u64) {
         let hull = [self.asked[0].load(Ordering::Relaxed), self.asked[1].load(Ordering::Relaxed)];
         let (judged, met) = {
             let asks = self.asks.lock().unwrap_or_else(|e| e.into_inner());
-            (judge_take(&asks, hull, start, end, frame, finished), asks.meeting(start, end))
+            // (`crate::regions`' let-gos are locked inside this one, never
+            // the other way.)
+            let gone = |a: u64, e: u64, t: &AskTime| crate::regions::held_by_let_go(a as usize, e as usize, t.gones, t.frame);
+            (judge_take_gone(&asks, hull, start, end, frame, finished, gone), asks.meeting(start, end))
         };
         let (at, len) = (start as usize, (end - start) as usize);
         let (w, bytes) = (window.0 as usize, window.1 as usize);
-        let (words, (from, to)) = asks_words(&met, start, end);
+        // C3TAKES: the words only for a line said (they look through the
+        // let-gos under `crate::regions`' lock).
+        let words = || asks_words(&met, start, end);
         match judged {
-            AtTake::InFlight => crate::regions::taken_over_window(at, len, w, bytes, &words, from, to),
-            AtTake::Before { since } => {
-                crate::regions::taken_after_window_asks(at, len, w, bytes, &words, since, from, to)
-            }
+            AtTake::InFlight => crate::regions::taken_over_window(at, len, w, bytes, words),
+            AtTake::Before { since } => crate::regions::taken_after_window_asks(at, len, w, bytes, words, since),
+            AtTake::AfterLetGo { since } => crate::regions::taken_after_gone_asks(at, len, w, bytes, words, since),
             AtTake::Beside => crate::regions::taken_beside_window(at, len, w, bytes, hull[0], hull[1]),
         }
     }
@@ -4839,6 +5039,7 @@ fn loose(address: u64, end: u64, unsized_ask: bool) -> Option<Arc<Shadow>> {
     // CGBJ C3REGIONS: the asker and the frame, recorded with the ask.
     let by = std::panic::Location::caller();
     let frame = crate::frame::current();
+    let gones = crate::regions::let_gos();
     let mut map = LOOSE.lock().unwrap_or_else(|e| e.into_inner());
     let (start, len) = window_of(address, end, WINDOW);
     // A window that would begin in the first 64 KiB, for an ask above it
@@ -4866,7 +5067,7 @@ fn loose(address: u64, end: u64, unsized_ask: bool) -> Option<Arc<Shadow>> {
         if unsized_ask {
             shadow.unsized_asks.fetch_add(1, Ordering::Relaxed);
         }
-        shadow.note_ask(address, end, AskTime { frame, started: crate::host::started(), by });
+        shadow.note_ask(address, end, AskTime { frame, started: crate::host::started(), by, gones, earlier: None });
     };
     if let Some(shadow) = map.get(&(start, len)) {
         note(shadow);
@@ -5017,10 +5218,12 @@ mod c3errors_tests {
         assert_eq!(element_line(4, 0, 2, HEAP), None);
     }
 
-    use super::{ASK_FLIGHT_FRAMES, ASK_KEEP_FRAMES, AskTime, AtTake, WINDOW_ASKS, WindowAsks, asks_words, judge_take};
+    use super::{
+        ASK_FLIGHT_FRAMES, ASK_KEEP_FRAMES, AskTime, AtTake, WINDOW_ASKS, WindowAsks, asks_words, judge_take, judge_take_gone,
+    };
 
     fn at(frame: u64, started: u64) -> AskTime {
-        AskTime { frame, started, by: std::panic::Location::caller() }
+        AskTime { frame, started, by: std::panic::Location::caller(), gones: 0, earlier: None }
     }
 
     /// A window's asks, each `(at, end, frame, submission started)`, with
@@ -5086,6 +5289,27 @@ mod c3errors_tests {
         assert_eq!(judge_take(&w, hull, 0x15e3_344e0, 0x15e3_344e0 + 72, 7802, 1001), AtTake::InFlight);
     }
 
+    /// C3TAKES: a range asked again by another caller keeps the one before
+    /// it, and the words name both, with the let-gos before the ask.
+    #[test]
+    fn a_range_asked_by_two_callers_names_both() {
+        let (a, b) = (std::panic::Location::caller(), std::panic::Location::caller());
+        assert_ne!(a, b);
+        let mut w = WindowAsks::default();
+        let range = (0x15e3_77eb0u64, 0x15e3_77eb0 + 0x184);
+        w.note(range.0, range.1, AskTime { by: a, ..at(21005, 900) });
+        w.note(range.0, range.1, AskTime { by: b, ..at(21005, 900) });
+        // The same caller again keeps the other one as before it.
+        w.note(range.0, range.1, AskTime { by: b, ..at(21006, 901) });
+        let met = w.meeting(range.0, range.1);
+        assert_eq!(met.len(), 1);
+        assert_eq!(met[0].1.by, b);
+        assert_eq!(met[0].1.earlier, Some(a));
+        let (words, _) = asks_words(&met, range.0, range.1);
+        assert!(words.contains(&format!("(before it by {a})")), "{words}");
+        assert!(words.ends_with("after 0 let-gos"), "{words}");
+    }
+
     /// A full window drops old records first, then the oldest; a dropped
     /// record the span lets meet the buffer, too recent to have run, keeps
     /// the take in flight, an old one makes it before.
@@ -5109,5 +5333,37 @@ mod c3errors_tests {
         w.note(0x30_0000, 0x30_0040, at(100 + ASK_KEEP_FRAMES + 2, 21));
         assert_eq!(w.by_range.len(), WINDOW_ASKS);
         assert_eq!(w.dropped.map(|d| d.frame), Some(100 + ASK_KEEP_FRAMES + 1));
+    }
+
+    /// CGBJ C3NORT errors71, c3nort70play 530 s: the buffer 0x15c74e310+520
+    /// taken in frame 19292 under the window 0x15c400000+4 MiB, asked for
+    /// 0x15c74e310+0x1de in frame 19290 by the heap pass after the let-go
+    /// #53006 of that very range: a view of a gone buffer, not in flight. An
+    /// ask in flight that no let-go held keeps it in flight; one that ran
+    /// beside a gone one leaves it after the let-go.
+    #[test]
+    fn asks_of_gone_buffers_do_not_keep_a_take_in_flight() {
+        let (start, end) = (0x15c7_4e310u64, 0x15c7_4e310 + 520);
+        let asked = (0x15c7_4e310u64, 0x15c7_4e310 + 0x1de);
+        let gones = 53_006;
+        let mut w = WindowAsks::default();
+        w.note(asked.0, asked.1, AskTime { gones, ..at(19290, 5000) });
+        let hull = [asked.0, asked.1];
+        // (The let-go's frame bound: `regions::errors71_tests`.)
+        let held = |a: u64, e: u64, t: &AskTime| (a, e) == asked && t.gones >= gones;
+        assert_eq!(judge_take(&w, hull, start, end, 19292, 4990), AtTake::InFlight, "as before: in flight");
+        assert_eq!(judge_take_gone(&w, hull, start, end, 19292, 4990, held), AtTake::AfterLetGo { since: 2 });
+        // Asked before the let-go: in flight.
+        let mut early = WindowAsks::default();
+        early.note(asked.0, asked.1, AskTime { gones: gones - 1, ..at(19290, 5000) });
+        assert_eq!(judge_take_gone(&early, hull, start, end, 19292, 4990, held), AtTake::InFlight);
+        // Another ask in flight that no let-go held: in flight.
+        w.note(0x15c7_4e400, 0x15c7_4e420, at(19291, 5001));
+        assert_eq!(judge_take_gone(&w, [asked.0, asked.1.max(0x15c7_4e420)], start, end, 19292, 4990, held), AtTake::InFlight);
+        // One that ran beside a gone one in flight: after the let-go.
+        let mut ran = WindowAsks::default();
+        ran.note(asked.0, asked.1, AskTime { gones, ..at(19290, 5000) });
+        ran.note(0x15c7_4e400, 0x15c7_4e420, at(19000, 4000));
+        assert_eq!(judge_take_gone(&ran, [asked.0, 0x15c7_4e420], start, end, 19292, 4990, held), AtTake::AfterLetGo { since: 2 });
     }
 }

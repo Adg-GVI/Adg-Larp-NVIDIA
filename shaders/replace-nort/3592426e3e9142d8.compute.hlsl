@@ -15,6 +15,46 @@
 // A run with ray tracing off must show this hash in a `shader replaced ... without_ray_tracing=true` line and
 // no `has no replacement without ray tracing` line for it; the picture is compared with the run with it on.
 //
+// C3NORT, the primary probes' rays from the cascades (docs/topics/ray-tracing-off.md "Primary rays from the
+// cascades"; icmarch.hlsli, icact.hlsli): with the .inputs beside this file (the sun's cascade atlas at t240, 191e's
+// constants copied to u252 0xc00, counters at 0x640), a missed ray of the primary probe cache (the one the white
+// balance and CS_ScreenProbe_RayMiss b48d48f8304e5bd3 read) is marched through the sun's cascades, as b58eb3ca6ee46427
+// does for the irradiance cache. Where it crosses a surface the atlas holds, three things change, all that
+// CS_Primary_Shade 2fe078146e7045ff needs to shade it as a hit:
+// - the ray's distance tile (table 5 +480) gets the hit's t in place of 10000;
+// - its 6-byte record (table 5 +320) a surface record: bytes 0-3 an octahedral normal and grey 6/31, bytes 4-5 the
+//   probe's own region (its entry at table 4 +0x4a0, bits 17-28 whatever bit 31 says: what 2fe0 compares a ray's
+//   region with at its end, counting those that differ);
+// - the irradiance-cache cell at the hit is asked for (64 to table 5 +256, the title's own choice of cell:
+//   icact.hlsli). Inside the cache's levels 2fe0 lights a hit only from such cells, without one it is black; past the
+//   last level it takes the sky.
+// The distance tile also says what the white balance sees: 23d507cbb6a22e86 counts a probe only where its distance
+// toward the camera reaches the camera (a weight under 0.2 falls off with its cube), so a hit on the way there takes
+// the probe out (the counter eye_blocked until r87: +0 in c3nort86room).
+// Table 4 +0x2c0, +0x420 (counters only) and +0x4a0 are read here though this program's translation does not name
+// them: table 4 is the table 2fe0 reads them from (inferred: both read the GI constants at its +0x280). A null view
+// there reads 0: region 0, the miss's (r86: the cell state IC_NULL is no longer counted; its word 22 is primary_lit).
+// Unchanged: no material bin (+384), no valid or back-face count, the V-buffer record (+224) stays the miss's.
+// Without LARP_COUNTS, at night (the cascades' word 60), before 191e's first copy, where t240 is null, and for rays
+// outside cascades 1-3, every ray stays the miss.
+// r85, switch bit 13 (roomprimary; iproom.hlsli, the .inputs' `openings` line; docs/topics/ray-tracing-off.md "The
+// primary probes' rooms"): no resolve runs, so InsideGeometryCheck (fb351395fc26d2d8, in this set) tags no primary entry
+// with a room and the mirror's lighting gives every pixel of a room's instance no indirect light. With the bit, each
+// probe gathered here is given the camera's room (region 0 where the camera's segment to it leaves through an opening),
+// which fb35 writes into the entry's word where the title's count leaves it untagged. r90: put by the gather list's own
+// index (_492, table 5 +0x0's .y), the one fb35 takes by: the title numbers the entries anew each frame
+// (CS_Primary_UpdateVirtualTable 715da27a0501263f), and r85-r89 put by last frame's table (_859, table 4 +0xa0), so the
+// regions landed on other probes (the glass's flashing). (r90's
+// bit 12, oldprobe, put them the old way for the run that pinned it: removed in r95.)
+// r87, switch bit 14 (closedprimary; with bit 13; icroom.hlsli, iproom.hlsli ipr_goes_out; docs/topics/ray-tracing-off.md
+// "The primary probes' rooms"; r86's bit 10 here, which lit only the rays that met a cell first): a probe given the
+// camera's room (bit 13's, found above; r90: a new entry at its first gather too) is a closed room but for its interior's openings: each of its rays
+// that does not go out through an opening before its end (the room's cell it meets, else its cascade hit) stays a miss
+// (distance 10000), its record the title's light form carrying the light of the cell it met, else the room's mean
+// (icr_light, icr_word), bytes 4-5 the room; no cascade hit is asked for. CS_Primary_Shade 2fe078146e7045ff (in this
+// set) gives such a miss that light in place of the sky (primary_lit, word 22). Counted here: closed_rays, closed_met,
+// closed_open, closed_luma_x1024 (words 24-27). Without the bit, the r85 code.
+//
 // ---- the first set's header ----
 // 3592426e3e9142d8, compute: Primary_GatherVBuffer_WithFar.
 //
@@ -263,6 +303,38 @@ cbuffer _58_60 : register(b0, space0)
     float4 _60_m0[5] : packoffset(c0);
 };
 
+// CGBJ C3NORT: the primary probes' rays from the cascades (the header). The .inputs' counts line makes the build
+// define LARP_COUNTS and larp bind u252; without it this file is the miss it was.
+#ifdef LARP_COUNTS
+globallycoherent RWByteAddressBuffer larp_counts : register(u252, space1);
+#define B3592_COUNTS_AT 0x640u
+#define B3592_COPY_AT 0xc00u     // CS_ShadowRenderTiledCascades' table 1 +0xe0 words 0..115 (its file in this set)
+#define B3592_STAMP_AT 0xdfcu    // its copies since the start
+// The copy, read once per group (one wave of 32) into group memory.
+groupshared uint casc_cb[116];
+#define CASC_LOAD(off) casc_cb[(off) >> 2u]
+#include "cascade.hlsli"
+#include "icmarch.hlsli"
+#include "icact.hlsli"
+// r85, switch bit 13 (roomprimary): the switch's word (flags.hlsli), the camera's room (icroom.hlsli icr_room) and the
+// probes' regions for InsideGeometryCheck fb351395fc26d2d8 (iproom.hlsli): this file's own declaration of u252, and the
+// rooms' openings (the .inputs' `openings` line), in the space of the probes (relative to the camera).
+#define NORT_FLAGS_BUFFER larp_counts
+#include "flags.hlsli"
+#define ICR_BUFFER larp_counts
+#include "icroom.hlsli"
+ByteAddressBuffer nort_openings : register(t244, space1);
+#define IPR_BUFFER larp_counts
+#include "iproom.hlsli"
+
+// Wave sums at counter k (the k-th name of the .inputs' counts line), by the wave's first active lane.
+void icm_count(uint k, uint v)
+{
+    uint s = WaveActiveSum(v);
+    if (WaveIsFirstLane() && s != 0u) { uint64_t o; larp_counts.InterlockedAdd64(B3592_COUNTS_AT + 8u * k, uint64_t(s), o); }
+}
+#endif
+
 // The host top level of structure view 0 (table at root parameter 1, dword 32; sites 1, 4, 5).
 static NoScene _48; // was t248 space1
 // The host top level of structure view 1 (table at root parameter 1, dword 16; sites 2, 3, 6, 8).
@@ -325,6 +397,45 @@ void comp_main()
     uint4 _99 = asuint(_60_m0[1u]);
     uint _100 = _99.y;
     uint _101 = _99.x;
+#ifdef LARP_COUNTS
+    // C3NORT: the cascades' constants into group memory, at the top level (the group is one wave; every thread
+    // meets the barrier), once 191e has copied them (its stamp) and where the atlas is bound.
+    uint icm_aw, icm_ah;
+    casc_atlas.GetDimensions(icm_aw, icm_ah);
+    bool icm_bound = icm_aw > 0u;
+    uint icm_stamp_lane = 0u;
+    if (icm_bound && WaveIsFirstLane()) icm_stamp_lane = larp_counts.Load(B3592_STAMP_AT);   // one load a wave
+    uint icm_stamp = icm_bound ? WaveReadLaneFirst(icm_stamp_lane) : 0u;
+    if (icm_stamp != 0u)
+    {
+        for (uint ci = gl_LocalInvocationIndex; ci < CASC_WORDS; ci += 32u) casc_cb[ci] = larp_counts.Load(B3592_COPY_AT + 4u * ci);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (_82 == 0u) icm_count(0u, gl_LocalInvocationIndex == 0u ? 1u : 0u);   // dispatches
+    // r85 switch bit 13 (iproom.hlsli): the camera's room (0: none, or the bit off), once a wave.
+    uint ipr_cam = nort_flag(NORT_FLAG_ROOMPRIMARY) ? icr_room() : 0u;
+    // r87 switch bit 14 (closedprimary, iproom.hlsli; r86's bit 10 here): with the camera's room (bit 13), the world's
+    // origin and the tail's frame, once a wave (b58e's read). Without an origin in the tail nothing is walked.
+    bool ipl_on = false;
+    bool ipl_daycells = nort_flag(NORT_FLAG_DAYCELLS); // r94, bit 7: a cell never lit by day gives the room's light by day
+    uint ipl_frame = 0u;
+    float3 ipl_origin = float3(0.0f, 0.0f, 0.0f);
+    if ((ipr_cam != 0u) && nort_flag(NORT_FLAG_CLOSEDPRIMARY))
+    {
+        uint4 ipl_a = uint4(0u, 0u, 0u, 0u);
+        uint4 ipl_b = uint4(0u, 0u, 0u, 0u);
+        if (WaveIsFirstLane())
+        {
+            ipl_a = nort_openings.Load4(ICR_TAIL_AT);
+            ipl_b = nort_openings.Load4(ICR_TAIL_AT + 16u);
+        }
+        ipl_a = WaveReadLaneFirst(ipl_a);
+        ipl_b = WaveReadLaneFirst(ipl_b);
+        ipl_origin = asfloat(ipl_b.xyz);
+        ipl_frame = ipl_a.x;
+        ipl_on = (ipl_a.w == 1u) && all(isfinite(ipl_origin));
+    }
+#endif
     uint slot_5_512 = asuint(asfloat(table_lists.Load<uint>(((_100 + 512u) >> 5u) << 2u)));
     bool _164 = (slot_5_512 >> 31u) != 0u;
     uint _169 = min((_164 ? 606783u : slot_5_512), 999999u);
@@ -435,6 +546,27 @@ void comp_main()
     precise float _489 = _479 - _185.y;
     precise float _490 = _480 - _185.z;
     uint _492 = asuint(_274.y);
+#ifdef LARP_COUNTS
+    // r90: the probe's region, the camera's room (ipr_cam) or 0 where the camera's segment to the probe (_470, _472, _474:
+    // its centre, camera-relative) leaves through an opening and the probe lies past it, once a wave in every group of the
+    // probe (bit 14 reads it below). Put for its entry in THIS frame's table: the gather list's .y (_492; 321cc098721d9ca3
+    // writes it from the table 715da27a0501263f just built), the index fb351395fc26d2d8 takes it by. _859 below is last
+    // frame's table (table 4 +0xa0): the title numbers the entries anew each frame, so r85-r89's put by _859 tagged other
+    // entries. One lane a probe puts: its first group's (_271, the group within the probe) first lane; the group is one
+    // wave of the probe's rays. Every gathered probe, a new one too. Counted (primary_walked) by that lane alone.
+    uint ipr_mine = 0u;
+    if (ipr_cam != 0u)
+    {
+        if (WaveIsFirstLane()) ipr_mine = ipr_beyond(ipr_cam, float3(_470, _472, _474)) ? 0u : ipr_cam;
+        ipr_mine = WaveReadLaneFirst(ipr_mine);
+        if ((_271 == 0u) && WaveIsFirstLane())
+        {
+            ipr_put(_492 & 131071u, ipr_mine);
+            uint64_t ipr_o;
+            larp_counts.InterlockedAdd64(B3592_COUNTS_AT + 8u * 2u, 1ull, ipr_o);   // primary_walked
+        }
+    }
+#endif
     uint _506 = (((((_218 * _312) + _318) << 8u) >> 8u) * 12616645u) + 1013904223u;
     uint _519 = 1013904223u + ((asuint(floor(_489)) & 16777215u) * 12616645u);
     uint _526 = (((_519 << 8u) >> 8u) * ((_506 << 8u) >> 8u)) + (1013904223u + ((asuint(floor(_488)) & 16777215u) * 12616645u));
@@ -7898,6 +8030,117 @@ void comp_main()
                 uint hslot_4_1152 = min(slot_4_1152, 999999u);
                 ByteAddressBuffer raw_4_1152 = heap_ByteAddressBuffer(hslot_4_1152);
                 uint shift_4_1152 = asuint(asfloat(view_shifts.Load<uint>((min((min(slot_4_1152, 2097151u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
+#ifdef LARP_COUNTS
+                // C3NORT: a missed ray (_5375) marched through the sun's cascades (icmarch.hlsli), from the probe
+                // (_470, _472, _474), camera-relative as f607's, along its direction (_766, _776, _733). Its hit
+                // goes into the distance and the 6-byte record below. Every lane here takes part in the wave
+                // operations (the ground plane, the counters).
+                float3 icm_o = float3(_470, _472, _474);
+                float3 icm_d = float3(_766, _776, _733);
+                float icm_dl = dot(icm_d, icm_d);
+                icm_d = (icm_dl > 0.0f && isfinite(icm_dl)) ? icm_d * rsqrt(icm_dl) : float3(0.0f, 0.0f, 1.0f);
+                CascCtx icm_cc = casc_make();
+                bool icm_usable = (icm_stamp != 0u) && icm_cc.valid;
+                IcmHit icm_h = icm_none(icm_d, !icm_bound ? 1u : (icm_usable ? 0u : 2u));
+                if (_5375 && icm_usable) icm_h = icm_march(icm_make(icm_cc), icm_o, icm_d);
+                bool icm_ground_found;
+                icm_ground(icm_h, _5375, icm_o, icm_d, icm_ground_found);
+                // The hit's irradiance-cache cell asked for, as the title's block does for a traced hit (icact.hlsli,
+                // the same store); its state before that, for the counters. And the probe's own region: its entry
+                // (the list's word, level and probe, as 2fe078146e7045ff reads it at table 4 +0x4a0), bits 17-28.
+                // r87 switch bit 14 (closedprimary, iproom.hlsli ipr_goes_out): a probe of the camera's room (ipr_mine, the
+                // region just put for it) is a closed room but for its interior's openings. Every ray of it that
+                // does not go out through an opening before its end (the cell of the room it meets, else its cascade
+                // hit, else nowhere) takes the room's light (ipl): the met cell's, else the room's mean, and asks for no
+                // cell: it stays the miss, its record the light form. CS_Primary_Shade gives a miss the sky whatever
+                // the probe's room and drops no ray (its integrate pass 2696f3313bf3f628 weighs every texel by its
+                // cosine alone): misses in the house's shadow and sunlit hits through the walls lit the mirror's door
+                // 2.4 times ray tracing (c3nort86room); r86's bit 10 here (the met cell first) reached about 12 %.
+                bool ipl = false;
+                bool ipl_tagged = false;
+                bool ipl_open = false;
+                bool ipl_met = false;
+                uint ipl_w = 0u;
+                float3 ipl_l = float3(0.0f, 0.0f, 0.0f);
+                if (ipl_on && _5375)
+                {
+                    ipl_tagged = ipr_mine != 0u;
+                    if (ipl_tagged)
+                    {
+                        float ipl_t;
+                        uint ipl_at;
+                        ipl_met = icr_meets(ipr_cam, icm_o + ipl_origin, icm_d, 0.0f, ipl_t, ipl_at);
+                        float ipl_end = ipl_met ? ipl_t : ((icm_h.kind != 0u) ? icm_h.t : 1.0e30f);
+                        ipl_open = ipr_goes_out(ipr_cam, icm_o, icm_d, ipl_end);
+                        if (!ipl_open && icr_light(ipl_met ? ipl_at : 0u, ipl_frame, ipr_cam, ipl_daycells, ipl_l))
+                        {
+                            ipl_w = icr_word(ipl_l);
+                            ipl = true;
+                        }
+                    }
+                }
+                bool icm_act = _5375 && icm_h.kind != 0u && !ipl;
+                bool icm_asked = false;
+                uint icm_region = 0u;
+                if (icm_act)
+                {
+                    uint icm_index;
+                    icm_asked = ic_cell(raw_4_640, shift_4_640, icm_o + icm_d * icm_h.t, icm_d, icm_index);
+                    if (icm_asked)
+                    {
+                        // (r88: the cell's state before the ask, read for ic_none only, is no longer read.)
+                        rwbuf_5_256[min(icm_index, 134217727u)] = asfloat(64u).xxxx;
+                    }
+                    uint icm_cells = heap_ByteAddressBuffer(_567).Load((min(_566 + 16u, 2147483584u) >> 2u) * 4u);
+                    uint slot_4_1184 = min(asuint(asfloat(table_lists.Load<uint>(((_101 + 1184u) >> 5u) << 2u))), 999999u);
+                    uint icm_entry = asuint(heap_Buffer_float4(slot_4_1184).Load(min(_329 * icm_cells + _327, 134217727u)).x);
+                    icm_region = (icm_entry == 0xffffffffu) ? 0u : ((icm_entry >> 17u) & 4095u);
+                }
+                {
+                    bool m = _5375;
+                    bool marched = m && icm_usable && icm_h.why == 0u;
+                    bool hit = icm_act;
+                    bool down = icm_d.z < 0.0f;
+                    bool sunlit = false;
+                    if (hit)
+                    {
+                        uint sci;
+                        float stx;
+                        sunlit = casc_lit(icm_cc, icm_o + icm_d * icm_h.t + 0.1f * icm_h.n, 1u, 2.0f, 0.5f, sci, stx) >= 0.5f;
+                    }
+                    // The .inputs' names by number. Right sides before left (the checks read left early, right late).
+                    // r85: word 2 (primary_walked, was `missed`, every ray) is counted where a probe is given its
+                    // region, word 3 (primary_tagged, was `title_hits`, 0 here) by fb351395fc26d2d8.
+                    icm_count(1u, 1u);                                                      // rays
+                    icm_count(6u, (m && icm_h.why == 3u) ? 1u : 0u);                        // no_casc
+                    icm_count(7u, marched ? 1u : 0u);                                       // marched
+                    icm_count(13u, (marched && !down) ? 1u : 0u);                           // up_rays
+                    icm_count(8u, (marched && icm_h.left) ? 1u : 0u);                       // left_casc
+                    icm_count(9u, (marched && icm_h.ended_shadow) ? 1u : 0u);               // ended_shadow
+                    icm_count(10u, (hit && icm_h.kind == 1u) ? 1u : 0u);                    // hit_entry
+                    icm_count(11u, (hit && icm_h.kind == 2u) ? 1u : 0u);                    // hit_exit
+                    icm_count(12u, (hit && icm_h.kind == 3u) ? 1u : 0u);                    // hit_ground
+                    icm_count(15u, (hit && !down) ? 1u : 0u);                               // up_hits
+                    icm_count(16u, (hit && down) ? 1u : 0u);                                // down_hits
+                    icm_count(17u, hit ? uint(icm_h.t * 16.0f) : 0u);                       // t_sum_x16
+                    icm_count(18u, (hit && sunlit) ? 1u : 0u);                              // hit_sunlit
+                    icm_count(19u, (hit && icm_region != 0u) ? 1u : 0u);                    // region_set
+                    icm_count(20u, hit ? 1u : 0u);                                          // act_tries
+                    icm_count(21u, icm_asked ? 1u : 0u);                                    // act_stores
+                    // r86: word 22 (ic_null) is 2fe0's primary_lit. r87: ic_inside, ic_untraced, ic_lit, ic_shaded,
+                    // ic_region_off (0 in every line of c3nort86room) and the near probes' words (eye_blocked +0) gave
+                    // their places: 24-27 to bit 14's closed rays, 30-31 to 2fe0's units line, 4, 5, 28, 29 (null_atlas,
+                    // no_copy: the first minute only; near_rays, near_hits) to b957ea3d24638c72's day gate (bit 11).
+                    // r90: words 14 and 23 (r88's open_share_x1024 and closed_other of the removed ownopening) are
+                    // fb351395fc26d2d8's tag_turned and tag_takes.
+                    // Bit 14 (closedprimary): rays given the room's light, of them those that met a cell, the tagged
+                    // probes' rays that cross an opening before their end, the light given (before the store scale) x1024.
+                    icm_count(24u, ipl ? 1u : 0u);                                          // closed_rays
+                    icm_count(25u, (ipl && ipl_met) ? 1u : 0u);                             // closed_met
+                    icm_count(26u, (ipl_tagged && ipl_open) ? 1u : 0u);                     // closed_open
+                    icm_count(27u, ipl ? uint(1024.0f * min(max(dot(ipl_l, float3(0.2125f, 0.7154f, 0.0721f)), 0.0f), 65536.0f)) : 0u); // closed_luma_x1024
+                }
+#endif
                 if (_5375 ? false : _5377)
                 {
                     _6428 = _5367;
@@ -8228,6 +8471,12 @@ void comp_main()
                         _6279 = _8864;
                         _6280 = _8866;
                         _6281 = 1176256512u;
+#ifdef LARP_COUNTS
+                        // C3NORT: the cascades' hit's distance (else the miss's 10000): the tile at +480 and its
+                        // border, which CS_Primary_Shade tests against 10000. r87 bit 14: a ray given the room's
+                        // light stays the miss.
+                        if (icm_h.kind != 0u && !ipl) _6281 = asuint(icm_h.t);
+#endif
                     }
                     else
                     {
@@ -8279,12 +8528,37 @@ void comp_main()
                     uint slot_5_320 = asuint(asfloat(table_lists.Load<uint>(((_100 + 320u) >> 5u) << 2u)));
                     uint hslot_5_320 = min(slot_5_320, 999999u);
                     RWBuffer<float4> rwbuf_5_320 = heap_RWBuffer_float4(hslot_5_320);
-                    rwbuf_5_320[min(_6408, 134217727u)] = 0.0f.xxxx;
-                    rwbuf_5_320[min((1u | _6408), 134217727u)] = 0.0f.xxxx;
-                    rwbuf_5_320[min((2u + _6408), 134217727u)] = asfloat(_6399).xxxx;
-                    rwbuf_5_320[min((3u + _6408), 134217727u)] = asfloat(_6404).xxxx;
-                    rwbuf_5_320[min((4u + _6408), 134217727u)] = 0.0f.xxxx;
-                    rwbuf_5_320[min((5u + _6408), 134217727u)] = 0.0f.xxxx;
+                    // C3NORT: a cascades' hit's record: bytes 0-3 icmarch.hlsli icm_word's 32 bits, 4-5 the probe's
+                    // region (6 bits, then 7); else the code's own bytes.
+                    uint icm_b0 = 0u, icm_b1 = 0u, icm_b2 = _6399, icm_b3 = _6404, icm_b4 = 0u, icm_b5 = 0u;
+#ifdef LARP_COUNTS
+                    if (icm_act)
+                    {
+                        uint icm_w = icm_word(icm_h.n);
+                        icm_b0 = icm_w & 255u;
+                        icm_b1 = (icm_w >> 8u) & 255u;
+                        icm_b2 = (icm_w >> 16u) & 255u;
+                        icm_b3 = icm_w >> 24u;
+                        icm_b4 = icm_region & 63u;
+                        icm_b5 = (icm_region >> 6u) & 127u;
+                    }
+                    else if (ipl)
+                    {
+                        // r87 bit 14: the light form (icr_word), bytes 4-5 the camera's room (the probe's region).
+                        icm_b0 = ipl_w & 255u;
+                        icm_b1 = (ipl_w >> 8u) & 255u;
+                        icm_b2 = (ipl_w >> 16u) & 255u;
+                        icm_b3 = ipl_w >> 24u;
+                        icm_b4 = ipr_cam & 63u;
+                        icm_b5 = (ipr_cam >> 6u) & 127u;
+                    }
+#endif
+                    rwbuf_5_320[min(_6408, 134217727u)] = asfloat(icm_b0).xxxx;
+                    rwbuf_5_320[min((1u | _6408), 134217727u)] = asfloat(icm_b1).xxxx;
+                    rwbuf_5_320[min((2u + _6408), 134217727u)] = asfloat(icm_b2).xxxx;
+                    rwbuf_5_320[min((3u + _6408), 134217727u)] = asfloat(icm_b3).xxxx;
+                    rwbuf_5_320[min((4u + _6408), 134217727u)] = asfloat(icm_b4).xxxx;
+                    rwbuf_5_320[min((5u + _6408), 134217727u)] = asfloat(icm_b5).xxxx;
                     _6428 = _6309;
                     _6429 = 0u;
                     _6430 = _6399;

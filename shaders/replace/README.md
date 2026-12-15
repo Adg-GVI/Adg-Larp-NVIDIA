@@ -129,9 +129,10 @@ The layer's own registers in `space1`, bound only when the translation declares 
 | `u252` | diagnostics builds: the ray-query comparison counters (`emit::sites::SLOT_RT_COUNTS`); a replacement that declares positions: its counters ("Ray tracing"); a replacement that declares counts: the layer's counters' buffer (below, "Counters") |
 | `u248`..`u251` | a replacement that declares positions: the instance array of the top level at `t<248+k>` (`crate::rt::SLOT_INSTANCES`) |
 | `u254` | a replacement that declares positions: the pool of the triangles' positions (`crate::rt::SLOT_POOL`) |
-| `t240`..`t243` | a replacement that declares inputs: a view another program of the frame bound (below, "Inputs from other programs") |
+| `t240`..`t243`, `t245`..`t247` | a replacement that declares inputs: a view another program of the frame bound (below, "Inputs from other programs") |
+| `t244` | a replacement with the line `openings`: the openings of the title's rooms, a raw root SRV (below) |
 
-### Inputs from other programs: `t240`..`t243, space1`
+### Inputs from other programs: `t240`..`t243`, `t245`..`t247, space1`
 
 A replacement may read a texture its program does not bind but another program of the frame does: the lit
 picture, the scene depth. `<hash>.<stage>.inputs` beside its source (copied by the build) declares them, one per
@@ -142,31 +143,45 @@ line (`#` begins a comment):
 t240 from e6d8226a6870f577 compute table 5 byte 0x40
 ```
 
-- `t<240+k>`, `k` 0 to 3, each once; the source's 16 hex digits and stage; the user-data dword of the source's
+- `t<240+k>`, `k` 0 to 3 and 5 to 7 (`t244` is the openings'), each once; the source's 16 hex digits and stage; the user-data dword of the source's
   table as the source's translation numbers it (its interface's `5:1/Table/0` is dword 5), and the byte of the
   view in that table (a multiple of 0x20), the addressing of "Descriptors" (`ud[5] + 0x40`).
 - At each bind of the source (any pipeline holding it), the layer keeps what its table holds there. At each
   dispatch of the replacement it makes, in a slot of the list's own, a shader view of that view's texture (of an
   unordered view's texture: a shader view in the unordered view's format, mip, slices and plane) and binds it
   as a one-view table at `t<240+k> space1`. Declare it as the source's view is: `Texture2D<float4> lit :
-  register(t240, space1);` for a 2D view.
+  register(t240, space1);` for a 2D view. A 3D texture's view (a baked LUT): end the line with `texture3d` and
+  declare a `Texture3D`; its null view is then a 3D one, and a texture of another dimension binds as the null
+  view (as a 3D one does at a line without the word), so the view always has the declared dimension.
 - The null 2D view (`GetDimensions` answers 0, reads give 0) where there is nothing to show: the source has not
   run yet or its table held no view there, its view has ended (the title released the texture), it is a
   buffer's, the host did not make it, or the replacement's list left the texture in a layout that holds no
   shader read. Test the size and fall back.
 - A source that runs after the replacement in a frame gives the last frame's view: what its texture holds by
-  then is the title's (a texture of the title's alias pool may hold another pass's texels).
+  then is the title's (a texture of the title's alias pool may hold another pass's texels). Where the title keeps
+  two textures at the place and swaps them every frame (a history), that view is of the one the source read: two
+  frames old. End the line with `pair` for the other, which it reads next: the last frame's.
 - A typed SRV binds only at a declared input, and a declared input takes nothing else. A file that does not
   parse, or with no container beside it, is refused (the container beside a refused file is not used).
 - `LARP_REPLACE_INPUTS=0`: off for the run; `alternate:<seconds>`: off in every odd window of that many
   seconds from the world's first frame (1000 draws or more), on in the even ones; unset or `1`: on. Off, every
   input register gets the null view and no source's bind is kept, so a replacement must work without them.
+  `LARP_REPLACE_INPUTS_ONLY=<hash>[,<hash>..]` limits the switch to those consumers, and
+  `LARP_REPLACE_INPUTS_REGISTERS=t245[,t246..]` to those registers: every other one keeps its view all run.
+
+### The rooms' openings: `t244, space1`
+
+The line `openings` (that word alone, once) in the `.inputs` file gives the replacement the openings of the title's
+rooms to the outside, nearest to the camera first: `ByteAddressBuffer openings : register(t244, space1);`, word 0 how
+many (32 at most; 0 with ray tracing on, or before the title has made them), then 48 bytes each from byte 16
+(`shaders/replace-nort/openings.hlsli` has the layout; `docs/topics/ray-tracing-off.md` "Indoors"). Refused without it.
 
 ### Table entries as the translation reads them: `views as the translation`
 
-A replacement is shown every entry of its view tables as a view's slot. A file made from a translation reads
-them as the translation does: a slot at the entries the translation names, elsewhere a slot or a buffer's bytes
-by their place (the top bit set: what a typed buffer view is for a raw read), and 16-bit twins. Such a file
+A replacement is shown every entry of its view tables that the translation names as a view's slot; one it does not
+name is the slot the table's layout staged there, or the null slot where it staged none. A file made from a
+translation reads them as the translation does: a slot at the entries the translation names, elsewhere a slot or
+a buffer's bytes by their place (the top bit set: what a typed buffer view is for a raw read), and 16-bit twins. Such a file
 says so with the line `views as the translation` in its `.inputs` file (one alone is a whole file); the layer
 then keeps the translation's slots, bytes and twins for it, and the `shader replaced` line says `views="as the
 translation ..."`. Without it, an entry the translation reads raw from a typed buffer view reaches the code as
@@ -183,16 +198,19 @@ check hits + refused_facing + refused_off <= marched
 ```
 
 - One `counts` line: the byte (hex, a multiple of 8) and 1 to 32 names (lower-case letters, digits, `_`, each
-  once), the sums within the buffer's 4096 bytes. Any `check` lines: names of that line joined by `+`, `<=`,
-  the same; nothing else.
+  once), the sums within the buffer's 4096 bytes. After it any lines `more byte <hex> u64 <name>...`: sums at
+  another place, logged as a line of their own. Any `check` lines: names of one of these lines joined by `+`,
+  `<=`, the same; nothing else.
 - The build compiles the source with `LARP_COUNTS` defined (and again when the `.inputs` file changes), so the
   source declares the buffer under `#ifdef LARP_COUNTS`: `RWByteAddressBuffer counts : register(u252,
   space1);`, and adds at the declared byte itself (`InterlockedAdd64(byte + 8 * k, ...)`; a wave's sum with
   `WaveActiveSum` first keeps the atomics few).
-- The layer binds its counters' buffer there whole (a root UAV; memory the CPU maps, zeroed at its making at
+- The layer binds its counters' buffer there whole (a root UAV; the card's memory, zeroed at its making at
   the first such bind, kept for the run, the same for every counting replacement, with or without host ray
-  tracing) and every 30 s logs each counting replacement's sums since the start by name, and each check as
-  `passed` or `FAILED` with its two sides (the left read before the right: sums only grow).
+  tracing; declare it `globallycoherent` where waves read what others stored) and every 30 s logs each
+  counting replacement's sums since the start by name, from the newest of the copies read back each second,
+  and each check as `passed` or `FAILED` with its two sides (the left from a copy that ended before the
+  right's began: sums only grow).
 - Refused, with the container beside: a line that does not parse; a `check` without `counts`; bytes another
   file of the set (by name), or of the folder's own set for the set without ray tracing, takes; counts beside a
   `.views` file with `positions` (both bind `u252`).
@@ -354,7 +372,9 @@ log line.
   reason; every 30 s `replacement inputs since the start`: dispatches' inputs, bound (of them from an earlier
   frame's source dispatch, and with no layout stated in the reader's list) and null by why (the parts add up to
   the total; `null_switched_off` while `LARP_REPLACE_INPUTS` has them off), with `mode`, `on_now` and the
-  `window` and its parity; `replacement inputs: switched on|off` with the frame at each window's start.
+  `window` and its parity; at places `pair` inputs read, whether the texture a reader was handed is the one the
+  source then read (`last_same`, `last_another`, `pair_same`, `pair_another`); `replacement inputs: switched
+  on|off` with the frame at each window's start.
 - Counters: `counts` in the `shader replaced` line (`u252 space1 bytes <from>..<to>: <names>; checks ...`) and
   `u252` among its raw UAVs; `replacement counters: their buffer is made` at the first bind; every 30 s per
   counting replacement `replacement counters since the start` with `binds` (its dispatches bound with the

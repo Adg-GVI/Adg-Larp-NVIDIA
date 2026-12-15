@@ -1127,7 +1127,7 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, taken: &Ta
     crate::cardzones::own(list, "layer: DLSS 5 on DLSS's picture");
     #[cfg(feature = "diagnostics")]
     list.note_op(|| "DLSS 5 (ours): DLSS's picture through NVIDIA's DLSSNR".to_owned());
-    let result = run(&host.device, &list.list, &list.list7, pass, &kit, &feature, ngx, taken, picture, desc.Format, reset);
+    let result = run(&host.device, &list.list, list.list.seven(), pass, &kit, &feature, ngx, taken, picture, desc.Format, reset);
     state.after_foreign(list);
     list.keep(&kit.model_in);
     list.keep(&kit.model_out);

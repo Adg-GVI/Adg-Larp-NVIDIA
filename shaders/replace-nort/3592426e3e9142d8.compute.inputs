@@ -1,0 +1,53 @@
+# Primary_GatherVBuffer_WithFar without ray tracing (CGBJ C3NORT, icmarch.hlsli, icact.hlsli;
+# docs/topics/ray-tracing-off.md "Primary rays from the cascades"): the sun's cascade atlas,
+# CS_ShadowRenderTiledCascades' table 0 +0x360 (user-data dword 4); its constants come through u252 0xc00 (that
+# program's file in this set copies them).
+t240 from 191ecaed66eea3b1 compute table 4 byte 0x360
+# The rooms' openings (t244): r85 switch bit 13 (roomprimary, iproom.hlsli; docs/topics/ray-tracing-off.md "The primary
+# probes' rooms"): whether the camera's segment to a probe leaves through one.
+openings
+# Per ray that reaches the record (wave sums): rays (64 a probe, every one missed: no ray is traced in this set); r85
+# (switch bit 13): primary_walked (word 2, was `missed`, every ray), the probes given a region for InsideGeometryCheck
+# (one lane a probe, its first group's), and primary_tagged (word 3, was `title_hits`, 0 in this set), fb351395fc26d2d8's
+# (which declares this block alike): the entries it gave that region's room; of the rays no_casc (starts outside
+# cascades 1-3) or marched (the rest: no stamp yet or no atlas, the first minute); of the marched one of left_casc,
+# ended_shadow, a hit (entry, exit, ground) or none (ended lit); up rays and up and down hits (down rays: marched -
+# up_rays); the hits' t x16, sunlit, with a region written. act_tries: hits that ask for an irradiance-cache cell;
+# act_stores: those with one to ask for (icact.hlsli ic_cell). primary_lit (word 22, was `ic_null`), CS_Primary_Shade
+# 2fe078146e7045ff's (which declares this block alike): the rays it gave the room's light their light-form record
+# carries, as often as it shades them (it shades border texels and older records too: no check against rays).
+# r87, switch bit 14 (closedprimary, with 13; iproom.hlsli ipr_goes_out; docs/topics/ray-tracing-off.md "The primary
+# probes' rooms"): closed_rays (word 24, was ic_inside), the rays of probes of the camera's room given the room's light
+# (none goes out through an opening before its end), closed_met (25,
+# was ic_untraced) those of them that met a cell of it, closed_open (26, was ic_lit) the tagged probes' rays that cross
+# an opening of the interior before their end, closed_luma_x1024 (27, was ic_shaded) the light given, before the store
+# scale. r90, fb351395fc26d2d8's, with bit 13: tag_takes (word 23, was r88's closed_other of the removed ownopening) every
+# entry it handled, tag_turned (word 14, was open_share_x1024) those whose region it changed from the one the title carried
+# over from the last frame (tag_turned / tag_takes near 0 with the camera still; r85-r89 put a probe's region for the
+# entry that had its number in the last frame's table). tag_takes against
+# primary_walked by eye only (the camera's room may become known between the two passes). 2fe0's units line (words 30-31, were
+# ic_region_off and eye_blocked, 0 in every line): sky_up, its up-going sky misses (not the light form) while the
+# outside's light is known, and sky_up_over_outside_x1024, their light before the store scale over the outside's light
+# (roomcells.hlsli's head) x1024: / 1024 / sky_up near 1 says the cells' light is in 2fe0's unit before the store scale.
+# r87, switch bit 11 (nodayb48d): CS_LightMixer_SampleIrradianceCache b957ea3d24638c72's day gate (declaring this block
+# alike): gate_lights (word 4, was null_atlas), the lights of the camera's room it lit, gate_over (28, was near_rays)
+# those with an L0 at roomcells.hlsli NORT_DAYGATE_L0 or more and their L0 x1024 (gate_l0_x1024, 29, was near_hits);
+# r88, switch bit 10 (placedgate): gate_fill (5, was gate_lit, equal to gate_over in every line of c3nort88room-nort),
+# the camera's fill light (its record's +24 bit 1), kept out of the gate (not in gate_over or gate_l0_x1024). 0 without
+# the bit. dispatches: group 0, lane 0. 32 names, the most a line takes.
+counts byte 0x640 u64 dispatches rays primary_walked primary_tagged gate_lights gate_fill no_casc marched left_casc ended_shadow hit_entry hit_exit hit_ground up_rays tag_turned up_hits down_hits t_sum_x16 hit_sunlit region_set act_tries act_stores primary_lit tag_takes closed_rays closed_met closed_open closed_luma_x1024 gate_over gate_l0_x1024 sky_up sky_up_over_outside_x1024
+check primary_tagged <= primary_walked
+check no_casc + marched <= rays
+check hit_entry + hit_exit + hit_ground + left_casc + ended_shadow <= marched
+check up_rays <= marched
+check up_hits <= up_rays
+check up_rays + down_hits <= marched
+check up_hits + down_hits <= hit_entry + hit_exit + hit_ground
+check hit_sunlit <= hit_entry + hit_exit + hit_ground
+check act_stores <= act_tries
+check closed_met <= closed_rays
+check closed_rays <= rays
+check closed_open <= rays
+check tag_turned <= tag_takes
+check primary_tagged <= tag_takes
+check gate_fill + gate_over <= gate_lights

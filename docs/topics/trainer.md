@@ -172,12 +172,39 @@ frames (`mods/trainer/src/probe.rs`; the GPU side: [core2-textures.md](core2-tex
 - `VICTORY_PROBE_VIEW=<x,y,z,yaw,pitch>[/<x,y,z,yaw,pitch>...][@<s>]`: metres and degrees, views
   split by `/` (or `;`, which the run scripts' `-Extra` splits on), each shown `s` seconds (30
   unless set), the last kept. Yaw is the SDK's heading (`look_direction`): 0 north (+y), 90 west
-  (-x), 180 south, 270 east; pitch up, -89 to 89. (test probe::tests)
+  (-x), 180 south, 270 east; pitch up, -89 to 89. (test probe::tests) The trainer reads at most
+  1023 characters of it (`zrox-rt` `env_var`): a longer value is dropped without a line (about
+  36 views). A view inside a house does not load its rooms reliably (C3NORT round 77: the same
+  point drew the living room in one run and the yard in the next).
 - Once play has begun (10 s after the trainer's start, the player within 0.3 m for 5 s): the player
   is put near the first view (`teleport_to_ground`; `VICTORY_PROBE_PLAYER=x,y` on the ground there,
   `x,y,z` exactly there), settled 2 s (at most 20 s), held there each hook call and invincible; the
   clock stopped (`freeze_clock`; `VICTORY_PROBE_WEATHER=clear|sunny|...|0x<hash>` holds a
   weather); a script camera at FOV 60, no blend, moved at once to each next view. (code probe.rs)
+- `VICTORY_PROBE_WALK=<x1,y1,z1>/<x2,y2,z2>@<s>` (C3NORT round 78): the player is placed exactly at
+  point 1 (z as given, the ped's root as `position()` reads it, about 1 m over his feet: indoors
+  in the house he stood at z 7.0 in run freecam1; `VICTORY_PROBE_PLAYER` is then not used), and from the
+  first view on the held point goes 1 to 2 and back, linearly, `s` seconds each way: each hook call
+  a move (`move_to`, not a warp), the walk's velocity, the heading along it; still invincible, the
+  clock still stopped. Logged at the start (`probe: walk from ... m/s`) and at each leg (`probe walk
+  leg n from (...) toward (...)`: leg n starts n*s after the first view). A bad value is logged and
+  not used. (test probe::tests) The held point gives no walk animation (run c3nort78ab: he hung in a
+  falling pose).
+- An exact place (`VICTORY_PROBE_PLAYER=x,y,z`) is reached on foot (C3NORT round 79): his tasks
+  are cleared (the save's scenario, such as washing at the sink) and the title's walk task
+  (TASK_NAV_TO_COORD, running) takes him there through the doors. Once he stops within 1 m he is
+  set on the place; else the walk is given again, up to 4 walks in 45 s (`probe: placement ...`
+  lines say each step and the distance). A teleport does not do: in a scenario it does not take
+  (c3nort79walk, c3nort79trail), and out of another room (c3nort79trail2, from the bathroom) it left
+  him at the place by his position but drawn in none of the fixed views there.
+- `VICTORY_PROBE_GAIT=walk|run|<blend 0.1-3>` (C3NORT round 79), with `VICTORY_PROBE_WALK`: he walks
+  each leg himself, animated, with the title's walk task (`TASK_NAV_TO_COORD`, `Ped::go_to`) given
+  once at the leg's start, and stands at the point until the next leg; he is placed facing the first
+  leg. Each leg's line says where he began it and how far that was from the leg's start point, and
+  whether the task was given (`walk task given|REFUSED`).
+- A view written `follow` (C3NORT round 79) hands the screen to the gameplay camera behind the player
+  for its seconds (`probe view k in place at the gameplay camera (follow)`); the next fixed view
+  takes it back. `.../follow/follow/...` holds it for two views' time.
 - Log (`title: zrox:`): `probe view k in place at (x, y, z) yaw pitch; marker written`, then
   `probe view k drawn from (...)` (`GET_FINAL_RENDERED_CAM_*`), `probe: the last view stays`.
   Marker `probe-view-<k>` in `VICTORY_RUN_DIR` (else the working folder), through kernel32; an

@@ -1,15 +1,77 @@
 # The pass is the translation's code: its tables' entries as the translation reads them (slots, bytes by
 # place, twins), not every entry as a view (docs/topics/ray-tracing-off.md "The dark shade").
 views as the translation
+# The openings of the title's rooms to the outside, at t244 (openings.hlsli; larp-gpu openings.rs).
+openings
 # CS_ScreenProbe_RayMiss without ray tracing (CGBJ C3NORT, gi.hlsli): the views its march reads.
 # The lit picture at half the render size: CS_CacheScreenSpaceRadiance's output (a UAV there), the last frame's.
 t240 from e6d8226a6870f577 compute table 5 byte 0x40
 # The scene's device depth, as the depth pyramid's first pass reads it (the title runs one variant by size).
 t241 from 57e22fc89b753d80 compute table 5 byte 0x20
 t242 from 3102e95d21de2555 compute table 5 byte 0x20
-# Its march's counters (gi.hlsli gi_count, GI_COUNTS_AT 0): ten 64-bit sums at u252 space1, logged every 30 s.
-# Luma sums are in stored units x1024. The march's own check: hits and refusals are among the rays marched.
-counts byte 0x0 u64 marched hits refused_facing refused_off hit_luma_x1024 title_luma_hits_x1024 title_luma_marched_x1024 not_marched threads threads_with_ray
-check hits + refused_facing + refused_off <= marched
+# The pixels' bounce light of an earlier frame: the history CS_ScreenProbes_TemporalResolve reads (gi.hlsli
+# "Indoors"): what a ray that misses the screen in a room takes.
+t243 from 34fb51b8a0312e82 compute table 5 byte 0x120
+# The last frame's view depth, as the title's own screen trace of the probe rays reads it, and the bounce light the
+# history kept after the last frame: docs/topics/ray-tracing-off.md "The last frame's light".
+t245 from cb6adcc6da2613ff compute table 5 byte 0xa0
+t246 from 34fb51b8a0312e82 compute table 5 byte 0x120 pair
+# The frames that bounce light was gathered over (bits 0-3), of the same history.
+t247 from 34fb51b8a0312e82 compute table 5 byte 0x80 pair
+# Its march's counters (gi.hlsli gi_count, GI_COUNTS_AT 0): 64-bit sums at u252 space1, logged every 30 s.
+# Luma sums are in stored units x1024. The march's own check: hits and refusals are among the rays marched (the
+# hits refused off the screen and the rays not marched are not counted: ghost59 took their places).
+counts byte 0x0 u64 marched hits refused_facing day_own day_seen day_rays day_luma_x1024 day_switched threads threads_with_ray room room_hits room_sky room_filled outside day_gated room_behind fill_luma_x1024 goes_in_luma_x1024 day_back_luma_x1024 goes_in thin_rays fill_room_luma_x1024 thin_luma_x1024 dome_rail_x1024 day_seen_open room_steps day_moved_back room_through room_put_luma_x1024 room_puts day_kept_off_x1024
+check hits + refused_facing <= marched
 # Round 3: every thread and those with a ray, counted at the top of the pass (gi_count_entry).
 check threads_with_ray <= threads
+# Indoors: a room ray hits the screen, ends over the sky, goes out through an opening off the screen's reach (a day
+# ray), is filled, or had no light to take (fill80's room_unfilled, bit 7, retired in r87).
+check room_hits + room_sky + room_filled + day_rays <= room
+# Of the day rays those whose opening the camera sees, of them those that see through it.
+check day_seen <= day_rays
+check day_seen_open <= day_seen
+# Of the day rays those whose probes beyond their opening gave nothing, so that the second try looked at the pixel
+# (nort_again), and those rays' light: day_back_luma / 1024 / day_moved_back is the second try's light a ray,
+# (day_luma - day_back_luma) / 1024 / (day_rays - day_moved_back) that of the others. (fill80's day_unmoved, bit 8,
+# retired in r87; r88: day_moved, the day rays looked up beyond, equal to day_rays in every line of c3nort88room-nort,
+# gave its word 22 to fill_room_luma_x1024, below.)
+check day_moved_back <= day_rays
+check day_back_luma_x1024 <= day_luma_x1024
+# r95, switch bit 12 (seenday, roomcells.hlsli rc_day_ray): day_own (word 3, was day_edge, the day rays of a cone's
+# share), the day rays of the second try in a room without a light of its own whose light is the camera's picture of the
+# outside (their bin's, else half of the outside's): 0 without the bit and wherever the room has a placed light.
+check day_own <= day_moved_back
+# r95, bit 12's other part (rc_thin_ray): thin_rays (word 21, was outside_luma_x1024), the rays from the back of a thin
+# surface (a blind) in an opening of the camera's room that take the daylight behind it, and that light (thin_luma_x1024,
+# word 23, was room_hit_luma_x1024): 0 without the bit and wherever the day gate is shut.
+check thin_rays <= threads_with_ray
+# ghost59: of the day rays that took the title's light kept by their opening and way
+# out (roomcells.hlsli rc_day_kept: looked up beyond it, the bin settled; room73: with the camera outside every day ray
+# asks its bin, as kept from inside), day_kept_off_x1024 / 1024 / day_rays is how far a ray's own lookup lay from the
+# kept light, |own - kept| / (own + kept) of luma: the swing the table takes out (each ray adds at most 1024). Their
+# count (day_kept, word 7) was MEASURED equal to day_rays in every line (r86's far finder) and is retired.
+# r86: day_switched (word 7, 0x38, was day_kept): with switch bit 11 (nodayb48d) the room's rays it took off the day
+# (the camera in a room whose cache lights bring the day in: in its windows day_rays grows by about 0). r87 (the day
+# gate, docs/topics/ray-tracing-off.md "The day gate"): day_gated (word 15, 0x78, was fill80's room_unfilled), the rays
+# bit 11 would take off the day that keep it, the camera's room's cache lights below the gate (b957's L0). 0 with the
+# bit clear.
+check day_switched + day_gated <= room
+# r88: fill_room_luma_x1024 (word 22, 0xb0, was day_moved): of fill_luma_x1024 the light of the filled rays whose fill
+# came from the room's mean (no cell of the room met along the ray): / 1024 / 0x768's fills_room against the rest's
+# (fill_luma - fill_room_luma) / 1024 / (room_filled - fills_room) says whether the room's mean carries more a ray than a
+# cell. dome_rail_x1024 (word 24, 0xc0, r90, was r88's dome_held_x1024 of the retired bit 15): what roomcells.hlsli
+# rc_dome_step's rail moved the sky dome's bins out of view by, |log2| x1024, the mean over the 128 bins (one sum a frame,
+# group 0's first lane): 0 while they lie within 1.5 log2 of what the bins in view keep, or fewer than 4 are in view.
+check fill_room_luma_x1024 <= fill_luma_x1024
+# Hits and sky beyond an opening: the outside's light, not put into the room's mean.
+check room_through <= room_hits + room_sky
+check room + outside <= threads_with_ray
+# Pixels of no room whose missed ray goes into a room (the camera in one) and takes the room's light: all of them and
+# the light they take (those only their portal tells were goes_in_portal until fill80).
+check room + goes_in <= threads_with_ray
+# The room's mean (gi.hlsli gi_room_put): its steps, and what went into it: hits on a room's surface only (room72).
+check room_puts <= room_hits
+# room72 (roomcells.hlsli rc_hit): a room ray's hits on a face its pixel lies behind (from outside: the house's front),
+# taken as none (the room's light stands in); room_behind / (room_hits + room_behind) is their share of the hits.
+check room_hits + room_behind <= room

@@ -4,16 +4,21 @@
 // queries replaced (a script, then checked by hand); the rest is that file's code, its comments below unchanged
 // (they describe the ray-traced version). Per thread one shadow ray toward the sun from the pixel's position
 // (rebuilt from the linear depth at table 1 +0xe0 and the camera constants of the raw view at table 1 +0xa0),
-// for the pixels the program's own cascade test does not settle (outside the cascades: the far field); the
-// code after the queries reads only hit or miss and sets bit 15 of the pixel's word where shadowed.
+// for the pixels the program's own gate lets through: it traces where !(_1122 ? _1124 : (_1124 && _1123)), with
+// _1124 inside cascades 0-2 (the least of their three measures x 16.67 - 7 below 1), _1122 inside the frustum at
+// table 1 +0x120 +0x250 and _1123 root constant row 2 .y == 0. So with row 2 .y != 0 ('mixed') it traces inside
+// cascades 0-2 too, wherever that frustum does not hold the pixel: not only the far field. The code after the
+// queries reads only hit or miss and sets bit 15 of the pixel's word where shadowed (over what the cascades say).
 // - site 1 (first structure) and site 2 (second structure, alone): sun_march() (sunshadows.hlsli), a screen-
 //   space march of the same ray (origin, direction, t min, t max) against that linear depth, its hit the
 //   query's committed triangle;
 // - site 3 (second structure, run only for the lanes site 1 missed): a miss, as site 1's march has walked the
 //   same ray on the screen.
 // How it differs from the traced result: casters off the screen or hidden from the camera cast nothing, and a
-// caster is a slab of finite thickness (sunshadows.hlsli). The pixels it runs for are outside the cascades,
-// so the cascade map would not help here; the distant structure (site 2's) is seen only where on screen.
+// caster is a slab of finite thickness (sunshadows.hlsli). The pixels it runs for are not only outside the
+// cascades (the gate above): inside cascades 0-2 its march, with a step phase fixed per pixel, puts a frozen
+// dither over the cascade shadow (fx78's switch bit 5, casc0873, marched none there: it changed neither fault it was
+// a suspect for, c3nort80pin, and is removed, r97). The distant structure (site 2's) is seen only where on screen.
 // A run must show: this hash in "shader replaced ... without_ray_tracing=true", and no "has no replacement
 // without ray tracing" line for it.
 //

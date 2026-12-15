@@ -10,6 +10,10 @@
 
 use std::sync::Mutex;
 
+// CGBJ C3DROPIT: the slots' keys and locks; the copies views were made on lately.
+mod copymemo;
+mod made;
+
 thread_local! {
     /// CGBJ C3SIXTY round 8: [`HostHeap::made_here`].
     static MADE_HERE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -79,9 +83,9 @@ pub(crate) struct HostHeap {
     /// the lock whether its making was tried ([`HostHeap::heap_view`]).
     heap_view: ([std::sync::atomic::AtomicU64; 2], Mutex<bool>),
     /// The record (view index and generation) each slot was last made from
-    /// ([`HostHeap::make_from`]). Its lock is held by every making from the
-    /// read of the record to the end of its judgement.
-    made: Mutex<Vec<u64>>,
+    /// ([`HostHeap::make_from`]). A slot is held there by every making of it
+    /// from the read of the record to the end of its judgement ([`made`]).
+    made: made::Made,
     /// The host resource each slot views, held while the slot does: shaders
     /// index heaps directly, so a slot the title has not rewritten since it
     /// released the resource may still be read, and a freed host resource
@@ -653,7 +657,7 @@ impl HostHeap {
             sampler,
             ring_from,
             heap_view: Default::default(),
-            made: Mutex::new(vec![0; count as usize]),
+            made: made::Made::new(count as usize),
             kept: (0..slots_end).map(|_| Mutex::new(None)).collect(),
             // (A view heap's first dynamic slot is the heap view's for good:
             // `HostHeap::heap_view`; with the loop report its second is
@@ -1297,7 +1301,7 @@ impl HostHeap {
     /// then: the decision and the null are one step to every making.
     pub(crate) fn unmake_shown(&self, index: u32, handle: u64, texture: &ID3D12Resource) -> bool {
         use windows::core::Interface;
-        let mut made = self.made.lock().unwrap_or_else(|e| e.into_inner());
+        let made = self.made.hold(index);
         let shows = self.kept.get(index as usize).is_some_and(|k| {
             k.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|kept| kept.as_raw() == texture.as_raw())
         });
@@ -1314,7 +1318,7 @@ impl HostHeap {
             let [tag, i, generation] = super::read_record::<3>(handle);
             crate::texevents::nulled_naming((tag == VIEW_TAG).then(|| view_at(i, generation)).flatten().as_ref());
         }
-        self.unmake(&mut made, index);
+        self.unmake(&made, index);
         true
     }
 
@@ -1326,28 +1330,23 @@ impl HostHeap {
     /// Runs `f`, a write of a slot's record, under the lock every making
     /// holds over its read of the record and its judgement
     /// (`super::event_record`).
-    pub(crate) fn apart<R>(&self, f: impl FnOnce() -> R) -> R {
-        let _made = match self.made.try_lock() {
-            Ok(made) => made,
-            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => {
-                #[cfg(feature = "diagnostics")]
-                super::RECORDS[super::EVENT_WRITES_WAITED].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                self.made.lock().unwrap_or_else(|e| e.into_inner())
-            }
-        };
+    pub(crate) fn apart<R>(&self, index: u32, f: impl FnOnce() -> R) -> R {
+        let _made = self.made.try_hold(index).unwrap_or_else(|| {
+            #[cfg(feature = "diagnostics")]
+            super::RECORDS[super::EVENT_WRITES_WAITED].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.made.hold(index)
+        });
         f()
     }
 
     /// Makes host slot `index` null again, as it is before its view is
     /// made: a null view of the kind it held.
-    fn unmake(&self, made: &mut [u64], index: u32) {
-        let Some(key) = made.get_mut(index as usize).map(std::mem::take) else {
-            return;
-        };
+    fn unmake(&self, made: &made::Held, index: u32) {
+        let key = made.get();
         if key == 0 {
             return;
         }
+        made.set(0);
         match view_at(key as u32, (key >> 32) as u32) {
             Some(view) => null_for(&view, self.cpu(index)),
             None => null_view(self.cpu(index)),
@@ -1380,6 +1379,12 @@ impl HostHeap {
     pub(crate) fn buffer_changes(&self) -> Vec<u32> {
         let mut changed = self.changed.lock().unwrap_or_else(|e| e.into_inner());
         std::mem::take(&mut *changed).into_iter().collect()
+    }
+
+    /// CGBJ C3DROPIT: how many slots the next [`HostHeap::buffer_changes`]
+    /// gives, left there (`crate::passahead`).
+    pub(crate) fn buffer_changes_len(&self) -> usize {
+        self.changed.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     /// Whether title slot `index` is among those the next
@@ -1541,6 +1546,17 @@ impl HostHeap {
     /// (`GetDimensions` answers 0): a replacement's input with no view to show.
     pub(crate) fn null_texture_at(&self, index: u32) {
         null_view(self.cpu(index));
+        self.set_shift(index, 0);
+        #[cfg(feature = "diagnostics")]
+        self.set_null_why(index, 0);
+    }
+
+    /// CGBJ C3NORT: as [`HostHeap::null_texture_at`], a null 3D view (a replacement's input
+    /// declared `texture3d`, `crate::shader_replace::Input`).
+    pub(crate) fn null_texture3d_at(&self, index: u32) {
+        if let Some(host) = host() {
+            null_view_3d_on(&host.device, self.cpu(index));
+        }
         self.set_shift(index, 0);
         #[cfg(feature = "diagnostics")]
         self.set_null_why(index, 0);
@@ -1803,29 +1819,38 @@ impl HostHeap {
         // CGBJ C3SIXTY round 9: a wait for another thread's hold is timed
         // (`waited_here`).
         #[cfg(not(feature = "diagnostics"))]
-        let mut made = match self.made.try_lock() {
-            Ok(made) => made,
-            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => {
+        let made = {
+            let mut waited = None;
+            let made = self.made.try_hold(index).unwrap_or_else(|| {
                 let at = std::time::Instant::now();
-                let made = self.made.lock().unwrap_or_else(|e| e.into_inner());
-                WAITED_HERE.set(WAITED_HERE.get() + at.elapsed().as_nanos() as u64);
+                let made = self.made.hold(index);
+                let ns = at.elapsed().as_nanos() as u64;
+                WAITED_HERE.set(WAITED_HERE.get() + ns);
+                waited = Some(ns);
                 made
+            });
+            // CGBJ C3DROPIT
+            if crate::sixty::cut(crate::sixty::CUT_LOCKS) {
+                use crate::bindcount::{N, add};
+                add(N::Slots, 1);
+                add(N::SlotsWaited, u64::from(waited.is_some()));
+                add(N::SlotsWaitNs, waited.unwrap_or(0));
             }
+            made
         };
         // For a draw, the wait is timed only when another thread holds
         // the lock.
         #[cfg(feature = "diagnostics")]
-        let mut made = {
+        let made = {
             let free = if for_draw {
                 drawstat::add(drawstat::LOOKED, 1);
-                self.made.try_lock().ok()
+                self.made.try_hold(index)
             } else {
                 None
             };
             free.unwrap_or_else(|| {
                 let _blocked = for_draw.then(|| drawstat::span(drawstat::LOCK_WAITS, drawstat::LOCK_T));
-                self.made.lock().unwrap_or_else(|e| e.into_inner())
+                self.made.hold(index)
             })
         };
         let [tag, i, generation] = super::read_record::<3>(handle);
@@ -1839,17 +1864,17 @@ impl HostHeap {
         // by `crate::slotfree`). Asked only of a making that would change
         // the slot.
         let current = if view.is_some() { key } else { 0 };
-        if (again || made[index as usize] != current) && crate::texevents::freed_held(handle, view.as_ref(), for_draw) {
+        if (again || made.get() != current) && crate::texevents::freed_held(handle, view.as_ref(), for_draw) {
             return view;
         }
         let Some(view) = view else {
             // Not a view of ours (never written, or of a resource the
             // title released): nothing to read.
-            if made[index as usize] != 0 {
+            if made.get() != 0 {
                 #[cfg(feature = "diagnostics")]
                 {
                     let buffer = self.buffers.lock().unwrap_or_else(|e| e.into_inner()).contains(&index);
-                    let was = made[index as usize];
+                    let was = made.get();
                     let what = || match view_at(was as u32, (was >> 32) as u32) {
                         _ if was == REMADE_AWAY => "a record that named another texture since".to_string(),
                         // The title makes views of no resource (null views): nothing to describe.
@@ -1919,7 +1944,7 @@ impl HostHeap {
                         });
                     }
                 }
-                made[index as usize] = 0;
+                made.set(0);
                 self.make_null(index);
                 self.note_buffer(index, None);
                 crate::texevents::not_shown(handle);
@@ -1933,7 +1958,7 @@ impl HostHeap {
             }
             return None;
         };
-        if !again && made[index as usize] == key {
+        if !again && made.get() == key {
             // The title wrote back the view the slot shows: a hold of the
             // slot for another record is over.
             if !for_draw {
@@ -1958,8 +1983,8 @@ impl HostHeap {
                         // made of from this record, which names another
                         // texture now; the making that ends the hold makes
                         // it ([`REMADE_AWAY`]).
-                        if again && made[index as usize] == key {
-                            made[index as usize] = REMADE_AWAY;
+                        if again && made.get() == key {
+                            made.set(REMADE_AWAY);
                             #[cfg(feature = "diagnostics")]
                             super::RECORDS[super::REMADE_KEPT].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }
@@ -1974,7 +1999,7 @@ impl HostHeap {
                 // is over. (A buffer view in a slot made from nothing, as
                 // buffer views written are, showed no texture: the registry
                 // is not asked.)
-                if view.is_buffer() && made[index as usize] == 0 {
+                if view.is_buffer() && made.get() == 0 {
                     crate::texevents::not_held(handle);
                 } else {
                     crate::texevents::not_shown(handle);
@@ -2019,7 +2044,11 @@ impl HostHeap {
                 }
             }
             let later = !for_draw && (view.is_buffer() || waiting.is_some());
-            made[index as usize] = if later { 0 } else { key };
+            // CGBJ C3DROPIT: its buffer's host copy made ahead of the draw.
+            if crate::sixty::cut(crate::sixty::CUT_AHEAD) && later && view.is_buffer() {
+                crate::bufahead::view_written(&view);
+            }
+            made.set(if later { 0 } else { key });
             #[cfg(feature = "diagnostics")]
             let _making = for_draw.then(|| {
                 drawstat::add(drawstat::MADE_BUFFERS, u64::from(view.is_buffer()));
@@ -2052,7 +2081,7 @@ impl HostHeap {
                     // the same words, makes it. (Or the texture could not
                     // be shown.) It shows nothing of the registry.
                     (None, _) => {
-                        made[index as usize] = 0;
+                        made.set(0);
                         crate::texevents::unshown(handle);
                     }
                     (Some(_), Some(m)) => crate::texevents::slot_made(m),
@@ -2097,11 +2126,11 @@ impl HostHeap {
     }
 
     /// The view host slot `index` was made from, in a few words, with the
-    /// title and host addresses of a buffer view (diagnostics). "null" for
+    /// title and host addresses of a buffer view (diagnostics and captures). "null" for
     /// a slot never made or left null.
-    #[cfg(feature = "diagnostics")]
+    #[cfg(feature = "capture")]
     pub(crate) fn describe_slot(&self, index: u32) -> Option<String> {
-        let key = *self.made.lock().unwrap_or_else(|e| e.into_inner()).get(index as usize)?;
+        let key = self.made.peek(index)?;
         if key == 0 {
             return Some("null".into());
         }
@@ -2137,7 +2166,7 @@ impl HostHeap {
         if self.sampler || index >= self.count || (end != 0 && index >= end) {
             return (0, 0, 0, 4);
         }
-        let made = self.made.lock().unwrap_or_else(|e| e.into_inner()).get(index as usize).copied().unwrap_or(0);
+        let made = self.made.peek(index).unwrap_or(0);
         let kept = self
             .kept
             .get(index as usize)
@@ -2180,7 +2209,7 @@ impl HostHeap {
                 self.count
             );
         }
-        let made = self.made.lock().unwrap_or_else(|e| e.into_inner()).get(index as usize).copied().unwrap_or(0);
+        let made = self.made.peek(index).unwrap_or(0);
         let kept = self.kept.get(index as usize).and_then(|k| k.lock().unwrap_or_else(|e| e.into_inner()).clone());
         let mut text = String::new();
         match &kept {
@@ -2441,12 +2470,17 @@ pub(crate) fn buffer_extent(view: &View) -> Option<(u64, u64)> {
 /// part's one), and for buffer objects, a part that also lies in a smaller
 /// buffer object. The slot then showed a copy nothing brought up to date,
 /// and what shaders wrote through it was looked for in the other copy.
+#[track_caller]
 pub(crate) fn buffer_copy(view: &View) -> Option<(crate::shadow::Found, u64, u64)> {
     buffer_copy_by(view).map(|(copy, _)| copy)
 }
 
 /// [`buffer_copy`], with the title range (address, bytes) the copy was
 /// found by: the whole buffer, or the range the view reads.
+// CGBJ C3TAKES: these three pass their caller on to `crate::shadow::found`,
+// which records it with a window ask (docs/topics/card-memory.md "Windows
+// asked before a take").
+#[track_caller]
 pub(crate) fn buffer_copy_by(view: &View) -> Option<((crate::shadow::Found, u64, u64), (u64, u64))> {
     buffer_copy_watched(view)?.0
 }
@@ -2458,6 +2492,7 @@ pub(crate) fn buffer_copy_by(view: &View) -> Option<((crate::shadow::Found, u64,
 /// (`super::stage::changed`), the answer stands. `None` for other views and
 /// empty ranges.
 #[allow(clippy::type_complexity)]
+#[track_caller]
 pub(crate) fn buffer_copy_watched(
     view: &View,
 ) -> Option<(Option<((crate::shadow::Found, u64, u64), (u64, u64))>, (u64, u64))> {
@@ -2794,13 +2829,14 @@ fn typeless_as_float(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
     })
 }
 
+#[track_caller]
 fn buffer_srv(
     address: u64,
     len: u64,
     desc: D3D12_SHADER_RESOURCE_VIEW_DESC,
     at: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) -> Option<(Kept, u32)> {
-    let Some(shadow) = crate::shadow::found(address, len) else {
+    let Some(shadow) = copymemo::found(address, len) else {
         null_buffer(buffer_null::NO_COPY);
         return None;
     };
@@ -3018,6 +3054,7 @@ fn buffer_srv_on(
 /// written by shaders (upload memory).
 /// shortcut: what shaders write stays in the host copy; title memory (and
 /// so the CPU, and copies run on the CPU) does not see it.
+#[track_caller]
 fn buffer_uav(
     address: u64,
     len: u64,
@@ -3025,7 +3062,7 @@ fn buffer_uav(
     at: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) -> Option<(Kept, u32)> {
     use buffer_null as w;
-    let Some(shadow) = crate::shadow::found(address, len) else {
+    let Some(shadow) = copymemo::found(address, len) else {
         null_buffer(w::NO_COPY);
         return None;
     };
@@ -3418,6 +3455,7 @@ fn constant_bytes(size: u32) -> u32 {
 /// the title's view (`raw_window`; 0 for any other view), which the slot's
 /// entry in its heap's table of shifts must say ([`HostHeap::set_shift`]);
 /// or `None` if it cannot.
+#[track_caller]
 pub(super) fn make(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<(Kept, u32)> {
     let host = host()?;
     let device = &host.device;
@@ -4025,6 +4063,25 @@ pub(crate) fn null_view_on(device: &ID3D12Device, at: D3D12_CPU_DESCRIPTOR_HANDL
         Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
         Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
             Texture2D: D3D12_TEX2D_SRV {
+                MipLevels: 1,
+                ..Default::default()
+            },
+        },
+    };
+    // SAFETY: a slot of our heap; a null resource is allowed with a desc.
+    unsafe { device.CreateShaderResourceView(None::<&ID3D12Resource>, Some(&desc), at) };
+    crate::shows::wrote(at, None, "null");
+}
+
+/// CGBJ C3NORT: a null 3D shader view at `at` (`GetDimensions` answers 0, reads give 0), for a
+/// `Texture3D` declaration: a null view's dimension is the one the shader declares.
+pub(crate) fn null_view_3d_on(device: &ID3D12Device, at: D3D12_CPU_DESCRIPTOR_HANDLE) {
+    let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
+        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE3D,
+        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+            Texture3D: D3D12_TEX3D_SRV {
                 MipLevels: 1,
                 ..Default::default()
             },

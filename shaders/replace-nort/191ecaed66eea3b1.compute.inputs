@@ -1,0 +1,25 @@
+# CS_ShadowRenderTiledCascades without ray tracing (CGBJ C3NORT, docs/topics/ray-tracing-off.md "Probe sun visibility
+# from the cascades", "Counters"): the first set's code; its group 0 copies the cascade constants to u252 0xc00..0xdcf
+# (stamp 0xdfc, raw stores outside every counts block) for IrradianceCache_ShadowTrace_WithFar f607780aa8e502d0.
+# The automatic white balance's estimates: CS_LUT3DBakeColorGradingAdjustments reads texels (1,0) and (1,1) of the 2D
+# texture at its table 5 +0x0 (user-data dword 5, ISA 0xf0-0x120) and lerps them by its constant +0x70.
+t240 from 052a2316a03b9ba1 compute table 5 byte 0x0
+# Its output, the baked grading LUT (a 3D unordered view at its table 5 +0x20), read as a shader view.
+t241 from 052a2316a03b9ba1 compute table 5 byte 0x20 texture3d
+# One thread a dispatch: dispatches; copies with the cascades' gate word 60 set; the estimate texture read (at least
+# 2x2) or null; the two estimates' x (x1024, clamped to 0..1e6) and y (+1000, x1024): (1,0) the image's, (1,1) the
+# probes'; the squares of their x; at or below 2500 and at or above 40000 (052a's clamp); both zero; any not finite;
+# (1,1)'s x by 2000 K bins; pre01: texel (0,1), the probes' colour before the estimate: read, all zero, its r, g, b
+# (x1024, clamped to 0..1e6); the LUT read or null, its centre texel's r, g, b (x1024). 32 names, the most a line takes:
+# the texel (0,0), (1,0)'s bins and the texture's size sums are left out (the input line names the size).
+counts byte 0x480 u64 dispatches cb_copies awb_reads awb_null t10x_x1024 t10y_b1000_x1024 t11x_x1024 t11y_b1000_x1024 t10x_sq t11x_sq t10x_low t10x_high t11x_low t11x_high awb_zero awb_nonfinite t11_lt5k t11_5k_7k t11_7k_9k t11_9k_11k t11_11k_13k t11_ge13k pre01_reads pre01_zero pre01_r_x1024 pre01_g_x1024 pre01_b_x1024 lut_reads lut_null lut_r_x1024 lut_g_x1024 lut_b_x1024
+check cb_copies <= dispatches
+check awb_reads + awb_null <= dispatches
+check awb_zero <= awb_reads
+check awb_nonfinite <= awb_reads
+check t10x_low + t10x_high <= awb_reads
+check t11x_low + t11x_high <= awb_reads
+check t11_lt5k + t11_5k_7k + t11_7k_9k + t11_9k_11k + t11_11k_13k + t11_ge13k <= awb_reads
+check pre01_zero <= pre01_reads
+check pre01_reads <= awb_reads
+check lut_reads + lut_null <= dispatches

@@ -8,6 +8,8 @@
 // light's end, 16 points spaced closer near the start, a point hidden when the depth buffer has a surface in
 // front of it within a thickness. The depth texture and the camera's constants are the ones the program
 // already reads to rebuild the pixel's position (table A +3968, table B +192), so it binds nothing new.
+// A hidden point on the receiver's own plane is no hit (lamps72: until then the march never ran, every ray a miss);
+// the counters (rays, marched, hits, ...) go to the five files' one block at 0x1140 (.inputs).
 // - Sites: the fixed copy (the pass's structure view; for lights whose record +0x60 names no structure of
 //   their own) and the heap copy (the light's own structure, record +0x60 bits 0-23). Both march the
 //   same way; the heap copy keeps the first set's test of the slot (a slot past the title's area misses).
@@ -79,6 +81,7 @@ groupshared uint _92[640];
 
 // CGBJ C3NORT: the march in place of the walks (lightshadows.hlsli); the first set's helpers and types.
 #define NORT_SHADOW_RAYS
+#define NORT_LIGHT_COUNTS_AT 0x1140u // the five files' one block (their .inputs; lamps72)
 #include "lightshadows.hlsli"
 
 uint spvPackHalf2x16(float2 value)
@@ -7473,4 +7476,5 @@ void main(SPIRV_Cross_Input stage_input)
     gl_WorkGroupID = stage_input.gl_WorkGroupID;
     gl_LocalInvocationIndex = stage_input.gl_LocalInvocationIndex;
     comp_main();
+    nort_light_flush(); // lamps72: the march's counters, every lane here
 }

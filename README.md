@@ -80,6 +80,7 @@ named on each line.
   warning.
 - What off loses: only what is on screen can cast a shadow, bounce light or be reflected that way.
   Shadows from far-off (LOD) lights and lasers are missing, and particles pass through the world.
+- Rooms are lit by what is on screen in them: daylight from a window behind the camera is missing.
 - It does not raise the frame rate on an RTX 5090: in the one benchmark spot measured, the card's
   work stays within 0.2 ms a frame and the processor sets the pace. It is meant for cards without
   RT cores, and **has not been run on one yet**.
@@ -94,6 +95,9 @@ named on each line.
 - Later starts wait at the menu only for what still has to be compiled. Stored pipelines load behind
   the loading screen; the bar says "Loading" instead of "Compiling".
 - After an update of the graphics driver the menu compiles them again, instead of play stuttering.
+- Stored pipelines keep their texture samplers from start to start. Before, some starts loaded them with
+  others, which broke the sun's shadows. The first start with this change compiles about 4,000 of them
+  once more (10 minutes on the PC it was measured on).
 
 **Smoothness and stability** ([core3-sixty.md](docs/topics/core3-sixty.md), [card-memory.md](docs/topics/card-memory.md))
 - Game time: a frame over 66.7 ms no longer slows the world.

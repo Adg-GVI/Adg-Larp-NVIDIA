@@ -18,7 +18,7 @@ Our modules are new files; larp's own files carry a few lines marked `C3EXTRAS`
 `execute_flight`; `apps/larp` `run.rs`, `hooks.rs` `backbuffer_budget_for`).
 
 - **World clock** (`larp-hle` `gameclock.rs`): `VICTORY_CLOCK=HH:MM` as in cores 1-2
-  ([workflow.md](workflow.md) "A fixed game clock"); the setter and move hooked by
+  ([workflow.md](workflow.md) "A fixed game clock", with `VICTORY_CLOCK_STEPS`); the setter and move hooked by
   `larp_loader::detour`. larp sets no time of day.
 - **Game time** (`larp-hle` `gametime.rs`). larp's `frame_rate` (`LARP_FRAME_RATE`, 30/40/60)
   is the title's `frameRateLimit`, from which the title makes its frame interval, the step's
@@ -43,12 +43,13 @@ Our modules are new files; larp's own files carry a few lines marked `C3EXTRAS`
 - **Left, and why:**
   - the pixel watch: core 2's `core2/pixelwatch.rs` follows core 2's recorder (binds, passes,
     `Recorder::around`); larp records lists its own way. larp's `passrec` (diagnostics:
-    chosen programs' textures before and after, a ring with a flash trigger, F8) does part of
+    chosen programs' textures before and after, with `LARP_RECORD_BUFFERS` their buffer views
+    too, a ring with a flash trigger, F8; [replay.md](replay.md) "The pass recorder") does part of
     that job;
   - the frame recorder and replay (`victory-gpu` `replay`, `tcap`, `apps/victory` `replay.rs`,
     `tplay.rs`; ~20,000 lines on core 1/2's lists, memory and descriptors): larp has no
-    whole-frame recorder; its `capture` saves presented frames and target dumps (F7), its
-    loader's `replay.rs` is another thing (title functions run again for added recording
+    whole-frame recorder; its `capture` saves presented frames and target dumps (F7, capture
+    build: replay.md; `LARP_CAPTURE_RAW`: texels as `.raw`), its loader's `replay.rs` is another thing (title functions run again for added recording
     threads). Bringing it means writing the recorder against larp's host.
 
 ## Benchmark
@@ -172,6 +173,10 @@ WARN/ERROR kinds of larpplay3 (play-20261206-033728), c3bench2/3/5: cause, handl
   showed a record again, no upscaler dispatch: no depth, vectors or camera); told off, it still
   reached DLSS-G in on mode. Such a present while on now takes the last inputs, reset (counter
   `held_over`; ring "on, the last inputs again"); `off_yet_generated` and INFO "DLSS-G showed".
+- **Reflex "a present came with frame number n, not above the last present's"** (`reflex.rs`
+  `renumber`, C3NORT fg): it carries the last present's number + 1, the counter moved past the
+  frames in flight (`IN_FLIGHT` = 6), so renumbering ends with them (to d79bd5e it never ended:
+  c3nort65play 34,400 from 52 s, measured). Expected: "(n so far)" under ~100 a play.
 - **Stalls** ("no frame begun for 20 s"): every thread's stack (INFO "stall stack:", innermost first,
   `module+rva`; also `stalls.log`), title waits, the sixty line every 5 s. c3bench2 88 s: the world's
   start. **The hang** (C3HANG; c3bench5 357 s, the play of 2026-12-06 at 13:51): a job thread spins in
@@ -277,24 +282,18 @@ and changed, at intensity 0 it stays as it was, and the card's times are printed
 
 ## Frame generation waits for steady frames (`fgsettle.rs`, from the C3LESSONS audit)
 
-- Frame generation (DLSS through Streamline, or FSR) switches on only after 2 s of presents.
-  Each must come under 100 ms after the one before and carry frame generation's inputs (no
-  menu or loading screen). No host pipeline may be made or queued during them. The gate then
-  stays open until the layer switches generation off itself: DLSS-G showing one frame a present
-  for 90 presents (Darner's unsticking). After that it waits for steady frames again.
-  `LARP_FG_SETTLE=0` leaves it open.
-- Lines:
-  - "frame generation: the frames are steady ... it may switch on from now";
-  - then "DLSS frame generation: on, n generated ...", said where Streamline is first told so;
-  - "DLSS frame generation: asked for n ..." when the setting is taken;
-  - "frame generation: held off until the frames are steady again (...)".
-  The menu line adds "Held off until the frames are steady (last: why)".
-- **Why** (larpplay3 = play-20261206-033728, measured): "frame generation: on" at 01:37:40,
-  1 s into the run, during the pipeline load. The first window in the world had a present
-  8,740 ms long (01:39:16, "1 being made").
-- Streamline's "Frame rate over 100.00ms" and "Couldn't lock the mutex" lines: "Errors (C3ERRORS)"
-  above.
-- **Larp's three switch-offs** (01:53:10-19): DLSS-G showed one frame a present for 90
-  presents, at a steady 18-20 fps (presents 42-181 ms apart). These were not one long frame
-  each: the unsticking switched it off, and the next frame switched it on again. Now each
-  waits 2 s of steady frames.
+- Frame generation (DLSS through Streamline, or FSR) switches on after 2 s of presents under 100 ms
+  apart, with its inputs, no host pipeline made or queued; then open (`LARP_FG_SETTLE=0`: open
+  from the start; the layer no longer switches it off itself, errors76).
+- **The inputs come from the layer's upscaler** (C3NORT fg: `dlssfg::dispatched`); the title's own
+  (TAA2, `upscaler=off`) gives none (c3nort65play never started, measured). While it is asked for,
+  the layer's answers where the setting is off (DLSS, else FSR, at `upscaler_mode`; `dlss.rs`
+  `upscaler_for`) by the frame reset, and gives the title's back after; `settings.ini` stays.
+- Lines: "... the frames are steady ..."; "DLSS frame generation: on, n generated", "... asked for
+  n"; "... held off until the frames are steady again (...)"; "upscaler: the settings' choice
+  taken ... for_frame_generation=true"; every 10 s while asked and shut "... held off until the
+  frames are steady; ...": `presents` = `no_inputs` + `pipelines_being_made` + `over_100_ms` +
+  `kept`, and the `upscaler`. Menu: "Held off until the frames are steady (last: why)".
+- **Why** (larpplay3, measured): on 1 s into the run, in the pipeline load (an 8,740 ms present).
+- **One frame a present** (errors76/77): never switched off (off/on showed one frame again in 12 of 19). sl.dlss_g's `shouldInterpolate` shows no generated frame without Streamline's `hasFocus` (foreground process ours or our parent; "DLSS-G disabled: window not focused"; retail has no switch): c3nort76play's 19 each had another program in front, ended with ours. At the 90th present ("... kept on ...") an INFO where every present of it was without the focus (`windowwatch::focused`, `unfocused=` = `presents=`), else a WARN (one begun in front began for another cause); an INFO at its end.
+- **"FC feedback: 1"** is the driver's `NO_IFLIP`: c3nort76play's 45 each had a window shown over ours (33 ShareX captures, 1 its notice, 11 the Start menu, in front: the walk now counts it): named, an INFO; else a WARN (a window of our own process over ours is named, never counted as another program's). Lines name the window in front, those over ours, the monitor's Hz. Streamline's `rsync.cpp`/`dlfgPresent.cpp`/`flipMetering.cpp` information is logged, 32 a line; focus and interpolation changes all; a timer reset or a skipped sync present adds our last presents and the focus.

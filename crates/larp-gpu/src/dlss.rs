@@ -142,17 +142,50 @@ fn upscaler_of(taken: u64) -> u32 {
 
 /// The upscaler asked for, as it can answer: the default is DLSS where it
 /// is ready, else FSR where it is, else the title's own; one asked that is
-/// not ready leaves the title's own ([`status`] says why).
+/// not ready leaves the title's own ([`status`] says why). CGBJ C3NORT fg
+/// (docs/topics/core3-additions.md "Frame generation waits for steady
+/// frames"): while frame generation is asked for
+/// (`crate::dlssfg::needs_upscaler`), the title's own is answered by the
+/// default instead, as frame generation's inputs come from that answer
+/// ([`upscaler_for`]); switched off, the settings' choice comes back, at the
+/// title's frame reset as every change of the upscaler.
 fn asked_upscaler() -> u32 {
-    match ASKED_UPSCALER.load(Relaxed) {
-        DEFAULT => [DLSS, FSR].into_iter().find(|&u| ready(u)).unwrap_or(OWN),
+    upscaler_for(ASKED_UPSCALER.load(Relaxed), ready, crate::dlssfg::needs_upscaler())
+}
+
+/// The upscaler the settings alone ask for, as it can answer (without
+/// frame generation).
+fn settings_upscaler() -> u32 {
+    upscaler_for(ASKED_UPSCALER.load(Relaxed), ready, false)
+}
+
+/// [`asked_upscaler`] for `asked` (an upscaler or [`DEFAULT`]), with `ready`
+/// saying which can answer and `generating` whether frame generation is
+/// asked for. c3nort65play: `upscaler=off`, frame generation asked at 394 s,
+/// no FidelityFX dispatch of the title's, so no inputs and never steady.
+fn upscaler_for(asked: u32, ready: impl Fn(u32) -> bool, generating: bool) -> u32 {
+    let default = || [DLSS, FSR].into_iter().find(|&u| ready(u)).unwrap_or(OWN);
+    let chosen = match asked {
+        DEFAULT => default(),
         u if ready(u) => u,
         _ => OWN,
-    }
+    };
+    if chosen == OWN && generating { default() } else { chosen }
 }
 
 fn asked_for() -> u64 {
-    u64::from(ASKED_SCALE.load(Relaxed)) | u64::from(asked_upscaler()) << UPSCALER_SHIFT
+    packed(ASKED_SCALE.load(Relaxed), asked_upscaler())
+}
+
+/// What is asked or taken: the scale's bits, the upscaler above them.
+fn packed(scale_bits: u32, upscaler: u32) -> u64 {
+    u64::from(scale_bits) | u64::from(upscaler) << UPSCALER_SHIFT
+}
+
+/// The title's frame reset is to be asked for: it has been answered
+/// (`taken`), and not with what is `asked` now.
+fn reset_wanted(taken: u64, asked: u64) -> bool {
+    taken != NOT_TAKEN && taken != asked
 }
 
 /// Asks for an upscaler: [`OWN`], [`DLSS`] or [`FSR`]; `None` (or any other
@@ -223,6 +256,13 @@ pub fn status() -> String {
             _ => {}
         },
     }
+    // CGBJ C3NORT fg: answering where the settings have the title's own.
+    if upscaler() != OWN && settings_upscaler() == OWN {
+        said.push(
+            "For frame generation while it is on: the title's own upscaler gives it no depth or motion vectors."
+                .to_owned(),
+        );
+    }
     let [width, height, out_width, out_height] = told();
     let scale = f64::from(f32::from_bits(TAKEN.load(Relaxed) as u32));
     if out_width > 0 && on() && (width, height) != size_at(scale, out_width, out_height) {
@@ -254,8 +294,7 @@ fn taken() -> u64 {
 /// taken it.
 pub fn render_frame_begins() {
     let request = RESET_REQUEST.load(Relaxed);
-    let taken = TAKEN.load(Relaxed);
-    if request != 0 && taken != NOT_TAKEN && taken != asked_for() {
+    if request != 0 && reset_wanted(TAKEN.load(Relaxed), asked_for()) {
         // SAFETY: the title's global in its mapped image, a byte its own
         // code sets to 1 (`frame_reset_request`) and reads on its update
         // and render threads.
@@ -289,6 +328,8 @@ pub fn resetting() {
         tracing::info!(
             upscaler = name(upscaler_of(asked)),
             scale = f32::from_bits(asked as u32),
+            // CGBJ C3NORT fg: the layer's upscaler where the settings have the title's own.
+            for_frame_generation = upscaler_of(asked) != settings_upscaler(),
             "upscaler: the settings' choice taken at the title's frame reset"
         );
     }
@@ -310,6 +351,16 @@ pub(crate) fn in_use() -> String {
             let scale = if output > 0 { f64::from(render) / f64::from(output) } else { f64::from(f32::from_bits(taken() as u32)) };
             format!("{} {:.0}%", name(u), scale * 100.0)
         }
+    }
+}
+
+/// CGBJ C3NORT fg: [`in_use`] for a log line from any present, without
+/// fixing what the title is answered with before its first question
+/// ([`taken`] would): then the upscaler asked for, so marked.
+pub(crate) fn in_use_said() -> String {
+    match TAKEN.load(Relaxed) {
+        NOT_TAKEN => format!("{} (not asked by the title yet)", name(upscaler_of(asked_for()))),
+        _ => in_use(),
     }
 }
 
@@ -1631,6 +1682,50 @@ mod tests {
             let set = PRESETS.iter().find(|(name, _)| name.to_str() == Ok(&hint)).expect("the mode's parameter");
             assert_eq!(set.1, preset, "{hint}");
         }
+    }
+
+    /// CGBJ C3NORT fg: frame generation asked for with the title's own upscaler brings the layer's
+    /// default (its inputs come from the layer's answer); an upscaler asked by name stays, and
+    /// nothing changes without frame generation or with neither ready.
+    #[test]
+    fn frame_generation_brings_the_layers_upscaler() {
+        let both = |_: u32| true;
+        let fsr_only = |u: u32| u != DLSS;
+        let neither = |u: u32| u == OWN;
+        assert_eq!(upscaler_for(OWN, both, true), DLSS);
+        assert_eq!(upscaler_for(OWN, both, false), OWN);
+        assert_eq!(upscaler_for(OWN, fsr_only, true), FSR);
+        assert_eq!(upscaler_for(OWN, neither, true), OWN);
+        assert_eq!(upscaler_for(FSR, both, true), FSR);
+        assert_eq!(upscaler_for(DLSS, fsr_only, true), FSR);
+        assert_eq!(upscaler_for(DLSS, fsr_only, false), OWN);
+        assert_eq!(upscaler_for(DEFAULT, both, false), DLSS);
+        assert_eq!(upscaler_for(DEFAULT, neither, true), OWN);
+    }
+
+    /// CGBJ C3NORT fg: with the settings at the title's own, frame generation switched on asks
+    /// the title's frame reset, which takes DLSS at the scale asked; switched off it asks it
+    /// again, which gives the title its own back (the settings' choice), at the same scale.
+    /// Nothing is asked before the title's first question.
+    #[test]
+    fn frame_generation_off_gives_the_settings_choice_back() {
+        let both = |_: u32| true;
+        let scale = (2.0f32 / 3.0).to_bits();
+        let asked = |generating: bool| packed(scale, upscaler_for(OWN, both, generating));
+        assert!(!reset_wanted(NOT_TAKEN, asked(true)));
+        let mut taken = asked(false);
+        assert_eq!(upscaler_of(taken), OWN);
+        assert!(!reset_wanted(taken, asked(false)));
+        // On: the reset is asked for at every frame's begin until it takes DLSS.
+        assert!(reset_wanted(taken, asked(true)));
+        taken = asked(true);
+        assert_eq!((upscaler_of(taken), taken as u32), (DLSS, scale));
+        assert!(!reset_wanted(taken, asked(true)));
+        // Off again: the title's own, by the same reset.
+        assert!(reset_wanted(taken, asked(false)));
+        taken = asked(false);
+        assert_eq!((upscaler_of(taken), taken as u32), (OWN, scale));
+        assert!(!reset_wanted(taken, asked(false)));
     }
 
     /// The title's size at every shape of output: the scale asked for on its grid, never past

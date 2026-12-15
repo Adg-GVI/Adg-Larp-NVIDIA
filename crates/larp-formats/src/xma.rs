@@ -11,6 +11,7 @@
 //! under GPL-3.0-or-later) restricted to what XMA needs: at most two
 //! channels, four subframe sizes (512 down to 128), no LFE channel.
 
+mod fast;
 mod tables;
 
 use std::sync::OnceLock;
@@ -107,17 +108,26 @@ impl Cursor<'_> {
 /// Reads the frame starting at bit `start` (a frame start inside a packet's
 /// payload) of `data`, a buffer of whole packets of one stream.
 pub fn read_frame(data: &[u8], start: usize) -> Option<Frame> {
+    read_frame_with(data, start, false)
+}
+
+/// [`read_frame`]; `fast` gathers the bits a byte at a time (`fast.rs`).
+pub fn read_frame_with(data: &[u8], start: usize, fast: bool) -> Option<Frame> {
     let mut cursor = Cursor { data, pos: start };
     let bits = cursor.bits(LENGTH_BITS)? as usize;
     if bits <= LENGTH_BITS as usize || bits == 0x7fff {
         return None;
     }
-    let mut out = vec![0u8; bits.div_ceil(8)];
-    let mut cursor = Cursor { data, pos: start };
-    for i in 0..bits {
-        out[i / 8] |= (cursor.bit()? as u8) << (7 - i % 8);
-    }
-    let end = cursor.pos;
+    let (out, end) = if fast {
+        fast::gather(data, start, bits)?
+    } else {
+        let mut out = vec![0u8; bits.div_ceil(8)];
+        let mut cursor = Cursor { data, pos: start };
+        for i in 0..bits {
+            out[i / 8] |= (cursor.bit()? as u8) << (7 - i % 8);
+        }
+        (out, cursor.pos)
+    };
     let next = next_frame(data, start, end);
     Some(Frame {
         data: out,
@@ -164,10 +174,16 @@ struct Bits<'a> {
     data: &'a [u8],
     pos: usize,
     end: usize,
+    /// C3DROPIT (`cpu`): `fast.rs`'s ways, the same values.
+    fast: bool,
 }
 
 impl Bits<'_> {
+    #[inline]
     fn peek32(&self) -> u32 {
+        if self.fast {
+            return fast::peek32(self.data, self.pos);
+        }
         let mut v = 0u64;
         let byte = self.pos / 8;
         for i in 0..5 {
@@ -207,6 +223,7 @@ impl Bits<'_> {
 struct Vlc {
     /// Left-aligned code, length, symbol; sorted by code.
     codes: Vec<(u32, u8, i32)>,
+    table: fast::VlcTable,
 }
 
 impl Vlc {
@@ -217,10 +234,16 @@ impl Vlc {
             codes.push((code as u32, len, symbol));
             code += 1 << (32 - len);
         }
-        Vlc { codes }
+        Vlc {
+            table: fast::VlcTable::new(&codes),
+            codes,
+        }
     }
 
     fn read(&self, bits: &mut Bits) -> i32 {
+        if bits.fast {
+            return self.table.read(bits);
+        }
         let v = bits.peek32();
         let i = self.codes.partition_point(|c| c.0 <= v) - 1;
         let (_, len, symbol) = self.codes[i];
@@ -440,6 +463,9 @@ pub struct Decoder {
     transform: bool,
     transform_band: [bool; MAX_BANDS],
     parsed_all_subframes: bool,
+    /// C3DROPIT (`cpu`): decode with `fast.rs`'s ways: the same samples. May
+    /// change between frames.
+    pub fast: bool,
 }
 
 /// What the decoder needs from the stream format: the channel count and
@@ -504,6 +530,7 @@ impl Decoder {
             transform: false,
             transform_band: [false; MAX_BANDS],
             parsed_all_subframes: false,
+            fast: false,
         }
     }
 
@@ -523,6 +550,7 @@ impl Decoder {
             data,
             pos: 0,
             end: bits,
+            fast: self.fast,
         };
         let len = b.read(LENGTH_BITS) as usize;
         let result = self.frame(&mut b, len);
@@ -957,18 +985,23 @@ impl Decoder {
             let scale = 2.0 / subframe_len as f32 / 32768.0;
             let sfb = self.sfb_offsets[self.table_idx];
             let mut tmp = [0f32; FRAME_SAMPLES];
+            let quants = self.fast.then(fast::quant_table);
+            let transform = if self.fast { fast::imdct_half } else { imdct_half };
             for i in 0..self.channels_for_cur_subframe {
                 let ch = &mut self.ch[self.channel_indexes[i]];
                 let sf = ch.saved_scale_factors[ch.scale_factors];
                 for band in 0..self.num_bands {
                     let end = sfb[band + 1].min(subframe_len);
                     let exp = ch.quant_step - (ch.max_scale_factor - sf[band]) * ch.scale_factor_step;
-                    let quant = 10f32.powf(exp as f32 / 20.0);
+                    let quant = match quants {
+                        Some(table) => fast::quantiser(table, exp),
+                        None => 10f32.powf(exp as f32 / 20.0),
+                    };
                     for (t, &c) in tmp[sfb[band]..end].iter_mut().zip(&ch.coeffs[sfb[band]..end]) {
                         *t = c * quant;
                     }
                 }
-                imdct_half(&tmp[..subframe_len], &mut ch.out[at..at + subframe_len], scale);
+                transform(&tmp[..subframe_len], &mut ch.out[at..at + subframe_len], scale);
             }
         } else {
             for i in 0..self.channels_for_cur_subframe {

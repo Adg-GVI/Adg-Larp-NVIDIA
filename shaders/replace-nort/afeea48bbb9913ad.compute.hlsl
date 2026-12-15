@@ -5,19 +5,18 @@
 // query's Proceed() gives no candidate (the alpha-test body is never run) and its committed getters give the
 // stand-in's result. Per site:
 // - site 1 (the leak plug's short ray (20) towards the sun through the leak-plug geometry (+0xA0, mask 0x10, opaque only)): a miss.
-// - site 2 (the distant sun shadow's ray through the near scene (structure view at table slot 1 +0x60)): a march towards the sun through the screen's depth buffer (lightshadows.hlsli NortSunMarch): a hidden point is committed at its t.
+// - site 2 (the distant sun shadow's ray through the near scene (structure view at table slot 1 +0x60)): the title's sun cascades first (cascade 2 where it holds the point, else 3: lightshadows.hlsli NORT_DISTANT_CASCADE, shadowed with chance 1 - lit), then, for every ray they leave lit (and past cascade 3: shadow73), a march towards the sun through the screen's depth buffer (lightshadows.hlsli NortSunMarch): a shadowed sample or a hidden point is committed at its t.
 // - site 3 (the same ray through the distant LOD scene (+0x20)): a miss.
 // The march uses the depth texture and camera constants the program already reads for the pixel's position
-// (table B +224 and +128), so it binds nothing new. Why the LOD sites miss: the march sees every surface on
+// (table B +224 and +128); the cascades take 191e's atlas at t240 (the .inputs) and the program's own cascade
+// constants (table B +0x180, the view 191e reads at its table 1 +0xe0; docs/topics/ray-tracing-off.md "Distant sun
+// shadow from the cascades"). Why the LOD sites miss: the march sees every surface on
 // screen, near or LOD, so where site 1 (3) found nothing the LOD site would not either; and the first set's
 // fade of LOD hits by their distance (lit within 200 of the camera, shadow from 260) is lost.
 // Lost against the traced rays: casters off screen (above the picture, behind the camera), the backs of
 // thin casters and see-through ones (the alpha test), and so far shadows of what is hidden behind other
 // surfaces. The leak plugs (invisible blockers that keep the sun out of interiors) are not in the depth
 // buffer: the leak-plug site misses, so interiors far from the camera can show sun where the console has none.
-// Extra input wanted (not reached here): the title's distant shadow without ray tracing, if it has one
-// (the terrain shadow map or the top-down world cascade), sampled at the pixel's position, would give the
-// casters off screen; which pass binds them, and the table and offset, is not settled.
 // A run with ray tracing off must show this hash in a `shader replaced ... without_ray_tracing=true` line and
 // no `has no replacement without ray tracing` line for it; the picture is compared with the run with it on.
 // The rest is the first set's code unchanged. Its header follows, for what each site traced and what the code
@@ -89,6 +88,8 @@ uint shifted(uint slot, uint off) { uint s = view_shifts.Load<uint>(min(slot, 20
 ByteAddressBuffer heap_srv_raw(uint i) { ByteAddressBuffer r = ResourceDescriptorHeap[i]; return r; }
 Texture2D<float4> heap_tex2d(uint i) { Texture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
 // CGBJ C3NORT: the ray queries' stand-in (lightshadows.hlsli).
+#define NORT_DISTANT_CASCADE
+#define NORT_DISTANT_COUNTS_AT 0x1140u // lamps72: unused (its .inputs counts nothing, so no LARP_COUNTS); the block is the lamps'
 #include "lightshadows.hlsli"
 
 cbuffer _50_52 : register(b0, space0)
@@ -2638,5 +2639,7 @@ void main(SPIRV_Cross_Input stage_input)
 {
     gl_WorkGroupID = stage_input.gl_WorkGroupID;
     gl_LocalInvocationIndex = stage_input.gl_LocalInvocationIndex;
+    nort_distant_begin(_39, asuint(_52_m0[1u]).y);
     comp_main();
+    nort_distant_flush();
 }

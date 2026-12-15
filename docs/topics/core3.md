@@ -75,7 +75,7 @@ Where every file lives: [workflow.md](workflow.md) "Where things live".
   stop at `Work\device-lost.txt`.
 - **Logs:** `E:\CGBJ\Logs` (`probe-play.log`, `probe-<tag>.log`, `play-<time>.log`). A device
   loss writes a report: the submissions in flight, their lists' pipelines, and DRED with
-  `LARP_D3D12_DRED=1`.
+  `LARP_D3D12_DRED=1` (off unless asked for).
 
 ## Where it stands (larpplay3 = play-20261206-033728, measured)
 

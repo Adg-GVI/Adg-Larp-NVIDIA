@@ -237,7 +237,7 @@ fn submit_cut(this: This, lists: &[This]) {
     } else {
         0
     };
-    #[cfg(feature = "diagnostics")]
+    #[cfg(feature = "capture")]
     crate::capture::op(this as usize, || {
         let named: Vec<String> = lists
             .iter()
@@ -257,12 +257,15 @@ fn submit_cut(this: This, lists: &[This]) {
         // from the title's lists (which it may reset before they have run)
         // and come back, with their tables' slots, when they are settled.
         let (taken, order) = crate::list::detach(&lists[..first]);
+        // CGBJ C3DROPIT: the heap pass made ahead goes with the first list that awaits it.
+        let _pass = crate::passahead::sending(order.iter().map(|&i| taken[i].host()));
         host.execute_late(taken, order, crate::queues::for_kind(queue(this).kind), [0; 2]);
     } else if first > 0 {
         let now: Vec<_> = lists[..first]
             .iter()
             .flat_map(|&l| crate::list::host_lists_of(l))
             .collect();
+        let _pass = crate::passahead::sending(now.iter().copied()); // CGBJ C3DROPIT
         host.execute(&now);
         // They have run: their descriptor tables' slots are free again, as
         // on the path without cuts ([`execute`]). This path replaced that
@@ -410,7 +413,7 @@ pub(crate) fn release_held(all: bool, by: Releaser) {
                         // lists a released part (`crate::heapfeed::Released`).
                         #[cfg(feature = "diagnostics")]
                         let _released = crate::heapfeed::Released::part();
-                        #[cfg(feature = "diagnostics")]
+                        #[cfg(feature = "capture")]
                         crate::capture::op(q, || {
                             format!(
                                 "RUN held submission of {} lists (forced {all})",
@@ -431,6 +434,8 @@ pub(crate) fn release_held(all: bool, by: Releaser) {
                                 crate::copystat::add(crate::copystat::C::PartsTogether, 1);
                             }
                         }
+                        // CGBJ C3DROPIT: as in `submit_cut`, when the part runs.
+                        let _pass = crate::passahead::sending(order.iter().map(|&i| lists[i].host()));
                         if crate::host::late()
                             && let Some(host) = crate::host::host()
                         {
@@ -810,7 +815,7 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
         });
         // Diagnostics: the order submissions are made in, next to the
         // commands of the frame's `ops` file (which are in recording order).
-        #[cfg(feature = "diagnostics")]
+        #[cfg(feature = "capture")]
         crate::capture::op(this as usize, || {
             let kind = (!this.is_null()).then(|| queue(this).kind);
             // The lists as the frame's other lines name them (their host sides).
@@ -830,7 +835,9 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
             .iter()
             .flat_map(|&l| crate::list::host_lists_of(l))
             .collect();
+        let pass = crate::passahead::sending(host_lists.iter().copied()); // CGBJ C3DROPIT
         host.execute(&host_lists);
+        drop(pass);
         crate::list::tables_done(lists);
         // What the lists wrote at the bottom of the pipe may be a fence
         // another queue waits for.
@@ -931,7 +938,7 @@ extern "system" fn wait(this: This, fence: This, value: u64) -> HRESULT {
                 tracing::debug!(kind = queue(this).kind, now, value, "queues: a queue is told to wait for a fence");
             }
         }
-        #[cfg(feature = "diagnostics")]
+        #[cfg(feature = "capture")]
         crate::capture::op(this as usize, || format!("WAIT queue kind {} for fence {fence:?} value {value} (now {now})", queue(this).kind));
         let behind = {
             let mut held = lock(&queue(this).held);
@@ -1129,6 +1136,8 @@ extern "system" fn present(
     // memory value was not met at a present" (each wait passed so, the first
     // 16) and "a queue still held a submission at a present" (once).
     release_held(true, Releaser::Present);
+    // CGBJ C3DROPIT: every list of the ended frame is sent: the next frame's heap pass begins.
+    crate::passahead::kick();
     let frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
     if frame.is_power_of_two() {
         let (draws, dispatches) = crate::list::take_counts();
@@ -1159,7 +1168,7 @@ extern "system" fn present(
     crate::shader_replace::frame_presented(frame, crate::draw::drawn());
     // CGBJ C3ERRORS round 9: the frame's draws, for the long-frame watch.
     crate::stall::presented(crate::draw::drawn());
-    #[cfg(feature = "diagnostics")]
+    #[cfg(feature = "capture")]
     if crate::capture::listed(frame) {
         crate::capture::dump_targets(frame);
     }

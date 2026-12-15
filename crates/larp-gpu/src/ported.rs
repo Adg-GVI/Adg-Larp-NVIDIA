@@ -500,6 +500,7 @@ pub(crate) fn report() {
     xor_line();
     tiles_line();
     roots_line(); // CGBJ C3FPS
+    crate::cardwaits::line(); // CGBJ C3DROPIT
 }
 
 /// C3PORT: a device on the card (the system's default adapter: no WARP) and the plumbing the

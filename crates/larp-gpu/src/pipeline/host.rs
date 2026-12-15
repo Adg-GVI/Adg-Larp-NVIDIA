@@ -431,9 +431,10 @@ pub(crate) struct Stage {
     /// CGBJ C3NORT (`docs/topics/ray-tracing-off.md` "Inputs from other programs"): the inputs
     /// its replacement reads at `t<SLOT_INPUTS + k>` (`crate::shader_replace::Input`); and the
     /// places of its own tables whose views other programs' replacements read, which each bind
-    /// keeps: (title root parameter of the table, its user-data dword, byte in it).
+    /// keeps: (title root parameter of the table, its user-data dword, byte in it, whether a
+    /// consumer the switch does not apply to reads it: kept in the switch's off windows too).
     pub(crate) inputs: &'static [crate::shader_replace::Input],
-    pub(crate) input_sources: Vec<(u8, u32, u32)>,
+    pub(crate) input_sources: Vec<(u8, u32, u32, bool)>,
     /// CGBJ C3NORT ("Counters" in the same topic): its replacement counts, and its root UAV
     /// `u<SLOT_RT_COUNTS> space1` is the layer's counters' buffer
     /// (`crate::shader_replace::counts_address`), not ray tracing's.
@@ -444,10 +445,10 @@ pub(crate) struct Stage {
 /// (`crate::shader_replace::input_wants`), with the title root parameter of each table: the one
 /// whose user-data dword the translation numbers so. A place whose dword is no table of the
 /// translation's is said once and left out.
-fn input_sources(shader: &Shader, t: &Translated) -> Vec<(u8, u32, u32)> {
+fn input_sources(shader: &Shader, t: &Translated) -> Vec<(u8, u32, u32, bool)> {
     crate::shader_replace::input_wants(&shader.hash, shader.stage)
         .into_iter()
-        .filter_map(|(table, byte)| {
+        .filter_map(|(table, byte, always)| {
             let at = t.host.user_data.iter().find(|u| u.index == table && u.root == larp_shader::RootType::Table);
             if at.is_none() {
                 tracing::warn!(
@@ -458,7 +459,7 @@ fn input_sources(shader: &Shader, t: &Translated) -> Vec<(u8, u32, u32)> {
                      null"
                 );
             }
-            at.map(|u| (u.slot, table, byte))
+            at.map(|u| (u.slot, table, byte, always))
         })
         .collect()
 }
@@ -649,7 +650,7 @@ pub(crate) struct HostPipeline {
     pub(crate) name: String,
     /// Its depth, stencil, cull and blend state in short, for the frame
     /// listing (empty for compute).
-    #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
+    #[cfg_attr(not(feature = "capture"), allow(dead_code))]
     pub(crate) state: String,
     /// The title's sample count and sample mask for it (1 and all enabled for
     /// compute): what the quad sample mask is compared with
@@ -659,6 +660,8 @@ pub(crate) struct HostPipeline {
     /// A quad mask variant (`super::quad_pipeline`) of a title pipeline with
     /// no pixel stage, which it was given (`super::quad_mask_stage`).
     pub(crate) quad_stage: bool,
+    /// CGBJ C3DROPIT: a mesh pipeline had its first draw (`crate::texcut::first_mesh`).
+    pub(crate) mesh_drawn: std::sync::atomic::AtomicBool,
     /// What the card's time spent in it goes under (`crate::cardzones::pipeline`): made at its
     /// first mark and kept for the run.
     pub(crate) card_name: std::sync::OnceLock<&'static str>,
@@ -768,6 +771,10 @@ impl HostPipeline {
                 counts: t.root_uavs.contains(&larp_shader::emit::sites::SLOT_RT_COUNTS)
                     && crate::shader_replace::counts_declared(&shader.hash, shader.stage),
             };
+            // CGBJ C3DROPIT: what the builds' barriers name of the graphics stages.
+            if compute.is_none() && (stage.plan.structures || stage.heap_structures || stage.walks_listed) {
+                crate::cardwaits::graphics_traces();
+            }
             let dwords = t.user_data_dwords();
             if dwords > 0 {
                 stage.user_data = Some((params.len() as u32, dwords));
@@ -879,21 +886,7 @@ impl HostPipeline {
                 }
             }
             for (n, s) in t.static_samplers.iter().enumerate() {
-                samplers.push(D3D12_STATIC_SAMPLER_DESC {
-                    Filter: D3D12_FILTER(s.filter as i32),
-                    AddressU: D3D12_TEXTURE_ADDRESS_MODE(s.address[0] as i32),
-                    AddressV: D3D12_TEXTURE_ADDRESS_MODE(s.address[1] as i32),
-                    AddressW: D3D12_TEXTURE_ADDRESS_MODE(s.address[2] as i32),
-                    MipLODBias: s.mip_lod_bias,
-                    MaxAnisotropy: s.max_anisotropy,
-                    ComparisonFunc: D3D12_COMPARISON_FUNC(s.comparison as i32),
-                    BorderColor: D3D12_STATIC_BORDER_COLOR(s.border as i32),
-                    MinLOD: s.min_lod,
-                    MaxLOD: s.max_lod,
-                    ShaderRegister: n as u32,
-                    RegisterSpace: SAMPLER_SPACE,
-                    ShaderVisibility: visibility,
-                });
+                samplers.push(static_sampler(s, n as u32, visibility));
             }
             bound.push(stage);
         }
@@ -903,6 +896,17 @@ impl HostPipeline {
                 tracing::warn!(error = %e, ?shaders, "host root signature: refused");
                 return None;
             }
+        };
+        // The name on disk: none with a sampler this start does not know (`super::samplers`).
+        let places = super::samplers::places(&samplers);
+        let named = |kind: &str, code: &[&[u8]], state: &str| match &places {
+            Some(places) => {
+                if !places.is_empty() {
+                    super::blobs::older(super::blobs::name(kind, &root_blob, code, state));
+                }
+                super::blobs::name(kind, &root_blob, code, &format!("{state}{places}"))
+            }
+            None => String::new(),
         };
         let code = |i: usize| {
             stages.get(i).and_then(|&(s, _, quad)| translation(s, quad)).map_or(
@@ -920,7 +924,7 @@ impl HostPipeline {
                 CS: code(0),
                 ..Default::default()
             };
-            let name = super::blobs::name("compute", &root_blob, &[&code_bytes(&code(0))], "");
+            let name = named("compute", &[&code_bytes(&code(0))], "");
             // Before the host compiles it: a crash in the driver's compiler
             // leaves this line without the "made" line after it.
             tracing::trace!(?shaders, "host pipeline: creating");
@@ -957,6 +961,7 @@ impl HostPipeline {
                 samples: 1,
                 sample_mask: u32::MAX,
                 quad_stage: false,
+                mesh_drawn: Default::default(),
                 card_name: std::sync::OnceLock::new(),
                 marks: Default::default(),
             });
@@ -985,9 +990,8 @@ impl HostPipeline {
         let state = if quad { format!("{} quad mask", g.describe()) } else { g.describe() };
         if mesh.is_some() {
             // "triangles": the stream names its topology (`mesh_pipeline`).
-            let name = super::blobs::name(
+            let name = named(
                 "mesh triangles",
-                &root_blob,
                 &[&code_bytes(&code(0)), &code_bytes(&code(1))],
                 &state,
             );
@@ -1020,6 +1024,7 @@ impl HostPipeline {
                 samples: g.samples.Count.max(1),
                 sample_mask: g.sample_mask,
                 quad_stage: quad_stage.is_some(),
+                mesh_drawn: Default::default(),
                 card_name: std::sync::OnceLock::new(),
                 marks: Default::default(),
             });
@@ -1073,15 +1078,13 @@ impl HostPipeline {
         // A pipeline with the geometry stage has a name of its own on
         // disk; the others keep theirs.
         let name = |gs: Option<&Vec<u8>>| match gs {
-            Some(gs) => super::blobs::name(
+            Some(gs) => named(
                 "graphics rectangles",
-                &root_blob,
                 &[&code_bytes(&code(0)), &code_bytes(&code(1)), &gs[..]],
                 &state,
             ),
-            None => super::blobs::name(
+            None => named(
                 "graphics",
-                &root_blob,
                 &[&code_bytes(&code(0)), &code_bytes(&code(1))],
                 &state,
             ),
@@ -1149,6 +1152,7 @@ impl HostPipeline {
             samples: g.samples.Count.max(1),
             sample_mask: g.sample_mask,
             quad_stage: quad_stage.is_some(),
+            mesh_drawn: Default::default(),
             card_name: std::sync::OnceLock::new(),
             marks: Default::default(),
             state: {
@@ -1387,6 +1391,29 @@ fn mesh_pipeline(
         stream_pipeline(device, &mut stream, name, "mesh")
     } else {
         build(Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL, g.depth))
+    }
+}
+
+/// A translated shader's static sampler `n` for the stages of `visibility`.
+pub(super) fn static_sampler(
+    s: &larp_shader::emit::StaticSampler,
+    n: u32,
+    visibility: D3D12_SHADER_VISIBILITY,
+) -> D3D12_STATIC_SAMPLER_DESC {
+    D3D12_STATIC_SAMPLER_DESC {
+        Filter: D3D12_FILTER(s.filter as i32),
+        AddressU: D3D12_TEXTURE_ADDRESS_MODE(s.address[0] as i32),
+        AddressV: D3D12_TEXTURE_ADDRESS_MODE(s.address[1] as i32),
+        AddressW: D3D12_TEXTURE_ADDRESS_MODE(s.address[2] as i32),
+        MipLODBias: s.mip_lod_bias,
+        MaxAnisotropy: s.max_anisotropy,
+        ComparisonFunc: D3D12_COMPARISON_FUNC(s.comparison as i32),
+        BorderColor: D3D12_STATIC_BORDER_COLOR(s.border as i32),
+        MinLOD: s.min_lod,
+        MaxLOD: s.max_lod,
+        ShaderRegister: n,
+        RegisterSpace: SAMPLER_SPACE,
+        ShaderVisibility: visibility,
     }
 }
 

@@ -1,0 +1,12 @@
+# CS_TraceShadowRays_Full without ray tracing (CGBJ C3NORT lamps72, lightshadows.hlsli; docs/topics/ray-tracing-off.md
+# "The programs and their stand-ins"): the local lights' march. The five CS_TraceShadowRays files (002e, 07c9, 0e64, 96cc, dbdb) declare
+# this block alike and add to it together (the sums are the family's; each file's line shows the same).
+# Per shadow ray: rays; marched (a camera and a span); camera_off (no camera); hits; left (the march left the picture
+# or passed the near plane); self_kept (a hidden point on the receiver's own plane, not taken); hits_at_origin (hits
+# within a pixel of the origin's: self-shadowing's sign); far_rays (t max over 100 m).
+counts byte 0x1140 u64 rays marched camera_off hits left self_kept hits_at_origin far_rays
+check camera_off + marched <= rays
+check hits + left <= marched
+check self_kept <= marched
+check hits_at_origin <= hits
+check far_rays <= rays

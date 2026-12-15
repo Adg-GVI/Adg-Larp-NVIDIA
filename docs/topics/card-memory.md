@@ -132,12 +132,42 @@ suburbs-north, suburbs-south, 4 passes, `passes:768,none,none,768`):
   `released=`: the buffers let go under the asks (range, frames registered and let go, taken;
   `regions::buffer_gone`, 16384 kept, write-combined and coherent heaps). The window lines carry
   `released=` for their ask.
+- C3TAKES: `host::buffer_copy*`, `make`, `buffer_srv` and `buffer_uav` pass their caller down
+  (track-caller), so an ask's `by` is the layer's line that asked: `stage.rs` a staged view made
+  (it asks again after `make`, which overwrites make's record), `host.rs` 2092/3617 lines a
+  heap's slot made, `draw.rs` `heap_pass` a list's pick of a heap's views, and in diagnostics
+  builds also `draw.rs` checks and log text (`resolved_check`, `bytes_of`, `where_text`,
+  placements), which ask too. One record a range keeps the last asker and the other before it
+  ("before it by"). Let-gos are numbered (`released=` "... as #N"); an ask says the let-go
+  before it that held all of it ("after the let-go #N of ...") or how many came before it. An
+  ask reaches a window only when no live buffer holds it, so "after the let-go" says the ask read
+  a buffer already gone, not when in the frame; the asker is the evidence.
+- c3ready1's 7 WARNs (292-475 s) each asked exactly a buffer let go that frame (asker unknown:
+  `host.rs` itself), then the title's blend-set builder (`FUN_1427bf6c0` > `FUN_1410d5320` >
+  `FUN_140ad09d0`) took a buffer there 0-6 frames on. The title reuses the memory in the frame of
+  the release, so its own lists no longer read it (inferred): an ask then is a stale view, a
+  pick of a heap holding one, or a diagnostics check, not a read the console makes. Open until a
+  run names the asker.
 - Cause (play run 2026-12-07, 12 WARNs of the old check): 10 takes lay between a window's asks
   (span 0x15ce47be0..0x15cec8e42, no ask on the buffer): the old check judged by the span. nth=1:
   the ask 0x15ceb18f0+0x8e (frame 6311, `host.rs` `buffer_copy_watched`) was of the mirrored buffer
   0x15ceb18f0+0x8e let go in that frame, the taken buffer 0x15ceb1740+548 came in frame 6350;
   nth=5: asked in 6795, taken in 6918. c3pic4 211 s (asked in frame 7800 by a draw's fill,
   FUN_14325b4f0 < FUN_1402ec470) gave no frames. The 8-frame bound is inferred, not in the code.
+- C3NORT errors71: an ask in flight made after the let-go of a buffer that held all of it, at
+  most `ASK_FLIGHT_FRAMES` frames after it (a view of a buffer just gone;
+  `regions::held_by_let_go`), does not keep a take in flight: INFO "...
+  whose recent asks of its bytes were of buffers already let go" (`taken_after_gone_asks`,
+  `AtTake::AfterLetGo`). c3nort70play's two WARNs (530, 623 s) were such asks by `draw.rs`'s
+  `heap_pass` in the frame of their let-go, 2 and 6 frames before the take. The title's lists do not read a released buffer;
+  its memory goes back to the heap through `gbuf_release_parts` (0x144FAFE10), called from the
+  present (`FUN_1424846d0`) over an 8-slot ring of deferred releases (its length: inferred).
+- A host copy never reads title memory in a taken buffer (`Shadow::copy` copies
+  `regions::outside_taken`): a window's refresh joins a submission's asks into one span
+  (`host.rs` `Batch::add`), which can lie over taken buffers between them (inferred). c3nort70play
+  116 s: ERROR "title memory read inside a buffer the GPU owns", 0x15c7ea140+89644 over seven
+  taken buffers of the window 0x15c400000. So from a take on, the window's bytes there stay as
+  its lists read them.
 
 ## Thread priorities
 

@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard};
 use std::time::Instant;
 
+use super::dropit_cpu::{self, Count};
 use super::xasync::E_INVALIDARG;
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleModule, hle_export};
@@ -46,6 +47,8 @@ pub fn timing_probe() {
         }
     });
 }
+
+mod pool;
 
 const E_FAIL: HRESULT = 0x8000_4005_u32 as i32;
 const E_OUTOFMEMORY: HRESULT = 0x8007_000E_u32 as i32;
@@ -289,6 +292,7 @@ pub extern "system" fn AcpHalAllocateShapeContexts(contexts: *mut ShapeContexts)
         std::ptr::addr_of_mut!((*contexts).apu).write_unaligned(addresses);
     }
     *allocated = Some(arrays.map(|p| p as usize));
+    dropit_cpu::start(); // C3DROPIT
     let mut xma = XMA.write().unwrap_or_else(|e| e.into_inner());
     xma.array = arrays[4] as usize;
     xma.slots = (0..counts[4]).map(|_| Slot { voice: Mutex::new(None), ring: Mutex::new(Taken::default()) }).collect();
@@ -363,6 +367,8 @@ const INPUT_INVALID: u32 = 4;
 struct Voice {
     decoder: Option<xma::Decoder>,
     pcm: VecDeque<i16>,
+    /// C3DROPIT (`cpu`): the frame being decoded, room kept between frames.
+    frame: Vec<i16>,
     /// Samples per channel still to drop (start or loop subframe skips).
     skip: usize,
     ended: bool,
@@ -552,9 +558,12 @@ impl Xma {
             words = ?(0..10).map(|w| format!("{:08x}", context.get(w))).collect::<Vec<_>>(),
             "XMA voice: enabled"
         );
+        // C3DROPIT (`cpu`): the buffers of voices disabled before.
+        let (pcm, frame) = if dropit_cpu::audio() { pool::take() } else { (VecDeque::new(), Vec::new()) };
         *voice = Some(Voice {
             decoder: None,
-            pcm: VecDeque::new(),
+            pcm,
+            frame,
             skip: context.field(1, 24, 3) as usize * xma::SUBFRAME_SAMPLES,
             ended: false,
             trace: Trace {
@@ -587,9 +596,12 @@ impl Xma {
         };
         #[cfg(feature = "diagnostics")]
         count::DISABLES.fetch_add(1, Ordering::Relaxed);
-        let Some(voice) = voice else {
+        let Some(mut voice) = voice else {
             return;
         };
+        if dropit_cpu::audio() {
+            pool::give(std::mem::take(&mut voice.pcm), std::mem::take(&mut voice.frame));
+        }
         let t = &voice.trace;
         // TEMPORARY (phone audio): a voice that decoded bad frames or wrote nothing but zeros.
         {
@@ -681,6 +693,7 @@ impl Xma {
             first = false;
         }
         let took = start.elapsed();
+        dropit_cpu::add(Count::XmaPassNs, took.as_nanos() as u64);
         if took.as_millis() >= 4 {
             tracing::debug!(active, ms = took.as_millis(), "XMA decoding: a slow pass");
         }
@@ -811,7 +824,10 @@ fn decode(context: Context, voice: &mut Voice) -> bool {
     if at < 32 {
         at = 32 + xma::packet(data, 0).map_or(0, |p| p.first_frame_bit as usize);
     }
-    let Some(frame) = xma::read_frame(data, at) else {
+    // C3DROPIT (`cpu`): the decoder's quicker ways, the same samples.
+    let fast = dropit_cpu::audio();
+    let since = dropit_cpu::clock();
+    let Some(frame) = xma::read_frame_with(data, at, fast) else {
         // This input is used up.
         context.set_field(0, 20 + current, 1, 0);
         return true;
@@ -820,7 +836,9 @@ fn decode(context: Context, voice: &mut Voice) -> bool {
         const RATES: [u32; 4] = [24_000, 32_000, 44_100, 48_000];
         xma::Decoder::new(channels, RATES[context.field(1, 27, 2) as usize])
     });
-    let mut pcm = Vec::with_capacity(xma::FRAME_SAMPLES * channels);
+    decoder.fast = fast;
+    let mut pcm = if fast { std::mem::take(&mut voice.frame) } else { Vec::with_capacity(xma::FRAME_SAMPLES * channels) };
+    pcm.clear();
     voice.trace.frames += 1;
     if let Err(e) = decoder.decode(&frame.data, frame.bits, &mut pcm) {
         voice.trace.bad_frames += 1;
@@ -833,6 +851,11 @@ fn decode(context: Context, voice: &mut Voice) -> bool {
                 "XMA frame: did not decode"
             );
         }
+    }
+    if fast {
+        dropit_cpu::took(since, Count::XmaNsNew, Count::XmaFramesNew);
+    } else {
+        dropit_cpu::took(since, Count::XmaNsOld, Count::XmaFramesOld);
     }
     let mut next = frame.next.unwrap_or(0);
     let loops = context.field(0, 12, 8);
@@ -854,6 +877,9 @@ fn decode(context: Context, voice: &mut Voice) -> bool {
     let skip = (voice.skip * channels).min(pcm.len());
     voice.skip -= skip / channels;
     voice.pcm.extend(&pcm[skip..]);
+    if fast {
+        voice.frame = pcm;
+    }
     if let Some(skip) = next_skip {
         voice.skip = skip;
     }
@@ -877,6 +903,8 @@ fn wake_decoder() {
                     larp_gpu::on_report(count::report);
                     let mut busy = Vec::new();
                     loop {
+                        // CGBJ C3DROPIT: a fading voice decodes to denormal floats (the cut `denorm`).
+                        larp_gpu::threadset::float_mode(larp_gpu::threadset::FTZ_DAZ);
                         let _active = xma().pump(&mut busy);
                         #[cfg(feature = "diagnostics")]
                         let rested = Instant::now();

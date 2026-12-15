@@ -30,10 +30,11 @@ Everything of the project is under `E:\CGBJ` (the user, 2026-12-06). The four ou
 ## Building and the lock
 
 - From the repository root: `powershell -NoProfile -File probes\Build.ps1 -TargetDir <dir>
-  [-Diag] [-Who <who>]`. It waits for the lock, refuses under 20 GB free on E:, sets `DXC` to
+  [-Diag | -Capture] [-Who <who>]`. It waits for the lock, refuses under 20 GB free on E:, sets `DXC` to
   `E:\CGBJ-deps\dxc-1.10.2611\bin\x64\dxc.exe` (the Windows Kits' dxc 1.6 refuses two replacement
   shaders) and runs `cargo build --release -p larp` (`--profile diag --features diagnostics` with
-  `-Diag`). (code Build.ps1)
+  `-Diag`; `--profile capture --features capture` with `-Capture`, replay.md "The capture build").
+  (code Build.ps1)
 - `<dir>`: `E:\CGBJ\target` for the play build; `E:\CGBJ\Work\target-<line>` for an agent's line
   of work, kept between rounds of that line. Two lines never share one folder.
 - The lock: `Work\build.lock`, made with `New-Item -ErrorAction Stop`, who and why written in it,
@@ -54,6 +55,11 @@ Everything of the project is under `E:\CGBJ` (the user, 2026-12-06). The four ou
   dialog off, window in front, the NVIDIA profile checked (`larp.exe nvprofile` exit 0), the
   lock held. The log is `Logs\probe-<t>.log`. It stops at the end of larp, `-Wait`, a log that
   stood `-Stall` s, or a removed device. (code Run.ps1)
+  The set without ray tracing is the main checkout's (`target\shader-replace-nort`) whatever
+  `-Exe` is: a worktree's build needs `-Extra 'LARP_SHADER_REPLACE_NORT=<worktree>\target\shader-replace-nort'`
+  (the log's `shader replaced ... file=` names the folder; C3NORT round 77 ran four "after" runs
+  on the old shaders before this was seen). Unattended runs need `VICTORY_AUTOSTART=1` (else the
+  start menu waits) and, for the trainer's switches, `VICTORY_ZROX=1`.
 - **The benchmark:** `probes\Run-Bench.ps1 -Tag <t> [-TargetDir dir] [-NoBuild] [-Spots ..]
   [-Shots] [-Cuts ..]` ([benchmark.md](benchmark.md)): builds (unless `-NoBuild`), then `Run.ps1`
   with the benchmark's flight; `Logs\bench-<t>-segments.csv`, `-frames.csv`, `-shots\`.
@@ -78,8 +84,59 @@ Everything of the project is under `E:\CGBJ` (the user, 2026-12-06). The four ou
   time back within 5 s otherwise. After that the title's changes stand. Unset: nothing patched.
 - Lines: at each load `clock: the save's world clock HH:MM:SS applied as 17:30:00 (VICTORY_CLOCK,
   load n)`; for 60 s after it every setter and move call (`passed`, `held`, `the save's record`).
+- `VICTORY_CLOCK_STEPS=60=19:00,105=00:00` (diagnostics, only with `VICTORY_CLOCK`): changes of the
+  clock during a hands-off run, as from the mod menu's Time of day rows. So many seconds after the
+  load's clock was applied, the title's setter gets that hour and minute (second 0), called from the
+  title's own clock update (FUN_1415120b0, hooked only then). `,` or `;` between steps; in
+  `Run.ps1 -Extra` only `,`, which keeps `;` for itself. Another load starts them again.
+- With steps set, far moves (10 game minutes or more) are held for the whole run, not 30 s, and a
+  held call does not reach the title: the mod menu's freeze ([zrox-mods.md](zrox-mods.md)) puts the
+  time it holds back twice a second, and each setter call tells the title of a time change. So the
+  menu's time rows and the title's own far changes do nothing in such a run.
+- Its lines: `clock: step 1 of 2 (VICTORY_CLOCK_STEPS) to 19:00 at 60.0 s after the load: clock
+  12:04:00 before, 19:00:00 after; N far call(s) held before it`, and the first held call after the
+  load and after each step.
+- `LARP_NORT_OPENINGS_AFTER=<s>` (diagnostics, with ray tracing off and `VICTORY_CLOCK`): the rooms' openings
+  ([ray-tracing-off.md](ray-tracing-off.md) "Indoors") are not used before so many seconds after the load, so one run
+  shows a room without and with them. Its line: `ray tracing off: the rooms' openings are used from now on ... at 40.0 s
+  after the load`. Without `VICTORY_CLOCK`: a WARN, and they are used from the start.
 - `Run-Bench.ps1` sets it to the bench's clock (`-Clock`, default 13:00). A run's autosave
   stores about the set time plus the minutes played, which the next run of that data loads.
+
+## The exposure's log
+
+On unless `VICTORY_EXPOSURE_LOG=0` (phone59; `larp-hle` `exposure.rs`; ray tracing on or off): once a second the
+title's exposure, only read, one copy of its block a second: `exposure: 40.2 s after the load, world clock 12:04, EV
+3.000 (higher is brighter), multiplier ... (times 2^EV ...), scene light ..., EV the same bits for 0 s, checks passed`.
+The seconds the EV's two slots held their bits name a copy that stopped: the CPU reads the EV only through larp's copy
+of the exposure targets (`larp-gpu` copyback.rs `mapped`; 0 before the first); outdoors at noon a clamped EV holds
+too. The multiplier is 2^-EV times the tonemapping's white point (FUN_1428f8850, FUN_1428ebe20;
+`Tonemapping.bright|dark.filmic.W`, both 11.2 in visualsettings.dat), so the figure in brackets must be 11.2 within 2 %.
+A slot is written in two frames (errors76): the read-back EV, then after the index's turn (FUN_140428180) the
+update's multiplier; in between the other slot's pair, the frame before's, is judged and shown ("the frame
+before's pair"). Another white point that holds counts only under the title's override (its two weights,
+image+0xab49a50/+0xab49a74, end every line); one that does not is `checks FAILED`, the first as a WARN. An address that holds no exposure gives one WARN and ends the lines. The seconds need `VICTORY_CLOCK`.
+Until a measured frame was read (errors77: EV and scene light 0 in both slots), the multiplier is the white point the
+title has before its visual settings (1.0 in c3nort76play 8-51 s): `checks not made: no frame measured yet ...`; once
+the settings' 11.2 was seen, or from 10 s after the load (`VICTORY_CLOCK`), such a pair is judged again.
+What each of the three scene-light words is has not been shown. Read them with `runlog.py light <tag>`: the exposure
+(`ev_held`: the most seconds of 5 its bits held), the light on the screen, the room's mean, the camera's cuts (`far`:
+those over 4 m) and the openings, by seconds after the load.
+
+## The window watch (`crates/larp-gpu/src/windowwatch.rs`, CGBJ C3NORT round 3)
+
+The process may have two visible top-level windows when the swap chain is made: the title's (`sgaWindowClass`) and
+the shell's `PseudoConsoleWindow` (c3nort6). `title_window` takes the window `larp-hle`'s hook marked
+(`larp.wndproc`), else the first visible window whose class is no console's.
+- At the swap chain's making: `window: the swap chain presents to this window` (handle, thread, `same_thread`, class,
+  whose, and the process's visible top-level windows then).
+- `larp-window-watch` (below normal priority) sends it `WM_NULL` every 2 s (`SendMessageTimeoutW`, abort if hung, 1 s).
+  An episode's first unanswered ask is a WARN `window: its thread has not answered for N s` (thread, `IsHungAppWindow`,
+  16 frames `module+0xrva`, `crate::sixty::stack_text`); then `... answers again after N s`. Eight said, later counted.
+  Where the innermost title frame is FUN_140126820 (errors77) the line is an INFO: the title parks its window thread
+  there on purpose (`Sleep(1)` on DAT_14745563c while FUN_143239250's init step runs; c3nort76play 15 s, 5.0 s),
+  unless `IsHungAppWindow` already says hung; a park that turns hung later is one WARN `Windows counts it hung`.
+- Every 30 s: `window watch since the start` (asks, unanswered, episodes with their seconds).
 
 ## Tests on the card
 
@@ -109,8 +166,8 @@ before calling. (code .mcp.json)
   - Addresses as `0x1423cf683`, `1423cf683` or `title+<offset>`.
 - **runlog** (game-run logs, [runs.md](../runs.md)): `run_summary`, `run_series`, `run_compare`,
   `run_grep`, `run_list`, `run_bench`, `run_bench_compare`, `run_sixty`, `run_sixty_passes`,
-  `run_named`, `run_beat`. (code runlog.py)
-  - CLI: `python E:\CGBJ\probes\runlog.py summary|series|compare|grep|runs|bench|sixty ...`. It
+  `run_named`, `run_beat`, `run_light`. (code runlog.py)
+  - CLI: `python E:\CGBJ\probes\runlog.py summary|series|compare|grep|runs|bench|sixty|light ...`. It
     reads `Logs\probe-<tag>.log`; never read or grep such a log (3-4 MB of long lines) whole.
     Extend `runlog.py` when a new line matters (tests: `python probes\test_runlog_larp.py`).
 - **rea**: other binaries only, i.e. the console runtime DLLs (`XboxBvhBuilder.dll` in the game
@@ -139,7 +196,10 @@ variables ([core3.md](core3.md) "What larp does differently"); ours on core 3 ke
   it exists. It goes only in the commit that fixes the cause, found from the code and the log,
   never by launching again to look. (code Run.ps1)
 - larp's removal report: the submissions in flight and their lists' pipelines; with
-  `LARP_D3D12_DRED=1` (set by the scripts and the launcher) the device-removed data. Every run
+  `LARP_D3D12_DRED=1` the device-removed data (the command and program that faulted, what the
+  address lies in). It is off unless asked for (`-Extra 'LARP_D3D12_DRED=1'`): it puts a marker and
+  the runtime's own breadcrumbs into every list. After a removed device, the run that confirms the
+  fix has it on. Every run
   appends crashes and host GPU failures to `crashes.log` in its data folder.
 - The title's watchdog (title+0x2215a60) ends a run whose frame heartbeat stood 30 s: its
   handler writes 0x4d8bd421 to address 0 (title+0x23cf683, "GPU Loc Sig"). An access violation

@@ -176,6 +176,8 @@ pub fn note_line(line: &str) {
         crate::sixty::bench_pass(*pass);
         // CGBJ C3VRAM: and the kept mips' cap (`LARP_KEPT_MIPS_MB=passes:..`).
         crate::mips::bench_pass(*pass);
+        // CGBJ C3NORT: and the programs skipped (`LARP_SKIP_PIPELINES=passes:..`).
+        crate::nort::bench_pass(*pass);
     }
     let mut run = lock();
     let now = Instant::now();
@@ -240,7 +242,7 @@ pub(crate) fn presented(shown: bool, sample: impl FnOnce() -> Sample) {
     let front = window_in_front();
     let mut run = lock();
     let now = Instant::now();
-    let extra = Extra { picture: 0, step_ms: None, pace: 0, draws, draws_1s, shown: shown_swaps, front };
+    let extra = Extra { picture: 0, step_ms: None, pace: 0, draws, draws_1s, shown: shown_swaps, front, cuts: crate::sixty::cuts_now() };
     run.present_with(now, shown, extra, sample);
 }
 
@@ -319,6 +321,8 @@ pub(crate) struct Extra {
     pub shown: Option<u32>,
     /// Whether our window was the foreground window at the present (`None`: no window yet).
     pub front: Option<bool>,
+    /// The recording cuts on at the frame (`crate::sixty`, their bits).
+    pub cuts: u32,
 }
 
 impl Extra {
@@ -1162,7 +1166,7 @@ impl Run {
         // over the last second (the loading rule's).
         // Core 3: the swap chain's presents since the frame before (frame generation) and whether
         // our window was in front (1/0; empty: not known).
-        let mut f = String::from("seq,pass,spot,phase,frame,ms,interval_ms,card_ms,step_ms,pace,draws,draws_1s,shown,front\n");
+        let mut f = String::from("seq,pass,spot,phase,frame,ms,interval_ms,card_ms,step_ms,pace,draws,draws_1s,shown,front,cuts\n");
         for r in &self.rows {
             for (i, (at, dt)) in r.frames.iter().enumerate() {
                 let e = r.extra.get(i).copied().unwrap_or_default();
@@ -1174,8 +1178,8 @@ impl Run {
                 let front = e.front.map_or_else(String::new, |b| u8::from(b).to_string());
                 let _ = writeln!(
                     f,
-                    "{},{},{},{},{},{:.3},{:.3},{card},{step},{},{draws},{draws_1s},{shown},{front}",
-                    r.seq, r.pass, r.slug, r.phase, i, at, dt, e.pace
+                    "{},{},{},{},{},{:.3},{:.3},{card},{step},{},{draws},{draws_1s},{shown},{front},{}",
+                    r.seq, r.pass, r.slug, r.phase, i, at, dt, e.pace, e.cuts
                 );
             }
         }
@@ -1703,7 +1707,7 @@ mod tests {
         run.note(Mark::Segment { seq: 3, pass: 1, slug: "downtown".into(), phase: "look".into(), secs: 8.0 }, at(t + 1.0));
         for k in 0..60 {
             t += if k % 2 == 0 { 50.0 } else { 14.0 };
-            let e = Extra { picture: k + 1, step_ms: Some(if k % 2 == 0 { 50.0 } else { 14.0 }), pace: 0, draws: Some(6000), draws_1s: Some(6000), shown: Some(2), front: Some(k % 4 != 0) };
+            let e = Extra { picture: k + 1, step_ms: Some(if k % 2 == 0 { 50.0 } else { 14.0 }), pace: 0, draws: Some(6000), draws_1s: Some(6000), shown: Some(2), front: Some(k % 4 != 0), cuts: 5 };
             run.present_with(at(t), true, e, Sample::default);
         }
         run.note(Mark::End { seq: 3, verdict: Verdict::AsPlanned }, at(t + 1.0));
@@ -1725,7 +1729,7 @@ mod tests {
         let frames = std::fs::read_to_string(&b).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         let first_look = frames.lines().find(|l| l.starts_with("3,1,downtown,look,0,")).unwrap();
-        assert!(first_look.ends_with(",0,6000,6000,2,0"), "{first_look}");
+        assert!(first_look.ends_with(",0,6000,6000,2,0,5"), "{first_look}");
         // The card finished each picture 30 ms after its present: its intervals are the presents'.
         let card = |n: u64| (1..=60).contains(&n).then(|| {
             let i = n as usize - 1;
@@ -1784,7 +1788,7 @@ mod tests {
         assert!(lines.next().unwrap().starts_with("seq,pass,spot,phase,secs,frames,span_ms,sum_ms,check,avg_ms"));
         assert!(lines.next().unwrap().starts_with("1,1,marsh,settle,8.0,2,39.0,33.0,ok,16.50"));
         assert_eq!(frames.lines().count(), 3);
-        assert!(frames.lines().next().unwrap().ends_with(",interval_ms,card_ms,step_ms,pace,draws,draws_1s,shown,front"));
-        assert_eq!(frames.lines().nth(1).unwrap(), "1,1,marsh,settle,0,16.000,17.000,,,0,,,,");
+        assert!(frames.lines().next().unwrap().ends_with(",interval_ms,card_ms,step_ms,pace,draws,draws_1s,shown,front,cuts"));
+        assert_eq!(frames.lines().nth(1).unwrap(), "1,1,marsh,settle,0,16.000,17.000,,,0,,,,,0");
     }
 }

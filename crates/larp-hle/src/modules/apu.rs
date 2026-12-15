@@ -17,6 +17,7 @@ use opus_pure::OpusDecoder;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent};
 
+use super::dropit_cpu::{self, Count};
 use super::xasync::E_INVALIDARG;
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleModule, hle_export};
@@ -137,6 +138,9 @@ struct State {
     results: VecDeque<ApuResult>,
     commands: u32,
     dequeued: u32,
+    /// C3DROPIT (`cpu`): room for a packet's samples, kept between packets
+    /// (up to 46 KB from the process heap for each otherwise).
+    scratch: Vec<f32>,
 }
 
 fn lock(c: &Connection) -> std::sync::MutexGuard<'_, State> {
@@ -151,6 +155,7 @@ pub extern "system" fn XApuConnect(
     if input.is_null() || output.is_null() || handle.is_null() {
         return E_INVALIDARG;
     }
+    dropit_cpu::start(); // C3DROPIT
     // SAFETY: checked non-null.
     let input = unsafe { &*input };
     if !(1..=500).contains(&input.streams)
@@ -204,6 +209,7 @@ pub extern "system" fn XApuConnect(
             results: VecDeque::new(),
             commands: 0,
             dequeued: 0,
+            scratch: Vec::new(),
         }),
     });
     // SAFETY: checked non-null.
@@ -242,7 +248,8 @@ pub extern "system" fn XApuEnqueueCommand(
     }
     // SAFETY: a connection from `XApuConnect`; every command starts with an id.
     let (connection, id) = unsafe { (&*handle, command.read_unaligned()) };
-    let mut state = lock(connection);
+    let mut guard = lock(connection);
+    let state = &mut *guard;
     let stream = id.stream as usize;
     if stream >= state.streams.len() {
         return INVALID_STREAM;
@@ -295,7 +302,17 @@ pub extern "system" fn XApuEnqueueCommand(
             // SAFETY: a process command is this struct.
             let command = unsafe { command.cast::<Process>().read_unaligned() };
             match decoder {
-                Some(d) => process(d, connection.options, &command, &mut result),
+                Some(d) => {
+                    let pooled = dropit_cpu::audio();
+                    let mut own = Vec::new();
+                    let pcm = if pooled { &mut state.scratch } else { &mut own };
+                    dropit_cpu::add(Count::Opus, 1);
+                    let since = dropit_cpu::clock();
+                    process(d, connection.options, &command, &mut result, pcm);
+                    let (time, times) =
+                        if pooled { (Count::OpusNsNew, Count::OpusNew) } else { (Count::OpusNsOld, Count::OpusOld) };
+                    dropit_cpu::took(since, time, times);
+                }
                 None => {
                     odd("Opus stream: packet for a stream not active", stream, format_args!(""));
                     result.error = INVALID_STREAM;
@@ -319,8 +336,9 @@ pub extern "system" fn XApuEnqueueCommand(
 }
 
 /// Decodes one packet into the command's output buffer, keeping the frames
-/// from `first_frame` on, at most `frame_count` of them.
-fn process(decoder: &mut OpusDecoder, options: u32, command: &Process, result: &mut ApuResult) {
+/// from `first_frame` on, at most `frame_count` of them. `pcm` is room for
+/// the packet's samples, whatever it holds.
+fn process(decoder: &mut OpusDecoder, options: u32, command: &Process, result: &mut ApuResult, pcm: &mut Vec<f32>) {
     let channels = decoder.channels();
     let (input, input_length) = (command.input, command.input_length);
     let (output, output_length) = (command.output, command.output_length);
@@ -333,8 +351,9 @@ fn process(decoder: &mut OpusDecoder, options: u32, command: &Process, result: &
     }
     // SAFETY: the title's packet in its connection memory.
     let packet = unsafe { std::slice::from_raw_parts(input, input_length as usize) };
-    let mut pcm = vec![0f32; MAX_FRAMES * channels];
-    let decoded = match decoder.decode(packet, MAX_FRAMES, &mut pcm) {
+    pcm.clear();
+    pcm.resize(MAX_FRAMES * channels, 0.0);
+    let decoded = match decoder.decode(packet, MAX_FRAMES, pcm) {
         Ok(n) => n,
         Err(e) => {
             odd("Opus stream: packet did not decode", command.id.stream as usize, format_args!("bytes={input_length} {e:?}"));
@@ -430,5 +449,67 @@ pub(crate) fn module() -> HleModule {
             hle_export!(XApuDequeueResult),
             hle_export!(XApuGetResultCount),
         ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Packets decoded into one room kept for all, mono and stereo in turn and
+    /// a damaged one among them, give the results and samples of a room each.
+    #[test]
+    fn a_room_kept_gives_the_same_samples() {
+        let streams: Vec<(usize, Vec<Vec<u8>>)> = [1usize, 2]
+            .map(|channels| {
+                let mut encoder = opus_pure::OpusEncoder::new(48_000, channels, opus_pure::Application::Audio).unwrap();
+                let packets = (0..30).map(|p| {
+                    let pcm: Vec<f32> = (0..960 * channels)
+                        .map(|i| ((p * 960 + i / channels) as f32 * 0.05 * (1 + i % channels) as f32).sin() * 0.4)
+                        .collect();
+                    let mut packet = vec![0u8; 4000];
+                    let n = encoder.encode(&pcm, 960, &mut packet).unwrap();
+                    packet.truncate(n);
+                    if p == 17 {
+                        packet.iter_mut().skip(1).for_each(|b| *b ^= 0x5A);
+                    }
+                    packet
+                });
+                (channels, packets.collect())
+            })
+            .into();
+        let run = |kept: bool| {
+            let mut decoders: Vec<_> = streams.iter().map(|s| OpusDecoder::new(48_000, s.0).unwrap()).collect();
+            let mut room = vec![7f32; 99];
+            let mut said = Vec::new();
+            for p in 0..30 {
+                for (decoder, (channels, packets)) in decoders.iter_mut().zip(&streams) {
+                    let mut output = vec![9f32; 960 * channels];
+                    let id = CommandId { kind: PROCESS, stream: 0, sequence: p as u32, options: 0, context: 0 };
+                    let command = Process {
+                        id,
+                        pitch_ramp: 0.0,
+                        target_pitch: 1.0,
+                        first_frame: if p == 0 { 312 } else { 0 },
+                        frame_count: 960,
+                        input_length: packets[p].len() as u32,
+                        input: packets[p].as_ptr(),
+                        output_length: (960 * channels * 4) as u32,
+                        output: output.as_mut_ptr().cast(),
+                    };
+                    // SAFETY: plain data.
+                    let mut result: ApuResult = unsafe { std::mem::zeroed() };
+                    let mut own = Vec::new();
+                    let pcm = if kept { &mut room } else { &mut own };
+                    process(decoder, if p % 2 == 0 { DEINTERLEAVED_OUTPUT } else { 0 }, &command, &mut result, pcm);
+                    said.push(({ result.error }, { result.frames }, { result.output_length }));
+                    said.extend(output.iter().map(|x| (0, x.to_bits(), 0)));
+                }
+            }
+            said
+        };
+        let (each, kept) = (run(false), run(true));
+        assert!(each == kept);
+        assert!(each.iter().filter(|r| r.1 == 960 && r.2 != 0).count() > 50);
     }
 }

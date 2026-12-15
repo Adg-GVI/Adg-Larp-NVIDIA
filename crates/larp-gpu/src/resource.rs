@@ -1641,8 +1641,8 @@ pub(crate) fn host_copy_stated(resource: This) -> bool {
 }
 
 /// The host copy of title texture `this` if it is made, without making it
-/// (for diagnostics, which must not count as a use).
-#[cfg(feature = "diagnostics")]
+/// (for diagnostics and captures, which must not count as a use).
+#[cfg(feature = "capture")]
 pub(crate) fn host_made<'a>(
     this: This,
 ) -> Option<&'a windows::Win32::Graphics::Direct3D12::ID3D12Resource> {
@@ -3124,6 +3124,18 @@ pub(crate) fn first_mip(view: &[u32]) -> u32 {
 /// The resource for a texture placed at `address` with the resource
 /// description `desc` (as words), made on first use.
 pub(crate) fn texture_at(address: u64, desc: &[u32; 14]) -> Option<This> {
+    // CGBJ C3DROPIT: what this thread found before, with no lock.
+    if crate::sixty::cut(crate::sixty::CUT_LOCKS) {
+        return atcache::texture(address, desc, |a, d| texture_at_table(a, d).map(|t| t as usize)).map(|t| t as This);
+    }
+    texture_at_table(address, desc)
+}
+
+/// CGBJ C3DROPIT: the placed textures a thread found before.
+mod atcache;
+
+/// [`texture_at`] by the table of [`PLACED_TEXTURES`].
+fn texture_at_table(address: u64, desc: &[u32; 14]) -> Option<This> {
     let raw = *desc;
     let key = placed_desc_key(desc);
     let desc = &key;

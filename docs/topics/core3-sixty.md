@@ -87,10 +87,10 @@ an even beat (cut `pace`, on by default; "Translation off the title's threads", 
 - **The recording span** (c3bench7): frame 46.2, items' span 38.8; `split_rec` larp 49.4, title
   18.7, nvumd 16.3. The title's ring (FUN_1443c4140: 128 items, each waits on its list's
   dependency counter; FUN_140527b80 takes up to 0x38 objects' locks) is the title's own order:
-  larp cannot reorder it without the dependency graph (inferred); it shortens its time in items.
+  larp moves only items that wait on nothing (cut `order`, dropit-ports.md); it shortens its time in items.
 - **The cuts** (`LARP_SIXTY_CUTS`, words joined by `+`, `none` for none; one state a bench pass
-  with `Run-Bench -Passes N -Cuts <s>,...`, read with `runlog.py sixty-passes <tag>`; default
-  `marks+feed+jobs+runs+long+pace+picture`): `marks` a draw's DRED marker only when the program changes (risk: a
+  with `Run-Bench -Passes N -Cuts <s>,...`, read with `runlog.py sixty-passes <tag>`; default `marks+feed+jobs+
+  runs+long+pace+picture` and the ports of [dropit-ports.md](dropit-ports.md) "What is in"): `marks` a draw's DRED marker only when the program changes (risk: a
   DRED report drops repeats); `feed` the fed heap's announcement copies after its lock, the send
   waits for reserved copies (`Pending`); `jobs` (below); `runs` the copy queue's runs by a sort
   (C3RUNS: submit -3.7 ms, frame unchanged); `defer` (next section, off); `long`, `pace` and `picture` (next section, on).
@@ -102,9 +102,9 @@ an even beat (cut `pace`, on by default; "Translation off the title's threads", 
 - **The processor is full** (5800X3D, 8 cores / 16 threads; c3bench13): 13 of 16 busy, the
   process 427 ms a frame (jobs 197, items 145, host 39, submit 17), `rec_off` 81 of 225. The job
   workers (priority 2 x13, set by FUN_142240da0 from the "%i_%i" config) preempt the recording
-  threads (0 x8; on the console those have their own cores). The `jobs` cut (round 11): a keeper
-  (`larp-jobs-priority`, every 5 s) sets workers at 0..2 to below normal, never raises; c3bench15
-  avg -3.35 ms on all 9 segments, `rec_off` -57. XMA: enabled contexts only, twiddles once.
+  threads (0 x8; on the console those have their own cores). The `jobs` cut: a keeper
+  (`larp-jobs-priority`, every 5 s) sets workers at 0..2 to below normal (with `level`, on by default since
+  c3ready1: to normal), never raises; c3bench15 avg -3.35 ms on all 9 segments, `rec_off` -57. XMA: enabled contexts only, twiddles once.
 
 ## Translation off the title's threads (cut `defer`, C3DEFER, c3defer1-3)
 

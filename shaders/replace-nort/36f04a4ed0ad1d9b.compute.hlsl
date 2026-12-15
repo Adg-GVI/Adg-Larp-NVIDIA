@@ -228,6 +228,10 @@ RWTexture3D<float4> heap_RWTexture3D_float4(uint i) { RWTexture3D<float4> r = Re
 Texture1D<float4> heap_Texture1D_float4(uint i) { Texture1D<float4> r = ResourceDescriptorHeap[i]; return r; }
 Texture2D<float4> heap_Texture2D_float4(uint i) { Texture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
 
+// CGBJ C3NORT gi: the bounce picture (t243), the sky's luma and the counters (36f04a4ed0ad1d9b.compute.inputs).
+#define GI_COUNTS_AT 512u
+#include "gi.hlsli"
+
 static uint3 gl_WorkGroupID;
 static uint gl_LocalInvocationIndex;
 struct SPIRV_Cross_Input
@@ -2918,12 +2922,125 @@ void comp_main()
                         uint slot_5_256 = asuint(asfloat(table_lists.Load<uint>(((_96 + 256u) >> 5u) << 2u)));
                         uint hslot_5_256 = min(slot_5_256, 999999u);
                         RWBuffer<float4> rwbuf_5_256 = heap_RWBuffer_float4(hslot_5_256);
-                        rwbuf_5_256[min(_2910, 134217727u)] = 0.0f.xxxx;
+                        // CGBJ C3NORT gi: indoors (gi.hlsli, docs/topics/ray-tracing-off.md "Indoors"). A miss is the open
+                        // sky (the record of distance 10000): CS_ShadeAlpha b80cd30e37e3fa05 lights it by its sky texture times
+                        // the record's tint (three 5-bit shares, at least 1/31: what glass on the way lets through). In a room
+                        // the title's ray would have met the room's walls, so a closed-in cell keeps the miss and its tint takes
+                        // the room's light over the sky's: the light of the surface behind it (the pixels' bounce light) over
+                        // the sky's miss light (06bb, GI_SKY_AT), both in the bounce picture's units; open cells keep the
+                        // sky, between the two by how open. A surface whose bounce light is 0 is closed in and unlit; where no
+                        // surface is behind (the depth's sky) the cell keeps the sky. (Until round C3NORT-night a closed-in cell
+                        // got a black surface by its noise, and 82 % of cells in the user's living room kept the open sky:
+                        // white specks.)
+                        bool gi_miss = (_2789 == 32768u) && (_2793 == 1176256512u);
+                        uint2 gi_size;
+                        gi_bounce.GetDimensions(gi_size.x, gi_size.y);
+                        float2 gi_inv = float2(asfloat(raw_5_128.Load<uint>(((76u + shift_5_128) >> 2u) * 4)), asfloat(raw_5_128.Load<uint>(((80u + shift_5_128) >> 2u) * 4)));
+                        bool gi_there = all(gi_size != 0u) && all(gi_inv > 0.0f) && !any(isinf(gi_inv));
+                        uint2 gi_px = gi_there ? min(uint2(float2(_462, _457) / gi_inv), gi_size - 1u) : uint2(0u, 0u);
+                        float gi_cell = gi_there ? gi_luma(gi_bounce.Load(int3(gi_px, 0)).xyz) : 0.0f;
+                        float gi_sky = gi_sky_get();
+                        bool gi_known = gi_miss && (gi_cell > 0.0f) && (gi_sky > 0.0f);
+                        // The device depth behind the cell (reversed: the sky writes none, 0): -1 without a depth view.
+                        uint2 gi_da;
+                        uint2 gi_db;
+                        gi_depth_a.GetDimensions(gi_da.x, gi_da.y);
+                        gi_depth_b.GetDimensions(gi_db.x, gi_db.y);
+                        float gi_d = -1.0f;
+                        if (gi_there && all(gi_da != 0u))
+                        {
+                            gi_d = gi_depth_a.Load(int3(min(gi_px, gi_da - 1u), 0)).x;
+                        }
+                        else if (gi_there && all(gi_db != 0u))
+                        {
+                            gi_d = gi_depth_b.Load(int3(min(gi_px, gi_db - 1u), 0)).x;
+                        }
+                        bool gi_unlit = gi_miss && !gi_known && gi_there && (gi_sky > 0.0f) && (gi_cell == 0.0f) && (gi_d > 0.0f);
+                        bool gi_behind_sky = gi_miss && !gi_known && gi_there && (gi_sky > 0.0f) && (gi_cell == 0.0f) && (gi_d == 0.0f);
+                        bool gi_other = gi_miss && !gi_known && !gi_unlit && !gi_behind_sky;
+                        float gi_ratio = gi_known ? (gi_cell / gi_sky) : 0.0f;
+                        float gi_open = gi_known ? gi_openness(gi_cell, gi_sky) : (gi_unlit ? 0.0f : 1.0f);
+                        // Near the camera (docs/topics/ray-tracing-off.md "Indoors"): a missed cell whose slice middle (_484,
+                        // the view depth aab1 compares) lies within NORT_NEAR_ROOM of a camera in a room, a surface behind it,
+                        // is in that room whatever its tile (the phone Jason holds: the map's tile behind it is a frame late,
+                        // the phone's own is neither). The title's ray from there meets the room, so its record carries the
+                        // light of the surface behind it over the sky's, toward 1 as open as that light says, as a cell off a
+                        // room's tile with that light known (gi.hlsli nort_near_tint), not none and not the sky's alone:
+                        // the phone's glass, which carries its screen's picture, was dark by day (removed, or 1/31 of the
+                        // sky) and lit with ray tracing on. Where its own light is not known, the light beside it: the mean
+                        // of the lit texels 8 off each way.
+                        bool gi_cam_known;
+                        bool gi_cam = camera_in_room(gi_cam_known);
+                        bool gi_near = gi_miss && gi_cam && (_484 > 0.0f) && (_484 < NORT_NEAR_ROOM) && (gi_d > 0.0f);
+                        // (Read for every cell, under no branch: a value out of a branch may have dxc copy the wave sums
+                        // below into both its sides; rooms_tests.rs no_wave_operation_of_a_counting_file_is_of_a_constant.)
+                        float gi_bs = 0.0f;
+                        float gi_bn = 0.0f;
+                        [unroll]
+                        for (uint gi_k = 0u; gi_k < 4u; gi_k++)
+                        {
+                            int2 gi_o = (gi_k < 2u) ? int2((gi_k == 0u) ? -8 : 8, 0) : int2(0, (gi_k == 2u) ? -8 : 8);
+                            uint2 gi_q = uint2(clamp(int2(gi_px) + gi_o, int2(0, 0), max(int2(gi_size) - 1, int2(0, 0))));
+                            float gi_l = gi_there ? gi_luma(gi_bounce.Load(int3(gi_q, 0)).xyz) : 0.0f;
+                            bool gi_lit = (gi_l > 0.0f) && !isinf(gi_l);
+                            gi_bs += gi_lit ? gi_l : 0.0f;
+                            gi_bn += gi_lit ? 1.0f : 0.0f;
+                        }
+                        float gi_beside = (gi_bn > 0.0f) ? (gi_bs / gi_bn) : 0.0f;
+                        float gi_near_t = nort_near_tint(gi_near, gi_cell, gi_beside, gi_sky);
+                        bool gi_near_own = gi_near_t >= 0.0f;
+                        float gi_t = gi_near_own ? gi_near_t : (gi_miss ? lerp(clamp(gi_ratio, 0.0f, 1.0f), 1.0f, gi_open) : 1.0f);
+                        float gi_r = max(0.0322580635547637939453125f, _2854 * gi_t);
+                        float gi_g = max(0.0322580635547637939453125f, _2846 * gi_t);
+                        float gi_b = max(0.0322580635547637939453125f, _2838 * gi_t);
+                        uint gi_2870 = (uint(31.0f * gi_g) << 5u) | uint(31.0f * gi_r);
+                        uint gi_2855 = uint(31.0f * gi_b);
+                        // Indoors (the camera in an interior, roommap.hlsli, and the surface last seen at the cell's
+                        // place a room's: before the outside seen through a window it keeps its light): a missed cell has no light
+                        // (the user, 2026-12-10: "get rid of those floating particles"): the record's bit 0 with
+                        // no colour, which CS_ShadeAlpha leaves unshaded (its light 0), unless the sky is behind
+                        // it. The tint above stands for the room's light only roughly (its sky is 06bb's miss
+                        // light, not ShadeAlpha's sky texture): in run c3nort37 the specks stayed brighter than
+                        // the walls with it. A near cell (above) is a room's whatever its tile, and keeps its light where it
+                        // has one (near_own); without, it is removed as the room's others are, never left the sky.
+                        // room73: with the camera outside, a cell on a room's tile beyond where the camera looks into the
+                        // room (roommap.hlsli room_beyond_facade: a terrarium's glass) is judged as from inside; a window's
+                        // pane at the facade keeps the outside's light.
+                        // refl77: with the camera in a room, the surface behind the cell (gi_d, linear by the camera
+                        // constants' bytes 8 and 12 as gi.hlsli gi_linear) judged by its own depth against the room's
+                        // farthest pixel of its facade tile where that is kept (roommap.hlsli room_by_depth), not by the
+                        // map's tile: a tile showing the floor before the glass door and the deck behind it flipped as
+                        // b48d's probes moved, and the door's lower panes with it (the user's flickering boxes, c3nort76play).
+                        float gi_den = asfloat(raw_5_128.Load<uint>(((12u + shift_5_128) >> 2u) * 4)) + 1.0f - gi_d;
+                        float gi_zb = ((gi_d > 0.0f) && (gi_den != 0.0f)) ? abs(asfloat(raw_5_128.Load<uint>(((8u + shift_5_128) >> 2u) * 4)) / gi_den) : 0.0f;
+                        bool gi_kept;
+                        bool gi_by_depth = room_by_depth(float2(_462, _457), gi_zb, gi_kept);
+                        bool gi_tile = (gi_cam && gi_kept) ? gi_by_depth : roommap_get(float2(_462, _457));
+                        bool gi_beyond = !gi_cam && gi_tile && room_beyond_facade(float2(_462, _457), _484, ROOM_FACADE_CELL, ROOM_FACADE_CELL_SHARE);
+                        bool gi_judged_in = gi_cam || gi_beyond;
+                        bool gi_inside = (gi_cam && (gi_tile || gi_near)) || gi_beyond;
+                        bool gi_removed = gi_miss && gi_inside && !(gi_d == 0.0f) && !gi_near_own;
+                        bool gi_dim = gi_miss && !gi_removed && (gi_t < 0.999f);
+                        uint64_t gi_a[8];
+                        gi_a[0] = 1ull;
+                        gi_a[1] = gi_miss ? 1ull : 0ull;
+                        gi_a[2] = gi_known ? 1ull : 0ull;
+                        gi_a[3] = gi_dim ? 1ull : 0ull;
+                        gi_a[4] = gi_known ? uint64_t(clamp(gi_ratio, 0.0f, 1.0e6f) * 1024.0f) : 0ull;
+                        gi_a[5] = (gi_dim && gi_known) ? uint64_t(clamp(gi_ratio, 0.0f, 1.0e6f) * 1024.0f) : 0ull;
+                        gi_a[6] = uint64_t(clamp(gi_sky, 0.0f, 1.0e6f) * 1024.0f);
+                        gi_a[7] = gi_near_own ? uint64_t(gi_t * 1024.0f) : 0ull;
+                        gi_count_more(0u, gi_a);
+                        gi_count_four(64u, gi_miss ? uint64_t(gi_t * 1024.0f) : 0ull, gi_unlit ? 1ull : 0ull, gi_behind_sky ? 1ull : 0ull, gi_other ? 1ull : 0ull);
+                        // judged_in before inside, near before near_own: a check's right side is added before its left.
+                        gi_count_four(128u, gi_judged_in ? 1ull : 0ull, gi_near ? 1ull : 0ull, gi_tile ? 1ull : 0ull, (gi_miss && gi_cam && !gi_inside) ? 1ull : 0ull);
+                        gi_count_four(96u, gi_inside ? 1ull : 0ull, gi_removed ? 1ull : 0ull, gi_near_own ? 1ull : 0ull, (gi_miss && !gi_removed && !gi_dim) ? 1ull : 0ull);
+                        rwbuf_5_256[min(_2910, 134217727u)] = asfloat(gi_removed ? 1u : 0u).xxxx;
                         rwbuf_5_256[min((1u | _2910), 134217727u)] = 0.0f.xxxx;
-                        rwbuf_5_256[min((2u + _2910), 134217727u)] = asfloat(255u & _2870).xxxx;
-                        rwbuf_5_256[min((3u + _2910), 134217727u)] = asfloat(((((uint(_2855) << 10u) | _2789) | _2870) >> 8u) & 255u).xxxx;
+                        rwbuf_5_256[min((2u + _2910), 134217727u)] = asfloat(gi_removed ? 0u : (255u & (gi_miss ? gi_2870 : _2870))).xxxx;
+                        rwbuf_5_256[min((3u + _2910), 134217727u)] = asfloat(gi_removed ? 0u : (gi_miss ? ((((gi_2855 << 10u) | _2789) | gi_2870) >> 8u) & 255u : ((((uint(_2855) << 10u) | _2789) | _2870) >> 8u) & 255u)).xxxx;
                         rwbuf_5_256[min((4u + _2910), 134217727u)] = 0.0f.xxxx;
-                        float _2928 = asfloat(_2793);
+                        float _2928 = gi_removed ? 2.0f : asfloat(_2793);
                         uint slot_5_352 = asuint(asfloat(table_lists.Load<uint>(((_96 + 352u) >> 5u) << 2u)));
                         uint hslot_5_352 = min(slot_5_352, 999999u);
                         RWTexture3D<float4> rwtex3_5_352 = heap_RWTexture3D_float4(hslot_5_352);

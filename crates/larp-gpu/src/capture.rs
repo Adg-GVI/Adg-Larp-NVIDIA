@@ -1,10 +1,18 @@
 //! Presented frames written to PNG files, to see what reaches the screen:
 //! with `LARP_CAPTURE=<folder>`, every frame whose number is a power of
 //! two (the frames the log reports) is saved as `frame-<n>.png`, at half
-//! size. The target dumps, the operations, cells and bytes are in builds
-//! with diagnostics only: for the frames `LARP_CAPTURE_FRAMES` lists with
-//! `LARP_DUMP_TARGETS` set, and for a frame asked for on demand
-//! ([`key`], F7; or a file named `now` in the folder).
+//! size. The target dumps, the operations and cells are in builds with the
+//! `capture` feature (the capture build, `--profile capture --features
+//! capture`; diagnostics includes it): for the frames `LARP_CAPTURE_FRAMES`
+//! lists with `LARP_DUMP_TARGETS` set, and for a frame asked for on demand
+//! ([`key`], F7; or a file named `now` in the folder). Outside those frames
+//! each command asks [`armed`] and nothing more. The bytes
+//! (`LARP_DUMP_DRAW_BYTES`) and the black-frame probe are diagnostics only,
+//! and a capture build's `frame-<n>-ops.txt` lacks the lines only
+//! diagnostics notes: dropped draws, barriers, pipeline syncs and our
+//! waits, the title's buffer and region copies and read-backs, memory
+//! value waits and writes, stencil reference and depth bounds, our own
+//! passes (docs/topics/replay.md "The capture build").
 
 use std::path::PathBuf;
 
@@ -28,16 +36,57 @@ static NOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64
 /// the key is pressed ahead of it and the event falls inside the run of
 /// frames.
 fn on_demand(frame: u64) -> bool {
-    static FRAMES: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    let frames = *FRAMES.get_or_init(|| {
-        std::env::var("LARP_CAPTURE_FRAMES").ok().and_then(|n| n.parse().ok()).filter(|&n| n != 0).unwrap_or(1)
-    });
+    let frames = run_frames();
     let now = NOW.load(std::sync::atomic::Ordering::Relaxed);
     now != u64::MAX && frame >= now && frame - now < frames
 }
 
+/// The frames a capture on demand runs over: `LARP_CAPTURE_FRAMES` read as
+/// one number (1 unless given). The same variable is also [`listed`]'s
+/// list of frames: `LARP_CAPTURE_FRAMES=4` is a run of four and frame 4.
+fn run_frames() -> u64 {
+    static FRAMES: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *FRAMES.get_or_init(|| {
+        std::env::var("LARP_CAPTURE_FRAMES").ok().and_then(|n| n.parse().ok()).filter(|&n| n != 0).unwrap_or(1)
+    })
+}
+
+/// `LARP_CAPTURE_FRAMES` read as a list of frames (comma-separated).
+fn frame_list() -> &'static [u64] {
+    static LIST: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| {
+        let list = std::env::var("LARP_CAPTURE_FRAMES").unwrap_or_default();
+        list.split(',')
+            .filter_map(|f| f.trim().parse().ok())
+            .collect()
+    })
+}
+
+/// Whether what is recorded now (`window`: the frame the next present
+/// shows) may belong to a capture: the one check every command makes
+/// ([`op`], [`dumped`]) before anything else, so that a capture build
+/// outside a captured frame costs a load or two per command. It holds
+/// for every frame [`recorded`] can name: a listed frame, the frames of
+/// `LARP_CAPTURE_WORLD` (and the lines kept before the world), and a
+/// capture on demand from the present before it ([`key`]) to the end of
+/// its run. The file `now` is found by [`listed`] (at each present, and
+/// at draws in a diag build), not here; it arms from the present's frame
+/// as the key does.
+#[cfg(feature = "capture")]
+fn armed(window: u64) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    if folder().is_none() {
+        return false;
+    }
+    if world_on() || frame_list().contains(&window) {
+        return true;
+    }
+    let now = NOW.load(Relaxed);
+    now != u64::MAX && window + 1 >= now && window < now.saturating_add(run_frames())
+}
+
 /// The capture key was pressed (`larp_hle`'s input: F7, in builds with
-/// diagnostics): a frame is captured whole: its picture, its operations
+/// the `capture` feature): a frame is captured whole: its picture, its operations
 /// and every target it writes ([`dump_targets`]; some thousand files,
 /// during which the title stands).
 ///
@@ -49,19 +98,21 @@ fn on_demand(frame: u64) -> bool {
 /// stretch in hand is not taken: part of it is over.
 pub fn key() {
     if folder().is_none() {
-        tracing::warn!("capture key: no capture folder (LARP_CAPTURE; CAPTURE=1 at the launch); nothing captured");
+        tracing::warn!("capture key: no capture folder (LARP_CAPTURE=<an existing folder>; Run.ps1 -Extra); nothing captured");
         return;
     }
     let frame = crate::queue::presented() + 3;
     NOW.store(frame, std::sync::atomic::Ordering::Relaxed);
-    tracing::debug!(frame, "capture key: this frame is captured with its targets");
+    // At info: without diagnostics the log stops at info (`larp_core`'s
+    // logging), and this line says which frame's files to look for.
+    tracing::info!(frame, "capture key: this frame is captured with its targets");
 }
 
 /// The capture that what is recorded now belongs to, `window` being the
 /// frame the next present shows: that frame if it is captured
 /// ([`listed`]), or the one after it when that one was asked for on demand
 /// ([`key`]: its capture begins a present early).
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 fn recorded(window: u64) -> Option<u64> {
     if listed(window) {
         Some(window)
@@ -73,29 +124,28 @@ fn recorded(window: u64) -> Option<u64> {
 /// Frames listed in `LARP_CAPTURE_FRAMES` (comma-separated): saved
 /// too, and their draws traced at debug level.
 pub(crate) fn listed(n: u64) -> bool {
-    static LIST: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
-    let named = LIST
-        .get_or_init(|| {
-            let list = std::env::var("LARP_CAPTURE_FRAMES").unwrap_or_default();
-            list.split(',')
-                .filter_map(|f| f.trim().parse().ok())
-                .collect()
-        })
-        .contains(&n);
+    let named = frame_list().contains(&n);
     // `LARP_CAPTURE_WORLD`: also the 2nd and the 6th frame after the first
     // one that ran 500 draws or more (a title's first 3D frames: their
     // numbers depend on how long the menus were shown), and the 30th and
     // the 80th (the title opens with a cutscene made in the
     // engine: later shots of it, in case the first is dark by design).
     // A file named `now` in the capture folder: a frame is captured (and
-    // the file removed), as at the capture key ([`key`]).
+    // the file removed), as at the capture key ([`key`]). Looked at once a
+    // frame: a load first, so that the many calls of a frame write the
+    // shared word only once.
     static CHECKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
     use std::sync::atomic::Ordering::Relaxed;
-    if CHECKED.swap(n, Relaxed) != n
+    if CHECKED.load(Relaxed) != n
+        && CHECKED.swap(n, Relaxed) != n
         && let Some(f) = folder()
         && std::fs::remove_file(f.join("now")).is_ok()
     {
-        NOW.store(n + 2, Relaxed);
+        // From the present's frame as at the key ([`key`]), not from `n`:
+        // the file is found at a present (`n` the frame just shown) in a
+        // capture build, and also from a draw (`n` the window) in a diag
+        // build; the stretch in hand is not taken either way.
+        NOW.store(crate::queue::presented() + 3, Relaxed);
     }
     let on_demand = on_demand(n);
     let first = WORLD.load(std::sync::atomic::Ordering::Relaxed);
@@ -109,10 +159,13 @@ pub(crate) fn listed(n: u64) -> bool {
 /// lines of different lists interleave; each names its list). The file
 /// says which pass writes which target, to find the pass whose output
 /// stays empty.
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 pub(crate) fn op(list: usize, what: impl FnOnce() -> String) {
     use std::io::Write;
     let window = crate::queue::presented() + 1;
+    if !armed(window) {
+        return;
+    }
     let frame = recorded(window).unwrap_or(window);
     if recorded(window).is_none() {
         // Before the world: the last lines are kept, and written out when
@@ -178,7 +231,7 @@ pub(crate) fn op(list: usize, what: impl FnOnce() -> String) {
     LAST_OP.with(|l| l.set(*n));
 }
 
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 thread_local! {
     /// The number of the last line this thread added with [`op`].
     static LAST_OP: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -186,7 +239,7 @@ thread_local! {
 
 /// The number, in the frame's `frame-<n>-ops.txt`, of the last line this
 /// thread added.
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 pub(crate) fn last_op() -> u64 {
     LAST_OP.with(std::cell::Cell::get)
 }
@@ -202,10 +255,10 @@ pub(crate) fn keep_last_op<R>(f: impl FnOnce() -> R) -> R {
 }
 
 /// The last lines of [`op`] before the world.
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 static RING: std::sync::Mutex<std::collections::VecDeque<String>> =
     std::sync::Mutex::new(std::collections::VecDeque::new());
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 const RING_LINES: usize = 6000;
 
 /// Whether `LARP_CAPTURE_WORLD` is set.
@@ -227,7 +280,7 @@ pub(crate) fn frame_drew(frame: u64, drawn: u64) {
         && WORLD.compare_exchange(u64::MAX, frame, Relaxed, Relaxed).is_ok()
     {
         tracing::debug!(frame, "capture: the first frame of 500 draws or more; frames {} and {} are captured", frame + 2, frame + 6);
-        #[cfg(feature = "diagnostics")]
+        #[cfg(feature = "capture")]
         if let Some(folder) = folder() {
             let lines: Vec<String> = std::mem::take(&mut *RING.lock().unwrap_or_else(|e| e.into_inner())).into();
             let _ = std::fs::write(folder.join("before-world-ops.txt"), lines.join("
@@ -439,7 +492,7 @@ pub(crate) fn save_read_back(
     }
 }
 
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 /// Title textures a dumped frame ([`dumped`]) renders to or writes, in
 /// first-use order, saved
 /// at that frame's present as `frame-<n>-<i>-<resource>-<w>x<h>-f<format>.png`
@@ -454,10 +507,14 @@ static TARGETS: std::sync::Mutex<Vec<(usize, std::sync::Arc<crate::resource::Hos
 /// the frame the next present shows) are dumped: a capture asked for on
 /// demand ([`key`], the file `now`), or with `LARP_DUMP_TARGETS` set
 /// every captured frame ([`recorded`]).
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 fn dumped(window: u64) -> bool {
     static ALL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    // `recorded` first: its `listed` is what finds the file.
+    if !armed(window) {
+        return false;
+    }
+    // `recorded` first: its `listed` also finds the file (the present's
+    // read of it finds it in any case).
     recorded(window).is_some_and(|frame| {
         folder().is_some()
             && (on_demand(frame)
@@ -465,7 +522,14 @@ fn dumped(window: u64) -> bool {
     })
 }
 
-#[cfg(feature = "diagnostics")]
+/// Whether the targets and cells of what is recorded now are dumped
+/// ([`dumped`]): the check a draw makes before it looks at its target.
+#[cfg(feature = "capture")]
+pub(crate) fn dumping() -> bool {
+    dumped(crate::queue::presented() + 1)
+}
+
+#[cfg(feature = "capture")]
 /// Notes a title texture the frame being built renders to or writes.
 pub(crate) fn note_target(resource: crate::object::This) {
     if resource.is_null() || !dumped(crate::queue::presented() + 1) {
@@ -479,7 +543,7 @@ pub(crate) fn note_target(resource: crate::object::This) {
     }
 }
 
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 /// At the present of frame `frame`: saves the noted targets.
 pub(crate) fn dump_targets(frame: u64) {
     let targets = std::mem::take(&mut *TARGETS.lock().unwrap_or_else(|e| e.into_inner()));
@@ -493,7 +557,6 @@ pub(crate) fn dump_targets(frame: u64) {
         }
         dump_one(host, copy, frame, i, *resource as crate::object::This, &d);
     }
-    #[cfg(feature = "diagnostics")]
     dump_cells(frame);
     #[cfg(feature = "diagnostics")]
     dump_bytes(frame);
@@ -944,15 +1007,15 @@ fn dump_bytes(frame: u64) {
 
 /// The grid [`probe_cells`] reads: cells across and down. Cell `i` is the
 /// pixel at ((2 (i mod 8) + 1) width / 16, (2 (i / 8) + 1) height / 12).
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 const CELLS: (u32, u32) = (8, 6);
 /// Pixels the readback buffer of [`probe_cells`] holds (512 bytes each).
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 const CELL_SLOTS: u64 = 1 << 20;
 
 /// What the draws of the dumped frames did to a grid of pixels of their
 /// first target.
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 struct Cells {
     buffer: ID3D12Resource,
     /// Slots handed out.
@@ -964,7 +1027,7 @@ struct Cells {
     full: u64,
 }
 
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 static CELL_READS: std::sync::Mutex<Option<Cells>> = std::sync::Mutex::new(None);
 
 /// With `LARP_DUMP_TARGETS`, in a listed frame: records copies of a grid
@@ -973,7 +1036,7 @@ static CELL_READS: std::sync::Mutex<Option<Cells>> = std::sync::Mutex::new(None)
 /// and after a draw, the two say which of the grid's pixels the draw
 /// changed ([`cells_of_draw`]): the draw that put something where nothing
 /// should be is then named in `frame-<n>-cells.txt`.
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 pub(crate) fn probe_cells(list: &ID3D12GraphicsCommandList, texture: &ID3D12Resource) -> Option<u64> {
     if !dumped(crate::queue::presented() + 1) {
         return None;
@@ -1071,7 +1134,7 @@ pub(crate) fn probe_cells(list: &ID3D12GraphicsCommandList, texture: &ID3D12Reso
 
 /// Notes a draw (line `op` of the frame's operations) into `target` whose
 /// grid was read into the slots from `before` and, after it, from `after`.
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 pub(crate) fn cells_of_draw(op: u64, target: usize, before: u64, after: u64) {
     let window = crate::queue::presented() + 1;
     let frame = recorded(window).unwrap_or(window);
@@ -1084,7 +1147,7 @@ pub(crate) fn cells_of_draw(op: u64, target: usize, before: u64, after: u64) {
 /// `frame-<n>-cells.txt`, one line per draw that changed a pixel of the
 /// grid (its line in `frame-<n>-ops.txt`, the target, each changed cell as
 /// `cell:before>after`, bytes in memory order).
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 fn dump_cells(frame: u64) {
     use std::io::Write;
     let mut guard = CELL_READS.lock().unwrap_or_else(|e| e.into_inner());
@@ -1132,7 +1195,20 @@ fn dump_cells(frame: u64) {
     }
 }
 
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
+/// `LARP_CAPTURE_RAW=<formats>`: the DXGI format numbers (comma-separated,
+/// or `all`) whose dumped targets [`dump_one`] also saves as their texels
+/// (`.raw`). Unset: none.
+fn raw_wanted(format: u32) -> bool {
+    static LIST: std::sync::OnceLock<(bool, Vec<u32>)> = std::sync::OnceLock::new();
+    let (all, list) = LIST.get_or_init(|| {
+        let text = std::env::var("LARP_CAPTURE_RAW").unwrap_or_default();
+        (text.trim() == "all", text.split(',').filter_map(|f| f.trim().parse().ok()).collect())
+    });
+    *all || list.contains(&format)
+}
+
+#[cfg(feature = "capture")]
 fn dump_one(
     host: &crate::host::Host,
     copy: &crate::resource::HostTexture,
@@ -1177,6 +1253,21 @@ fn dump_one(
         }
         let pitch = f.RowPitch as usize;
         let rows = std::slice::from_raw_parts(data.cast::<u8>(), pitch * f.Height as usize);
+        // `LARP_CAPTURE_RAW` ([`raw_wanted`]): the texels as read back too,
+        // rows at the row pitch, beside the picture: packed light (R32_UINT
+        // read as R9G9B9E5), integer tables and depth say little as an 8-bit
+        // picture scaled to the target's range.
+        if raw_wanted(f.Format.0 as u32)
+            && let Some(dir) = folder()
+        {
+            let name = format!(
+                "frame-{frame}-{i:02}-{resource:?}-{}x{}-f{}-p{pitch}.raw",
+                f.Width, f.Height, f.Format.0
+            );
+            if let Err(e) = std::fs::write(dir.join(&name), rows) {
+                tracing::warn!(error = %e, name = %name, "capture: a target's texels not saved");
+            }
+        }
         // A 24-bit depth plane comes back as 32-bit words: which depth values
         // (low 24 bits) and which top bytes it holds, the most common first.
         if matches!(d.Format.0, 44..=47) {
@@ -1210,7 +1301,7 @@ fn dump_one(
     }
 }
 
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 /// Logs which values a stencil plane read back by [`read_back_of`] holds
 /// (the most common first), how many texels have each of its bits, and the
 /// box of the texels with bit 3 (0x08).
@@ -1272,7 +1363,7 @@ fn stencil_values(
     }
 }
 
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 fn half(h: u16) -> f32 {
     let (sign, exp, man) = ((h >> 15) as u32, ((h >> 10) & 0x1f) as i32, (h & 0x3ff) as f32);
     let v = match exp {
@@ -1284,7 +1375,7 @@ fn half(h: u16) -> f32 {
     if sign == 1 { -v } else { v }
 }
 
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 /// A float packed in `bits` with a 5-bit exponent and `man` mantissa bits
 /// (the 11- and 10-bit floats of R11G11B10).
 fn small_float(bits: u32, man: u32) -> f32 {
@@ -1297,7 +1388,7 @@ fn small_float(bits: u32, man: u32) -> f32 {
     }
 }
 
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 /// Rows of a host format as 8-bit RGBA: 8-bit color as is, everything else
 /// as channel values scaled so the largest finite one is white (single
 /// channels: lowest black, highest white, as grey). `None` for formats not
@@ -1477,7 +1568,7 @@ fn to_rgba(format: u32, w: usize, h: usize, pitch: usize, rows: &[u8]) -> Option
 #[cfg(feature = "diagnostics")]
 /// Pixels per side of the grid [`probe`] reads.
 const GRID: u32 = 4;
-#[cfg(feature = "diagnostics")]
+#[cfg(feature = "capture")]
 /// Bytes between the grid's pixels in the readback buffer (placement
 /// alignment).
 const SLOT: u64 = 512;

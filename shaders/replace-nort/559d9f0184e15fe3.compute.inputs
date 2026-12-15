@@ -1,0 +1,6 @@
+# CS_TraceShadowRays_Checkerboard without ray tracing (CGBJ C3NORT fx78, sunshadows.hlsli; docs/topics/ray-tracing-off.md
+# "Counters"): a local light's screen march, a wave an 8 x 8 tile. One sum, at a free 8 bytes between gi.hlsli's room sums
+# (0x1b0..0x1cb) and the room's mean (0x1e0); 06bb6e728c7c99bf takes the 8 after it.
+# settled_mixed: tiles whose lanes disagree and whose variance the title's test settles to one value. 0 in every run read
+# until r96, when the switch's bit 4 (edges559d), which gave them per-pixel values, was removed for that.
+counts byte 0x1d0 u64 settled_mixed

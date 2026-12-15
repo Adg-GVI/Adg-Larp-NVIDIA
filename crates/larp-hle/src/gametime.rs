@@ -34,7 +34,7 @@ const GAME_CLOCK: usize = 0xabb_ef40;
 /// The clock stepped without clamps (scale 1): real time as the title sees it.
 const RAW_CLOCK: usize = 0xa94_3788;
 /// The world clock's hour and minute (u32 each).
-const WORLD_HOUR: usize = 0xab5_cdd0;
+pub(crate) const WORLD_HOUR: usize = 0xab5_cdd0;
 /// The front end's frame budget (microseconds; 1e6 / the frame rate).
 const FRAME_BUDGET_US: usize = 0x98f_84ac;
 

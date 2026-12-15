@@ -8,6 +8,11 @@
 //   +0x80 (the views this program reads to rebuild the pixel's position); its hit and t are the committed ones.
 // How it differs from the traced result: casters off the screen or hidden from the camera cast nothing, and a
 // caster is a slab of finite thickness (sunshadows.hlsli).
+// - settled_mixed (0x1d0, .inputs; one count per tile): a wave is one 8 x 8 tile, classified by its lane 0 (_189). The title
+//   settles a tile (one value for the whole tile, in the tile texture at table 1 +0x180, no per-pixel values) where every
+//   lane gave the same value (_5309 all ones) or the lanes' variance is at or below the threshold at element 3 of the list
+//   buffer at table 1 +0xa0; the counter has the tiles of the second kind (their lanes disagree): 0 in every run read (r96),
+//   so fx78's switch bit 4 (edges559d, which gave them per-pixel values) had nothing to act on and is removed.
 // A run must show: this hash in "shader replaced ... without_ray_tracing=true", and no "has no replacement
 // without ray tracing" line for it.
 //
@@ -91,6 +96,18 @@ float2 spvUnpackHalf2x16(uint value)
 }
 
 #include "sunshadows.hlsli"
+
+// C3NORT fx78: the counter settled_mixed (.inputs `counts byte 0x1d0`, a free 8 bytes between gi.hlsli's room sums and the
+// room's mean; 06bb6e728c7c99bf takes 0x1d8): tiles whose lanes disagree that the title's variance test settles. Added once
+// per wave in main().
+#define NORT_559D_COUNTS_AT 0x1d0u
+#ifdef LARP_COUNTS
+#ifndef NORT_LARP_COUNTS_DECLARED
+#define NORT_LARP_COUNTS_DECLARED
+globallycoherent RWByteAddressBuffer larp_counts : register(u252, space1);
+#endif
+#endif
+static uint nort_settled_mixed = 0u;
 
 void comp_main()
 {
@@ -2003,7 +2020,8 @@ void comp_main()
             precise float _5386 = _5312 * _5381;
             precise float _5387 = _5386 + _5385;
             uint _5518;
-            if (_5332 || (!(heap_rwbuf(min(asuint(asfloat(_47.Load<uint>((_5331 >> 2u) * 4 + 0))), 999999u))[min(3u, 134217727u)].xxxx.x < _5387)))
+            bool nort_settled_by_variance = !(heap_rwbuf(min(asuint(asfloat(_47.Load<uint>((_5331 >> 2u) * 4 + 0))), 999999u))[min(3u, 134217727u)].xxxx.x < _5387);
+            if (_5332 || nort_settled_by_variance)
             {
                 _5518 = 4294967295u;
             }
@@ -2064,6 +2082,11 @@ void comp_main()
                 _5518 = _6460;
             }
             bool _5519 = 4294967295u == _5518;
+            // Lane 0 alone runs here (_189): one count per tile.
+            if ((!_5332) && nort_settled_by_variance)
+            {
+                nort_settled_mixed = 1u;
+            }
             precise float _5520 = _5382 * _5284;
             precise float _5521 = _5520 + 0.5f;
             uint _5526 = _5519 ? uint(asfloat(_5519 ? asuint(_5521) : asuint(_5382))) : _5518;
@@ -2301,4 +2324,16 @@ void main(SPIRV_Cross_Input stage_input)
     gl_WorkGroupID = stage_input.gl_WorkGroupID;
     gl_LocalInvocationIndex = stage_input.gl_LocalInvocationIndex;
     comp_main();
+#ifdef LARP_COUNTS
+    // C3NORT fx78: settled_mixed, once per wave (every lane is back here; comp_main's early return included).
+    uint nort_mixed = WaveActiveSum(nort_settled_mixed);
+    if (WaveIsFirstLane())
+    {
+        uint64_t o;
+        if (nort_mixed != 0u)
+        {
+            larp_counts.InterlockedAdd64(NORT_559D_COUNTS_AT, uint64_t(nort_mixed), o);
+        }
+    }
+#endif
 }

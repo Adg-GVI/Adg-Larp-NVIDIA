@@ -991,6 +991,8 @@ pub fn global_tables(blake3_hex: &str, base: usize) {
         tracing::warn!("hook: none for this build (global tables): {WITHOUT}");
         return;
     };
+    // CGBJ C3DROPIT: its first binds and waits, in the line of the cut `locks`.
+    larp_hle::bindcount::global_tables(|| std::array::from_fn(|i| GLOBAL_TABLE_COUNTS[i].load(Ordering::Relaxed)));
     GLOBAL_TABLE_WRITTEN[0].store(base + tables.written, Ordering::Relaxed);
     GLOBAL_TABLE_WRITTEN[1].store(tables.blocks, Ordering::Relaxed);
     let binds = [

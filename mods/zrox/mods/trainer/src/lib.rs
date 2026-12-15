@@ -3187,6 +3187,7 @@ impl TrainerMenu {
                 if let Some(r) = TimeRow::at(row) {
                     if let Some(hour) = r.hour() {
                         g.set_clock(hour, 0)?;
+                        freeze::clock_set(g);
                         say(g, &alloc::format!("{} ({hour}:00)", r.label()));
                     }
                 }

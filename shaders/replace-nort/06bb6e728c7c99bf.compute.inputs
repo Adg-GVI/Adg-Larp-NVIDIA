@@ -1,15 +1,95 @@
 # The pass is the translation's code: its tables' entries as the translation reads them (slots, bytes by
 # place, twins), not every entry as a view (docs/topics/ray-tracing-off.md "The dark shade").
 views as the translation
+# round 78 (room06bb, LARP_NORT_FLAGS bit 0): the openings of the title's rooms to the outside, at t244 (openings.hlsli
+# nort_beyond_opening; larp-gpu openings.rs), as b48d48f8304e5bd3 reads them.
+openings
 # CS_RayMiss (reflections) without ray tracing (CGBJ C3NORT, gi.hlsli): the views its march reads.
 # The lit picture at half the render size: CS_CacheScreenSpaceRadiance's output (a UAV there), the last frame's.
 t240 from e6d8226a6870f577 compute table 5 byte 0x40
 # The scene's device depth, as the depth pyramid's first pass reads it (the title runs one variant by size).
 t241 from 57e22fc89b753d80 compute table 5 byte 0x20
 t242 from 3102e95d21de2555 compute table 5 byte 0x20
-# Its march's counters (gi.hlsli gi_count, GI_COUNTS_AT 128): ten 64-bit sums at u252 space1, logged every 30 s.
+# The title's picture of its instances (the G-buffer's, bytes z and w; written this frame before this pass), as
+# CS_ScreenProbe_RayMiss reads it at its table 4 +0xbe0: a pixel's room by its instance (gi.hlsli gi_in_room_px,
+# refl72). This pass's table 4 has none; its seven registers are taken, so it stands where the bounce light two frames
+# old was (t246, the same history after the last frame, is what the pass reads).
+t243 from b48d48f8304e5bd3 compute table 4 byte 0xbe0
+# The last frame's view depth, as the title's own screen trace of the probe rays reads it, and the bounce light the
+# history kept after the last frame: docs/topics/ray-tracing-off.md "The last frame's light".
+t245 from cb6adcc6da2613ff compute table 5 byte 0xa0
+t246 from 34fb51b8a0312e82 compute table 5 byte 0x120 pair
+# The frames that bounce light was gathered over (bits 0-3), of the same history.
+t247 from 34fb51b8a0312e82 compute table 5 byte 0x80 pair
+# Its march's counters (gi.hlsli gi_count, GI_COUNTS_AT 256): 64-bit sums at u252 space1, logged every 30 s.
 # Luma sums are in stored units x1024. The march's own check: hits and refusals are among the rays marched.
-counts byte 0x80 u64 marched hits refused_facing refused_off hit_luma_x1024 title_luma_hits_x1024 title_luma_marched_x1024 not_marched threads threads_with_ray
+# Round 78: the counters' buffer has no free word left, so this pass's luma sums but title_luma_marched_x1024 (runlog
+# reads it) are given up to the switch's counters, one word per question, counted in both states of its bit where the
+# question has one (the run reads each window's state from the log):
+# - word 4 (0x120, was hit_luma_x1024) is 34fb51b8a0312e82's seed_skipped, its pixels nort_now would have been asked
+#   for (no history, or young) that kept the title's own new light because LARP_NORT_FLAGS bit 2 (seed34fb) was on
+#   (gi.hlsli gi_count leaves the word to it; 34fb's .inputs says how it reads with resolve_unsettled and young);
+# - word 5 (0x128, was title_luma_hits_x1024) is this pass's room_closed_flag (bit 0, below);
+# - word 14 (0x170, was closed_title_luma_x1024) is this pass's ray_out (bit 0, below);
+# - word 15 (0x178, was closed_luma_x1024, then bit 1's pane_edge_refused until r91) is this pass's ray_low (bit 3, below);
+# - word 17 (0x188, was room_luma_x1024) and word 19 (0x198, was water76's over_out, retired in r96) are this pass's
+#   pane_cells and pane_closed since r94 (bit 8, below); its pane_kept is word 16 (0x600) of b58eb3ca6ee46427's line.
+counts byte 0x100 u64 marched hits refused_facing refused_off seed_skipped room_closed_flag title_luma_marched_x1024 map_flips threads threads_with_ray misses misses_sky misses_no_bounce closed_in ray_out ray_low over pane_cells room_closed pane_closed uncovered_sky open_beyond
 check hits + refused_facing + refused_off <= marched
 # Round 3: every thread and those with a ray, counted at the top of the pass (gi_count_entry).
 check threads_with_ray <= threads
+# Indoors: of the rays that miss, those over the sky, without bounce light to judge by, and closed in (by the old rule).
+check misses_sky + misses_no_bounce + closed_in <= misses
+check hits + misses <= threads_with_ray
+# refl77: map_flips (b48d's, roommap.hlsli ROOMMAP_FLIPS_AT; was not_marched, none since the inputs come): the room map's
+# tiles a put changed, a mixed tile's back and forth as the probes move.
+# Those closed in on a surface of a room (its room by its instance, else its tile, wherever the camera is: floor71,
+# refl72; refl77: with the camera in a room by its depth against the room's, gi.hlsli gi_in_room_px). This,
+# closed_in and roomed (0x2f8) are the old rule's alone: 0 where LARP_NORT_FLAGS bit 0 decides.
+check room_closed <= closed_in
+# Round 78, LARP_NORT_FLAGS bit 0 (room06bb): with the camera in a room, the missed rays (neither a hit nor over the sky on
+# the screen) apart by what they take, each counted once: those whose surface lies beyond an opening of the camera's
+# interior by the title's portals (open_beyond, where refl72's tile_overruled was) and, of the rest, those whose
+# reflected ray leaves through such an opening (ray_out: openings.hlsli nort_ray_out), both keeping the title's miss
+# light; the others closed in by the room (room_closed_flag). All three 0 with the bit off; room_closed_flag > 0 in the
+# bit's windows indoors, open_beyond > 0 where a door or window shows the outside, ray_out > 0 where rays head for one.
+check room_closed_flag + open_beyond + ray_out <= misses
+# r94, bit 8 (paneroom, with bit 0): of the rays the room closes in those of a surface over the depth buffer (a pane, water:
+# pane_closed), which take the camera's room's cells' mean; of them those that had it (pane_cells). r96: a lying pane (a
+# glass table, water) keeps the light beside it where that is known (pane_kept, 0x600) and takes GI_WALL of the mean where
+# not. The rest took the view's mean: the room has fewer than 6 cells, or the camera stands in a doorway. All 0 with bit
+# 8 off. pane_cells + pane_kept <= pane_closed: larp's check across the lines (shader_replace.rs
+# CROSS_CHECKS).
+check pane_closed <= over
+check pane_closed <= room_closed_flag
+check pane_cells <= pane_closed
+# The misses of a pixel just uncovered (the last frame showed another surface there) that take some of the title's sky.
+check uncovered_sky <= misses
+# Water (refl72): the rays whose surface lies over the depth buffer's (gi.hlsli gi_over_depth: they take the title's miss
+# light); with bit 1 (pane06bb) also the panes the 3 x 3 did not find (gi.hlsli gi_pane_own_depth; their count is
+# pane_own at 0x1030, in 34992f2b65a789a5's block, not marched).
+check over <= threads_with_ray
+# r91, bit 3 (skyshare06bb, with bit 0): the rays that leave through an opening too level to see any sky (openings.hlsli
+# nort_sky_share 0), closed in by the room (so in room_closed_flag too); ray_out is then those that keep a share of the
+# sky. 0 with bit 3 off, where every such ray is in ray_out: ray_out + ray_low in its windows against ray_out in the
+# others', in one still view, says the same rays were found.
+check ray_low + ray_out + open_beyond <= misses
+# r97, bit 5 (doorsees06bb, with bit 0): the rays out through an opening that meet something standing in it by the camera's
+# picture (a drawn blind, a door's stile: openings.hlsli nort_look), closed in (so in room_closed_flag too; ray_shut <=
+# room_closed_flag is larp's check across the lines). 0 with the bit off. (The word was 0873f80dd84a3c5c's in_casc_marches.)
+more byte 0x1d8 u64 ray_shut
+# The last frame's light, of pixels in rooms. b48d's (its 32 names are used up): its marched hits and its own bounce
+# light tested and refused, and the latter's that took a place beside instead; this pass's rays that take the room's mean.
+more byte 0x2d0 u64 probe_hits_tested probe_hits_old probe_bounce_tested probe_bounce_old probe_bounce_beside roomed
+# This pass's rays the room closes in (room73); 34fb's young room pixels by day that LARP_NORT_FLAGS bit 6 (trail34fb,
+# trail79) kept from its seed (trail_unseeded: 0 with the bit clear; the word was room73's glass_in, the panes judged as
+# from inside with the camera outside, which grew only outside, glass-check76: retired, this pass adds only room_rays);
+# 34fb's young room pixels (14 frames of history or fewer, growing or reset), those whose new light it seeded by its
+# neighbours' mean (ghost57 `nort_seed`: by day only), and the share their new light lay off that mean (|n - m| / (n +
+# m), x1024).
+more byte 0xdd0 u64 room_rays trail_unseeded resolve_young resolve_seeded resolve_seed_off_x1024
+check probe_hits_old <= probe_hits_tested
+check probe_bounce_old <= probe_bounce_tested
+check probe_bounce_beside <= probe_bounce_old
+check trail_unseeded <= resolve_young
+check resolve_seeded <= resolve_young

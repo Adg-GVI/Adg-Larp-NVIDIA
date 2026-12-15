@@ -21,6 +21,10 @@ use std::collections::BTreeMap;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
+// CGBJ C3DROPIT: the ranges read without a lock.
+mod fast;
+use fast::{Ask, OwnedFast, OwnedTable, Ranges};
+
 /// What is counted per reservation.
 #[derive(Clone, Copy)]
 enum Count {
@@ -151,7 +155,10 @@ enum Owner {
 /// another reservation over its addresses, is what says it is gone
 /// ([`reserved`]). Taken buffers come and
 /// go with the title's creation and release ([`take`], [`untake`]).
-static OWNED: RwLock<BTreeMap<usize, (usize, Owner)>> = RwLock::new(BTreeMap::new());
+static OWNED: RwLock<OwnedTable> = RwLock::new(OwnedTable::new());
+/// CGBJ C3DROPIT: [`OWNED`]'s counts and bounds, read without its lock
+/// (published under its write lock by every change of it).
+static OWNED_FAST: OwnedFast = OwnedFast::new();
 /// Whether [`OWNED`] holds any range (asked first by [`owned`] and
 /// [`touches_owned`], which draws and copies call).
 static ANY_OWNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -187,7 +194,7 @@ fn taken_met(at: usize, len: usize) -> String {
 /// after them, each one that doubles the count.
 const SAID_EACH: u64 = 16;
 
-fn owned_map() -> std::sync::RwLockReadGuard<'static, BTreeMap<usize, (usize, Owner)>> {
+fn owned_map() -> std::sync::RwLockReadGuard<'static, OwnedTable> {
     OWNED.read().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -208,49 +215,30 @@ fn meeting(map: &BTreeMap<usize, (usize, Owner)>, at: usize, end: usize) -> impl
 const WC_HEAP: (u32, u64, u32) = (0x2000_3000, 0x283, 0x2404);
 
 /// The write-combined heap's reservations.
-static WC_HEAPS: RwLock<Vec<(usize, usize)>> = RwLock::new(Vec::new());
-/// Whether [`WC_HEAPS`] holds any range.
-static ANY_WC_HEAP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WC_HEAPS: Ranges = Ranges::new();
 
 /// Whether all of `[at, at + len)` lies in the write-combined heap's
 /// reservation; a `len` of 0 asks about the byte at `at`.
 pub(crate) fn in_wc_heap(at: usize, len: usize) -> bool {
-    if !ANY_WC_HEAP.load(Relaxed) {
-        return false;
-    }
-    let end = at.saturating_add(len.max(1));
-    WC_HEAPS
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .any(|&(base, n)| base <= at && end <= base + n)
+    WC_HEAPS.holds(at, len)
 }
 
 /// Whether any of `[at, at + len)` lies in the write-combined heap.
 pub(crate) fn meets_wc_heap(at: usize, len: usize) -> bool {
-    if !ANY_WC_HEAP.load(Relaxed) {
-        return false;
-    }
-    let end = at.saturating_add(len.max(1));
-    WC_HEAPS
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .any(|&(base, n)| base < end && at < base + n)
+    WC_HEAPS.meets(at, len)
 }
 
 /// The parts of `[from, to)` in the write-combined heap, in order.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn wc_heap_parts(from: usize, to: usize) -> Vec<(usize, usize)> {
-    if !ANY_WC_HEAP.load(Relaxed) || from >= to {
+    if from >= to {
         return Vec::new();
     }
     let mut parts: Vec<(usize, usize)> = WC_HEAPS
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .filter(|&&(base, n)| base < to && from < base + n)
-        .map(|&(base, n)| (from.max(base), to.min(base + n)))
+        .all()
+        .into_iter()
+        .filter(|&(base, end)| base < to && from < end)
+        .map(|(base, end)| (from.max(base), to.min(end)))
         .collect();
     parts.sort_unstable();
     parts
@@ -268,12 +256,9 @@ fn wc_heap(base: usize, len: usize, kind: u32, flags: u64, protect: u32) {
     if (kind, flags, protect) != WC_HEAP {
         return;
     }
-    let mut heaps = WC_HEAPS.write().unwrap_or_else(|e| e.into_inner());
-    if heaps.iter().any(|&(b, n)| b <= base && base + len <= b + n) {
+    if !WC_HEAPS.add(base, len) {
         return;
     }
-    heaps.push((base, len));
-    ANY_WC_HEAP.store(true, Relaxed);
     tracing::debug!(
         base = format_args!("{base:#x}"),
         len = format_args!("{len:#x}"),
@@ -288,22 +273,12 @@ fn wc_heap(base: usize, len: usize, kind: u32, flags: u64, protect: u32) {
 const GPU_COHERENT: u32 = 0x2_0000;
 
 /// The reservations whose protection carries [`GPU_COHERENT`].
-static COHERENT: RwLock<Vec<(usize, usize)>> = RwLock::new(Vec::new());
-/// Whether [`COHERENT`] holds any range.
-static ANY_COHERENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static COHERENT: Ranges = Ranges::new();
 
 /// Whether all of `[at, at + len)` lies in one reservation labelled GPU
 /// coherent; a `len` of 0 asks about the byte at `at`.
 pub(crate) fn in_coherent(at: usize, len: usize) -> bool {
-    if !ANY_COHERENT.load(Relaxed) {
-        return false;
-    }
-    let end = at.saturating_add(len.max(1));
-    COHERENT
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .any(|&(base, n)| base <= at && end <= base + n)
+    COHERENT.holds(at, len)
 }
 
 /// A reservation of `[base, base + len)` with protection `protect`: noted
@@ -312,12 +287,7 @@ fn coherent(base: usize, len: usize, protect: u32) {
     if protect & GPU_COHERENT == 0 {
         return;
     }
-    let mut all = COHERENT.write().unwrap_or_else(|e| e.into_inner());
-    if all.iter().any(|&(b, n)| b <= base && base + len <= b + n) {
-        return;
-    }
-    all.push((base, len));
-    ANY_COHERENT.store(true, Relaxed);
+    COHERENT.add(base, len);
 }
 
 /// The title's heaps committed at their reservation: the write-combined
@@ -329,23 +299,13 @@ fn coherent(base: usize, len: usize, protect: u32) {
 /// bytes are readable for the run (`crate::safecopy::read`). The
 /// write-combined heap committed as it is used (`crate::wcdemand`) stays
 /// one of them: a read outside a live allocation commits its page.
-static COMMITTED: RwLock<Vec<(usize, usize)>> = RwLock::new(Vec::new());
-/// Whether [`COMMITTED`] holds any range.
-static ANY_COMMITTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static COMMITTED: Ranges = Ranges::new();
 
 /// Whether all of `[at, at + len)` lies in one of the title's heaps
 /// committed at their reservation; a `len` of 0 asks about the byte at
 /// `at`.
 pub(crate) fn in_committed_heap(at: usize, len: usize) -> bool {
-    if !ANY_COMMITTED.load(Relaxed) {
-        return false;
-    }
-    let end = at.saturating_add(len.max(1));
-    COMMITTED
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .any(|&(base, n)| base <= at && end <= base + n)
+    COMMITTED.holds(at, len)
 }
 
 /// A reservation of `[base, base + len)` with these arguments: noted if it
@@ -358,12 +318,7 @@ fn committed_heap(base: usize, len: usize, kind: u32, flags: u64, protect: u32) 
     if !heap || kind & MEM_COMMIT == 0 || protect & 0xff != PAGE_READWRITE {
         return;
     }
-    let mut all = COMMITTED.write().unwrap_or_else(|e| e.into_inner());
-    if all.iter().any(|&(b, n)| b <= base && base + len <= b + n) {
-        return;
-    }
-    all.push((base, len));
-    ANY_COMMITTED.store(true, Relaxed);
+    COMMITTED.add(base, len);
 }
 
 /// Whether all of `[at, at + len)` is memory the GPU owns;
@@ -373,6 +328,9 @@ pub(crate) fn owned(at: usize, len: usize) -> bool {
         return false;
     }
     let end = at.saturating_add(len.max(1));
+    if let Some(answer) = OWNED_FAST.answer(Ask::Owned, at, end) {
+        return answer;
+    }
     owned_map().range(..=at).next_back().is_some_and(|(_, v)| end <= v.0)
 }
 
@@ -382,6 +340,9 @@ pub(crate) fn touches_owned(at: usize, len: usize) -> bool {
         return false;
     }
     let end = at.saturating_add(len.max(1));
+    if let Some(answer) = OWNED_FAST.answer(Ask::Touches, at, end) {
+        return answer;
+    }
     meeting(&owned_map(), at, end).next().is_some()
 }
 
@@ -394,6 +355,9 @@ pub(crate) fn touches_taken(at: usize, len: usize) -> bool {
         return false;
     }
     let end = at.saturating_add(len.max(1));
+    if let Some(answer) = OWNED_FAST.answer(Ask::TouchesTaken, at, end) {
+        return answer;
+    }
     meeting(&owned_map(), at, end).any(|r| r.2 == Owner::Taken)
 }
 
@@ -415,16 +379,33 @@ pub(crate) fn taken_meeting(at: usize, len: usize) -> Vec<usize> {
     meeting(&owned_map(), at, end).filter(|r| r.2 == Owner::Taken).map(|r| r.0).collect()
 }
 
+/// CGBJ C3NORT errors71 (docs/topics/card-memory.md "Windows asked before a
+/// take"): the parts of `[from, to)` outside every taken buffer, in order,
+/// what a host copy of title memory may read (`crate::shadow` `Shadow::copy`):
+/// a taken buffer's bytes are its copy's on the card, title memory there is
+/// not what the GPU holds. All of `[from, to)` while none meets it.
+pub(crate) fn outside_taken(from: usize, to: usize) -> Vec<(usize, usize)> {
+    if from >= to {
+        return Vec::new();
+    }
+    if !touches_taken(from, to - from) {
+        return vec![(from, to)];
+    }
+    let taken: Vec<(usize, usize)> =
+        meeting(&owned_map(), from, to).filter(|r| r.2 == Owner::Taken).map(|r| (r.0, r.1)).collect();
+    crate::shadow::outside(from, to, taken)
+}
+
 /// The buffer at `[start, start + len)` of the write-combined heap is the
 /// GPU's from now on (`crate::wcheap`). False, and nothing changes, if any
 /// of it is the GPU's already.
 pub(crate) fn take(start: usize, len: usize) -> bool {
     let Some(end) = start.checked_add(len).filter(|_| len > 0) else { return false };
     let mut owned = OWNED.write().unwrap_or_else(|e| e.into_inner());
-    if meeting(&owned, start, end).next().is_some() {
+    if !owned.insert_taken(start, end) {
         return false;
     }
-    owned.insert(start, (end, Owner::Taken));
+    OWNED_FAST.publish(&owned);
     TAKEN_FRAME.lock().unwrap_or_else(|e| e.into_inner()).insert(start, crate::frame::current());
     ANY_OWNED.store(true, Relaxed);
     ANY_TAKEN.store(true, Relaxed);
@@ -437,8 +418,8 @@ pub(crate) fn take(start: usize, len: usize) -> bool {
 /// creation that failed). False if none was taken there.
 pub(crate) fn untake(start: usize) -> bool {
     let mut owned = OWNED.write().unwrap_or_else(|e| e.into_inner());
-    let Some(&(end, Owner::Taken)) = owned.get(&start) else { return false };
-    owned.remove(&start);
+    let Some(end) = owned.remove_taken(start) else { return false };
+    OWNED_FAST.publish(&owned);
     TAKEN_FRAME.lock().unwrap_or_else(|e| e.into_inner()).remove(&start);
     TAKEN_NOW[0].fetch_sub(1, Relaxed);
     TAKEN_NOW[1].fetch_sub((end - start) as u64, Relaxed);
@@ -741,6 +722,8 @@ fn own(base: usize, len: usize, kind: u32, flags: u64, protect: u32, title_place
             }
         }
     }
+    owned.recount();
+    OWNED_FAST.publish(&owned);
     ANY_OWNED.store(!owned.is_empty(), Relaxed);
 }
 
@@ -1163,15 +1146,23 @@ pub(crate) fn taken_beside_window(at: usize, len: usize, start: usize, bytes: us
 /// or one the window's records can no longer rule out
 /// ([`Refused::WindowBefore`]). Such a list reads the window's bytes there,
 /// title memory from before the buffer, where the console reads the
-/// buffer. `asks` names those asks (range, frame, asker), `[from, to)` is
-/// what they span. Said as a warning, the first [`SAID_EACH`] one by one
-/// with the frame, the title's creation of the buffer and the buffers let go
-/// under the asks ([`gone_meeting`]), then each that doubles the count.
+/// buffer. `asks` gives the words naming those asks (range, frame, asker)
+/// and `[from, to)`, what they span: made only for a line said (C3TAKES:
+/// they look through the let-gos). Said as a warning, the first
+/// [`SAID_EACH`] one by one with the frame, the title's creation of the
+/// buffer and the buffers let go under the asks ([`gone_meeting`]), then
+/// each that doubles the count.
 #[cold]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn taken_over_window(at: usize, len: usize, start: usize, bytes: usize, asks: &str, from: usize, to: usize) {
+pub(crate) fn taken_over_window(
+    at: usize,
+    len: usize,
+    start: usize,
+    bytes: usize,
+    asks: impl FnOnce() -> (String, (usize, usize)),
+) {
     let nth = REFUSED[Refused::WindowBefore as usize].fetch_add(1, Relaxed) + 1;
     if nth <= SAID_EACH || nth.is_power_of_two() {
+        let (asks, (from, to)) = asks();
         tracing::warn!(
             at = format_args!("{at:#x}"),
             len,
@@ -1201,8 +1192,9 @@ pub(crate) static TAKEN_AFTER_ASKS: AtomicU64 = AtomicU64::new(0);
 /// before the buffer (in play, a mirrored buffer let go there, read in the
 /// frame of its release), the console read the same, and from now on asks
 /// in the buffer find its copy (the take tells `crate::descriptor::stage`,
-/// whose staged views are found again). `asks` names them, `since` is the
-/// frames from the newest to the take, `[from, to)` what they span. Said as
+/// whose staged views are found again). `asks` gives the words naming them
+/// and what they span, made only for a line said ([`taken_over_window`]);
+/// `since` is the frames from the newest to the take. Said as
 /// information, the first [`SAID_EACH`] one by one, then each that doubles
 /// the count. (The play run of 2026-12-07, 185 s: the buffer
 /// 0x15ceb1740+548 taken in frame 6350 under the window
@@ -1215,13 +1207,12 @@ pub(crate) fn taken_after_window_asks(
     len: usize,
     start: usize,
     bytes: usize,
-    asks: &str,
+    asks: impl FnOnce() -> (String, (usize, usize)),
     since: u64,
-    from: usize,
-    to: usize,
 ) {
     let nth = TAKEN_AFTER_ASKS.fetch_add(1, Relaxed) + 1;
     if nth <= SAID_EACH || nth.is_power_of_two() {
+        let (asks, (from, to)) = asks();
         tracing::info!(
             at = format_args!("{at:#x}"),
             len,
@@ -1250,6 +1241,100 @@ struct Gone {
     gone: u64,
     /// The GPU owned it (`crate::wcheap`).
     taken: bool,
+    /// CGBJ C3TAKES: its number among all let-gos ([`let_gos`]), which
+    /// orders it against window asks in the same frame.
+    nth: u64,
+}
+
+/// CGBJ C3TAKES (docs/topics/card-memory.md "Windows asked before a
+/// take"): the [`Gone`] buffers so far, counted under [`GONE`]'s lock.
+static LET_GOS: AtomicU64 = AtomicU64::new(0);
+
+/// CGBJ C3TAKES: how many buffers were let go so far ([`buffer_gone`]): an
+/// ask made with this count came after every let-go numbered up to it.
+pub(crate) fn let_gos() -> u64 {
+    LET_GOS.load(Relaxed)
+}
+
+/// CGBJ C3TAKES: of the let-gos up to number `gones`, the newest whose
+/// buffer holds all of `[at, end)`.
+fn let_go_holding(all: &std::collections::VecDeque<Gone>, at: usize, end: usize, gones: u64) -> Option<&Gone> {
+    all.iter().rev().find(|g| g.nth <= gones && g.start <= at && end <= g.end)
+}
+
+/// CGBJ C3TAKES: for a window ask of `[at, end)` made after `gones`
+/// let-gos, the buffer let go before it that held it all (range, frame,
+/// number): the ask read the memory of a buffer already gone.
+pub(crate) fn asked_after_let_go(at: usize, end: usize, gones: u64) -> Option<String> {
+    let all = GONE.lock().unwrap_or_else(|e| e.into_inner());
+    let_go_holding(&all, at, end, gones)
+        .map(|g| format!("after the let-go #{} of {:#x}+{:#x} in frame {}", g.nth, g.start, g.end - g.start, g.gone))
+}
+
+/// CGBJ C3NORT errors71: whether a buffer let go before a window ask of
+/// `[at, end)` made after `gones` let-gos in `frame` held all of it, let go
+/// at most `crate::shadow::ASK_FLIGHT_FRAMES` frames before the ask
+/// ([`asked_after_let_go`] without the words): a view of a buffer just gone.
+/// (An ask long after the let-go may be of memory the title uses again
+/// outside buffers: that stays in flight. c3nort70play's asks were in the
+/// frame of their let-go.)
+pub(crate) fn held_by_let_go(at: usize, end: usize, gones: u64, frame: u64) -> bool {
+    let all = GONE.lock().unwrap_or_else(|e| e.into_inner());
+    held_by_recent(&all, at, end, gones, frame)
+}
+
+/// [`held_by_let_go`] over the let-gos `all`.
+fn held_by_recent(all: &std::collections::VecDeque<Gone>, at: usize, end: usize, gones: u64, frame: u64) -> bool {
+    let_go_holding(all, at, end, gones).is_some_and(|g| frame.saturating_sub(g.gone) <= crate::shadow::ASK_FLIGHT_FRAMES)
+}
+
+/// CGBJ C3NORT errors71: buffers taken under a window of title memory
+/// outside buffers whose asks of its bytes in frames whose lists may not
+/// have run were all of buffers let go before them (since the start).
+pub(crate) static TAKEN_AFTER_GONE_ASKS: AtomicU64 = AtomicU64::new(0);
+
+/// CGBJ C3NORT errors71 (docs/topics/card-memory.md "Windows asked before a
+/// take"): a buffer taken at `[at, at + len)` lies under the window
+/// `[start, start + bytes)`, whose asks of its bytes in frames whose lists
+/// may not have run each came after the let-go of a buffer that held all of
+/// it, at most `crate::shadow::ASK_FLIGHT_FRAMES` frames after it
+/// ([`held_by_let_go`], [`TAKEN_AFTER_GONE_ASKS`]): a view of a buffer already gone (in play a
+/// heap slot that still holds it, picked by `crate::draw`'s heap pass), which
+/// the title's lists do not read; a list that held the buffer before its
+/// let-go reads the memory as the console does, from before the take, and
+/// from the take on nothing copies title memory into the window there
+/// (`crate::shadow` `Shadow::copy`). Said as information as
+/// [`taken_after_window_asks`] is. (c3nort70play's two WARNs at 530 and 623 s:
+/// heap picks, `draw.rs` `heap_pass`, in the frames of the let-gos, 2 and 6
+/// frames before the take.)
+#[cold]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn taken_after_gone_asks(
+    at: usize,
+    len: usize,
+    start: usize,
+    bytes: usize,
+    asks: impl FnOnce() -> (String, (usize, usize)),
+    since: u64,
+) {
+    let nth = TAKEN_AFTER_GONE_ASKS.fetch_add(1, Relaxed) + 1;
+    if nth <= SAID_EACH || nth.is_power_of_two() {
+        let (asks, (from, to)) = asks();
+        tracing::info!(
+            at = format_args!("{at:#x}"),
+            len,
+            window = format_args!("{start:#x}+{bytes:#x}"),
+            asks = %asks,
+            since,
+            nth,
+            frame = crate::frame::current(),
+            released = %gone_meeting(from, to),
+            chain = %crate::descriptor::host::title_frames(),
+            "memory the GPU owns: a buffer is taken under a window of title memory outside buffers whose recent asks \
+             of its bytes were of buffers already let go (views of gone buffers, which the title's lists do not read; \
+             the buffer answers for its bytes from now on)"
+        );
+    }
 }
 
 /// The [`Gone`] buffers, newest last, at most [`GONE_KEPT`].
@@ -1276,7 +1361,8 @@ pub(crate) fn buffer_gone(start: usize, end: usize, made: u64, taken: bool) {
     {
         GONE_SINCE.store(old.gone, Relaxed);
     }
-    all.push_back(Gone { start, end, made, gone, taken });
+    let nth = LET_GOS.fetch_add(1, Relaxed) + 1;
+    all.push_back(Gone { start, end, made, gone, taken, nth });
 }
 
 /// CGBJ C3REGIONS: the buffers let go lately ([`buffer_gone`]) sharing a
@@ -1292,11 +1378,12 @@ fn gone_meeting(from: usize, to: usize) -> String {
         .take(6)
         .map(|g| {
             format!(
-                "{:#x}+{:#x} registered in frame {}, let go in frame {}{}",
+                "{:#x}+{:#x} registered in frame {}, let go in frame {} as #{}{}",
                 g.start,
                 g.end - g.start,
                 g.made,
                 g.gone,
+                g.nth,
                 if g.taken { " (taken)" } else { "" }
             )
         })
@@ -1568,5 +1655,95 @@ mod c3errors_tests {
         for (start, _) in buffers {
             assert!(untake(start));
         }
+    }
+}
+
+/// CGBJ C3NORT errors71: a host copy of title memory reads only the parts
+/// outside taken buffers.
+#[cfg(test)]
+mod errors71_tests {
+    use super::{outside_taken, take, touches_taken, untake};
+
+    /// c3nort70play 116 s: the window's refresh read 0x15c7ea140+89644 over
+    /// the seven taken buffers its ERROR listed.
+    #[test]
+    fn c3nort70plays_read_leaves_the_taken_buffers_out() {
+        let buffers = [
+            (0x1_5c7e_d780usize, 0x148usize),
+            (0x1_5c7e_d9a0, 0xc4),
+            (0x1_5c7e_dba0, 0x128),
+            (0x1_5c7f_2a00, 0x4000),
+            (0x1_5c7f_6a00, 0x4000),
+            (0x1_5c7f_aa00, 0x1000),
+            (0x1_5c7f_ba00, 0x1000),
+        ];
+        for (start, len) in buffers {
+            assert!(take(start, len));
+        }
+        let (from, to) = (0x1_5c7e_a140usize, 0x1_5c7e_a140 + 89644);
+        assert!(touches_taken(from, to - from), "the read met them");
+        let parts = outside_taken(from, to);
+        // Between the first three, after the third, after the last (the
+        // four last touch one another).
+        assert_eq!(
+            parts,
+            [
+                (from, 0x1_5c7e_d780),
+                (0x1_5c7e_d8c8, 0x1_5c7e_d9a0),
+                (0x1_5c7e_da64, 0x1_5c7e_dba0),
+                (0x1_5c7e_dcc8, 0x1_5c7f_2a00),
+                (0x1_5c7f_ca00, to),
+            ]
+        );
+        // The parts and the buffers add up to the read; no part meets one.
+        let read: usize = parts.iter().map(|p| p.1 - p.0).sum();
+        let taken: usize = buffers.iter().map(|b| b.1).sum();
+        assert_eq!(read + taken, to - from);
+        assert!(parts.iter().all(|&(a, b)| !touches_taken(a, b - a)));
+        // Wholly outside: the range as it is; empty: nothing.
+        assert_eq!(outside_taken(from, 0x1_5c7e_d780), [(from, 0x1_5c7e_d780)]);
+        assert!(outside_taken(to, to).is_empty());
+        for (start, _) in buffers {
+            assert!(untake(start));
+        }
+    }
+
+    /// c3nort70play 530 s: the ask 0x15c74e310+0x1de in frame 19290 came
+    /// after the let-go #53006 of that range in frame 19290: held. Before
+    /// the let-go, past it, or more than `ASK_FLIGHT_FRAMES` frames after
+    /// it (memory the title may use again outside buffers): not.
+    #[test]
+    fn a_let_go_holds_only_asks_just_after_it() {
+        use crate::shadow::ASK_FLIGHT_FRAMES;
+        let (at, end) = (0x1_5c74_e310usize, 0x1_5c74_e310 + 0x1de);
+        let gone = super::Gone { start: at, end, made: 19235, gone: 19290, taken: false, nth: 53_006 };
+        let all: std::collections::VecDeque<super::Gone> = [gone].into_iter().collect();
+        let held = |at, end, gones, frame| super::held_by_recent(&all, at, end, gones, frame);
+        assert!(held(at, end, 53_006, 19290));
+        assert!(held(at + 8, end - 8, 53_010, 19290 + ASK_FLIGHT_FRAMES));
+        assert!(!held(at, end, 53_005, 19290), "asked before the let-go");
+        assert!(!held(at, end + 1, 53_006, 19290), "past the buffer");
+        assert!(!held(at, end, 53_006, 19291 + ASK_FLIGHT_FRAMES), "long after the let-go");
+    }
+}
+
+/// CGBJ C3TAKES: an ask is ordered against the let-gos by their numbers.
+#[cfg(test)]
+mod c3takes_tests {
+    use super::{Gone, let_go_holding};
+
+    /// c3ready1 475 s: the taken buffer 0x15e377eb0+0x184 let go in frame
+    /// 21005, its whole range asked of the window that frame.
+    #[test]
+    fn an_ask_finds_the_buffer_let_go_before_it() {
+        let gone = |start: usize, len: usize, nth: u64| Gone { start, end: start + len, made: 20553, gone: 21005, taken: true, nth };
+        let all: std::collections::VecDeque<Gone> = [gone(0x15e3_77d00, 0x208, 7), gone(0x15e3_77eb0, 0x184, 9)].into();
+        let (at, end) = (0x15e3_77eb0, 0x15e3_77eb0 + 0x184);
+        // Asked after let-go 9: that buffer.
+        assert_eq!(let_go_holding(&all, at, end, 9).map(|g| g.nth), Some(9));
+        // Asked before it (8 let-gos seen): none held it.
+        assert!(let_go_holding(&all, at, end, 8).is_none());
+        // An ask reaching past the buffer is not held by it.
+        assert!(let_go_holding(&all, at, end + 4, 9).is_none());
     }
 }

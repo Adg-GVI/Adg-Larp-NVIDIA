@@ -766,7 +766,10 @@ fn clamp_into_at(
     spec: (u32, u32, u32),
     how: u32,
 ) -> bool {
-    let recorded = record_clamp_at(c, &list.list, (dst, at), budget, src, count, spec, how);
+    // (A dispatch in parts: its clamp is a dispatch too, and breaks no compute chain,
+    // `crate::barriers::chain`. Ahead of a mesh draw the chain ends here.)
+    let l = if how & IN_PARTS != 0 { list.list.dispatching(false) } else { &*list.list };
+    let recorded = record_clamp_at(c, l, (dst, at), budget, src, count, spec, how);
     if recorded {
         crate::barriers::wait(list, crate::barriers::Wait::ClampAfter);
     }
