@@ -207,10 +207,6 @@ In game:
 - F3: the performance panel;
 - F4 (after turning it on in F10 > Mods): the trainer.
 
-The ray tracing switch and the complete first launch (step 4) are newer than the v2026.12.08
-package: until the next one, build from source to have them. With that package the first start
-compiles only part of the pipelines, and the next few starts and the play between them the rest.
-
 Optional, not in the package, with links in its `README.txt`:
 - DLSS 5's runtime, in a `dlss5\` folder beside the exe;
 - AMD's FSR runtime, in `fsr\` (for other cards).
