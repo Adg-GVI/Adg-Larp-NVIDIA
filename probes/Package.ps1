@@ -21,12 +21,22 @@ param([switch]$NoBuild, [string]$Commit = '',
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
 $target = Join-Path $repo 'Work\target-release'
+# The libraries' panic messages name their source files under %USERPROFILE%\.cargo, which would
+# put the builder's Windows account name into a published program.
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
 if (-not $NoBuild) {
+  $env:RUSTFLAGS = "--remap-path-prefix=$cargoHome=cargo"
   powershell -NoProfile -File (Join-Path $PSScriptRoot 'Build.ps1') -TargetDir $target -Who 'Package.ps1 release package'
   if ($LASTEXITCODE -ne 0) { Write-Host "build failed ($LASTEXITCODE): no package"; exit 1 }
 }
 $exe = Join-Path $target 'release\larp.exe'
 if (-not (Test-Path $exe)) { Write-Host "no $exe"; exit 1 }
+$text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($exe))
+foreach ($private in $cargoHome, $env:USERPROFILE, $env:USERPROFILE.Replace('\', '/')) {
+  if ($text.IndexOf($private, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+    Write-Host "larp.exe names this account's folder: no package (build it without -NoBuild)"; exit 1
+  }
+}
 $commit = if ($Commit) { $Commit } else { (git -C $repo rev-parse --short HEAD).Trim() }
 $dirty = if (git -C $repo status --porcelain -- apps crates shaders zrox Cargo.toml Cargo.lock) { '-dirty' } else { '' }
 $name = "Adg-Larp-NVIDIA-$(Get-Date -Format yyyyMMdd)-$commit$dirty"

@@ -19,6 +19,10 @@ package, [core3-additions.md](core3-additions.md) "DLSS 5") into `dlss5\`, and A
 runtime into `fsr\`. The Visual C++ 2015-2022 runtime (larp.exe imports `MSVCP140.dll` and
 `VCRUNTIME140.dll`) is linked too.
 
+The build rewrites the libraries' source paths (`--remap-path-prefix`, `%USERPROFILE%\.cargo` to
+`cargo`), and the script refuses a larp.exe that names the builder's account folder: a published
+program carries no personal path.
+
 ## No arguments: the play (`apps/larp` `play.rs`)
 
 - `larp-folders.ini` beside the program names the game, data and cache folders. At the first
@@ -45,8 +49,9 @@ runtime into `fsr\`. The Visual C++ 2015-2022 runtime (larp.exe imports `MSVCP14
 
 - **Identity (the user, 2026-12-08):** commits there are made as `Adg
   <366408438+Adg-GVI@users.noreply.github.com>` (author and committer, `GIT_AUTHOR_*` and
-  `GIT_COMMITTER_*`), never with this tree's configured address, which names another account.
-  The first push (7d70d29) did and was replaced by dabeb2e.
+  `GIT_COMMITTER_*`), as this clone's local git config says. The PC's global one names another
+  account: a new clone needs the local setting first. The first push (7d70d29) lacked it and was
+  replaced by dabeb2e.
 
 - The user, 2026-12-08: a fresh commit, without this tree's history. Remote `github`; the local
   branch `github-release` holds what was pushed: commits made with `git commit-tree` from main's
