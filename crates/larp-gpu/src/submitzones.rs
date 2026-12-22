@@ -19,10 +19,10 @@ use larp_tracy::Zone;
 /// [`Place`]), for the "sixty" line's submission split (`crate::sixty`,
 /// which times every place and stage here with `LARP_SIXTY` set, in every
 /// build).
-pub(crate) const NAMES: [&str; 28] = [
+pub(crate) const NAMES: [&str; 29] = [
     "lock", "plan", "blocked", "sweep", "begin", "ask_once", "steps", "preludes", "flush", "snapshots", "pieces",
     "textures", "small", "feed", "sparse", "card_before", "execute", "after", "sync", "queue", "join", "most", "land", "release",
-    "present", "signal", "wait", "frame_wait",
+    "present", "signal", "wait", "frame_wait", "drain",
 ];
 
 /// A place or stage that has a zone.
@@ -85,6 +85,9 @@ pub(crate) enum Place {
     Wait,
     /// The frame event wait (`frame::wait`, sleeping to the tick).
     FrameWait,
+    /// CGBJ C3BV: before a submission, the lists' queued binds and draws
+    /// played to their end, by their companions or here (`list::drain`).
+    Drain,
 }
 
 /// A wait or host call inside a place ([`within`]).
@@ -138,6 +141,7 @@ fn of(place: Place) -> Zone {
         Place::Signal => at!("the title's queue Signal"),
         Place::Wait => at!("the title's queue Wait"),
         Place::FrameWait => at!("frame event wait"),
+        Place::Drain => at!("submit: the lists' queued calls"),
     })
 }
 
@@ -232,7 +236,8 @@ mod tests {
     #[test]
     fn every_place_has_its_name() {
         use super::{NAMES, Place};
-        assert_eq!(NAMES.len(), Place::FrameWait as usize + 1);
+        assert_eq!(NAMES.len(), Place::Drain as usize + 1);
+        assert_eq!(NAMES[Place::FrameWait as usize], "frame_wait");
         assert_eq!(NAMES[Place::Queue as usize], "queue");
         assert_eq!(NAMES[Place::Steps as usize], "steps");
         assert_eq!(NAMES[Place::Execute as usize], "execute");

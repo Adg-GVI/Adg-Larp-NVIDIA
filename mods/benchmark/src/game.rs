@@ -705,18 +705,18 @@ impl Game {
         (h != 0.0 && h.is_finite()).then_some(h)
     }
 
-    /// Makes the world stream around `to` for `ms`, or around what it did before.
-    pub fn set_focus(&self, to: Option<Vec3>, ms: u64) {
+    /// Makes the world stream around `to` (a place and its speed, m/s) for `ms`, or around what it did before.
+    pub fn set_focus(&self, to: Option<(Vec3, Vec3)>, ms: u64) {
         let mut h = self.holds.borrow_mut();
         let last = h.focus.take();
-        let Some(to) = to else {
+        let Some((to, speed)) = to else {
             if let Some(f) = last {
                 f.give_back();
             }
             return;
         };
         let before = last.map_or_else(focus_state, |f| f.before);
-        game_fn!(ad::FOCUS_SET_POS, fn(*const V4, *const V4))(&V4::new(to), &V4::ZERO);
+        game_fn!(ad::FOCUS_SET_POS, fn(*const V4, *const V4))(&V4::new(to), &V4::new(speed));
         h.focus = Some(Focus { until: self.now + ms, ours: focus_state(), before });
     }
 

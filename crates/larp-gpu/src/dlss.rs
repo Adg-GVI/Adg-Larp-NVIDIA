@@ -69,7 +69,36 @@ const DEFAULT: u32 = u32::MAX;
 /// What is asked for: the upscaler, and the render size as a part of the
 /// output size (an `f32`'s bits).
 static ASKED_UPSCALER: AtomicU32 = AtomicU32::new(DEFAULT);
-static ASKED_SCALE: AtomicU32 = AtomicU32::new(0x3F00_0000);
+static ASKED_SCALE: AtomicU32 = AtomicU32::new(0);
+
+/// CGBJ C3LMB, C3BV: the render size where the settings name none, as a part of the output's: on a card with 20 GB or more
+/// two thirds of each side under DLSS (its Quality) and all of it under FSR (not compared there), half of it on another card
+/// (docs/topics/lmb-ports.md "The render's size").
+pub fn default_scale() -> f64 {
+    static CARD: OnceLock<u64> = OnceLock::new();
+    scale_on(*CARD.get_or_init(card_memory), asked_upscaler())
+}
+
+fn scale_on(card: u64, upscaler: u32) -> f64 {
+    const ROOM: u64 = 20 << 30;
+    match upscaler {
+        _ if card < ROOM => 0.5,
+        DLSS => 2.0 / 3.0,
+        _ => 1.0,
+    }
+}
+
+/// The memory of the card the layer runs on (the first one Windows names, as its device takes it); 0 if none is named.
+fn card_memory() -> u64 {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, IDXGIFactory4};
+    // SAFETY: plain queries of a factory of our own.
+    unsafe {
+        CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
+            .and_then(|factory| factory.EnumAdapters1(0))
+            .and_then(|adapter| adapter.GetDesc1())
+            .map_or(0, |desc| desc.DedicatedVideoMemory as u64)
+    }
+}
 
 /// What the title is answered with: the scale's bits, the upscaler above
 /// them ([`UPSCALER_SHIFT`]); nothing until the title first asks.
@@ -174,7 +203,11 @@ fn upscaler_for(asked: u32, ready: impl Fn(u32) -> bool, generating: bool) -> u3
 }
 
 fn asked_for() -> u64 {
-    packed(ASKED_SCALE.load(Relaxed), asked_upscaler())
+    let scale = match ASKED_SCALE.load(Relaxed) {
+        0 => (default_scale() as f32).to_bits(),
+        asked => asked,
+    };
+    packed(scale, asked_upscaler())
 }
 
 /// What is asked or taken: the scale's bits, the upscaler above them.
@@ -205,10 +238,10 @@ pub fn missing(upscaler: u32, why: &str) {
 }
 
 /// Asks for a render size of `scale` of the output size (to the title's
-/// grid: [`render_size`]); from any thread, taken at the title's frame
-/// reset.
-pub fn ask_scale(scale: f64) {
-    ASKED_SCALE.store((scale as f32).to_bits(), Relaxed);
+/// grid: [`render_size`]), `None` the [`default_scale`]; from any thread,
+/// taken at the title's frame reset.
+pub fn ask_scale(scale: Option<f64>) {
+    ASKED_SCALE.store(scale.map_or(0, |scale| (scale as f32).to_bits()), Relaxed);
 }
 
 /// The title's frame reset is hooked ([`resetting`] is called from it) and
@@ -424,20 +457,21 @@ const DLSS_MV_LOW_RES: i32 = 1 << 1;
 const DLSS_MV_JITTERED: i32 = 1 << 2;
 const DLSS_DEPTH_INVERTED: i32 = 1 << 3;
 const DLSS_AUTO_EXPOSURE: i32 = 1 << 6;
-/// Each mode's model as NVIDIA's header names it the mode's default
-/// (`NVSDK_NGX_DLSS_Hint_Render_Preset_*`): K for DLAA, Quality and
-/// Balanced ("best image quality"), M for Performance, L for Ultra
-/// Performance. Named here so that a driver's update does not change it.
-/// Until 2026-12-10 M was asked for in every mode, DLAA too.
-const PRESET_K: u32 = 11;
+/// Each mode's model (`NVSDK_NGX_DLSS_Hint_Render_Preset_*`), named here so
+/// that a driver's update does not change it: M, but L for Ultra
+/// Performance. NVIDIA's default for DLAA, Quality and Balanced is K. CGBJ
+/// C3BV: K smears the road's grain into blotches while the camera moves, at
+/// the output's own size too; M keeps it, and L does no better at the same
+/// cost (runs c3dlss1 to c3dlss3;
+/// docs/topics/lmb-ports.md "The model").
 const PRESET_L: u32 = 12;
 const PRESET_M: u32 = 13;
 /// The modes' preset parameters, each with its model.
 const PRESETS: [(&std::ffi::CStr, u32); 6] = [
-    (c"DLSS.Hint.Render.Preset.DLAA", PRESET_K),
-    (c"DLSS.Hint.Render.Preset.UltraQuality", PRESET_K),
-    (c"DLSS.Hint.Render.Preset.Quality", PRESET_K),
-    (c"DLSS.Hint.Render.Preset.Balanced", PRESET_K),
+    (c"DLSS.Hint.Render.Preset.DLAA", PRESET_M),
+    (c"DLSS.Hint.Render.Preset.UltraQuality", PRESET_M),
+    (c"DLSS.Hint.Render.Preset.Quality", PRESET_M),
+    (c"DLSS.Hint.Render.Preset.Balanced", PRESET_M),
     (c"DLSS.Hint.Render.Preset.Performance", PRESET_M),
     (c"DLSS.Hint.Render.Preset.UltraPerformance", PRESET_L),
 ];
@@ -739,12 +773,57 @@ fn preset() -> Option<u32> {
     })
 }
 
+/// CGBJ C3BV, for a run that compares: `LARP_DLSS_TURNS=<scale>:<model>,...`, a render size (a part of the output's)
+/// and a model for each bench pass in turn (`docs/topics/lmb-ports.md` "The render's size").
+fn turns_of(text: &str) -> Vec<(f64, u32)> {
+    text.split([',', ';'])
+        .filter_map(|turn| turn.trim().split_once(':'))
+        .filter_map(|(scale, model)| {
+            let scale = scale.trim().parse::<f64>().ok().filter(|s| (0.25..=1.0).contains(s))?;
+            match model.trim().to_ascii_uppercase().as_bytes() {
+                [c @ b'A'..=b'O'] => Some((scale, u32::from(c - b'A') + 1)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// The model of the bench pass under way ([`turns_of`]); 0 with none.
+static TURN_MODEL: AtomicU32 = AtomicU32::new(0);
+
+/// A segment of bench pass `pass` (from 1) begins (`crate::benchrun`): the pass's size and model are asked for at its
+/// first mark, its travel.
+pub(crate) fn bench_pass(pass: u32) {
+    static TURNS: OnceLock<Vec<(f64, u32)>> = OnceLock::new();
+    static PASS: AtomicU32 = AtomicU32::new(0);
+    let turns = TURNS.get_or_init(|| {
+        let text = std::env::var("LARP_DLSS_TURNS").unwrap_or_default();
+        let turns = turns_of(&text);
+        let named = text.split([',', ';']).filter(|turn| !turn.trim().is_empty()).count();
+        if turns.len() != named {
+            tracing::warn!("DLSS: LARP_DLSS_TURNS={text}: {} of {named} turns read, the others left out", turns.len());
+        }
+        turns
+    });
+    if turns.is_empty() || PASS.swap(pass, Relaxed) == pass {
+        return;
+    }
+    let (scale, model) = turns[(pass.max(1) as usize - 1) % turns.len()];
+    TURN_MODEL.store(model, Relaxed);
+    ask_scale(Some(scale));
+    tracing::info!("DLSS: bench pass {pass}: scale {scale} model {}", preset_name(model));
+}
+
+/// The model asked for every mode now: the bench pass's, else [`preset`]'s.
+fn asked_model(ngx: &Ngx) -> Option<u32> {
+    Some(TURN_MODEL.load(Relaxed)).filter(|&model| model != 0).or(ngx.preset)
+}
+
 /// The preset of a feature of perf-quality `quality` ([`perf_quality`]).
 fn preset_of(quality: i32, asked: Option<u32>) -> u32 {
     asked.unwrap_or(match quality {
-        0 => PRESET_M,
         3 => PRESET_L,
-        _ => PRESET_K,
+        _ => PRESET_M,
     })
 }
 
@@ -899,6 +978,8 @@ struct Feature {
     /// Made to find the exposure itself (the context's flag, or a dispatch
     /// without an exposure texture).
     auto_exposure: bool,
+    /// The model asked for as it was made ([`asked_model`]).
+    asked_model: Option<u32>,
 }
 
 impl Drop for Feature {
@@ -1273,8 +1354,9 @@ fn make_feature(
     map.set_i32(c"DLSS.Feature.Create.Flags", flags);
     map.set_i32(c"DLSS.Enable.Output.Subrects", 0);
     map.set_i32(c"FreeMemOnReleaseFeature", 1);
+    let model = asked_model(ngx);
     for (hint, preset) in PRESETS {
-        map.set_u32(hint, ngx.preset.unwrap_or(preset));
+        map.set_u32(hint, model.unwrap_or(preset));
     }
     let mut handle = std::ptr::null_mut();
     // (What the feature takes of the card is in no pool of the account:
@@ -1300,11 +1382,11 @@ fn make_feature(
         output = format_args!("{}x{}", output[0], output[1]),
         perf_quality = quality,
         mode = mode_name(quality),
-        preset = preset_name(preset_of(quality, ngx.preset)),
+        preset = preset_name(preset_of(quality, model)),
         flags = format_args!("{flags:#x}"),
         "DLSS: feature made"
     );
-    Some(Feature { handle: handle as usize, params: params as usize, render, output, auto_exposure })
+    Some(Feature { handle: handle as usize, params: params as usize, render, output, auto_exposure, asked_model: model })
 }
 
 /// What one evaluation takes: host resources and the dispatch's values.
@@ -1517,6 +1599,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                     && render[0] <= f.render[0]
                     && render[1] <= f.render[1]
                     && (f.auto_exposure || !auto_exposure)
+                    && f.asked_model == asked_model(ngx)
             });
             let asked = (wanted_render, upscale, auto_exposure);
             let mut refused = ctx.refused.lock().unwrap_or_else(|e| e.into_inner());
@@ -1663,15 +1746,35 @@ pub(crate) fn report(frames: f64) {
 mod tests {
     use super::*;
 
-    /// Each mode has the model NVIDIA names its default; one asked for wins.
+    /// The render's size where none is asked for goes by the card's memory (this PC's card is asked for it too).
+    #[test]
+    fn the_render_is_larger_on_a_large_card() {
+        assert_eq!([8u64, 12, 16, 20, 24, 32].map(|gb| scale_on(gb << 30, DLSS)), [0.5, 0.5, 0.5, 2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0]);
+        assert_eq!([16u64, 24].map(|gb| scale_on(gb << 30, FSR)), [0.5, 1.0]);
+        assert_eq!(scale_on(0, DLSS), 0.5);
+        let card = card_memory();
+        println!("bytes: the card's memory {:.1} GB, the default render {}", card as f64 / (1u64 << 30) as f64, default_scale());
+        assert!(card > 0);
+        assert_eq!(default_scale(), scale_on(card, asked_upscaler()));
+    }
+
+    /// CGBJ C3BV: what names no size or no model is left out.
+    #[test]
+    fn bench_passes_take_a_size_and_a_model_in_turn() {
+        assert_eq!(turns_of("1:K, 0.667:l;0.5:M"), [(1.0, 11), (0.667, 12), (0.5, 13)]);
+        assert_eq!(turns_of("quality:K,0.5,0.1:K,2:K,0.5:Z,0.5:13"), []);
+        assert!(turns_of("").is_empty());
+    }
+
+    /// Each mode has its model; one asked for wins.
     #[test]
     fn each_mode_has_its_own_model() {
         for (ratio, mode, preset) in [
-            (1.0, "DLAA", PRESET_K),
-            (4288.0 / 4296.0, "DLAA", PRESET_K),
-            (2576.0 / 3440.0, "Quality", PRESET_K),
-            (2.0 / 3.0, "Quality", PRESET_K),
-            (0.58, "Balanced", PRESET_K),
+            (1.0, "DLAA", PRESET_M),
+            (4288.0 / 4296.0, "DLAA", PRESET_M),
+            (2576.0 / 3440.0, "Quality", PRESET_M),
+            (2.0 / 3.0, "Quality", PRESET_M),
+            (0.58, "Balanced", PRESET_M),
             (0.5, "Performance", PRESET_M),
             (1.0 / 3.0, "Ultra Performance", PRESET_L),
         ] {

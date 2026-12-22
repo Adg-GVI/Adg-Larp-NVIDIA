@@ -23,6 +23,9 @@ pub(crate) struct GraphicsState {
     blend: D3D12_BLEND_DESC,
     sample_mask: u32,
     rasterizer: D3D12_RASTERIZER_DESC,
+    /// CGBJ C3LMB: the bias as the title gives it, and whether its depth has 16 bits (`scale_bias`).
+    title_bias: i32,
+    d16: bool,
     depth: D3D12_DEPTH_STENCIL_DESC,
     depth_bounds: bool,
     /// Input elements, their names pointing into `names`.
@@ -33,6 +36,21 @@ pub(crate) struct GraphicsState {
     pub(crate) targets: D3D12_RT_FORMAT_ARRAY,
     depth_format: DXGI_FORMAT,
     samples: DXGI_SAMPLE_DESC,
+}
+
+/// The console's 16-bit depth with stencil, hosted as D24_UNORM_S8_UINT (`resource::pc_format`).
+const D16_S8: u32 = 118;
+
+/// A step of the title's bias on 16-bit depth is 256 steps of the 24-bit depth that holds it here
+/// (CGBJ C3LMB, from larp-more-better v0.8.1, there from Beer; GPL-3.0-or-later).
+fn d16_bias(bias: i32) -> i32 {
+    bias.saturating_mul(256)
+}
+
+/// `LARP_D16_BIAS=0`: the bias as the title gives it.
+fn d16_bias_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !matches!(std::env::var("LARP_D16_BIAS").ok().as_deref().map(str::trim), Some("0" | "off")))
 }
 
 impl Default for GraphicsState {
@@ -55,6 +73,8 @@ impl Default for GraphicsState {
             StencilFunc: D3D12_COMPARISON_FUNC_ALWAYS,
         };
         GraphicsState {
+            title_bias: 0,
+            d16: false,
             blend: D3D12_BLEND_DESC {
                 RenderTarget: [target; 8],
                 ..Default::default()
@@ -163,7 +183,11 @@ impl GraphicsState {
             match kind {
                 8 => self.blend = data.cast::<D3D12_BLEND_DESC>().read_unaligned(),
                 9 => self.sample_mask = data.cast::<u32>().read_unaligned(),
-                10 => self.rasterizer = data.cast::<D3D12_RASTERIZER_DESC>().read_unaligned(),
+                10 => {
+                    self.rasterizer = data.cast::<D3D12_RASTERIZER_DESC>().read_unaligned();
+                    self.title_bias = self.rasterizer.DepthBias;
+                    self.scale_bias();
+                }
                 11 => {
                     self.depth = data.cast::<D3D12_DEPTH_STENCIL_DESC>().read_unaligned();
                     self.depth_bounds = false;
@@ -226,12 +250,19 @@ impl GraphicsState {
                 16 => {
                     let f = data.cast::<u32>().read_unaligned();
                     self.depth_format = DXGI_FORMAT(crate::resource::pc_format(f) as i32);
+                    self.d16 = f == D16_S8;
+                    self.scale_bias();
                 }
                 17 => self.samples = data.cast::<DXGI_SAMPLE_DESC>().read_unaligned(),
                 _ => return false,
             }
         }
         true
+    }
+
+    /// The bias in steps of the host's depth; the rasterizer and the depth format come in either order.
+    fn scale_bias(&mut self) {
+        self.rasterizer.DepthBias = if self.d16 && d16_bias_on() { d16_bias(self.title_bias) } else { self.title_bias };
     }
 
     /// Everything the state holds, as text: part of a pipeline's name in
@@ -428,6 +459,8 @@ pub(crate) struct Stage {
     pub(crate) quad: bool,
     /// What a bind reads of the stage's program ([`Plan`]).
     pub(crate) plan: Plan,
+    /// CGBJ C3BV: what a bind reads of its translation, beside the stage.
+    pub(crate) near: Near,
     /// CGBJ C3NORT (`docs/topics/ray-tracing-off.md` "Inputs from other programs"): the inputs
     /// its replacement reads at `t<SLOT_INPUTS + k>` (`crate::shader_replace::Input`); and the
     /// places of its own tables whose views other programs' replacements read, which each bind
@@ -623,6 +656,30 @@ impl Plan {
     }
 }
 
+/// CGBJ C3BV (cut `near`, docs/topics/bv-ports.md "The bind's reads"): the few fields of a [`Translated`] that a
+/// bind reads, copied where the stage lies. The translation lies behind the shader's own allocation among fields no
+/// bind reads, a few lines of memory cold at each of some 36,000 stages a frame. After bandaid's `Steps`
+/// (`LARP_BIND_PLAN`: 1.3 ms a frame of the recording threads by its own count), GPL-3.0-or-later. The translation
+/// does not change once the pipeline is made, so the copy says what it says.
+pub(crate) struct Near {
+    pub(crate) stores: bool,
+    pub(crate) stores_by_address: bool,
+    /// It moves halves (`half_views`).
+    pub(crate) halves: bool,
+    pub(crate) user_data: Box<[larp_shader::emit::UserData]>,
+}
+
+impl Near {
+    fn of(t: &Translated) -> Near {
+        Near {
+            stores: t.stores,
+            stores_by_address: t.stores_by_address,
+            halves: !t.host.half_views.is_empty(),
+            user_data: t.host.user_data.as_slice().into(),
+        }
+    }
+}
+
 impl Stage {
     pub(crate) fn translated(&self) -> &Translated {
         if self.quad { self.shader.quad_translated() } else { self.shader.translated() }
@@ -761,6 +818,7 @@ impl HostPipeline {
                 heap_structures: crate::shader_replace::heap_structures(&shader.hash),
                 quad,
                 plan: Plan::of(translated),
+                near: Near::of(translated),
                 // CGBJ C3NORT
                 inputs: if t.root_srvs.iter().any(|&s| crate::shader_replace::is_input_slot(s)) {
                     crate::shader_replace::inputs_of(&shader.hash, shader.stage)
@@ -1599,3 +1657,44 @@ mod c3fps_tests {
     }
 }
 
+#[cfg(test)]
+mod d16_tests {
+    use super::*;
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_D24_UNORM_S8_UINT;
+
+    #[test]
+    fn d16_bias_uses_the_title_format_in_either_stream_order() {
+        #[repr(C)]
+        struct Raster {
+            kind: u32,
+            desc: D3D12_RASTERIZER_DESC,
+        }
+        let raster = Raster {
+            kind: 10,
+            desc: D3D12_RASTERIZER_DESC {
+                DepthBias: -4,
+                DepthBiasClamp: 0.5,
+                SlopeScaledDepthBias: 1.5,
+                ..Default::default()
+            },
+        };
+        assert_eq!(std::mem::offset_of!(Raster, desc), 4);
+        let d16 = [16, D16_S8];
+        let d24 = [16, 45]; // The title's native D24_UNORM_S8_UINT.
+        let subobjects = [(10, std::ptr::from_ref(&raster).cast()), (16, d16.as_ptr().cast())];
+        for order in [subobjects, [subobjects[1], subobjects[0]]] {
+            let mut g = GraphicsState::default();
+            for (kind, data) in order {
+                assert!(unsafe { g.read(kind, data) });
+            }
+            assert_eq!(g.depth_format, DXGI_FORMAT_D24_UNORM_S8_UINT);
+            let host = g.rasterizer;
+            assert_eq!(host.DepthBias, if d16_bias_on() { -1024 } else { -4 });
+            assert_eq!(host.DepthBiasClamp, 0.5);
+            assert_eq!(host.SlopeScaledDepthBias, 1.5);
+            assert!(unsafe { g.read(16, d24.as_ptr().cast()) });
+            assert_eq!(g.depth_format, DXGI_FORMAT_D24_UNORM_S8_UINT);
+            assert_eq!(g.rasterizer.DepthBias, -4);
+        }
+    }
+}

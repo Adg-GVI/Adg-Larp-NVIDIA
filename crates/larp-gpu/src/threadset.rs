@@ -55,7 +55,7 @@ impl Held {
     }
 
     /// The window's state (`1`, `0`, `mixed`); the next window begins.
-    pub fn over(&self, bit: u32) -> &'static str {
+    pub fn over(&self, bit: u64) -> &'static str {
         let now = cut(bit);
         let before = self.0.swap(u8::from(now), Relaxed);
         // CGBJ C3READY: the cuts change right after each line, so this window had what is on now.
@@ -97,6 +97,9 @@ pub(crate) fn switched() {
     if cut_asked(CUT_WAKE) {
         boost_as_asked();
     }
+    if cut_asked(crate::sixty::CUT_STILL) {
+        crate::background::as_asked(); // CGBJ C3BV
+    }
 }
 
 // The priorities (`side`).
@@ -113,6 +116,13 @@ static RAISED: Mutex<BTreeMap<u32, Raised>> = Mutex::new(BTreeMap::new());
 /// Threads raised again after something set them lower; sets the host refused.
 static AGAIN: AtomicU64 = AtomicU64::new(0);
 static REFUSED: AtomicU64 = AtomicU64::new(0);
+
+/// CGBJ C3BV: `set` with the priority of its own that thread `tid` goes back to, if [`side`] has it raised, while
+/// [`side`] can change neither.
+pub(crate) fn with_own<R>(tid: u32, set: impl FnOnce(Option<i32>) -> R) -> R {
+    let raised = RAISED.lock().unwrap_or_else(|e| e.into_inner());
+    set(raised.get(&tid).map(|r| r.own))
+}
 
 /// Whether a thread at `priority` is raised: anything under highest (what
 /// `GetThreadPriority` answers on an error is over it).

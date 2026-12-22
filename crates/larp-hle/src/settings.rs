@@ -72,6 +72,13 @@ impl Opt {
             .as_ref()
             .map(|e| e.1)
             .or_else(|| self.running.map(|i| self.def.choices[i].value))
+            .or_else(|| self.ours())
+    }
+
+    /// CGBJ C3LMB: what `default` is here where it is not the title's own: objects keep their detail twice as far (the
+    /// user's choice for a PC, 2026-12-21; `docs/topics/lmb-ports.md` "Object distance"). `lod_scale = 1` is the title's.
+    fn ours(&self) -> Option<f64> {
+        (self.def.key == "lod_scale").then_some(2.0)
     }
 
     /// When a change takes effect in this run. One of the layer's own
@@ -88,9 +95,29 @@ impl Opt {
         }
     }
 
+    /// CGBJ C3LMB: it can change by turns ([`turns`]): the title's own options, and the render's size.
+    fn turns(&self) -> bool {
+        self.def.target.in_block() || self.def.target == Target::UpscalerScale && larp_gpu::dlss::live()
+    }
+
+    /// Changes it for this run alone: at the settings manager's next update, or, the render's size, at the title's
+    /// frame reset, which the layer asks for.
+    fn turn(&mut self, to: Pick) {
+        if self.def.target.in_block() {
+            self.queued = Some(to);
+        } else {
+            self.running = to;
+            ours(self.def.target, to.map(|i| self.def.choices[i].value));
+        }
+    }
+
     fn text(&self, pick: Pick) -> String {
         match pick {
             Some(i) => self.def.choices[i].text.to_owned(),
+            // CGBJ C3LMB: it goes by the card.
+            None if self.def.target == Target::UpscalerScale => {
+                format!("default ({})", self.number(larp_gpu::dlss::default_scale()))
+            }
             None if let Some(ours) = self.def.target.layer_default() => format!("default ({ours})"),
             None => match self.title {
                 Some(v) => format!("title ({})", self.number(v)),
@@ -157,6 +184,17 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
 
 /// The environment's value for `s`, if a variable fixes it.
 fn env(s: &Setting) -> Option<(String, f64)> {
+    // CGBJ C3LMB: any option for one run, by the file's own key: `LARP_SET=lod_scale=1.5;ui=...`
+    // (`,` between them too: a run's `-Extra` parts at `;`).
+    let listed = std::env::var("LARP_SET").ok().and_then(|all| {
+        all.split([';', ',']).filter_map(|kv| kv.split_once('=')).find(|(k, _)| k.trim() == s.key).map(|(_, v)| v.trim().to_owned())
+    });
+    if let Some(text) = listed {
+        if let Some(Some(i)) = parse(s, &text) {
+            return Some((text, s.choices[i].value));
+        }
+        tracing::warn!("settings: LARP_SET {}={text} is not a value this option takes, not used", s.key);
+    }
     let var = s.env?;
     let text = std::env::var(var).ok()?;
     let value = match s.target {
@@ -178,6 +216,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "0" if s.target == Target::Upscaler => Some(0.0),
             "1" => Some(1.0),
             "2" => Some(2.0),
+            "3" if s.target == Target::FrameGenerator => Some(3.0), // CGBJ C3XEFG
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
         // A strength from 0 to 1, or off.
@@ -272,7 +311,7 @@ fn ours(target: Target, value: Option<f64>) {
             larp_gpu::dlssfg::ask(value.unwrap_or(0.0) as u32);
         }
         Target::Upscaler => larp_gpu::dlss::ask_upscaler(value.map(|v| v as u32)),
-        Target::UpscalerScale => larp_gpu::dlss::ask_scale(value.unwrap_or(0.5)),
+        Target::UpscalerScale => larp_gpu::dlss::ask_scale(value),
         Target::Sharpening => larp_gpu::sharpen::ask(value.unwrap_or(0.0)),
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
@@ -477,6 +516,13 @@ pub fn load(path: PathBuf) {
                 match e.value.trim().trim_end_matches('%').trim().parse::<u32>() {
                     Ok(p) if p <= 100 => crate::modules::vinput::glue::settings::choose("VICTORY_RUMBLE", p.to_string()),
                     _ => tracing::warn!("settings: {} line {}: rumble `{}` is not 0 to 100, ignored", path.display(), e.line, e.value),
+                }
+                continue;
+            }
+            // CGBJ C3LMB: the picture's darker edges.
+            if e.key == crate::lmb::VIGNETTE_KEY {
+                if !crate::lmb::vignette_from_file(e.value) {
+                    tracing::warn!("settings: {} line {}: vignette `{}` is not on or off, ignored", path.display(), e.line, e.value);
                 }
                 continue;
             }
@@ -819,11 +865,15 @@ pub unsafe fn applying(block: *mut u8) {
             }
         }
     }
+    // CGBJ C3LMB: what is held each frame after this apply (`crate::lmb::frame`).
+    crate::lmb::applied(s.opts.iter().find(|o| o.def.key == "lod_scale").and_then(Opt::written));
     // SAFETY: the caller's block, writable.
     unsafe { ui_layout(block, first) };
     // SAFETY: the caller's block, writable.
     unsafe { hdr_fields(block, first) };
     if first {
+        let own: Vec<String> = s.opts.iter().filter_map(|o| Some(format!("{}={}", o.def.key, o.number(o.title?)))).collect();
+        tracing::info!("settings: the title's own values: {}", own.join(" "));
         println!(
             "settings       the title's first settings apply: {}",
             if ours.is_empty() {
@@ -938,6 +988,46 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
     }
 }
 
+/// CGBJ C3LMB, for a run that compares: `LARP_SET_TURNS=<key>=<value>,...`, options that take effect at once, hold
+/// these values while the cut `lmb` is on and their own while it is not (`Run-Bench -Windows -Cuts ...`).
+fn turns() {
+    static LISTED: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    static IN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static OWN: std::sync::Mutex<Vec<(usize, Pick)>> = std::sync::Mutex::new(Vec::new());
+    let listed = LISTED.get_or_init(|| {
+        let all = std::env::var("LARP_SET_TURNS").unwrap_or_default();
+        all.split([';', ',']).filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.trim().to_owned(), v.trim().to_owned())).collect()
+    });
+    let on = !listed.is_empty() && larp_gpu::sixty::cut(larp_gpu::sixty::CUT_LMB);
+    if on == IN.load(Ordering::Relaxed) || QUEUED.load(Ordering::Acquire) {
+        return;
+    }
+    let mut guard = state();
+    let Some(s) = guard.as_mut() else { return };
+    let mut own = OWN.lock().unwrap_or_else(|e| e.into_inner());
+    if on {
+        own.clear();
+        for (key, text) in listed {
+            match s.opts.iter().position(|o| o.def.key == key) {
+                Some(i) if s.opts[i].env.is_none() && s.opts[i].turns() => match parse(s.opts[i].def, text) {
+                    Some(pick) => {
+                        own.push((i, s.opts[i].running));
+                        s.opts[i].turn(pick);
+                    }
+                    None => tracing::warn!("settings: LARP_SET_TURNS {key}={text} is not a value this option takes"),
+                },
+                _ => tracing::warn!("settings: LARP_SET_TURNS names {key}, which is no option this run can turn"),
+            }
+        }
+    } else {
+        for (i, pick) in own.drain(..) {
+            s.opts[i].turn(pick);
+        }
+    }
+    IN.store(on, Ordering::Relaxed);
+    QUEUED.store(true, Ordering::Release);
+}
+
 /// At the entry of `frame_settings_mgr_update(manager)`, in a diagnostics
 /// build: counted.
 ///
@@ -971,6 +1061,8 @@ pub unsafe fn updating(manager: usize) {
 pub unsafe fn asking(manager: usize) {
     #[cfg(feature = "diagnostics")]
     count::asked();
+    crate::lmb::frame(); // CGBJ C3LMB
+    turns();
     if !QUEUED.load(Ordering::Acquire) {
         return;
     }
@@ -1004,7 +1096,7 @@ pub unsafe fn asking(manager: usize) {
         };
         o.running = pick;
         if o.def.target.in_block()
-            && let Some(v) = pick.map(|i| o.def.choices[i].value).or(o.title)
+            && let Some(v) = pick.map(|i| o.def.choices[i].value).or(o.ours()).or(o.title)
         {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };

@@ -346,6 +346,60 @@ pub fn register(m: &mut Mod) {
     });
 }
 
+/// CGBJ C3FPV: `VICTORY_PROBE_CAR=<x>,<y>`: once play has begun, the player is put on the ground there
+/// and, once settled, in a new car as the menu's spawn does it. Nothing else is held or changed: the car
+/// is driven by the run's keys (`VICTORY_KEYS`).
+pub fn register_car(m: &mut Mod) {
+    let Some(text) = zrox::host::env_var("VICTORY_PROBE_CAR") else { return };
+    let Some(Place::Ground(x, y)) = parse_place(&text) else {
+        zrox::log!("probe car: VICTORY_PROBE_CAR '{text}' not used: not x,y");
+        return;
+    };
+    m.on_start(move |g| {
+        let started = g.now_ms();
+        let mut settle = Settle::default();
+        let mut placed = None;
+        let mut said = 0;
+        g.every(100, move |g| {
+            let now = g.now_ms();
+            let Ok(me) = g.player() else { return Ok(Flow::Continue) };
+            let Ok(pos) = me.position() else { return Ok(Flow::Continue) };
+            let Some(since) = placed else {
+                if now.saturating_sub(started) >= START_AFTER_MS && pos.is_finite() && settle.still_for(now, pos, SETTLE_MS) {
+                    zrox::log!("probe car: play seen, player at ({:.1}, {:.1}, {:.1}); to ({x:.1}, {y:.1})", pos.x, pos.y, pos.z);
+                    me.teleport_to_ground(x, y)?;
+                    placed = Some(now);
+                    settle = Settle::default();
+                }
+                return Ok(Flow::Continue);
+            };
+            let still = now.saturating_sub(since) >= PLACED_MS && settle.still_for(now, pos, PLACED_MS);
+            if !still && now.saturating_sub(since) < PLACE_MOST_MS {
+                return Ok(Flow::Continue);
+            }
+            let model = match g.find_vehicle_models("Banshee").first() {
+                Some(v) => Ok(v.model),
+                None => crate::nearest_vehicle_model(g),
+            };
+            // (A model not in memory is asked for and refused until it is there.)
+            match model.and_then(|model| crate::spawn(g, model)) {
+                Ok(()) => {
+                    zrox::log!("probe car: spawned at ({:.1}, {:.1}, {:.1})", pos.x, pos.y, pos.z);
+                    Ok(Flow::Stop)
+                }
+                Err(e) => {
+                    said += 1;
+                    if said % 20 == 1 {
+                        zrox::log!("probe car: not yet: {e}");
+                    }
+                    Ok(if said < 200 { Flow::Continue } else { Flow::Stop })
+                }
+            }
+        });
+        Ok(())
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 fn step(g: &Game<'_>, spec: &Spec, place: Option<Place>, walk: Option<Walk>, weather: Option<u32>, dir: &str, started: u64, phase: &mut Phase) -> Result<()> {
     let now = g.now_ms();

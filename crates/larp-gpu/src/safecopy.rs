@@ -285,6 +285,31 @@ pub(crate) fn copy_known(src: *const u8, dst: *mut u8, len: usize) -> bool {
     }
 }
 
+/// Since the last line of `lmb`: reads [`named`] did, and those left to the kernel.
+static NAMED: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+pub fn named_counts() -> [u64; 2] {
+    NAMED.each_ref().map(|n| n.swap(0, std::sync::atomic::Ordering::Relaxed))
+}
+
+/// CGBJ C3LMB (the part `direct` of the cut `lmb`): reads bytes that a call of
+/// the title's names, in place: the descriptions of a ray-tracing structure and
+/// what they point to, which the console's own library reads there as the call
+/// is made. A geometry is some 14 such reads, a few bytes each, 15,000 a
+/// frame; where the memory is not known readable each was a system call, a
+/// third of the recording item the frame waits for longest (run c3lmb19).
+/// Only the bytes asked for are touched, so no guard page is met that the
+/// title's call would not meet. False where the caller reads them itself:
+/// the part is off, a page is not there, or they lie in a buffer the card
+/// owns (those reads are counted there).
+pub(crate) fn named(at: u64, to: &mut [u8]) -> bool {
+    if !crate::lmbparts::on(crate::lmbparts::DIRECT) || at < 0x1_0000 {
+        return false;
+    }
+    let done = !crate::regions::touches_taken(at as usize, to.len()) && copy_known(at as *const u8, to.as_mut_ptr(), to.len());
+    NAMED[usize::from(!done)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    done
+}
+
 /// Copies `len` bytes of title memory at `src` to `dst` in place; false if
 /// it did not (the source is not known readable, the runtime is changing
 /// the range's mapping, or reads in place are off): the caller then reads
@@ -364,5 +389,33 @@ pub(crate) fn read(src: *const u8, dst: *mut u8, len: usize) -> bool {
     {
         let _ = (src, dst, len);
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// (No other test turns these parts; those of `crate::rt` that run beside it read through here too, and are
+    /// counted while they are on.)
+    #[test]
+    fn lmb_named_reads_are_the_memorys_own_and_a_missing_page_is_left_to_the_caller() {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
+        // SAFETY: two pages reserved, the first committed; kept for the process.
+        let at = unsafe {
+            let at = VirtualAlloc(std::ptr::null(), 8192, MEM_RESERVE, PAGE_READWRITE);
+            assert!(!VirtualAlloc(at, 4096, MEM_COMMIT, PAGE_READWRITE).is_null());
+            std::slice::from_raw_parts_mut(at.cast::<u8>(), 4096).iter_mut().enumerate().for_each(|(i, b)| *b = i as u8);
+            at as u64
+        };
+        let mut to = [0u8; 8];
+        assert!(!named(at, &mut to));
+        crate::lmbparts::set(crate::lmbparts::DIRECT);
+        assert!(named(at + 4088, &mut to));
+        assert_eq!(to, [248, 249, 250, 251, 252, 253, 254, 255]);
+        assert!(!named(at + 4092, &mut to) && !named(at + 4096, &mut to) && !named(8, &mut to));
+        let [done, left] = named_counts();
+        assert!(done >= 1 && left >= 2, "{done} {left}");
+        crate::lmbparts::set(0);
     }
 }

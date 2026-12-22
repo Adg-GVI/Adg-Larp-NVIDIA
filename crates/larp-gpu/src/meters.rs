@@ -65,6 +65,20 @@ pub(crate) fn on() -> bool {
     *ON.get_or_init(|| !std::env::var("VICTORY_METERS").is_ok_and(|v| v.trim() == "0"))
 }
 
+/// CGBJ C3FPV: `VICTORY_METERS_FRAMES=1`: a sample of every present, not one a second, for a fault of a
+/// single frame (docs/topics/picture-meters.md "Every frame"). Read once.
+fn every_frame() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_METERS_FRAMES").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// Samples that may be on the card at once: one, or with [`every_frame`] as many as frames in flight and to spare.
+const LANES: usize = 8;
+
+fn lanes() -> usize {
+    if every_frame() { LANES } else { 1 }
+}
+
 /// The small image's rows for a picture of `w` x `h`.
 pub(crate) fn rows_for(w: u32, h: u32) -> u32 {
     ((u64::from(WIDTH) * u64::from(h) + u64::from(w) / 2) / u64::from(w.max(1))).clamp(1, u64::from(MOST_ROWS)) as u32
@@ -137,10 +151,10 @@ unsafe impl Sync for Gpu {}
 /// Bytes of the small image on the card: 8 a pixel.
 const OUT_BYTES: u64 = (WIDTH as u64) * (MOST_ROWS as u64) * 8;
 
-static GPU: OnceLock<Option<Gpu>> = OnceLock::new();
+static GPU: [OnceLock<Option<Gpu>>; LANES] = [const { OnceLock::new() }; LANES];
 
-fn gpu(device: &ID3D12Device) -> Option<&'static Gpu> {
-    GPU.get_or_init(|| match make(device) {
+fn gpu(device: &ID3D12Device, lane: usize) -> Option<&'static Gpu> {
+    GPU[lane].get_or_init(|| match make(device) {
         Ok(g) => Some(g),
         Err(e) => {
             tracing::warn!(error = %e, "picture meters: our objects not made: the meters are off");
@@ -152,15 +166,17 @@ fn gpu(device: &ID3D12Device) -> Option<&'static Gpu> {
 
 /// Our objects once made; until then (the first call) they are made on a thread of their own,
 /// not on the present's (a compile of ~50 ms in the test build).
-fn gpu_ready() -> Option<&'static Gpu> {
-    if let Some(g) = GPU.get() {
+fn gpu_ready(lane: usize) -> Option<&'static Gpu> {
+    if let Some(g) = GPU[lane].get() {
         return g.as_ref();
     }
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
         let _ = std::thread::Builder::new().name("picture meters' objects".into()).spawn(|| {
             if let Some(host) = crate::host::host() {
-                gpu(&host.device);
+                for lane in 0..lanes() {
+                    gpu(&host.device, lane);
+                }
             }
         });
     });
@@ -256,12 +272,23 @@ struct State {
     last: Option<Instant>,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { pending: None, last: None });
+static STATE: [Mutex<State>; LANES] = [const { Mutex::new(State { pending: None, last: None }) }; LANES];
 
-/// Whether this present takes a sample (once a second, none on the card).
-pub(crate) fn wanted() -> bool {
-    on() && STATE.lock().is_ok_and(|s| s.pending.is_none() && s.last.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)))
+/// The lane this present's sample goes in, if it takes one (once a second, none on the card; with
+/// [`every_frame`] any lane that is free).
+fn wanted() -> Option<usize> {
+    if !on() {
+        return None;
+    }
+    (0..lanes()).find(|&lane| {
+        STATE[lane].lock().is_ok_and(|s| {
+            s.pending.is_none() && (every_frame() || s.last.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)))
+        })
+    })
 }
+
+/// Presents that had no free lane with [`every_frame`]: frames not measured.
+static MISSED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The samples' own list, made at the first, reset only once the sample in it was read (its
 /// flight has finished: [`wanted`] says no while one is pending).
@@ -269,7 +296,7 @@ struct OwnList(crate::host::HostList);
 // SAFETY: a host list of free-threaded D3D12 objects, used under `LIST`'s lock by the present's
 // thread alone.
 unsafe impl Send for OwnList {}
-static LIST: Mutex<Option<OwnList>> = Mutex::new(None);
+static LIST: [Mutex<Option<OwnList>>; LANES] = [const { Mutex::new(None) }; LANES];
 
 /// At each of the title's presents (`crate::host` `present`, marked C3EXTRAS), before the
 /// picture is copied or handed to frame generation: reads a sample the card has run, and once a
@@ -281,15 +308,18 @@ pub(crate) fn at_present(host: &crate::host::Host, shown: &crate::resource::Host
         return;
     }
     poll(crate::host::submissions().1);
-    if !wanted() {
+    let Some(lane) = wanted() else {
+        if every_frame() {
+            MISSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         return;
-    }
+    };
     // SAFETY: a plain query of a live texture.
     let desc = unsafe { shown.texture.GetDesc() };
-    if view_format(&desc).is_none() || (desc.Width as u32) < WIDTH || desc.Height < 16 || gpu_ready().is_none() {
+    if view_format(&desc).is_none() || (desc.Width as u32) < WIDTH || desc.Height < 16 || gpu_ready(lane).is_none() {
         return;
     }
-    let mut slot = LIST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut slot = LIST[lane].lock().unwrap_or_else(|e| e.into_inner());
     if slot.is_none() {
         match host.new_closed_list() {
             Ok(list) => *slot = Some(OwnList(list)),
@@ -306,21 +336,21 @@ pub(crate) fn at_present(host: &crate::host::Host, shown: &crate::resource::Host
     let (there, back) = crate::barriers::bracket(shown, crate::barriers::ACCESS_SHADER_RESOURCE);
     crate::barriers::record_textures(list, &there);
     // (In the layout for shader reads now: no legacy transition of the picture.)
-    let recorded = record(&host.device, list, &shown.texture, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, frame);
+    let recorded = record(lane, &host.device, list, &shown.texture, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, frame);
     crate::barriers::record_textures(list, &back);
     crate::cardzones::layer_close(list);
     own.close();
     if recorded {
-        sent(host.execute_flight(own));
+        sent(lane, host.execute_flight(own));
     } else {
         // (Nothing of ours in it: not sent; the next sample resets it.)
-        STATE.lock().unwrap_or_else(|e| e.into_inner()).pending = None;
+        STATE[lane].lock().unwrap_or_else(|e| e.into_inner()).pending = None;
     }
 }
 
 /// Records the sample of `picture` (in `state` now, left in it) into the picture's open `list`.
 /// False if nothing was recorded.
-pub(crate) fn record(device: &ID3D12Device, list: &ID3D12GraphicsCommandList, picture: &ID3D12Resource, state: D3D12_RESOURCE_STATES, frame: u64) -> bool {
+fn record(lane: usize, device: &ID3D12Device, list: &ID3D12GraphicsCommandList, picture: &ID3D12Resource, state: D3D12_RESOURCE_STATES, frame: u64) -> bool {
     // SAFETY: a plain query of a live texture.
     let desc = unsafe { picture.GetDesc() };
     let Some((format, encode)) = view_format(&desc) else { return false };
@@ -328,8 +358,8 @@ pub(crate) fn record(device: &ID3D12Device, list: &ID3D12GraphicsCommandList, pi
     if w < WIDTH || h < 16 {
         return false;
     }
-    let Some(g) = gpu_ready() else { return false };
-    let Ok(mut s) = STATE.lock() else { return false };
+    let Some(g) = gpu_ready(lane) else { return false };
+    let Ok(mut s) = STATE[lane].lock() else { return false };
     let rows = rows_for(w, h);
     record_into(device, list, g, picture, state, format, encode, (w, h), rows);
     s.pending = Some(Pending { rows, frame, flown: None });
@@ -391,8 +421,8 @@ fn transition(resource: &ID3D12Resource, before: D3D12_RESOURCE_STATES, after: D
 }
 
 /// The submission the sample went in (0: it ran before the call returned).
-pub(crate) fn sent(flown: u64) {
-    if let Ok(mut s) = STATE.lock()
+fn sent(lane: usize, flown: u64) {
+    if let Ok(mut s) = STATE[lane].lock()
         && let Some(p) = s.pending.as_mut()
     {
         p.flown = Some(flown);
@@ -416,14 +446,20 @@ pub(crate) fn poll(finished: u64) {
     if !on() {
         return;
     }
-    let Ok(mut s) = STATE.lock() else { return };
+    for lane in 0..lanes() {
+        poll_lane(lane, finished);
+    }
+}
+
+fn poll_lane(lane: usize, finished: u64) {
+    let Ok(mut s) = STATE[lane].lock() else { return };
     let Some(p) = s.pending.as_ref() else { return };
     let (rows, frame) = (p.rows, p.frame);
     if p.flown.is_none_or(|flown| flown > finished) {
         return;
     }
     s.pending = None;
-    let Some(g) = gpu_ready() else { return };
+    let Some(g) = gpu_ready(lane) else { return };
     // (Only the copy here, on the present's thread; unpacked on the meters' thread.)
     let raw = copy_out(g.map as *const u8, WIDTH, rows, frame);
     drop(s);
@@ -774,12 +810,24 @@ fn serve(rx: &std::sync::mpsc::Receiver<Raw>) {
                 b[3]
             );
         }
-        saver.maybe(&s, started.elapsed().as_secs());
+        if every_frame() {
+            saver.black(&s, &m);
+        } else {
+            saver.maybe(&s, started.elapsed().as_secs());
+        }
         window.began.get_or_insert_with(Instant::now);
         window.samples.push((s.frame, m.clone()));
         before = Some(m);
         if window.began.is_some_and(|b| b.elapsed() >= Duration::from_secs(5)) {
             tracing::info!("{}", line(&window));
+            if every_frame() {
+                let (first, last) = window.samples.iter().fold((u64::MAX, 0), |(a, b), s| (a.min(s.0), b.max(s.0)));
+                tracing::info!(
+                    "picture meters: every frame (VICTORY_METERS_FRAMES): frames {first}-{last}, {} measured, {} not since the start",
+                    window.samples.len(),
+                    MISSED.load(std::sync::atomic::Ordering::Relaxed)
+                );
+            }
             window = Window::default();
         }
     }
@@ -884,6 +932,32 @@ impl Saver {
             }
         }
         Saver { every, dir, next: 0, bytes: 0, full_told: false }
+    }
+
+    /// CGBJ C3FPV ([`every_frame`]): a line for each frame whose luma's middle is near black, and its small
+    /// image where `VICTORY_METERS_SAVE` and its folder are set.
+    fn black(&mut self, s: &Sample, m: &Meters) {
+        if m.l50 > f32::from(DARK) {
+            return;
+        }
+        tracing::info!(
+            "picture meters: frame {} is near black: luma 5/50/95 % {:.1} {:.1} {:.1} of 255, dark {:.1} %, NaN {}",
+            s.frame,
+            m.l5,
+            m.l50,
+            m.l95,
+            m.dark_pct,
+            m.nan
+        );
+        let Some(dir) = &self.dir else { return };
+        if self.bytes >= SAVE_BUDGET {
+            return;
+        }
+        let rgb = png(s.w, s.h, &s.rgb, 2, 8);
+        self.bytes += rgb.len() as u64;
+        if let Err(e) = std::fs::write(dir.join(format!("black-f{}.png", s.frame)), rgb) {
+            tracing::warn!(error = %e, frame = s.frame, "picture meters: a small image not saved");
+        }
     }
 
     fn maybe(&mut self, s: &Sample, secs: u64) {
@@ -1123,17 +1197,17 @@ mod tests {
             list.EndQuery(&queries, D3D12_QUERY_TYPE_TIMESTAMP, 0);
             // (Its objects made first, once a run: the recording's own cost timed.)
             let made = Instant::now();
-            assert!(gpu(device).is_some(), "the meters' objects");
+            assert!(gpu(device, 0).is_some(), "the meters' objects");
             let make_ms = made.elapsed().as_secs_f64() * 1000.0;
             let began = Instant::now();
-            assert!(record(device, &list, &picture, D3D12_RESOURCE_STATE_RENDER_TARGET, 1), "the sample is recorded");
+            assert!(record(0, device, &list, &picture, D3D12_RESOURCE_STATE_RENDER_TARGET, 1), "the sample is recorded");
             let cpu_record = began.elapsed();
             list.EndQuery(&queries, D3D12_QUERY_TYPE_TIMESTAMP, 1);
             // (The recording's cost once warm: the median of 20 more, after the timed one.)
             let mut again: Vec<f64> = (0..20)
                 .map(|_| {
                     let began = Instant::now();
-                    record(device, &list, &picture, D3D12_RESOURCE_STATE_RENDER_TARGET, 1);
+                    record(0, device, &list, &picture, D3D12_RESOURCE_STATE_RENDER_TARGET, 1);
                     began.elapsed().as_secs_f64() * 1000.0
                 })
                 .collect();
@@ -1154,7 +1228,7 @@ mod tests {
             stamps.Map(0, None, Some(&mut at)).unwrap();
             let t = std::slice::from_raw_parts(at.cast::<u64>(), 2);
             let card_ms = (t[1] - t[0]) as f64 * 1000.0 / freq as f64;
-            let g = gpu(device).unwrap();
+            let g = gpu(device, 0).unwrap();
             let rows = rows_for(w, h);
             assert_eq!(rows, 144);
             // (The copy out of read-back memory is on the present's thread, `poll`: timed, the median of 5.)
@@ -1169,7 +1243,7 @@ mod tests {
             reads.sort_by(f64::total_cmp);
             let read_ms = reads[reads.len() / 2];
             let s = read(g.map as *const u8, WIDTH, rows, 1);
-            STATE.lock().unwrap().pending = None;
+            STATE[0].lock().unwrap().pending = None;
             let began = Instant::now();
             let m = measure(s.w as usize, s.h as usize, &s.rgb, &s.lap, s.nan);
             let cpu_measure = began.elapsed();

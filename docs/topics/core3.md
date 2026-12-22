@@ -148,7 +148,7 @@ a row of its own. A panel higher than the output is drawn smaller (`overlay::cor
 
 | Lesson | Where it is recorded |
 |---|---|
-| Never raise a thread's priority (0x10E bluescreen) | decisions.md "Safety of the PC" |
+| No whole pool of workers above normal priority (0x10E bluescreen) | decisions.md "Safety of the PC" |
 | Tile mappings: never NULL, page tables made once (fg2's loss, no fault and no breadcrumbs; larp's `sparse` unmaps to NULL) | display.md "The fg2 loss", core2-sync.md "The floor" |
 | Frame generation switched on only after steady frames (fgon's Xid 13) | history/core2.md C2FG2 |
 | Wave64 programs on 32-lane waves (the twin form) | shaders.md "Wave64 programs" |

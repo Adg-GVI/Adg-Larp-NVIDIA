@@ -397,6 +397,13 @@ impl Span {
     pub(crate) fn chunks(&self) -> (u64, u32, u32) {
         (self.sparse.id, self.first, self.last)
     }
+
+    /// A span over `resource` that the registry knows nothing of, for tests of what holds one.
+    #[cfg(test)]
+    pub(crate) fn unregistered(resource: ID3D12Resource, class: Class) -> Span {
+        let sparse = Arc::new(Sparse { id: u64::MAX, resource, width: TILE, chunk: TILE, class });
+        Span { sparse, first: 0, last: 0 }
+    }
 }
 
 impl Drop for Span {

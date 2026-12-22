@@ -2,6 +2,24 @@
 
 Newest first. One entry per item. Grep before trying something.
 
+## 2026-12-22 The black at a first person switch taken out
+
+- The title's own screen effect `0xb3bb5c45`, started where first person begins and ends; both calls now start nothing
+  (`larp-fpv/src/view_fade.rs`). c3fpv10 in turns: black 6 of 6 with it, 0 of 6 without; c3fpv12: 0 of 12.
+- Not it: our camera changes (c3fpv9, muted in turns); `FUN_144224710`, an event 5 s after a change; the name hash of
+  `FirstPersonSwitchFade`, which met AVX instruction bytes by chance.
+
+## 2026-12-22 C3FPV: Villain-FPV v1.4.0 built in from its source
+- The user: its features in our repo, no DLL. `crates/larp-fpv` has its modules; left out: its loader, import,
+  swap chain, XInput and GameInput hooks, the clean-up of its old installs, its list of refused launchers.
+- F9 opens its menu (F6 is ours). New here: the keyboard's gas and brake go through the manual gears too
+  (`pedals.rs`); the mod changes only a pad's triggers.
+- The canvas's first draw hung the card in its own card test (three resets): helper pixels read outside a
+  root SRV. Clamped.
+- V never stepped the camera: it was on `NEXT_CAMERA`; the step reads the unnamed action 0x16B, on no button
+  in the title's scheme in use. A key on it (c3fpv5: "no mapping") and its value (c3fpv6) did nothing; V
+  now answers the title's camera update itself.
+
 ## 2026-12-10 C3TRUEKEYS: keyboard and mouse from truekeys, native; the pad-emulating key map gone
 - The user: use https://github.com/FiveNine/truekeys if its mouse is native. Read first: raw counts
   go into the cameras' look deltas in their own update; a stick only where the title has nothing else.

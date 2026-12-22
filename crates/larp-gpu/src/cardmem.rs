@@ -32,7 +32,8 @@
 //! - the title's own demand is left to the title, which bounds it by its
 //!   stream budget: that budget stepped down while the world ran had the
 //!   title retry refused loads tens of thousands of times a frame and shed
-//!   slowly, so nothing here moves it; the player can ask for coarser
+//!   slowly, so nothing here moves it (`crate::poolroom` sets it, by the room
+//!   there is and never under what is held); the player can ask for coarser
 //!   streamed textures (the texture detail, [`ask_texture_drop`]), which the
 //!   title then streams by its own level choice;
 //! - the rest is required and is never refused.

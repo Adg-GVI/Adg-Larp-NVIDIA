@@ -13,10 +13,12 @@
 
 mod fast;
 mod tables;
+mod wide; // CGBJ C3BV
 
 use std::sync::OnceLock;
 
 use tables::*;
+pub use wide::{Placed, Walk, read_frame_walking};
 
 pub const PACKET_BYTES: usize = 2048;
 const PACKET_BITS: usize = PACKET_BYTES * 8;
@@ -141,9 +143,15 @@ pub fn read_frame_with(data: &[u8], start: usize, fast: bool) -> Option<Frame> {
 /// unless it was the last frame to begin in its packet and the rest of that
 /// packet is padding.
 fn next_frame(data: &[u8], start: usize, end: usize) -> Option<usize> {
+    let (number, _) = number_in_packet(data, start)?;
+    frame_after(data, start, end, number)
+}
+
+/// How many frames begin in `start`'s packet before the one at `start`, and
+/// whether their lengths lead to it exactly.
+fn number_in_packet(data: &[u8], start: usize) -> Option<(u32, bool)> {
     let index = start / PACKET_BITS;
-    let header = packet(data, index)?;
-    let mut at = index * PACKET_BITS + HEADER_BITS + header.first_frame_bit as usize;
+    let mut at = index * PACKET_BITS + HEADER_BITS + packet(data, index)?.first_frame_bit as usize;
     let mut number = 0;
     while at < start {
         let mut cursor = Cursor { data, pos: at };
@@ -157,6 +165,13 @@ fn next_frame(data: &[u8], start: usize, end: usize) -> Option<usize> {
         at += bits;
         number += 1;
     }
+    Some((number, at == start))
+}
+
+/// [`next_frame`], for a frame `number` others begin before in its packet.
+fn frame_after(data: &[u8], start: usize, end: usize, number: u32) -> Option<usize> {
+    let index = start / PACKET_BITS;
+    let header = packet(data, index)?;
     let last = number + 1 >= header.frames;
     let mut end = end;
     if end.is_multiple_of(PACKET_BITS) || (last && end / PACKET_BITS == index) {
@@ -169,6 +184,37 @@ fn next_frame(data: &[u8], start: usize, end: usize) -> Option<usize> {
 }
 
 // Bitstream reading inside a frame.
+
+/// How a frame's bits are read: [`Bits`], or the reservoir of `wide.rs`. Both
+/// give the same values and stand at the same bit after each.
+trait Reader {
+    fn read(&mut self, n: u32) -> u32;
+    /// The next symbol of `code`.
+    fn symbol(&mut self, code: &Vlc) -> i32;
+    /// The next symbol of a run-level `code`, and whether its value is
+    /// negative: every symbol over 1 has its sign bit after it, taken too.
+    fn run(&mut self, code: &Vlc) -> (i32, bool);
+    fn skip(&mut self, n: usize);
+    /// The bit it stands at.
+    fn consumed(&self) -> usize;
+    /// The frame's end, by its length.
+    fn end(&self) -> usize;
+
+    #[inline(always)]
+    fn bit(&mut self) -> bool {
+        self.read(1) != 0
+    }
+
+    #[inline(always)]
+    fn signed(&mut self, n: u32) -> i32 {
+        ((self.read(n) << (32 - n)) as i32) >> (32 - n)
+    }
+
+    #[inline(always)]
+    fn overread(&self) -> bool {
+        self.consumed() > self.end()
+    }
+}
 
 struct Bits<'a> {
     data: &'a [u8],
@@ -191,7 +237,10 @@ impl Bits<'_> {
         }
         (v << (24 + self.pos % 8) >> 32) as u32
     }
+}
 
+impl Reader for Bits<'_> {
+    #[inline]
     fn read(&mut self, n: u32) -> u32 {
         if n == 0 {
             return 0;
@@ -201,20 +250,30 @@ impl Bits<'_> {
         v
     }
 
-    fn bit(&mut self) -> bool {
-        self.read(1) != 0
+    #[inline]
+    fn symbol(&mut self, code: &Vlc) -> i32 {
+        code.read(self)
     }
 
-    fn signed(&mut self, n: u32) -> i32 {
-        ((self.read(n) << (32 - n)) as i32) >> (32 - n)
+    #[inline]
+    fn run(&mut self, code: &Vlc) -> (i32, bool) {
+        let symbol = code.read(self);
+        (symbol, symbol > 1 && !self.bit())
     }
 
+    #[inline]
+    fn skip(&mut self, n: usize) {
+        self.pos += n;
+    }
+
+    #[inline]
     fn consumed(&self) -> usize {
         self.pos
     }
 
-    fn overread(&self) -> bool {
-        self.pos > self.end
+    #[inline]
+    fn end(&self) -> usize {
+        self.end
     }
 }
 
@@ -282,7 +341,7 @@ fn codes() -> &'static Codes {
 }
 
 /// `ff_wma_get_large_val`.
-fn large_value(bits: &mut Bits) -> u32 {
+fn large_value<R: Reader>(bits: &mut R) -> u32 {
     let mut n = 8;
     if bits.bit() {
         n += 8;
@@ -466,6 +525,9 @@ pub struct Decoder {
     /// C3DROPIT (`cpu`): decode with `fast.rs`'s ways: the same samples. May
     /// change between frames.
     pub fast: bool,
+    /// CGBJ C3BV (`xma`): decode with `wide.rs`'s ways: the same samples. May
+    /// change between frames.
+    pub wide: bool,
 }
 
 /// What the decoder needs from the stream format: the channel count and
@@ -531,6 +593,7 @@ impl Decoder {
             transform_band: [false; MAX_BANDS],
             parsed_all_subframes: false,
             fast: false,
+            wide: false,
         }
     }
 
@@ -546,25 +609,23 @@ impl Decoder {
     /// Decodes one frame (`frame.data`, `frame.bits`) and appends
     /// `FRAME_SAMPLES` interleaved samples per channel to `out`.
     pub fn decode(&mut self, data: &[u8], bits: usize, out: &mut Vec<i16>) -> Result<(), Error> {
-        let mut b = Bits {
-            data,
-            pos: 0,
-            end: bits,
-            fast: self.fast,
+        let result = if self.wide {
+            self.frame(&mut wide::Reservoir::new(data, bits))
+        } else {
+            self.frame(&mut Bits {
+                data,
+                pos: 0,
+                end: bits,
+                fast: self.fast,
+            })
         };
-        let len = b.read(LENGTH_BITS) as usize;
-        let result = self.frame(&mut b, len);
         if result.is_err() {
             // Whatever the frame held is lost; keep the stream's timing.
             for c in 0..self.channels {
                 self.ch[c].out = [0.0; FRAME_SAMPLES + FRAME_SAMPLES / 2];
             }
         }
-        for i in 0..FRAME_SAMPLES {
-            for c in 0..self.channels {
-                out.push(to_i16(self.ch[c].out[i]));
-            }
-        }
+        self.samples(FRAME_SAMPLES, out);
         for c in 0..self.channels {
             self.ch[c].out.copy_within(FRAME_SAMPLES.., 0);
         }
@@ -574,15 +635,25 @@ impl Decoder {
     /// The overlap left after the last frame, then silence: half a frame of
     /// samples per channel.
     pub fn flush(&mut self, out: &mut Vec<i16>) {
-        for i in 0..FRAME_SAMPLES / 2 {
+        self.samples(FRAME_SAMPLES / 2, out);
+        self.reset();
+    }
+
+    /// Appends each channel's first `n` samples of output, interleaved.
+    fn samples(&self, n: usize, out: &mut Vec<i16>) {
+        if self.wide {
+            let right = (self.channels == 2).then(|| &self.ch[1].out[..n]);
+            return wide::samples(&self.ch[0].out[..n], right, out);
+        }
+        for i in 0..n {
             for c in 0..self.channels {
                 out.push(to_i16(self.ch[c].out[i]));
             }
         }
-        self.reset();
     }
 
-    fn frame(&mut self, b: &mut Bits, len: usize) -> Result<(), Error> {
+    fn frame<R: Reader>(&mut self, b: &mut R) -> Result<(), Error> {
+        let len = b.read(LENGTH_BITS) as usize;
         self.tile_header(b)?;
         // Post-processing transform.
         if self.channels > 1 && b.bit() && b.bit() {
@@ -616,7 +687,7 @@ impl Decoder {
         Ok(())
     }
 
-    fn subframe_length(&self, b: &mut Bits, offset: usize) -> Result<usize, Error> {
+    fn subframe_length<R: Reader>(&self, b: &mut R, offset: usize) -> Result<usize, Error> {
         if offset == FRAME_SAMPLES - MIN_SUBFRAME {
             return Ok(MIN_SUBFRAME);
         }
@@ -629,7 +700,7 @@ impl Decoder {
         Ok(len)
     }
 
-    fn tile_header(&mut self, b: &mut Bits) -> Result<(), Error> {
+    fn tile_header<R: Reader>(&mut self, b: &mut R) -> Result<(), Error> {
         let mut num_samples = [0usize; 2];
         let mut contains = [false; 2];
         let mut channels_for_cur_subframe = self.channels;
@@ -678,7 +749,7 @@ impl Decoder {
         Ok(())
     }
 
-    fn channel_transform(&mut self, b: &mut Bits) -> Result<(), Error> {
+    fn channel_transform<R: Reader>(&mut self, b: &mut R) -> Result<(), Error> {
         self.transform = false;
         if self.channels == 1 {
             return Ok(());
@@ -708,7 +779,7 @@ impl Decoder {
         Ok(())
     }
 
-    fn coefficients(&mut self, b: &mut Bits, c: usize) -> Result<(), Error> {
+    fn coefficients<R: Reader>(&mut self, b: &mut R, c: usize) -> Result<(), Error> {
         let codes = codes();
         let table = b.bit() as usize;
         let (run, level): (&[u16], &[f32]) = if table == 1 {
@@ -723,13 +794,13 @@ impl Decoder {
         let mut num_zeros = 0;
         while (self.transmit_num_vec_coeffs || !rl_mode) && cur + 3 < ch.num_vec_coeffs {
             let mut vals = [0u32; 4];
-            let idx = codes.vec4.read(b);
+            let idx = b.symbol(&codes.vec4);
             if idx < 0 {
                 for i in (0..4).step_by(2) {
-                    let idx = codes.vec2.read(b);
+                    let idx = b.symbol(&codes.vec2);
                     if idx < 0 {
                         for v in &mut vals[i..i + 2] {
-                            let mut x = codes.vec1.read(b) as u32;
+                            let mut x = b.symbol(&codes.vec1) as u32;
                             if x as usize == VEC1.len() - 1 {
                                 x += large_value(b);
                             }
@@ -770,10 +841,9 @@ impl Decoder {
             let mask = subframe_len - 1;
             let mut offset = cur;
             while offset < subframe_len {
-                let code = codes.coef[table].read(b);
+                let (code, negative) = b.run(&codes.coef[table]);
                 if code > 1 {
                     offset += run[code as usize] as usize;
-                    let negative = !b.bit();
                     let v = level[code as usize];
                     ch.coeffs[offset & mask] = if negative { -v } else { v };
                 } else if code == 1 {
@@ -804,7 +874,7 @@ impl Decoder {
         Ok(())
     }
 
-    fn scale_factors(&mut self, b: &mut Bits) -> Result<(), Error> {
+    fn scale_factors<R: Reader>(&mut self, b: &mut R) -> Result<(), Error> {
         let codes = codes();
         for i in 0..self.channels_for_cur_subframe {
             let c = self.channel_indexes[i];
@@ -823,13 +893,13 @@ impl Decoder {
                     ch.scale_factor_step = b.read(2) as i32 + 1;
                     let mut val = 45 / ch.scale_factor_step;
                     for band in 0..self.num_bands {
-                        val += codes.scale.read(b);
+                        val += b.symbol(&codes.scale);
                         ch.saved_scale_factors[target][band] = val;
                     }
                 } else {
                     let mut band = 0;
                     while band < self.num_bands {
-                        let idx = codes.scale_rl.read(b);
+                        let idx = b.symbol(&codes.scale_rl);
                         let (skip, val, negative) = match idx {
                             0 => {
                                 let code = b.read(14);
@@ -860,7 +930,7 @@ impl Decoder {
         Ok(())
     }
 
-    fn subframe(&mut self, b: &mut Bits) -> Result<(), Error> {
+    fn subframe<R: Reader>(&mut self, b: &mut R) -> Result<(), Error> {
         let mut offset = FRAME_SAMPLES;
         let mut subframe_len = FRAME_SAMPLES;
         let mut total_samples = FRAME_SAMPLES * self.channels;
@@ -903,7 +973,7 @@ impl Decoder {
                 let len = b.read(4);
                 fill = b.read(len) as usize + 1;
             }
-            b.pos += fill;
+            b.skip(fill);
         }
         if b.bit() {
             return Err(Error("reserved bit"));
@@ -940,7 +1010,7 @@ impl Decoder {
             if step == -32 || step == 31 {
                 let negative = step == -32;
                 let mut quant = 0;
-                while b.pos + 5 < b.end {
+                while b.consumed() + 5 < b.end() {
                     step = b.read(5) as i32;
                     if step != 31 {
                         break;
@@ -970,7 +1040,7 @@ impl Decoder {
 
         for i in 0..self.channels_for_cur_subframe {
             let c = self.channel_indexes[i];
-            if self.ch[c].transmit_coefs && b.pos < b.end {
+            if self.ch[c].transmit_coefs && b.consumed() < b.end() {
                 self.coefficients(b, c)?;
             } else {
                 self.ch[c].coeffs[..subframe_len].fill(0.0);
@@ -1010,6 +1080,7 @@ impl Decoder {
         }
 
         // Window and overlap-add with the previous block.
+        let overlap = if self.wide { wide::window_overlap } else { window_overlap };
         for i in 0..self.channels_for_cur_subframe {
             let ch = &mut self.ch[self.channel_indexes[i]];
             let mut winlen = ch.prev_block_len;
@@ -1018,7 +1089,7 @@ impl Decoder {
                 start += (winlen - subframe_len) / 2;
                 winlen = subframe_len;
             }
-            window_overlap(&mut ch.out[start..start + winlen], &windows()[log2(winlen) as usize - 7]);
+            overlap(&mut ch.out[start..start + winlen], &windows()[log2(winlen) as usize - 7]);
             ch.prev_block_len = subframe_len;
         }
 

@@ -199,6 +199,15 @@ impl OwnedFast {
         self.seq.store(s.wrapping_add(2), Release);
     }
 
+    /// CGBJ C3BV: the number of the last publish, even; none while a writer
+    /// is at it. What a thread found in the map after it read a number holds
+    /// while that number stands (`super::gap`).
+    #[inline]
+    pub(super) fn published(&self) -> Option<u64> {
+        let s = self.seq.load(Acquire);
+        (s & 1 == 0).then_some(s)
+    }
+
     /// The bounds published last; none while a writer is at it.
     #[inline]
     fn snapshot(&self) -> Option<OwnedBounds> {

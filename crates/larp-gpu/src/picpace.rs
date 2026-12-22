@@ -187,6 +187,16 @@ impl Pictures {
         }
     }
 
+    /// CGBJ C3BV: where the pictures stand, for a wait that does not end (`crate::host` "lost"): the last one given to
+    /// Present and how far each fence is. `shown` behind while `ready` and `beat` are not: a Present stands on its
+    /// queue, and with it the graphics queue at the wait of [`Pictures::before_write`].
+    fn stands(&self) -> String {
+        let next = self.next.try_lock().map(|n| n.to_string()).unwrap_or_else(|_| "one being given".into());
+        // SAFETY: plain queries.
+        let [ready, beat, shown] = [&self.ready, &self.beat, &self.shown].map(|f| unsafe { f.GetCompletedValue() });
+        format!("pictures: given {next}, ready {ready}, beat {beat}, shown {shown}")
+    }
+
     /// The beat's and `shown`'s fences, reached (tests).
     #[cfg(test)]
     fn reached(&self) -> (u64, u64) {
@@ -254,11 +264,17 @@ fn watch(f: &Fences, rx: &Receiver<(u64, bool)>, gone: &AtomicBool, name: &'stat
     }
 }
 
+static HOST_PICTURES: OnceLock<Option<Pictures>> = OnceLock::new();
+
+/// [`Pictures::stands`] of the host's, once they are made.
+pub(crate) fn stands() -> String {
+    HOST_PICTURES.get().and_then(Option::as_ref).map_or_else(|| "no pictures".into(), Pictures::stands)
+}
+
 /// The host's pictures (made with the swap chain): with a present queue unless
 /// `LARP_PRESENT_QUEUE=0`.
 pub(crate) fn host_pictures(device: &ID3D12Device) -> Option<&'static Pictures> {
-    static P: OnceLock<Option<Pictures>> = OnceLock::new();
-    P.get_or_init(|| {
+    HOST_PICTURES.get_or_init(|| {
         let own = std::env::var("LARP_PRESENT_QUEUE").map_or(true, |v| v.trim() != "0");
         let p = Pictures::new(device, "pace picture", own);
         match &p {

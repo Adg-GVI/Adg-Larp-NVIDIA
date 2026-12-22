@@ -31,6 +31,14 @@ pub mod openings; // CGBJ C3NORT
 pub mod joinwake; // CGBJ C3DROPIT
 pub mod rtscene; // CGBJ C3NORT
 pub mod lastcascade; // CGBJ C3NORT shadow77
+pub mod water_order; // CGBJ C3LMB
+pub mod lmb; // CGBJ C3LMB
+pub mod bvpatch; // CGBJ C3BV
+pub mod fpv; // CGBJ C3FPV
+mod occlusion; // CGBJ C3LMB
+mod loads; // CGBJ C3LMB
+mod steps; // CGBJ C3LMB
+mod texkeep; // CGBJ C3LMB
 pub mod widescreen;
 
 pub use host::HostPolicy;

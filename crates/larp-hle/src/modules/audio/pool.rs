@@ -16,30 +16,36 @@ use larp_formats::xma;
 
 use super::{SAMPLES_PER_BLOCK, lock};
 
-static SPARE: Mutex<Vec<(VecDeque<i16>, Vec<i16>)>> = Mutex::new(Vec::new());
+/// A voice's samples on their way out, the frame being decoded, and (CGBJ
+/// C3BV) that frame's bits.
+type Buffers = (VecDeque<i16>, Vec<i16>, Vec<u8>);
 
-/// Pairs kept, more than the title plays voices at once; one is 5 KB.
+static SPARE: Mutex<Vec<Buffers>> = Mutex::new(Vec::new());
+
+/// Voices' buffers kept, more than the title plays at once; one's are 6 KB.
 const KEPT: usize = 512;
 
-/// A voice's samples on their way out and the frame being decoded, both
-/// empty, with room for two channels.
-pub(super) fn take() -> (VecDeque<i16>, Vec<i16>) {
+/// A voice's buffers, all empty, those of the samples with room for two
+/// channels.
+pub(super) fn take() -> Buffers {
     let spare = lock(&SPARE).pop();
     spare.unwrap_or_else(|| {
         (
             VecDeque::with_capacity(2 * xma::FRAME_SAMPLES + SAMPLES_PER_BLOCK),
             Vec::with_capacity(2 * xma::FRAME_SAMPLES),
+            Vec::new(),
         )
     })
 }
 
 /// A disabled voice's.
-pub(super) fn give(mut pcm: VecDeque<i16>, mut frame: Vec<i16>) {
+pub(super) fn give(mut pcm: VecDeque<i16>, mut frame: Vec<i16>, mut encoded: Vec<u8>) {
     pcm.clear();
     frame.clear();
+    encoded.clear();
     let mut spare = lock(&SPARE);
     if spare.len() < KEPT {
-        spare.push((pcm, frame));
+        spare.push((pcm, frame, encoded));
     }
 }
 
@@ -49,13 +55,14 @@ mod tests {
 
     #[test]
     fn buffers_come_back_empty() {
-        let (mut pcm, mut frame) = take();
+        let (mut pcm, mut frame, mut encoded) = take();
         pcm.extend([1i16; 300]);
         frame.extend([2i16; 300]);
-        give(pcm, frame);
+        encoded.extend([3u8; 300]);
+        give(pcm, frame, encoded);
         for _ in 0..3 {
-            let (pcm, frame) = take();
-            assert!(pcm.is_empty() && frame.is_empty());
+            let (pcm, frame, encoded) = take();
+            assert!(pcm.is_empty() && frame.is_empty() && encoded.is_empty());
             assert!(frame.capacity() >= 2 * xma::FRAME_SAMPLES || frame.capacity() >= 300);
         }
     }

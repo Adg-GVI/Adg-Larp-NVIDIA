@@ -42,6 +42,27 @@ struct Journal {
     /// other ahead asking is made, and `ahead` stays, until
     /// [`ask_once_end`].
     kept: bool,
+    /// CGBJ C3BV: [`dirty_pages`] was asked in this run ([`Journal::stamp`]).
+    objects: bool,
+}
+
+impl Journal {
+    /// The number [`ask_kernel`] notes pages under: the ahead asking's.
+    ///
+    /// CGBJ C3BV: [`ask_once`] lets the journal go between the asking ahead
+    /// and the ranges it asks by themselves. An asking of another thread that
+    /// came between has a higher number, and a page noted under the lower one
+    /// would look older to it than what it has read: its write would be
+    /// missed. So the ahead asking takes a new number then, as [`wrote`] does
+    /// (what was noted before still counts as before it). Only in a run that
+    /// asks for single objects, which come between all the time.
+    fn stamp(&mut self) -> u64 {
+        if self.objects && self.ahead_asked != self.asked {
+            self.asked += 1;
+            self.ahead_asked = self.asked;
+        }
+        self.ahead_asked
+    }
 }
 
 static JOURNAL: Mutex<Journal> = Mutex::new(Journal {
@@ -51,6 +72,7 @@ static JOURNAL: Mutex<Journal> = Mutex::new(Journal {
     ahead: Vec::new(),
     ahead_asked: 0,
     kept: false,
+    objects: false,
 });
 
 /// Ranges of one submission closer than this are asked about together:
@@ -283,12 +305,79 @@ fn ask_kernel(j: &mut Journal, first: usize, last: usize) -> bool {
         add(C::WatchUs, started.elapsed().as_micros() as u64);
         slow(started.elapsed().as_micros() as u64);
     }
-    let now = j.ahead_asked;
+    let now = j.stamp();
     for k in 0..count {
         let page = j.found[k] / PAGE;
         j.written.insert(page, now);
     }
     true
+}
+
+/// CGBJ C3BV (cut `diff`, `crate::shadow`): the bytes of `[start, start + len)`
+/// in pages written since asking `since` (0: none is named, the asking only
+/// begins), as `(from, to)` from `start`, in order and apart; and this asking's
+/// number, for the next. By the kernel's pages where the kernel has them still,
+/// by the journal's where an asking for another copy took them since. What is
+/// found is noted in the journal for the other copies, as by [`writes`]. `None`
+/// for memory that is not write-watched. After bandaid's `dirty_4k_spans`
+/// (`crates/larp-gpu/src/watch.rs`, GPL-3.0-or-later).
+pub(crate) fn dirty_pages(start: usize, len: usize, since: u64) -> Option<(u64, Vec<(usize, usize)>)> {
+    use windows_sys::Win32::System::Memory::GetWriteWatch;
+    const WRITE_WATCH_FLAG_RESET: u32 = 1;
+    let end = start.checked_add(len)?;
+    let (first, last) = (start / KERNEL_PAGE, end.div_ceil(KERNEL_PAGE));
+    if first == last {
+        return None;
+    }
+    if known_view(&guards(), start / PAGE) {
+        crate::vmcalls::spared();
+        return None;
+    }
+    let mut j = journal();
+    let j = &mut *j;
+    let mut count = last - first;
+    j.found.resize(count.max(j.found.len()), 0);
+    let mut granularity = 0;
+    // SAFETY: the answer buffer holds `count` entries.
+    let failed = crate::vmcalls::timed(
+        || unsafe {
+            GetWriteWatch(
+                WRITE_WATCH_FLAG_RESET,
+                (first * KERNEL_PAGE) as *const _,
+                (last - first) * KERNEL_PAGE,
+                j.found.as_mut_ptr().cast(),
+                &mut count,
+                &mut granularity,
+            )
+        },
+        |r| if *r == 0 { crate::vmcalls::Vm::Watch } else { crate::vmcalls::Vm::WatchFailed },
+    ) != 0;
+    if failed {
+        return None;
+    }
+    j.objects = true;
+    j.asked += 1;
+    let now = j.asked;
+    let mut pages: Vec<(usize, usize)> = Vec::new();
+    if since > 0 {
+        let noted = j.written.range(start / PAGE..end.div_ceil(PAGE)).filter(|p| *p.1 > since);
+        pages.extend(noted.map(|(&p, _)| (p * PAGE, (p + 1) * PAGE)));
+        pages.extend(j.found[..count].iter().map(|&at| (at, at + KERNEL_PAGE)));
+        pages.sort_unstable();
+    }
+    for k in 0..count {
+        let page = j.found[k] / PAGE;
+        j.written.insert(page, now);
+    }
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for (from, to) in pages {
+        let (from, to) = (from.max(start) - start, to.min(end) - start);
+        match spans.last_mut() {
+            Some(last) if from <= last.1 => last.1 = last.1.max(to),
+            _ => spans.push((from, to)),
+        }
+    }
+    Some((now, spans))
 }
 
 /// What [`writes`] would say of `[start, end)` from the journal alone, if
@@ -982,6 +1071,9 @@ fn write_begins(at: usize, len: usize) {
     crate::finals::written(at, len, false);
     // The length is the title's (`fread`'s size times count, saturated).
     let end = at.saturating_add(len);
+    // (Told again once they are in: a close that finds bytes of it in between
+    // knows whose they are. CGBJ C3BV.)
+    crate::bufobj::told(at, len);
     let mut g = guards();
     open(&mut g, at, end);
     #[cfg(feature = "diagnostics")]
@@ -994,6 +1086,8 @@ fn write_begins(at: usize, len: usize) {
 /// are in, one that acts meanwhile takes them half written and nothing
 /// tells it again.
 fn write_told(at: usize, len: usize) {
+    // Buffer objects there are read whole at their next close (CGBJ C3BV).
+    crate::bufobj::told(at, len);
     // Textures of the title's events (`crate::texevents`) there: counted, and
     // uploaded again.
     crate::texevents::ours(at, len);
@@ -1368,6 +1462,7 @@ pub fn title_memory_reading_now(at: usize, len: usize) -> Option<Reading> {
 /// unmapped).
 pub fn title_memory_remapped(at: usize, len: usize) {
     crate::finals::remapped(at, len);
+    crate::bufobj::told(at, len); // CGBJ C3BV
     #[cfg(feature = "diagnostics")]
     let _counted = crate::vmcalls::remapped(len);
     unguarded(at, len);
@@ -1692,5 +1787,28 @@ pub(crate) mod calls {
             total as f64 / frames,
             words.join("; "),
         );
+    }
+}
+
+/// CGBJ C3BV: [`Journal::stamp`].
+#[cfg(test)]
+mod object_tests {
+    use super::*;
+
+    fn asked(asked: u64, ahead_asked: u64, objects: bool) -> Journal {
+        Journal { asked, written: BTreeMap::new(), found: Vec::new(), ahead: Vec::new(), ahead_asked, kept: false, objects }
+    }
+
+    #[test]
+    fn pages_found_after_another_threads_asking_are_noted_as_newer() {
+        // The asking ahead was the 8th, an object's the 9th.
+        let mut j = asked(9, 8, true);
+        assert_eq!(j.stamp(), 10);
+        assert_eq!((j.asked, j.ahead_asked), (10, 10));
+        assert_eq!(j.stamp(), 10, "one number for the whole asking");
+        // None between, and a run that asks for no single object: as before.
+        assert_eq!(asked(8, 8, true).stamp(), 8);
+        let mut j = asked(9, 8, false);
+        assert_eq!((j.stamp(), j.asked), (8, 9));
     }
 }

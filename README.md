@@ -53,6 +53,12 @@ named on each line.
   - the white ring drawn on the cursor at 21:9;
   - hovering picks only near the mouse.
 
+**First person and driving** ([fpv.md](docs/topics/fpv.md))
+- [Villain-FPV](https://github.com/Villain-GH/Villain-FPV) v1.4.0 (GPL-3.0-or-later) built in from its source: first person as
+  the camera key's 4th step, a driving camera, mirrors and sun visors, gauges, manual gears, a field of view for each camera.
+- F9 opens its menu. `VICTORY_FPV=0` leaves it out of a run.
+- Ours: no black picture at a change into or out of first person (`VICTORY_FPV_FADE=1` leaves the title's in).
+
 **Picture and display** ([display.md](docs/topics/display.md), [hdr.md](docs/topics/hdr.md))
 - True widescreen: the output takes the screen's shape (4296x1800 on 3440x1440) instead of a
   16:9 picture stretched over it.
@@ -62,6 +68,8 @@ named on each line.
 - Console profile: Series X (default) or Series S. Each console's back-buffer budget is sized to
   the output.
 - DLSS 5 through NGX (card tested). Frame generation switches on only once frames are steady.
+- Frame generation by DLSS, FSR or Intel XeSS (F10 > Picture > Frame generator; XeSS makes 2x on
+  cards not Intel's).
 - The picture is held to the card's even beat on a present queue of its own: frames change on
   screen at an even pace.
 - Placed views' junk words zeroed, so view shapes stop growing.
@@ -99,6 +107,11 @@ named on each line.
   others, which broke the sun's shadows. The first start with this change compiles about 4,000 of them
   once more (10 minutes on the PC it was measured on).
 
+**Less processor time a frame** ([bv-ports.md](docs/topics/bv-ports.md))
+- From two sibling forks of larp, [bandaid](https://github.com/dasidk/bandaid) and [vodka](https://github.com/skuza-oss/vodka)
+  (GPL-3.0-or-later), and our own: 17 changes that leave the picture as it is. Measured in one spot of the city on the PC
+  above, 4.2 +- 1.3 ms less of 52.5 ms a frame.
+
 **Smoothness and stability** ([core3-sixty.md](docs/topics/core3-sixty.md), [card-memory.md](docs/topics/card-memory.md))
 - Game time: a frame over 66.7 ms no longer slows the world.
 - The frame toward 60 fps:
@@ -120,6 +133,26 @@ named on each line.
   - buffers taken under a window of title memory are judged correctly.
 - Lessons of cores 1-2 ported behind switches, with counters: mesh records through the clamp,
   XOR texture layouts, tile-mapping journals.
+
+**Sharper streaming, sized to the PC** ([lmb-ports.md](docs/topics/lmb-ports.md))
+- Object distance is doubled by default (`lod_scale = 2` in `settings.ini`).
+- On a card with 20 GB or more DLSS renders two thirds of each side by default (`upscaler_mode = default`; Quality, model M), the
+  textures at the level the game asks for at that size, read 16 times along slanted surfaces. Elsewhere it stays at half. Model M
+  keeps the road's grain while the camera moves, where K, NVIDIA's default for Quality and DLAA, smears it.
+- `probes\Build.ps1 -Fast` builds the exe laid out by a profile of a real flight (`-Collect`, then `-Merge`).
+- The game's limits for its streamed textures were the console's. They now follow the card and the PC's memory: up to 16 GB,
+  with at least 4 GB of the card left free, and down again by itself when the card fills.
+- Textures in use are no longer thrown out while there is room, and the samplers take the game's own sharper level bias.
+- The game's three threads that read the world from the disk run at normal priority. On a full processor their idle one left
+  them waiting for most of the time, and textures came in seconds late.
+- From [larp-more-better](https://git.gtahub.st/larp-more-better/larp-more-better) (GPL-3.0-or-later): the title's
+  thread-block reads without a call, the mimalloc allocator, depth bias in the right units, cube arrays, rounded points and
+  bounded reads in shaders, hair in tiled sun shadows, the water disturbers' order, no darker edges while aiming.
+- Switches for one run, all with a default that needs no setting: `LARP_LMB` (the parts, `none` for the old behaviour),
+  `LARP_INFLATE_CACHE_MB`, `LARP_HEAP=system`, `LARP_HEAP_KEEP=0`, `LARP_VIGNETTE`, `LARP_AIM_VIGNETTE=1`, `LARP_TLS_ELIDE=0`,
+  `LARP_D16_BIAS=0`, `LARP_CUBE_ARRAYS=0`, `LARP_ROUNDED_POINTS=0`, `LARP_BOUNDED_SCALAR_READS=0`,
+  `LARP_HAIR_TILE_SHADOWS=off`, `LARP_WATER_DISTURBER_ORDER=0`, `LARP_D3D_BACKGROUND=0`,
+  `LARP_SET=<option>=<value>,...` (options of `settings.ini` for one run).
 
 **The F10 menu** ([core3-additions.md](docs/topics/core3-additions.md) "Mod menu")
 - Changes wait for Apply, Apply and restart, or Discard. The menu opens at the start screen.
@@ -169,8 +202,8 @@ named on each line.
 
 **The release package** ([release.md](docs/topics/release.md))
 - `probes\Package.ps1` builds larp.exe, which carries our replacement shaders (both sets, with and
-  without ray tracing) and the trainer. It ships beside it Microsoft's D3D12 runtime and NVIDIA's Streamline and DLSS, each with its
-  licence.
+  without ray tracing) and the trainer. It ships beside it Microsoft's D3D12 runtime, NVIDIA's Streamline and DLSS and Intel's
+  XeSS frame generation, each with its licence.
 - Double-clicking larp.exe plays. At the first start it asks for the game, data and cache folders
   (`larp setup` asks again).
 
@@ -185,7 +218,7 @@ You need:
 - your own copy of the game (`game_scarlett_master.exe` 1.0.2.1 and its folder).
 
 1. Unpack `Adg-Larp-NVIDIA-<date>-<commit>.zip` into a folder you may write to (not under
-   Program Files). Keep `D3D12\` and `streamline\` beside `larp.exe`.
+   Program Files). Keep `D3D12\`, `streamline\` and `xess\` beside `larp.exe`.
 2. Double-click `larp.exe`. At the first start a folder picker asks, in turn, for:
    - the game folder (the one holding `game_scarlett_master.exe`);
    - the data folder (saves and settings: keep it, back it up);
@@ -196,7 +229,7 @@ You need:
 3. Once, Windows asks for administrator rights to write one setting into NVIDIA's driver profile
    for `larp.exe` (its shader heap). Allow it.
 4. The first start compiles every pipeline into the cache while the game waits at its menu, with a
-   count at the top of the picture: 38 minutes on an RTX 5090 and a 32-thread processor, longer with
+   count at the top of the picture: 38 minutes on an RTX 5090 and a 16-thread processor, longer with
    fewer threads. It is one wait: nothing was left to compile in the play after it. Later starts do
    not wait there unless something new has to be compiled. The second start, or the first with a new
    larp.exe, can take a minute or two longer than the others.
@@ -205,6 +238,7 @@ You need:
 In game:
 - F10: settings (ray tracing on or off among them), the benchmark and the keys;
 - F3: the performance panel;
+- F9: first person and driving;
 - F4 (after turning it on in F10 > Mods): the trainer.
 
 Optional, not in the package, with links in its `README.txt`:
@@ -235,8 +269,8 @@ tracing off) into `target\shader-replace-nort`, and builds the Z-ROX trainer int
   ```powershell
   target\release\larp.exe run <game folder>\game_scarlett_master.exe --execute
   ```
-- To make the package: `probes\Package.ps1`. It expects the Agility SDK and Streamline under
-  `..\CGBJ-deps` (its `-Agility` and `-Streamline` name other folders).
+- To make the package: `probes\Package.ps1`. It expects the Agility SDK, Streamline and the XeSS SDK under
+  `..\CGBJ-deps` (its `-Agility`, `-Streamline` and `-Xess` name other folders).
 
 ## Documentation
 
@@ -255,6 +289,12 @@ tracing off) into `target\shader-replace-nort`, and builds the Z-ROX trainer int
   (GPL-3.0): larp's own mouse and keyboard support was ported from its v2026.12.04.01 release.
 - **[truekeys](https://github.com/FiveNine/truekeys)** by FiveNine and its contributors (MIT): the
   keyboard and mouse (`crates/larp-controls`, its licence beside it).
+- **[Villain-FPV](https://github.com/Villain-GH/Villain-FPV)** by Villain-GH (GPL-3.0-or-later): first person and driving
+  (`crates/larp-fpv`). It holds work of 0xAuro, MonolithBI, jackonick, Stygia, reqlay (MIT) and PengVIn, all named in
+  [its CREDITS.md](crates/larp-fpv/CREDITS.md).
+- **[bandaid](https://github.com/dasidk/bandaid)** by dasidk, **[vodka](https://github.com/skuza-oss/vodka)** by skuza-oss and
+  **[larp-more-better](https://git.gtahub.st/larp-more-better/larp-more-better)**, with their contributors (GPL-3.0-or-later):
+  sibling forks of larp whose frame time and picture work was ported here; each port names its source in the code.
 - **[XCL](https://github.com/ivall/xcl)** by ivall and its contributors (GPL-2.0-only) was read
   for how the same title behaves under another layer. No code of it is here.
 - **Z-ROX** (GPL-3.0-or-later): the trainer, its runtime and its menu (`mods/zrox/`, its own

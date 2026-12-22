@@ -77,6 +77,13 @@ launch or by F10), with no user input reaching the game. Plan: `all` or spots by
   plan whatever is in the way: a glide's line is only tried against the map (`Hits::MAP`) and
   counted. Stopping at the map made the runs differ (Key Lento's route bumped 2, 1 and 1 times in
   runs benchab1, 2 and 4, as the collision around it had loaded or not).
+- **The world follows the camera.** At every step the title's streaming focus is put where the glide has the camera now,
+  with its speed (`camera::follow`, `FOCUS_SET_POS` 0x14275FF60; the point lies at title + 0xAB56F20, the final camera matrix at 0x14A02CF70), as the title does for a player who moves: it loads
+  ahead by that speed. Until run c3lmb30 the focus stayed at the parked player for the first 150 m, then hopped 40 m and
+  more to the next glide's end at a speed of 0. Run c3lmb31 flew both by turns of a pass, suburbs-south's route
+  (`probes/steps.py`): the focus 30 to 32 m from the camera on average and 133 m at most, still in 98 % of the frames,
+  against 0.0 to 0.2 m, 0.7 m and none; objects came in twice as unevenly (variance over mean per 10 m 111 to 159 against 50
+  to 72), textures 195 to 209 against 161 to 177. **Runs from before are not comparable on route, circle and dash.**
 - **Marks** in the run's log (target `title`): `bench: play has begun`, `bench: start ...`, `bench: in play`,
   `bench: segment <seq> <pass> <slug> <phase> <secs>`, `bench: end <seq> bumps=<n>
   off=<n>/<checks> far=<m> lag_s=<mean>/<most> glides=<n> rested=<n> ... as planned|DIFFERS

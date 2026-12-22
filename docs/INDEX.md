@@ -36,8 +36,10 @@ The docs before this tree (2026-12-02) are archived in
 | [topics/ray-tracing.md](topics/ray-tracing.md) | How does the title's ray tracing run here (builder, structures, RT cores, the stand-in)? |
 | [topics/ray-tracing-off.md](topics/ray-tracing-off.md) | What runs with the F10 menu's Ray tracing off (C3NORT): the switch, the replacement set without rays, each trace program's stand-in? |
 | [topics/display.md](topics/display.md) | Game time, frame limiters, window, render size, DLSS and frame generation? |
+| [topics/xess-frame-generation.md](topics/xess-frame-generation.md) | How does Intel's XeSS frame generation run here: whose files, its swap chain, XeLL, its lines and tests (C3XEFG)? |
 | [topics/hdr.md](topics/hdr.md) | How does the title ask for HDR, and how does larp present HDR10 (the F10 `hdr` switch, off by default)? |
 | [topics/controls.md](topics/controls.md) | How do keyboard, mouse, prompts and the settings menu work? |
+| [topics/fpv.md](topics/fpv.md) | First person, the driving camera, mirrors, gauges and manual gears (Villain-FPV built in, C3FPV): keys, settings, hooks, drawing? |
 | [topics/trainer.md](topics/trainer.md) | How do heat, money and the trainer's commands work in the title? The free camera and the teleport spots? |
 | [topics/ultimate.md](topics/ultimate.md) | What gates the Ultimate Edition and pre-order content (the title's store licences) and GTA+ (its membership record), and how do I name the add-ons I own (`owned_addons`, `LARP_OWNED`)? |
 | [topics/benchmark.md](topics/benchmark.md) | How do I run the benchmark flight, what does it hold fixed, what does it log, how do I compare two runs? |
@@ -50,6 +52,8 @@ The docs before this tree (2026-12-02) are archived in
 | [topics/workflow.md](topics/workflow.md) | Where does every file live (cache, data, logs, builds, scratch)? How do I build, take the lock, run the game, test on the card, read logs, debug? |
 | [topics/upstream.md](topics/upstream.md) | Where does the code come from (upstream, forks, Whiplash), and how are merges done? |
 | [topics/dropit-ports.md](topics/dropit-ports.md) | Which frame-time changes of the sibling fork DropItLikeItsHot could core 3 take, in what order, and which not? |
+| [topics/lmb-ports.md](topics/lmb-ports.md) | What did core 3 take from larp-more-better (frame time, texture detail, picture), what did each part measure, and which not? |
+| [topics/bv-ports.md](topics/bv-ports.md) | What did core 3 take from bandaid and vodka (frame time, processor time), what did it gain, and what is not taken and why? |
 | [topics/asset-policy.md](topics/asset-policy.md) | What may be committed (rule #1), and how is it checked? |
 | [topics/zrox.md](topics/zrox.md) | How does Z-ROX link mods into the game, update itself, and warm pipelines? |
 | [topics/zrox-mods.md](topics/zrox-mods.md) | How do I write a Z-ROX mod, and what game API does it have? |

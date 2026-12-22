@@ -4,7 +4,7 @@ What a player gets, how it is made, and what `larp.exe` does when started with n
 
 ## The package
 
-`probes\Package.ps1` builds larp.exe into `Work\target-release` (with `Build.ps1`, under the
+`probes\Package.ps1` builds larp.exe into `Work\target-release` (with `Build.ps1 -Fast`, the play build's way, under the
 lock) and lays out `Work\release\Adg-Larp-NVIDIA-<date>-<commit>\` and its zip:
 
 | Path | What | Why it is a file of its own |
@@ -12,6 +12,7 @@ lock) and lays out `Work\release\Adg-Larp-NVIDIA-<date>-<commit>\` and its zip:
 | `larp.exe` | the layer, the Z-ROX trainer, the replacement shaders (`build.rs` `carried`) | ours (GPL) |
 | `D3D12\D3D12Core.dll` | Microsoft's Agility SDK runtime 1.620.2 (nuget `Microsoft.Direct3D.D3D12`, in `E:\CGBJ-deps\agility-1.620.2`) | the D3D12 loader reads it from `.\D3D12\` beside the program (`agility.rs`); its licence allows the file as distributed, not as part of a program under a source-disclosing licence |
 | `streamline\` | Streamline 2.14.16's `sl.interposer`, `sl.common`, `sl.dlss_g`, `sl.reflex`, `sl.pcl`, `nvngx_dlssg.dll`, `nvngx_dlss.dll` | signed by NVIDIA and checked as files; NVIDIA's licences allow them distributed with an application |
+| `xess\` | Intel's `libxess_fg.dll` and `libxell.dll` (XeSS SDK 3.0.2) | signed by Intel; its licence allows them distributed unmodified |
 | `licenses\`, `LICENSE.txt`, `README.txt` | each third party's licence, the GPL, `apps\larp\package\README.txt` | |
 
 Not shipped, linked in the README: DLSS 5's `nvngx_dlssnr.dll` (266 MB, from NVIDIA's RTX Remix
@@ -35,8 +36,8 @@ program carries no personal path.
   ([ultimate.md](ultimate.md)). Also once when the folders are there but that line is not (chosen
   with an earlier larp.exe), and again at `larp setup`; not while `LARP_OWNED` is set.
 - Each variable already set wins: `LARP_GAME_DIR`, `LARP_DATA_DIR`, `LARP_CACHE_DIR`; then
-  `LARP_STREAMLINE_DIR` and `LARP_DLSS_PATH` = `streamline\`, `LARP_DLSS5_PATH` = `dlss5\` and
-  `LARP_FSR_PATH` = `fsr\` where those folders exist beside the program.
+  `LARP_STREAMLINE_DIR` and `LARP_DLSS_PATH` = `streamline\`, `LARP_DLSS5_PATH` = `dlss5\`,
+  `LARP_FSR_PATH` = `fsr\` and `LARP_XESS_PATH` = `xess\` where those folders exist beside the program.
 - The carried replacement shaders are written once per set to
   `<cache>\shader-replace\<16 hex of their hash>` and named by `LARP_SHADER_REPLACE`.
 - NVIDIA's driver profile (`larp nvprofile`): when writing it needs administrator rights, the
@@ -63,7 +64,11 @@ program carries no personal path.
   v2026.12.08 on dabeb2e (sign-in: `gh auth login` as Adg-GVI, done by the user).
 - **Pushing:** git's own saved sign-in is another account (403); push with gh's:
   `git -c credential.helper= -c "credential.helper=!gh auth git-credential" push github <commit>:refs/heads/main`.
-  Second push: e9cc23a on dabeb2e (main ae94703, C3NORT), 2026-12-10.
+  Pushed since: e9cc23a, d8215c3 (2026-12-10), 3503cec (2026-12-15), 5d408df (main 2f2279f).
+- **The second release, v2026.12.17 on 5d408df:** the zip unpacked, played with no arguments (run
+  c3release2), then published; SHA-256 63dfd0d6...86f5. A new larp.exe knows none of the stored
+  pipelines (`known=0`), so its first start checks them all: 3 min 8 s at the menu, none compiled.
+  v2026.12.08's larp.exe names the builder's Windows account in its libraries' paths; this one does not.
 
 ## Tests
 

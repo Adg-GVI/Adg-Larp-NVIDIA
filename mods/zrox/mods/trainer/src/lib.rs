@@ -215,6 +215,7 @@ fn register(m: &mut Mod) {
     // CGBJ: the probe views, the teleport tour and the story-state dump, each idle unless its variable
     // is set.
     probe::register(m);
+    probe::register_car(m);
     let tour_cam: benchcam::Shared = Default::default();
     tour::register(m, tour_cam.clone());
     storydump::register(m);

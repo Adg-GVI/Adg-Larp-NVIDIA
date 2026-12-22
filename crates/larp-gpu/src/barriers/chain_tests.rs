@@ -86,6 +86,28 @@ fn inside_a_chain_a_barrier_waits_for_compute_alone() {
     assert_eq!(r.calls()[3].0[0].sync[0], SYNC_ALL_SHADING, "a new chain behind the draw");
 }
 
+/// The far windows' culling (a1f6cdf8874960a9): dispatches, then a call naming a texture and the
+/// depth buffer alone, then draws of the counts the dispatches wrote.
+#[test]
+fn a_call_of_textures_alone_hands_the_buffers_over() {
+    let kept = tex(1, [SYNC_ALL_SHADING; 2], [SRV, UAV], [LAYOUT_GENERIC_READ, LAYOUT_UNORDERED_ACCESS]);
+    let depth = tex(2, [SYNC_ALL_SHADING, 0x20], [SRV, 0x20], [LAYOUT_GENERIC_READ, 4]);
+    let target = tex(3, [SYNC_ALL_SHADING, TARGET], [SRV, 0x8], [LAYOUT_GENERIC_READ, LAYOUT_RENDER_TARGET]);
+    assert_eq!(hands_over(true, &[], &[kept, depth]), (true, false));
+    assert_eq!(hands_over(true, &[], &[target]), (true, false));
+    // Between compute passes: the title's own, still to be handed over.
+    assert_eq!(hands_over(true, &[], &[kept]), (false, true));
+    // No dispatch before it, or a barrier of the title's for the buffers.
+    assert_eq!(hands_over(false, &[], &[depth]), (false, false));
+    assert_eq!(hands_over(true, &[START], &[depth]), (false, false));
+    assert_eq!(hands_over(true, &[FULL], &[]), (false, false));
+    assert!(HANDOVER.orders_indirect() && HANDOVER.global_takes());
+    // It starts no chain, and a dispatch behind it leaves it wide.
+    let mut r = Recorded::default();
+    r.title(&[HANDOVER], &[depth]).add(true, Event::Dispatch);
+    assert_eq!(r.calls()[0].0[0], HANDOVER);
+}
+
 #[test]
 fn the_start_must_make_the_writes_before_it_available() {
     for (start, narrows) in [

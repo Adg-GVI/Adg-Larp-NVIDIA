@@ -214,14 +214,16 @@ impl Taken {
     }
 
     /// The line of the cut `locks`, per frame (the sweeps: each). `first`:
-    /// first binds of a global table in a frame, and those that waited.
-    fn locks_line(&self, frames: f64, on: bool, first: [u64; 2]) -> String {
+    /// first binds of a global table in a frame, those that waited, how long
+    /// (ns), and binds from inside another's.
+    fn locks_line(&self, frames: f64, on: bool, first: [u64; 4]) -> String {
         let f = |n: N| self.n(n) as f64 / frames;
         let sweeps = self.n(N::Sweeps).max(1) as f64;
         format!(
             "c3dropit locks: on={} a frame: texture_free={:.0} texture_locked={:.0} owned_free={:.0} owned_locked={:.0} \
              range_free={:.0} range_locked={:.0} slots={:.0} slots_waited={:.1} slots_wait_ms={:.2} sweeps={} \
-             sweep_looked={:.0} sweep_us={:.0} sweep_whole={} global_first={:.1} global_waited={:.2} check={}",
+             sweep_looked={:.0} sweep_us={:.0} sweep_whole={} blocks={} global_first={:.1} global_waited={:.2} \
+             global_wait_ms={:.3} global_inside={} check={}",
             u8::from(on),
             f(N::TexturesKept),
             f(N::TexturesLocked),
@@ -236,8 +238,11 @@ impl Taken {
             self.n(N::SweptEntries) as f64 / sweeps,
             self.n(N::SweepNs) as f64 / 1e3 / sweeps,
             self.n(N::SweptWhole),
+            u8::from(crate::sixty::cut(crate::sixty::CUT_BLOCKS)),
             first[0] as f64 / frames,
             first[1] as f64 / frames,
+            first[2] as f64 / 1e6 / frames,
+            first[3],
             self.locks_odd().unwrap_or("ok"),
         )
     }
@@ -245,10 +250,10 @@ impl Taken {
 
 /// `apps/larp`'s count of a global table's first binds in a frame and of
 /// those that found another thread in one (`crate::bindcount::global_tables`).
-static GLOBAL_TABLES: std::sync::OnceLock<fn() -> [u64; 2]> = std::sync::OnceLock::new();
+static GLOBAL_TABLES: std::sync::OnceLock<fn() -> [u64; 4]> = std::sync::OnceLock::new();
 
 /// Gives the count the line of the cut `locks` says ([`GLOBAL_TABLES`]).
-pub fn global_tables(counts: fn() -> [u64; 2]) {
+pub fn global_tables(counts: fn() -> [u64; 4]) {
     let _ = GLOBAL_TABLES.set(counts);
 }
 
@@ -267,8 +272,8 @@ pub(crate) fn line(frames: f64) {
         tracing::info!(target: "larp_gpu::dropit", "{}", taken.bind_line(frames, cut(CUT_BIND)));
     }
     if locks {
-        static SEEN: Mutex<[u64; 2]> = Mutex::new([0; 2]);
-        let first = GLOBAL_TABLES.get().map_or([0; 2], |counts| counts());
+        static SEEN: Mutex<[u64; 4]> = Mutex::new([0; 4]);
+        let first = GLOBAL_TABLES.get().map_or([0; 4], |counts| counts());
         let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
         let since = std::array::from_fn(|i| first[i].wrapping_sub(seen[i]));
         *seen = first;
@@ -333,7 +338,7 @@ mod tests {
         c.0[N::States as usize + 3] = 1;
         assert!(c.bind_line(1.0, true).ends_with("check=states"));
         c.0[N::SlotsWaited as usize] = 1;
-        assert!(c.locks_line(1.0, false, [0; 2]).ends_with("check=slots"));
-        assert!(c.locks_line(1.0, false, [0; 2]).starts_with("c3dropit locks: on=0 "));
+        assert!(c.locks_line(1.0, false, [0; 4]).ends_with("check=slots"));
+        assert!(c.locks_line(1.0, false, [0; 4]).starts_with("c3dropit locks: on=0 "));
     }
 }

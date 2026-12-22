@@ -10,6 +10,7 @@
 use crate::object::{self, DESCRIPTOR_HEAP, E_INVALIDARG, HRESULT, Iid, Object, Table, This, guid};
 use crate::resource::{Memory, PAGEABLE_IIDS};
 
+mod binder; // CGBJ C3BV
 pub(crate) mod host;
 pub(crate) mod stage;
 
@@ -1617,6 +1618,16 @@ pub(crate) fn staged_record(handle: u64) -> Option<Record> {
     (tag == VIEW_TAG && generation >> KIND_SHIFT != CONSTANT).then_some(Record { i, generation, carried: [a, b, c, d, e] })
 }
 
+/// CGBJ C3BV: the record in the 32 bytes of a view heap's slot, read whole
+/// where nothing writes it, if it names a view: of any kind, a constant
+/// buffer view too (`stage::plain`).
+pub(crate) fn record_in(slot: &[u64; 4]) -> Option<Record> {
+    let [a, b, c, d] = *slot;
+    let high = |w: u64| (w >> 32) as u32;
+    (a as u32 == VIEW_TAG)
+        .then(|| Record { i: high(a), generation: b as u32, carried: [high(b), c as u32, high(c), d as u32, high(d)] })
+}
+
 /// A description of `N` words, if the title passes one.
 fn words<const N: usize>(desc: *const [u32; N]) -> Option<[u32; N]> {
     // SAFETY: the title passes a description or null.
@@ -1675,6 +1686,13 @@ pub(crate) extern "system" fn create_placed_srv(
         // junk the title leaves in unread words ([`without_junk`]), so
         // every path keys one view of the title's as one.
         note_junk(false, &resource, &desc);
+        // CGBJ C3BV: one of the binder's, named from the words that vary.
+        if handle != 0
+            && crate::sixty::cut(crate::sixty::CUT_BINDER)
+            && binder::placed(&resource, &desc, handle)
+        {
+            return;
+        }
         let (resource, desc) = without_junk(false, &resource, &desc);
         // A mip handle where the address was: the view of the handle's
         // texture (`crate::mips`; the title's view writers call it directly).
@@ -1799,7 +1817,7 @@ pub(crate) extern "system" fn create_sampler(_: This, desc: *const [u32; 13], ha
 pub(crate) extern "system" fn create_sampler_x(_: This, desc: *const [u32; 27], handle: u64) {
     let _api = api!("descriptor::create_sampler_x"); // CGBJ C3MAP
     if let Some(desc) = words(desc) {
-        record(handle, View::ConsoleSampler(desc));
+        record(handle, View::ConsoleSampler(crate::sampler::biased(desc)));
     }
 }
 
@@ -1910,6 +1928,9 @@ pub(crate) extern "system" fn create_heap(
     out: *mut This,
 ) -> HRESULT {
     let _api = api!("descriptor::create_heap"); // CGBJ C3MAP
+    // CGBJ C3BV: the lines of the binds' cuts.
+    binder::begin();
+    crate::draw::cuts_begin();
     // SAFETY: the title passes a description (null is tolerated).
     let Some(&desc) = (unsafe { desc_ptr.as_ref() }) else {
         return E_INVALIDARG;

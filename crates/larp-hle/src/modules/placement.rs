@@ -357,6 +357,7 @@ pub extern "system" fn CreateThread(
         // CGBJ C3SIXTY: the thread's role by the function it runs (`larp_gpu::sixty`).
         let thread = create(attributes, stack, start, parameter, flags, id);
         larp_gpu::sixty::title_thread(thread, start as usize, parameter as usize);
+        crate::loads::thread_made(thread, start as usize, parameter as usize); // CGBJ C3LMB
         return thread;
     }
     let thread = create(attributes, stack, start, parameter, flags | CREATE_SUSPENDED, id);
@@ -364,6 +365,7 @@ pub extern "system" fn CreateThread(
         return thread;
     }
     larp_gpu::sixty::title_thread(thread, start as usize, parameter as usize); // CGBJ C3SIXTY
+    crate::loads::thread_made(thread, start as usize, parameter as usize); // CGBJ C3LMB
     bind(thread, Side::Title);
     if flags & CREATE_SUSPENDED == 0 {
         host!("kernel32.dll", "ResumeThread": extern "system" fn(*mut c_void) -> u32)(thread);

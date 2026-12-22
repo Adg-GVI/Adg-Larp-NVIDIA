@@ -235,6 +235,7 @@ pub fn open(base: usize, len: usize) {
     ARENA[1].store(pages as usize * PAGE, Relaxed);
     *state() = Some(State::new(base, pages));
     lower_budget();
+    crate::poolroom::opened(pages as u64 * PAGE as u64, ASKED.load(Relaxed) != 0); // CGBJ C3LMB
     tracing::debug!(
         base = format_args!("{base:#x}"),
         len = format_args!("{:#x}", pages as usize * PAGE),
@@ -252,6 +253,17 @@ pub fn not_reserved(len: usize) {
         len = format_args!("{len:#x}"),
         "streamed memory: the arena could not be reserved; the pager's windows stay unset"
     );
+}
+
+/// CGBJ C3LMB: the title's streaming pool, in use and its budget; `None` before [`install`].
+pub(crate) fn pool() -> Option<[u64; 2]> {
+    // SAFETY: the title's counters, eight aligned bytes each in its image ([`install`]).
+    TITLE.get().map(|t| unsafe { [(t.used as *const u64).read_volatile(), (t.budget as *const u64).read_volatile()] })
+}
+
+/// CGBJ C3LMB: where the budgets are: the pool's, then each category's.
+pub(crate) fn budgets_at() -> Option<[usize; CATEGORIES + 1]> {
+    TITLE.get().map(|t| std::array::from_fn(|i| if i == 0 { t.budget } else { t.categories + (i - 1) * 8 }))
 }
 
 fn title() -> &'static Title {
@@ -641,7 +653,7 @@ impl State {
                 return Some(self.address(page) + slot as usize * SLOT);
             }
         }
-        if t.used() == t.budget() {
+        if t.used() >= t.budget() {
             add(REFUSED_BUDGET, 1);
             return None;
         }

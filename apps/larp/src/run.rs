@@ -205,7 +205,25 @@ pub fn run(
     // CGBJ C3DROPIT: the main thread's joins wake the job workers (the cut `join`).
     // SAFETY: the mapped title image; no title code runs yet.
     unsafe { larp_hle::joinwake::install(&hash, image.base()) };
+    // CGBJ C3LMB: textures for the output's size, no darker edges while aiming (docs/topics/lmb-ports.md).
+    // SAFETY: as above.
+    unsafe { larp_hle::lmb::install(&hash, image.base()) };
+    // CGBJ C3FPV: first person, driving camera, mirrors, gauges, manual gears (docs/topics/fpv.md).
+    // SAFETY: as above.
+    unsafe { larp_hle::fpv::install(&hash, image.base()) };
     crate::titlefix::install(&hash, image.base()); // CGBJ C3HANG
+    // CGBJ C3LMB: hair in the sun's tiled shadows, the water disturbers' order (docs/topics/lmb-ports.md).
+    #[cfg(not(feature = "diagnostics"))]
+    {
+        let kept = crate::heap::keep(larp_hle::lmb::ram());
+        tracing::info!("heap: our allocations go to {}, freed pages {}", crate::heap::name(), if kept { "kept" } else { "given back" });
+    }
+    crate::hair::install(image.base(), image.info().size_of_image as usize);
+    // CGBJ C3BV: more pages for the per-frame ring, the mix buffers zeroed in the caches (docs/topics/bv-ports.md).
+    larp_hle::bvpatch::frame_ring(&hash, image.base());
+    larp_hle::bvpatch::audio_zero(&hash, image.base());
+    // SAFETY: the mapped title image; no title code runs yet.
+    unsafe { larp_hle::water_order::install(&hash, image.base(), image.info().size_of_image as usize) };
     crate::gtaplus::install(&hash, image.base()); // CGBJ C3OWNED
     // CGBJ C3BENCHMOD: the built-in benchmark, in every run (before or in front of the mod menu's hook).
     // SAFETY: the title's mapped image, none of whose code runs yet.

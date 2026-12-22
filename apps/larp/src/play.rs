@@ -154,7 +154,7 @@ fn prepare(at: &Path, folders: &Folders) -> Result<()> {
     } else {
         println!("No streamline folder beside larp.exe: no DLSS and no frame generation.");
     }
-    for (key, name) in [("LARP_DLSS5_PATH", "dlss5"), ("LARP_FSR_PATH", "fsr")] {
+    for (key, name) in [("LARP_DLSS5_PATH", "dlss5"), ("LARP_FSR_PATH", "fsr"), ("LARP_XESS_PATH", "xess")] {
         if at.join(name).is_dir() {
             set(key, &at.join(name));
         }

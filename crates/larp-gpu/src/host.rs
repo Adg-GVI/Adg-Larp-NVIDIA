@@ -23,6 +23,10 @@ use crate::askwhy::{Ask, Who};
 use crate::hostmem::Pool;
 
 mod lean; // CGBJ C3DROPIT (cut `lean`)
+mod lost; // CGBJ C3BV
+use lost::wait_card;
+#[cfg(feature = "diagnostics")]
+use lost::wait_long;
 pub(crate) mod mapped; // CGBJ C3DROPIT (cut `place`)
 
 /// Resource states without the console's own bits (compression hints from
@@ -134,7 +138,7 @@ unsafe impl Sync for Host {}
 static RETIRED: Mutex<Vec<(u64, u64, Retired)>> = Mutex::new(Vec::new());
 /// Submissions started and finished (waited for).
 static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static FINISHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static FINISHED: crate::apart::Apart<std::sync::atomic::AtomicU64> = crate::apart::Apart(std::sync::atomic::AtomicU64::new(0));
 
 /// Host submissions started so far, and the number up to which they have
 /// finished: what is noted at the first is read by no list the card may
@@ -1563,6 +1567,8 @@ pub(crate) fn frame_thread() {
 /// the command, on a D3D12 that has the layer).
 pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
     let mut text = what.to_string();
+    // (Said before the driver is asked: a call into it may not come back.)
+    tracing::error!("the run ends: {text}");
     let mut removed = false;
     if let Some(host) = host() {
         // SAFETY: a plain query.
@@ -1617,9 +1623,12 @@ fn vkd3d_reports_faults() -> Option<String> {
 /// The host GPU, created on first use; `None` without one (a run then
 /// behaves as before: nothing executes).
 pub(crate) fn host() -> Option<&'static Host> {
-    static HOST: OnceLock<Option<Host>> = OnceLock::new();
+    static HOST: crate::apart::Apart<OnceLock<Option<Host>>> = crate::apart::Apart(OnceLock::new());
     HOST.get_or_init(|| match create() {
-        Ok(host) => Some(host),
+        Ok(host) => {
+            lost::watch();
+            Some(host)
+        }
         Err(e) => {
             tracing::error!(error = %e, "host device: no D3D12 device; command lists will not run");
             None
@@ -1690,10 +1699,11 @@ fn create() -> windows::core::Result<Host> {
         crate::aftermath::initialize(&device);
         enhanced_barriers(&device)?;
         driver_cache(&device);
+        crate::background::at_start(&device);
         // The runtime's background work (the driver compiling shaders again
         // on the "D3D Background Thread"s, for minutes after pipelines were
-        // made or loaded) is left as it is: while those threads ran, the
-        // same shot took 1,000-1,200 ms a frame, and 830-950 ms from the
+        // made or loaded) stays: while those threads ran, the
+        // same shot took 1000-1200 ms a frame, and 830-950 ms from the
         // moment they stopped (one run), but whether
         // the card is slower with the shaders it then keeps is not known.
         // the widest wave the GPU runs: 32 (NVIDIA) gets console wave64 compute programs whose
@@ -6355,7 +6365,7 @@ impl Host {
                     to: send.copy.buffer.clone(),
                     from: send.upload.clone(),
                     offset: send.offset,
-                    at: 0,
+                    at: send.at,
                     len: send.len,
                 })
                 .collect();
@@ -8012,8 +8022,7 @@ impl Host {
                 })
                 .collect();
             if !flights.is_empty() {
-                // SAFETY: a plain query.
-                if unsafe { self.device.GetDeviceRemovedReason() }.is_err() {
+                if lost::gone(self) {
                     // A removed device's fences read as reached (vkd3d-proton
                     // with its fault report and breadcrumbs off), so these are
                     // every flight the line held, the ones the card finished
@@ -11779,6 +11788,9 @@ fn say_flights(flights: &[&Flight], what: &str, noted: usize, error: bool) {
     for (i, f) in flights.iter().enumerate() {
         #[cfg(not(feature = "diagnostics"))]
         let _ = (i, noted);
+        if f.order.is_empty() {
+            say!("{what}, submission {} (fence {}): the layer's own, as the present's copy", f.number, f.fence);
+        }
         for (k, &n) in f.order.iter().enumerate() {
             let Some(list) = f.lists.get(n).map(crate::list::Detached::host) else { continue };
             let pipelines = list.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -11803,71 +11815,6 @@ fn say_flights(flights: &[&Flight], what: &str, noted: usize, error: bool) {
                 }
             }
         }
-    }
-}
-
-/// Diagnostics: the flights the card has not finished, as the line holds
-/// them now, each with its lists' pipelines and host queue, and the first
-/// one's noted commands (each host queue runs its flights in order, so the
-/// card stands in that one or in the first of the other queue's). Said
-/// when a wait for the card does not end ([`wait_card`]).
-#[cfg(feature = "diagnostics")]
-fn unfinished_flights() {
-    let line = line();
-    let flights = flights_of(&line);
-    if flights.is_empty() {
-        tracing::warn!("unfinished: no flight in the line");
-        return;
-    }
-    say_flights(&flights, "unfinished", 1, false);
-}
-
-/// Diagnostics: the rest of a wait for the card that already took long, in
-/// 1 s slices; a removed host device ends the run here. With vkd3d-proton's
-/// fault report or breadcrumbs on (`VKD3D_CONFIG=fault`, `breadcrumbs`) a
-/// removed device's fences stay where they were (its `command.c`,
-/// `d3d12_device_removed_unblocks_fences`), so the wait would never end.
-#[cfg(feature = "diagnostics")]
-fn wait_long(event: HANDLE, what: &str) {
-    loop {
-        // SAFETY: an event of ours.
-        if unsafe { WaitForSingleObject(event, 1000) } != windows::Win32::Foundation::WAIT_TIMEOUT {
-            return;
-        }
-        // SAFETY: a plain query.
-        if let Some(host) = host()
-            && unsafe { host.device.GetDeviceRemovedReason() }.is_err()
-        {
-            fail(format_args!("host GPU device removed while {what} waited for the card"));
-        }
-    }
-}
-
-/// Waits for `event`, which the card sets at a fence value. With the
-/// debugging aids, a wait of more than 10 s is said (once per wait, and
-/// again when it ends): a title that stops making frames with no other
-/// line then shows whether the card is what it waits for (a shader that
-/// does not end, a fence nothing signals) or not; a removed device found
-/// after that ends the run ([`wait_long`]).
-fn wait_card(event: HANDLE, what: &'static str) {
-    let _noted = crate::stall::doing(crate::stall::Doing::CardWait, 0);
-    #[cfg(feature = "diagnostics")]
-    {
-        let started = std::time::Instant::now();
-        // SAFETY: an event of ours.
-        if unsafe { WaitForSingleObject(event, 10_000) } != windows::Win32::Foundation::WAIT_TIMEOUT {
-            return;
-        }
-        tracing::warn!(what, "card wait: not ended after 10 s");
-        unfinished_flights();
-        wait_long(event, what);
-        tracing::warn!(what, ms = started.elapsed().as_millis() as u64, "card wait: ended after all");
-    }
-    #[cfg(not(feature = "diagnostics"))]
-    {
-        let _ = what;
-        // SAFETY: an event of ours.
-        unsafe { WaitForSingleObject(event, INFINITE) };
     }
 }
 
@@ -12179,6 +12126,7 @@ pub(crate) fn present_flags() -> DXGI_PRESENT {
 }
 
 struct Presenter {
+    /// (Declared before `xess`: let go of before it, as it asks.)
     swap_chain: IDXGISwapChain3,
     width: u32,
     height: u32,
@@ -12190,6 +12138,9 @@ struct Presenter {
     ahead: Vec<(HostList, u64)>,
     hwnd: HWND,
     meter: Meter,
+    /// CGBJ C3XEFG: with XeSS frame generation on, the owner of the window's
+    /// swap chain; `swap_chain` is its proxy (`crate::xess`).
+    xess: Option<crate::xess::Chain>,
 }
 
 /// The profiler's plots (`larp_tracy`), at each present: the frame's
@@ -12769,8 +12720,20 @@ impl Host {
             }
         }
         let mut presenter = self.presenter.lock().unwrap_or_else(|e| e.into_inner());
+        // CGBJ C3XEFG: XeSS frame generation comes on or goes: it shares the
+        // window with no other swap chain, so ours is made again.
+        let xess = crate::dlssfg::xess_wanted(self, format);
+        let remade = presenter.as_ref().is_some_and(|p| p.xess.as_ref().map(|x| x.flags) != xess);
+        if remade {
+            self.let_go_of_swap_chain(&mut presenter);
+        }
         if presenter.is_none() {
-            *presenter = match self.presenter(width, height, format) {
+            let mut made = self.presenter(width, height, format, xess);
+            if let (Err(e), Some(_)) = (&made, xess) {
+                crate::dlssfg::xess_failed(&e.message());
+                made = self.presenter(width, height, format, None);
+            }
+            *presenter = match made {
                 Ok(p) => Some(p),
                 Err(e) => {
                     tracing::warn!(error = %e, "swap chain: not made");
@@ -12813,7 +12776,7 @@ impl Host {
         }
         // CGBJ C3HDR: the title's colour space on the swap chain (nothing with
         // HDR off: the title gives sRGB, DXGI's default).
-        crate::hdr::apply(&p.swap_chain, colour_space, p.format, resized);
+        crate::hdr::apply(&p.swap_chain, colour_space, p.format, resized || remade);
         // C3EXTRAS (ours): the picture meters' sample of the title's picture, once a second, in
         // a list of its own (docs/topics/picture-meters.md "Picture meters").
         crate::meters::at_present(self, shown, frame);
@@ -12885,6 +12848,13 @@ impl Host {
                     crate::planes::record(self, list, &back, [width, height], format, &plane.0.texture, plane.1, true);
                 }
             }
+            // CGBJ C3FPV: the gauges and their menu, blended over it (in a saved frame too).
+            let canvas = crate::overlay::canvas::record(self, list, &back, [width, height], format, || {
+                if state != D3D12_RESOURCE_STATE_RENDER_TARGET {
+                    to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                }
+            });
+            let drawn = drawn || canvas.is_some();
             let capture = crate::capture::wanted(frame)
                 .then(|| {
                     if drawn {
@@ -12912,7 +12882,8 @@ impl Host {
             copy.close();
             // CGBJ C3PICTURE (docs/topics/display.md "Even pacing"): the buffer's last present has
             // gone through the present queue before the copy writes it.
-            let pictures = crate::picpace::host_pictures(&self.device);
+            // (CGBJ C3XEFG: XeSS frame generation paces, and presents from the graphics queue.)
+            let pictures = if p.xess.is_some() { None } else { crate::picpace::host_pictures(&self.device) };
             if let Some(pictures) = pictures {
                 pictures.before_write(&self.queues[crate::queues::GRAPHICS]);
             }
@@ -12932,6 +12903,9 @@ impl Host {
             if let Some(panel) = overlay {
                 // Until the list that copies from it has run.
                 retire(panel);
+            }
+            if let Some(canvas) = canvas {
+                retire(canvas);
             }
             if let Some((buffer, footprint)) = capture {
                 crate::capture::save_read_back(frame, &buffer, &footprint);
@@ -12958,11 +12932,36 @@ impl Host {
         }
     }
 
+    /// CGBJ C3XEFG: the window's swap chain goes, for another kind of it: every
+    /// present has run, nothing of frame generation holds it, the card is idle.
+    fn let_go_of_swap_chain(&self, presenter: &mut Option<Presenter>) {
+        settle_now(WHY_SYNC);
+        if let Some(pictures) = crate::picpace::host_pictures(&self.device) {
+            pictures.drain();
+        }
+        crate::dlssfg::let_go_of_swap_chain();
+        // SAFETY: our queue and a fence of ours; with no event the call returns
+        // once the fence has the value (a removed device's reads the end).
+        let idle = unsafe {
+            self.device.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE).and_then(|fence| {
+                self.queues[crate::queues::GRAPHICS].Signal(&fence, 1)?;
+                fence.SetEventOnCompletion(1, HANDLE::default())
+            })
+        };
+        if let Err(e) = idle {
+            tracing::warn!(error = %e, "swap chain: the graphics queue was not waited for");
+        }
+        *presenter = None;
+    }
+
+    /// A swap chain on the title's window and what goes with it; with `xess`
+    /// (its flags), XeSS frame generation's (CGBJ C3XEFG).
     fn presenter(
         &self,
         width: u32,
         height: u32,
         format: DXGI_FORMAT,
+        xess: Option<u32>,
     ) -> windows::core::Result<Presenter> {
         let (hwnd, ours) = match title_window() {
             Some(hwnd) => (hwnd, false),
@@ -12974,7 +12973,9 @@ impl Host {
             let mut factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
             // With Streamline, its proxy: the swap chain made through it is
             // Streamline's, which presents and paces DLSS-G's frames.
-            if let Some(proxy) = crate::streamline::upgrade_factory(&factory) {
+            if xess.is_none()
+                && let Some(proxy) = crate::streamline::upgrade_factory(&factory)
+            {
                 factory = proxy;
             }
             // Presents that the screen's refresh does not hold, where the
@@ -13007,9 +13008,17 @@ impl Host {
             let present_queue = crate::picpace::host_pictures(&self.device)
                 .and_then(|pictures| pictures.queue())
                 .unwrap_or(&self.queues[crate::queues::GRAPHICS]);
-            let swap_chain = factory
-                .CreateSwapChainForHwnd(present_queue, hwnd, &desc, None, None)?
-                .cast::<IDXGISwapChain3>()?;
+            let (xess, swap_chain) = match xess {
+                Some(flags) => {
+                    let graphics = &self.queues[crate::queues::GRAPHICS];
+                    crate::xess::Chain::make(&self.device, graphics, &factory, hwnd, &desc, flags)
+                        .map(|(chain, proxy)| (Some(chain), proxy))
+                        .map_err(|why| windows::core::Error::new(windows::Win32::Foundation::E_FAIL, why))?
+                }
+                None => {
+                    (None, factory.CreateSwapChainForHwnd(present_queue, hwnd, &desc, None, None)?.cast::<IDXGISwapChain3>()?)
+                }
+            };
             // DXGI's own Alt+Enter puts the swap chain into its full-screen
             // state, where a flip-model swap chain presents nothing until
             // its buffers are made again for the screen; ours follow the
@@ -13035,6 +13044,7 @@ impl Host {
                 height,
                 format = format.0,
                 tearing = TEARING.load(Ordering::Relaxed),
+                xess = xess.is_some(),
                 "swap chain: presenting to a window"
             );
             self.log_video_memory("right after the swap chain is made");
@@ -13047,6 +13057,7 @@ impl Host {
                 ahead: Vec::new(),
                 hwnd,
                 meter: Meter::new(),
+                xess,
             })
         }
     }
@@ -13826,96 +13837,7 @@ fn pump() {
 pub(crate) mod heapspans;
 
 #[cfg(test)]
-mod c3vram_tests {
-    use super::*;
-    use windows::Win32::System::Threading::{
-        GetCurrentThread, GetThreadPriority, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_BELOW_NORMAL,
-    };
-
-    /// C3VRAM: a thread of the layer's that drops retired objects is set
-    /// back to normal priority from under it, and one above it is left
-    /// (never raised, never lowered here); a retired object waiting for a
-    /// submission is dropped by `bury` on the calling thread, counted with
-    /// that thread's name and priority, and the counts add up.
-    #[test]
-    fn retired_objects_go_on_a_normal_priority_thread_and_add_up() {
-        let worker = std::thread::Builder::new()
-            .name("larp-c3vram-test".into())
-            .spawn(|| {
-                // SAFETY: plain calls on the calling thread.
-                unsafe {
-                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-                    let had = keep_normal_priority();
-                    let now = GetThreadPriority(GetCurrentThread());
-                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
-                    let above = keep_normal_priority();
-                    let still = GetThreadPriority(GetCurrentThread());
-                    let _ = SetThreadPriority(GetCurrentThread(), windows::Win32::System::Threading::THREAD_PRIORITY_NORMAL);
-                    (had, now, above, still)
-                }
-            })
-            .expect("a thread")
-            .join()
-            .expect("joined");
-        assert_eq!(worker, (-1, 0, 1, 1));
-        // One object waits for submission 0, as `retire` puts it while a
-        // submission runs; `bury(0)` drops it here.
-        let dropped = std::sync::Arc::new(());
-        {
-            let mut retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
-            RETIREMENTS[1].fetch_add(1, Ordering::Relaxed);
-            retired.push((0, now_ms(), Retired(Box::new(dropped.clone()))));
-        }
-        assert_eq!(std::sync::Arc::strong_count(&dropped), 2);
-        std::thread::Builder::new()
-            .name("larp-c3vram-bury".into())
-            .spawn(|| bury(0))
-            .expect("a thread")
-            .join()
-            .expect("joined");
-        assert_eq!(std::sync::Arc::strong_count(&dropped), 1, "dropped by bury");
-        let by = BURIED_BY.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
-        assert_eq!(by.get(&("larp-c3vram-bury".to_owned(), 0)), Some(&1), "{by:?}");
-        let retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
-        assert_eq!(
-            RETIREMENTS[1].load(Ordering::Relaxed),
-            BURIED.load(Ordering::Relaxed) + retired.len() as u64
-        );
-    }
-}
+mod c3vram_tests;
 
 #[cfg(test)]
-mod c3runs_tests {
-    use super::*;
-
-    /// C3RUNS: the sorted runs are [`copy_runs`]'s, copy for copy: on
-    /// written-again ranges, partly covered ones, chains, other buffers,
-    /// and many random queues of copies.
-    #[test]
-    fn sorted_runs_are_the_same_runs() {
-        let fixed: Vec<Vec<(usize, u64, u64)>> = vec![
-            vec![],
-            vec![(1, 0, 32)],
-            vec![(1, 0, 32), (1, 32, 32), (1, 64, 32)],
-            vec![(1, 0, 32), (1, 32, 32), (1, 64, 32), (1, 32, 32)],
-            vec![(1, 0, 64), (1, 32, 64), (2, 0, 64), (1, 16, 8), (2, 32, 8)],
-            vec![(1, 0, 100), (1, 10, 10), (1, 50, 10), (1, 0, 100)],
-            vec![(1, 100, 10), (1, 0, 10), (1, 5, 100), (1, 200, 1), (1, 104, 2)],
-        ];
-        for copies in &fixed {
-            assert_eq!(copy_runs_sorted(copies), copy_runs(copies), "{copies:?}");
-        }
-        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
-        let mut next = |m: u64| {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            (seed >> 33) % m
-        };
-        for round in 0..3000 {
-            let n = 1 + next(if round % 10 == 0 { 400 } else { 40 }) as usize;
-            let span = 64 + next(4096);
-            let copies: Vec<(usize, u64, u64)> =
-                (0..n).map(|_| (1 + next(3) as usize, next(span) & !15, 16 * (1 + next(16)))).collect();
-            assert_eq!(copy_runs_sorted(&copies), copy_runs(&copies), "round {round}: {copies:?}");
-        }
-    }
-}
+mod c3runs_tests;

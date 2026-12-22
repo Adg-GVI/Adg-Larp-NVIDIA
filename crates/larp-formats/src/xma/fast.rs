@@ -16,7 +16,15 @@ use super::{Bits, Cursor, FRAME_SAMPLES, HEADER_BITS, PACKET_BITS, log2, packet}
 /// The `bits` bits of the frame at bit `start`, MSB first, and the bit after
 /// the last, as [`Cursor::bit`] by `Cursor::bit` gives them.
 pub(super) fn gather(data: &[u8], start: usize, bits: usize) -> Option<(Vec<u8>, usize)> {
-    let mut out = Vec::with_capacity(bits.div_ceil(8));
+    let mut out = Vec::new();
+    let end = gather_into(data, start, bits, &mut out)?;
+    Some((out, end))
+}
+
+/// [`gather`] into `out`, whatever it held; the bit after the last.
+pub(super) fn gather_into(data: &[u8], start: usize, bits: usize, out: &mut Vec<u8>) -> Option<usize> {
+    out.clear();
+    out.reserve(bits.div_ceil(8));
     let mut cursor = Cursor { data, pos: start };
     let mut left = bits / 8;
     while left > 0 {
@@ -50,7 +58,7 @@ pub(super) fn gather(data: &[u8], start: usize, bits: usize) -> Option<(Vec<u8>,
     if tail != 0 {
         out.push((cursor.bits(tail)? << (8 - tail)) as u8);
     }
-    Some((out, cursor.pos))
+    Some(cursor.pos)
 }
 
 /// [`Bits::peek32`] from eight bytes at once.
@@ -150,15 +158,21 @@ impl VlcTable {
 
     #[inline(always)]
     pub(super) fn read(&self, bits: &mut Bits) -> i32 {
-        let v = bits.peek32();
+        let (len, symbol) = self.look(bits.peek32());
+        bits.pos += len as usize;
+        symbol
+    }
+
+    /// The code the word `v` begins with: its length and its symbol.
+    #[inline(always)]
+    pub(super) fn look(&self, v: u32) -> (u32, i32) {
         let mut e = self.primary[(v >> (32 - VLC_PRIMARY_BITS)) as usize];
         if e & VLC_SUBTABLE_FLAG != 0 {
             let sub_bits = (e >> 24) & 0x7f;
             let base = (e & 0x00ff_ffff) as usize;
             e = self.sub[base + ((v << VLC_PRIMARY_BITS) >> (32 - sub_bits)) as usize];
         }
-        bits.pos += (e >> 24) as usize;
-        (e & 0x00ff_ffff) as i32 - VLC_SYM_BIAS
+        (e >> 24, (e & 0x00ff_ffff) as i32 - VLC_SYM_BIAS)
     }
 }
 
@@ -380,7 +394,9 @@ pub(super) fn quantiser(table: &[f32; QUANT_LEN], exp: i32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Decoder, LENGTH_BITS, PACKET_BYTES, codes, imdct_half as imdct_half_before, read_frame_with};
+    use super::super::{
+        Decoder, LENGTH_BITS, PACKET_BYTES, Walk, codes, imdct_half as imdct_half_before, read_frame_walking, read_frame_with,
+    };
     use super::*;
 
     struct Rng(u64);
@@ -568,8 +584,9 @@ mod tests {
     }
 
     /// Whole frames decode to the same samples and the same errors: ones that
-    /// are right, the same damaged, and noise; one decoder changes its way
-    /// from frame to frame, as the cut may.
+    /// are right, the same damaged, and noise, and a stream's end; one decoder
+    /// changes its ways (`fast`, and `wide.rs`'s) from frame to frame, as the
+    /// cuts may.
     #[test]
     fn frames_decode_to_the_same_samples() {
         let mut rng = Rng(0xfeed_f00d);
@@ -579,6 +596,8 @@ mod tests {
             let mut now = before.clone();
             let mut turns = before.clone();
             now.fast = true;
+            let mut wide = now.clone();
+            wide.wide = true;
             for i in 0..600 {
                 let (mut frame, bits) = if i % 5 == 4 {
                     let frame: Vec<u8> = (0..700).map(|_| rng.next() as u8).collect();
@@ -590,12 +609,19 @@ mod tests {
                     let k = 2 + rng.below(bits / 8 - 2);
                     frame[k] ^= 1 << rng.below(8);
                 }
-                let mut out = [vec![], vec![], vec![]];
+                let mut out = [vec![], vec![], vec![], vec![]];
                 turns.fast = rng.below(2) == 0;
+                turns.wide = rng.below(2) == 0;
                 let said = before.decode(&frame, bits, &mut out[0]);
                 assert_eq!(now.decode(&frame, bits, &mut out[1]), said, "frame {i}");
                 assert_eq!(turns.decode(&frame, bits, &mut out[2]), said, "frame {i}");
-                assert!(out[0] == out[1] && out[0] == out[2], "{channels} channels, frame {i}: samples differ");
+                assert_eq!(wide.decode(&frame, bits, &mut out[3]), said, "frame {i}");
+                if i % 50 == 49 {
+                    for (decoder, out) in [&mut before, &mut now, &mut turns, &mut wide].into_iter().zip(&mut out) {
+                        decoder.flush(out);
+                    }
+                }
+                assert!(out[1..].iter().all(|o| *o == out[0]), "{channels} channels, frame {i}: samples differ");
                 *if said.is_ok() { &mut good } else { &mut bad } += 1;
                 loud += usize::from(out[0].iter().any(|&s| s.unsigned_abs() > 50));
             }
@@ -633,13 +659,19 @@ mod tests {
         let at = HEADER_BITS + 3;
         put(&mut data, &mut { at }, LENGTH_BITS, 3000);
         let mut out = Vec::new();
-        let mut time = |fast: bool| {
-            decoder.fast = fast;
+        let mut time = |fast: bool, wide: bool| {
+            (decoder.fast, decoder.wide) = (fast, wide);
+            let (mut bits, mut walk) = (Vec::new(), Walk::default());
             let mut best = [f64::MAX; 2];
             for _ in 0..40 {
                 let started = std::time::Instant::now();
                 for _ in &frames {
-                    std::hint::black_box(read_frame_with(std::hint::black_box(&data), at, fast));
+                    let data = std::hint::black_box(&data);
+                    if wide {
+                        std::hint::black_box(read_frame_walking(data, at, &mut bits, &mut walk));
+                    } else {
+                        std::hint::black_box(read_frame_with(data, at, fast));
+                    }
                 }
                 best[0] = best[0].min(started.elapsed().as_secs_f64());
                 let started = std::time::Instant::now();
@@ -651,7 +683,9 @@ mod tests {
             }
             best.map(|s| s * 1e6 / frames.len() as f64)
         };
-        let (old, new) = (time(false), time(true));
-        println!("timing XMA: gather {:.2} us a frame before, {:.2} after, {:.2}x; decode {:.2} us a frame before, {:.2} after, {:.2}x", old[0], new[0], old[0] / new[0], old[1], new[1], old[1] / new[1]);
+        let ways = [time(false, false), time(true, false), time(true, true)];
+        for (way, [gather, decode]) in ["before", "fast", "fast and wide"].into_iter().zip(ways) {
+            println!("timing XMA, {way}: gather {gather:.2} us a frame, decode {decode:.2} us a frame");
+        }
     }
 }

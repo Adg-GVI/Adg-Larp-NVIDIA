@@ -52,6 +52,7 @@ use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 use crate::host::{HostList, host};
 use crate::watch::PAGE;
 
+mod changed; // CGBJ C3BV (cut `diff`)
 mod objdirect; // CGBJ C3DROPIT (cut `objplace`)
 pub(crate) use objdirect::{object_counts, objects_asked};
 
@@ -138,6 +139,10 @@ pub(crate) struct Shadow {
     /// CGBJ C3DROPIT (cut `place`): of a buffer object's copy in card memory
     /// the CPU maps: where, and what orders writes there.
     direct: Option<objdirect::Direct>,
+    /// CGBJ C3BV (cut `diff`): of a buffer object's copy: what last went up to
+    /// it, so that only what changed does ([`changed`]). Its lock is taken
+    /// before [`OWNED_SENDS`], never with it held.
+    last: Option<Mutex<changed::Last>>,
     /// Of a taken buffer's copy: a readback object (`crate::copyback`),
     /// whose ranges the lists declare written are copied back into title
     /// memory behind their submission.
@@ -589,11 +594,16 @@ pub(crate) fn relay_fetched(number: u64) {
 ///
 /// `closed` holds the ranges declared only by [`Shadow::closing`]: closed
 /// to refreshes and with no snapshot (nothing of them is put back).
+///
+/// CGBJ C3BV: both sets, and [`Flights`], hash their addresses with one mix
+/// each (`crate::host::FastSet`; vodka's flight tables, GPL-3.0-or-later),
+/// not SipHash. Nothing walks them: the ranges are walked in `list`'s order,
+/// a set only answers whether it holds one.
 #[derive(Default)]
 struct Pending {
     list: Vec<(usize, usize)>,
-    set: std::collections::HashSet<(usize, usize)>,
-    closed: std::collections::HashSet<(usize, usize)>,
+    set: crate::host::FastSet<(usize, usize)>,
+    closed: crate::host::FastSet<(usize, usize)>,
 }
 
 impl Pending {
@@ -633,7 +643,7 @@ impl std::ops::Deref for Pending {
 }
 
 #[derive(Default)]
-struct Flights(std::collections::HashMap<(usize, usize), (u32, u64)>);
+struct Flights(crate::host::FastMap<(usize, usize), (u32, u64)>);
 
 impl Flights {
     /// Submission `number` declares `range`: counted once for it, however
@@ -1850,6 +1860,7 @@ impl Shadow {
             lines: None,
             uploaded: None,
             direct: None,
+            last: None,
             readback: None,
             held: Default::default(),
             slab: None,
@@ -2130,6 +2141,7 @@ impl Shadow {
         *shadow.watched.get_mut() = NOT_WATCHED;
         shadow.owned = true;
         shadow.uploaded = Some(object);
+        shadow.last = changed::begun(direct.is_some()); // CGBJ C3BV
         shadow.direct = direct;
         shadow.slab = slab;
         UPLOADED_LIVE[0].fetch_add(1, Ordering::Relaxed);
@@ -2483,7 +2495,7 @@ impl Shadow {
     pub(crate) fn copy_back_done(&self, ranges: &[(usize, usize)]) {
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         let free = self.flights.lock().unwrap_or_else(|e| e.into_inner()).done(ranges);
-        let free: std::collections::HashSet<(usize, usize)> = free.into_iter().collect();
+        let free: crate::host::FastSet<(usize, usize)> = free.into_iter().collect();
         pending.retain(|r| !free.contains(r));
         if !pending.is_empty() || self.card.is_some() {
             return;
@@ -3637,7 +3649,8 @@ pub(crate) fn let_go_object(object: &Arc<crate::bufobj::Object>) {
 /// A write lock on the buffer object `object` (`crate::bufobj`) closed:
 /// the whole object goes up from title memory to its copy, ordered before
 /// the next submission ([`owned_sends`]); before its first use nothing
-/// does (that use reads title memory).
+/// does (that use reads title memory). CGBJ C3BV: with cut `diff` only what
+/// changed since its last upload ([`changed`]).
 pub(crate) fn object_written(object: &Arc<crate::bufobj::Object>) -> crate::bufobj::Closed {
     let start = object.start as u64;
     let shadow = {
@@ -3649,7 +3662,7 @@ pub(crate) fn object_written(object: &Arc<crate::bufobj::Object>) -> crate::bufo
     };
     match shadow {
         Some(shadow) => {
-            owned_upload(&shadow, Upload::Written);
+            changed::written(&shadow, object);
             crate::bufobj::Closed::Sent
         }
         None => crate::bufobj::Closed::BeforeUse,
@@ -3749,13 +3762,19 @@ pub(crate) enum Upload {
 
 /// An upload of title memory to a copy in the card's memory, waiting for
 /// the next submission ([`owned_sends`]): the caller copies `len` bytes
-/// from `offset` in `upload` to the start of `copy` ahead of the
+/// from `offset` in `upload` to `copy`, from its byte `at` on, ahead of the
 /// submission's lists.
 pub(crate) struct OwnedSend {
     pub(crate) copy: Arc<Shadow>,
     pub(crate) upload: ID3D12Resource,
     pub(crate) offset: u64,
+    /// CGBJ C3BV: 0 but for the changed parts of a buffer object
+    /// ([`changed`]).
+    pub(crate) at: u64,
     pub(crate) len: u64,
+    /// CGBJ C3BV: where the CPU maps those bytes, for as long as this waits
+    /// under [`OWNED_SENDS`] (0: not to be written).
+    map: usize,
     /// The upload arena it was cut from (`crate::staging::Piece`); none for
     /// a buffer of its own, which the caller retires once it is on the queue.
     arena: Option<usize>,
@@ -3946,7 +3965,7 @@ fn owned_upload_held(
     let whole = whole.unwrap_or(len);
     // SAFETY: the piece's mapping, `whole` bytes of it ours.
     unsafe { zero_rest(data, len, whole) };
-    sends.sends.push(OwnedSend { copy: shadow.clone(), upload, offset, len: whole, arena });
+    sends.sends.push(OwnedSend { copy: shadow.clone(), upload, offset, at: 0, len: whole, map: data as usize, arena });
     OWNED_WAITING.store(true, Ordering::Release);
 }
 
@@ -3968,7 +3987,7 @@ pub(crate) unsafe fn zero_rest(data: *mut u8, len: u64, whole: u64) {
 /// alone: nothing is made, read or written, so nothing can fail.
 fn zeros_up(shadow: &Arc<Shadow>, zeros: ID3D12Resource, whole: u64) {
     let mut sends = OWNED_SENDS.lock().unwrap_or_else(|e| e.into_inner());
-    sends.sends.push(OwnedSend { copy: shadow.clone(), upload: zeros, offset: 0, len: whole, arena: None });
+    sends.sends.push(OwnedSend { copy: shadow.clone(), upload: zeros, offset: 0, at: 0, len: whole, map: 0, arena: None });
     OWNED_WAITING.store(true, Ordering::Release);
 }
 
@@ -4057,6 +4076,10 @@ pub(crate) fn found(address: u64, len: u64) -> Option<Found> {
     });
     lookup(address, len, end).map(Found::Shared)
 }
+
+/// CGBJ C3BV: [`find`] with the span its answer holds for.
+mod spanned;
+pub(crate) use spanned::{Span, find_spanned};
 
 /// The first 64 KiB of the address space: never mapped on Windows (nor
 /// under Wine), and no title memory on the console.

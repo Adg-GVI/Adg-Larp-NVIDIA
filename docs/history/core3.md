@@ -2,6 +2,61 @@
 
 Newest first. One entry per item. Grep before trying something.
 
+## 2026-12-22 C3BV: the best DLSS setting at 3440x1440
+- The user: a lower render is fine, enlarged to 3440x1440 with good quality; find the best DLSS settings.
+- Now Quality (2288x960) with model M by default on 20 GB cards; before, native with K ([lmb-ports.md](../topics/lmb-ports.md)
+  "The render's size", "The model"). M for every mode but Ultra Performance.
+- c3dlss1-3: K smears the road in motion at native too; 0.75 is a little sharper but its grain pops 1.7 times as often; L
+  gives M's picture; half is clearly worse. No size changes the frame at suburbs-south.
+- c3dlss4, a start on the defaults: 2288x960, Quality, M, no warning and no error.
+- `LARP_DLSS_TURNS=<scale>:<model>,...`: a size and a model for each pass of the benchmark.
+
+## 2026-12-22 C3BV: bandaid's and vodka's frame time
+- The user: import every frame and processor-time gain of bandaid (c42c70b) and vodka (da4549a). 207 items compared; in are 17
+  cuts (`bv`) and seven changes without one ([bv-ports.md](../topics/bv-ports.md)), the picture untouched.
+- c3bv5: 52.42 -> 49.29 ms (-3.13 +- 0.97), p99 85.1 -> 75.4, frames over 100 ms 3.3 -> 1.4 a minute; c3bv6 -1.92 +- 1.79.
+- No gain: `boost` (c3bv2, 0.5 ms slower), `still` (c3bv4). `side` cleared (c3bv6). Vector copies: the bus sets the pace (card test).
+- c3bv7 (clean): -4.19 +- 1.33 ms; the newest three (`blocks near rtpool`) -0.73 +- 1.53, `near` shows no gain.
+- The relay took a removed device's fences for finished work and told the title so: it asks first now. A standing card is said
+  after 4 s. (c3bv6's end was the user's remote session switching the display: not a fault.)
+## 2026-12-22 C3XEFG: Intel XeSS frame generation as a third generator
+- The user, 2026-12-22: build dlssg_for_sm86's `Engine=XeSS` into the project, not its DLL and ini. It publishes
+  no source and runs shaders taken out of Intel's library, which the licence forbids; so Intel's own library is driven by our code
+  ([xess-frame-generation.md](../topics/xess-frame-generation.md)). 2x at most on this card, by that library.
+- Card tests: two frames shown at every steady present, the generated one exactly half way.
+- Runs c3xefg1-4 (suburbs-south, DLSS and XeSS in turns of 15 s). c3xefg4: 900 presents with XeSS, 865 generated to, 26 resets, 9 off,
+  0 missed; 18.6-25.0 fps of the title shown as 36.1-49.3.
+- Faults found and fixed on the way: textures and the present's number given while it was off (-14, -12); 11 s without
+  generated frames at the first change (DLSS now goes on); Streamline not told of the present it came back in.
+
+## 2026-12-22 The far windows' deferred draws ran empty (a lead from crsn-nightlight-fix, the fix our own)
+- nightwin2 (downtown, 23:30): the deferred window draws read 0 instances, the colour draws 32 and 17,194 from the same
+  culling. With a wait recorded straight after the culling (nightwin3, pass recorder) they read 30 and 18,031.
+- Cause: the title's barrier behind the culling names textures alone (dropit-ports.md "Compute handed to draws").
+- nightwin4, switched each second in one run: on 66/16,845 and 30/18,329, as the colour draws; off 0/0 in all four sets.
+- Not taken from that repository: 15 % of the rooms lit and extra lamps (invented: our room data equals the title's, about
+  half lit at 23:13), the occlusion test switched off (not shown to be wrong here), waiting for the window pipelines (ours are).
+- Open: what it changes in the final picture and in frame time is not measured.
+
+## 2026-12-21 C3LMB: larp-more-better's ports, the benchmark's world, the render's size
+- The user, 2026-12-21: import larp-more-better's frame and picture fixes, each one an improvement; quality popped in along
+  the flight. Kept, each judged by turns in one run (lmb-ports.md): `group+direct` -9.88 ms (c3lmb20), `awake` (c3lmb29),
+  `wide`, `hold`, `mips`, `whole` (c3lmb35), `aniso` (c3lmb39), `point` (card test); lod_scale 2 by default (the user).
+- The steps along the flight were the benchmark's own: the streaming focus hopped up to 133 m behind the camera (c3lmb31).
+- The rest was the render's size: half the lines, enlarged. Native: tiles that turn sharp at once 4.55 -> 0.10 a metre,
+  the frame the same (c3lmb34); the default where the card has 20 GB.
+- Out, no gain: tex, fit, stay, few, desc, quiet, long, under, the spin floor, videos, gentle, ahead.
+- Against main (c3lmb37): 17.9 and 17.5 fps moving, detail 46-72 % up; the fast build from a profile.
+
+## 2026-12-17 C3RELEASE: the second release, v2026.12.17
+- The user, 2026-12-17: "create a release on github". Source 5d408df (main 2f2279f), the package named by it.
+- `Package.ps1` rewrites the libraries' paths (`--remap-path-prefix`): v2026.12.08's larp.exe held
+  the builder's account folder 233 times, this one none; the script refuses a larp.exe that names it.
+- Run c3release2 (the zip unpacked in a fresh folder, no arguments, no LARP_ variables, the cache
+  cache-bench): replacements usable=85 and 76, add-ons asked (none), 102,903 pipelines ready 3 min 8 s
+  after they were queued (8,837 made, all with their blob, 0 compiled; known=0: a new exe checks them all), the world,
+  suburbs-south, its own end, exit 0. WARN 3x Streamline's frame-timer reset. Not seen: the folder pickers.
+
 ## 2026-12-15 C3NORT r98: the runs of r94-r97, the default is 0xeba9 (bits 5, 7, 8, 15 adopted; 10 + 12 not)
 - Bathroom (c3nortroom95, bits 10 + 12, **off**): EV -2.88 -> -6.65, RT -6.52; its blind stays dark (24, RT 81).
 - Living room at noon (c3nortr97d, r97n, with 10 + 12 on), the table before the exposure: day load 8.1 -> 5.5, night load 2.7 -> 4.7, RT 4.74.

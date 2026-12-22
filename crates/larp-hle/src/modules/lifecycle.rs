@@ -201,6 +201,11 @@ extern "system" fn window_proc(
     if larp_gpu::alt_enter(hwnd, message, wparam, lparam) {
         return 0;
     }
+    // CGBJ C3BV: another display mode under the running title (a remote desktop's display, a cable): a run
+    // that has one does not count. The title is not told (it asks nothing).
+    if message == wm::WM_DISPLAYCHANGE {
+        tracing::info!("window: the display is now {}x{}", lparam & 0xFFFF, lparam >> 16 & 0xFFFF);
+    }
     // Mouse and keyboard (`gameinput::mnk`): buttons, the wheel, the cursor.
     if let Some(handled) = larp_gpu::window_input(hwnd, message, wparam, lparam) {
         return handled;

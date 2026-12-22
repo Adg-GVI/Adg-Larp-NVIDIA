@@ -24,6 +24,8 @@ macro_rules! api {
     };
 }
 
+mod background;
+mod apart; // CGBJ C3BV
 mod submitzones;
 // CGBJ C3SIXTY: the frame's time by thread, wait and card (`LARP_SIXTY`).
 pub mod sixty;
@@ -89,6 +91,7 @@ pub mod fgsettle; // CGBJ C3DLSS5 (C3LESSONS)
 pub mod ffx;
 pub mod fsr;
 mod fsrfg;
+mod xess; // CGBJ C3XEFG
 pub mod capture;
 pub mod console;
 pub mod copyback;
@@ -115,6 +118,10 @@ mod defer;
 mod passahead; // CGBJ C3DROPIT
 mod apitime; // CGBJ C3MAP
 pub mod itemorder; // CGBJ C3DROPIT
+mod weigh; // CGBJ C3BV
+pub use rt::tables_made; // CGBJ C3LMB
+pub use safecopy::named_counts; // CGBJ C3LMB
+pub mod lmbparts; // CGBJ C3LMB
 pub mod threadset; // CGBJ C3DROPIT
 mod host;
 mod windowwatch; // CGBJ C3NORT round 3
@@ -177,6 +184,16 @@ mod writers;
 
 pub use host::{alt_enter, ask_window_mode, on_every_report, on_failure, on_frame_thread, on_report, on_window_input, window_input};
 pub use hostmem::title_wc_heap;
+/// CGBJ C3LMB: the machine's memory in bytes.
+pub fn ram_total() -> Option<u64> {
+    host::physical_ram().map(|(total, _)| total)
+}
+pub use sampler::{points as sampler_points, second_bias as sampler_second_bias, second_biases as sampler_second_biases, slants, slants_asked, whole_bias};
+/// CGBJ C3LMB: the title's streaming pool: bytes in use, and its budget.
+pub fn pager_pool() -> Option<[u64; 2]> {
+    pager::pool()
+}
+pub mod poolroom; // CGBJ C3LMB
 pub use titleviews::title_memory_view;
 /// For the runtime's changes of mapping (`larp-hle` xmem): `f`, a call
 /// that maps (`unmap` false) or takes away (true) a view of title memory,

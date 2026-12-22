@@ -5,6 +5,19 @@ Rules for agents' conduct (lock, cleanup, tests on the card) are in `CLAUDE.md`.
 
 ## Direction
 
+### 2026-12-21 Detail is not traded for speed, nor speed for detail (the owner)
+- `lod_scale` is 2 by default (+6 ms in the city, c3lmb8); the frame time is won back elsewhere. The console's streaming
+  limits go by this PC's memory, with a floor of card memory and commit left free (c3lmb27). Goal: 30 fps and up without
+  stutter (1% and 0.1% lows), then 40 to 50. Evidence: topics/lmb-ports.md "Object distance", "The streaming budgets".
+
+### 2026-12-22 DLSS Quality with model M by default where the card has 20 GB (the owner: a lower render is fine if it looks good)
+- At 3440x1440 the model counts more than the size: K smears the road in motion, M keeps it (c3dlss2). 0.75 is a little sharper
+  but pops more (c3dlss3). No size changes the frame there. Evidence: topics/lmb-ports.md "The render's size", "The model".
+
+### 2026-12-21 The benchmark streams the world around its camera, every frame (the owner)
+- As in play, where the title's focus is the player's; quality is judged while moving, not after a landing.
+  Evidence: topics/benchmark-flight.md "The flight". (run c3lmb31)
+
 ### 2026-12-15 Ray tracing off: the default fixes are 0xeba9; C3NORT's rounds end here (the user)
 - Only bits a run showed acting on their fault are on. Bits 10 + 12 (the bathroom's daylight) stay off: with 5, 7, 8 and 15 on the
   doorway's trail comes back (3.2 %, RT 1.2; c3nort98walkc, walke). The target: big differences, not RT to the percent.
@@ -46,6 +59,8 @@ Rules for agents' conduct (lock, cleanup, tests on the card) are in `CLAUDE.md`.
   (c3ready1: -1.75 ms a frame, faster in all 6 passes, +-1.5). Off: `ready` (+0.12 on top) and the rest.
 - The crash recorder (`LARP_D3D12_DRED`) is off in play and runs; `-Extra 'LARP_D3D12_DRED=1'` for a
   removed device. Cuts compared inside one run: `Run-Bench -Cuts a,b,c -Windows`, `runlog.py windows`.
+- 2026-12-22, C3BV: `CUTS_DEFAULT` adds `bv`, bandaid's and vodka's ports (c3bv5: 52.4 -> 49.3 ms, p99 85 -> 75);
+  `boost` and `still` off ([bv-ports](topics/bv-ports.md)).
 
 ### 2026-12-06 Core 3's mod menu and F10 benchmark (the user)
 - Z-ROX's release wins (plus5); ours: the money rows, the benchmark. Owned add-ons: none by default (C3OWNED).
@@ -87,10 +102,13 @@ Rules for agents' conduct (lock, cleanup, tests on the card) are in `CLAUDE.md`.
 
 ## Safety of the PC
 
-### 2026-11-28 Never raise a thread's priority; lower only
-- Many of our threads above normal on a saturated CPU bluescreened the PC (0x10E
-  VIDEO_MEMORY_MANAGEMENT_INTERNAL, 2026-11-28 06:07): starved driver threads. Only the submitting
-  thread's long-standing ABOVE_NORMAL stays. Evidence: history/core1.md 2026-11-28. (unverified)
+### 2026-12-21 A thread's priority may be raised, as long as the PC does not crash (the owner)
+- In place of "never raise; lower only" (2026-11-28). What bluescreened the PC (0x10E
+  VIDEO_MEMORY_MANAGEMENT_INTERNAL, 2026-11-28 06:07, core 1) was about 30 helper threads of ours above
+  normal at once on a full processor, which starved the driver's: no whole pool of workers goes above
+  normal. A few threads, or any thread up to normal, may. Each raise is a cut's part of its own, and its
+  first run is read for a starved driver (`device-lost.txt`, WARN, ERROR and RAW kinds). Evidence:
+  history/core1.md 2026-11-28; topics/lmb-ports.md "The reading threads".
 
 ### 2026-12-01 Tests run on the card, filtered, ≤ 4 threads (the owner)
 - The RTX 5090 is the default adapter; WARP only with `VICTORY_WARP=1`. A full parallel suite on
@@ -127,25 +145,6 @@ Rules for agents' conduct (lock, cleanup, tests on the card) are in `CLAUDE.md`.
 - Core 2 uses BAR-style direct CPU writes into GPU-upload heaps for its arena instead (P0-1). (code arena.rs)
 - Evidence: history/core1.md 2026-11-29, 2026-11-30.
 
-## Core 1 defaults
-
-### 2026-11-29 Guard stripes, copy compare level 1, game time and the 30 fps unlock on
-- `VICTORY_GUARD_STRIPES` (stripes1: guard-lock waits 154-198 -> 13-41 ms a frame),
-  `VICTORY_COPY_COMPARE` level 1 (compare1 −1.08 ± 0.61), `VICTORY_GAME_TIME`, `VICTORY_UNLOCKED`.
-  Evidence: history/core1.md 2026-11-29 "Session (b)"; topics/core1-memory.md. (run stripes1)
-
-### 2026-11-30 Two-stage submission on (`VICTORY_SUBMIT_STAGES`)
-- Prepare k+1 while k is sent; nothing the title or card sees changes. abD4: submitting thread
-  −2.74 ms, frame −0.81. Evidence: topics/core1-submit.md, history/core1.md 2026-11-30. (run abD4)
-
-### 2026-11-27 Root constants on (`VICTORY_FSPX_CONSTANTS`, `0` off)
-- After the 0x1c8/0x1b8/mesh fixes the picture and frame time are the same as tables, with fewer
-  tables. Evidence: history/picture.md, history/descriptors.md 2026-11-27. (run constdefault)
-
-### 2026-12-01 Ray tracing on through the launcher (`VICTORY_BVH_BUILDER=1` in `Play-VIctory.cmd`; the code default is off)
-- 0 dropped passes, no device loss (rtdrops3, 9-10 fps); RT cores stages 1/2 on with it. Costs
-  ~28 ms a frame of CPU on core 1. Evidence: topics/ray-tracing.md, history/ray-tracing.md. (run rtdrops3)
-
 ## Core 2 defaults
 
 ### 2026-12-02 Core 2's thread lever defaults to `workers` (C2REC)
@@ -153,7 +152,8 @@ Rules for agents' conduct (lock, cleanup, tests on the card) are in `CLAUDE.md`.
   priority touched): R 33.8 against 38.4 as is (core2rec3), 35.6 against 38.9 (core2rec2), both
   in-run. `VICTORY_CORE2_LEVERS=none` turns it off.
 - The subrenders' `Sleep(1)`s at title+0x4b06 are the title's back-pressure (core2rec3: 178.7 of
-  181.7 segments wait for queue fences): they follow the chain; nothing to build.
+  181.7 segments wait for queue fences): they follow the chain. (More segments were never tested: 256
+  asked for, the title's 216 made. C3BV gives 384, [bv-ports](topics/bv-ports.md).)
 
 ### 2026-12-02 Runs are compared at the same world clock (C2CLK)
 - Each run autosaves into the user's save, so the next loads its end time (card 42 -> 72-107 ms at

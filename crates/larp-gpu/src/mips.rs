@@ -240,6 +240,9 @@
 //! store; levels detiled again that differ from what filled the found
 //! texture (`LARP_KEPT_CHECK`); no budget reported for the card.
 
+mod readpool; // CGBJ C3BV (cut `scratch`)
+pub use readpool::read_buffers;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -248,6 +251,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use crate::descriptor::View;
 use crate::texevents::{Hosted, Shape};
+use readpool::Memory;
 
 /// The bit every handle has set and no address has.
 pub const HANDLE: u64 = 1 << 62;
@@ -443,45 +447,6 @@ struct Buffer {
     /// With [`kept_check`], a read of a change answered from the store:
     /// what its bytes are compared with.
     check: Option<Box<Check>>,
-}
-
-/// A transient buffer's bytes, freed with the last reference to them: the
-/// map's, and one per storage request that names memory in them, from the
-/// request's enqueue to its end ([`Hold`]).
-struct Memory {
-    at: *mut u8,
-    len: usize,
-}
-
-// SAFETY: plain heap memory, written by the storage workers through their
-// requests' destinations (each request its own bytes) and read by the
-// detiling once every byte has landed.
-unsafe impl Send for Memory {}
-unsafe impl Sync for Memory {}
-
-impl Memory {
-    /// `len` zeroed bytes.
-    fn zeroed(len: usize) -> Arc<Memory> {
-        let at = Box::into_raw(vec![0u8; len].into_boxed_slice()).cast::<u8>();
-        Arc::new(Memory { at, len })
-    }
-
-    /// The bytes, to read.
-    ///
-    /// # Safety
-    /// Every byte has landed: no request writes them but one that brings
-    /// bytes already landed again (said, [`OUTSIDE`]).
-    unsafe fn bytes(&self) -> &[u8] {
-        // SAFETY: `zeroed`'s allocation, live while `self` is; the caller's.
-        unsafe { std::slice::from_raw_parts(self.at, self.len) }
-    }
-}
-
-impl Drop for Memory {
-    fn drop(&mut self) {
-        // SAFETY: the box `zeroed` made, freed only here.
-        drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(self.at, self.len)) });
-    }
 }
 
 /// What a storage request whose destination lies in a transient buffer
@@ -755,6 +720,8 @@ pub fn read_into(handle: u64, offset: u64, len: u64) -> *mut u8 {
     }
     add(READS, 1);
     add(READ_BYTES, len);
+    // (Before the module's lock is taken: readers and the submit thread wait for it.)
+    let memory = Memory::for_read(len as usize, crate::sixty::cut(crate::sixty::CUT_SCRATCH));
     with_mips(|m| {
         let mut check = None;
         let change = match mip_record(m, handle) {
@@ -806,7 +773,6 @@ pub fn read_into(handle: u64, offset: u64, len: u64) -> *mut u8 {
                 }
             }
         };
-        let memory = Memory::zeroed(len as usize);
         let at = memory.at;
         m.buffers.insert(
             at as usize,

@@ -36,7 +36,7 @@ Every cut is a word of `LARP_SIXTY_CUTS` (`sixty.rs`), so `Run-Bench -Passes N -
 and off inside one run; `sixty::cut_asked` says whether any pass uses it. Each part writes a line
 `c3dropit <name>:` every 5 s, whose `check=` must say ok; `runlog.py dropit <tag> [name]` gives their
 medians by pass. **On by default** (`sixty.rs` `CUTS_DEFAULT`): `pass quick slabs ahead order side wake
-denorm join bind locks stream audio tex level`. Off: `place`, `objplace`, `lean`, `sweep`, `waits`,
+denorm join bind locks stream audio tex level`, and `place` since C3BV. Off: `objplace`, `lean`, `sweep`, `waits`,
 `rtwaits`, `ready`.
 `LARP_SIXTY_CUTS=marks+feed+jobs+runs+long+pace+picture` runs without any port.
 
@@ -47,7 +47,7 @@ denorm join bind locks stream audio tex level`. Off: `place`, `objplace`, `lean`
 | `slabs` | `copies` | `copyslab.rs`, `onemaker.rs` | 512 MB on the card at most (theirs 1024), 256 MB in the PC's memory |
 | `ahead` | `copies` | `bufahead.rs`, `heapahead.rs` | A copy waits in a table of its own until the first ask, so one let go was never used; at most one empty heap a kind (theirs grew 100-120 MB a minute) |
 | `sweep` | `copies` | `host.rs` | - |
-| `place`, `objplace` | `place` | `heapfeed/place.rs`, `host/mapped.rs`; `shadow/objdirect.rs` | Stripes of 4 KiB; a write under way holds its range, so two threads announcing the same bytes cannot leave the older ones |
+| `place`, `objplace` | `place` | `heapfeed/place.rs`, `host/mapped.rs`; `shadow/objdirect.rs` | Rewritten without a lock by C3BV: [bv-ports.md](bv-ports.md) "The fed heap written in place". `objplace` as it was |
 | `lean` | `lean` | `host/lean.rs`, `heapfeed/takewait.rs` | - |
 | `order` | `order` | `larp-gpu` `itemorder.rs`, `subrender/order.rs` | Weights are each item's own processor time, not a table; an item whose body waits for others keeps its place |
 | `side`, `wake`, `denorm` | the same names | `threadset.rs` | `side` takes the `larp-rec-N` companions too |
@@ -77,9 +77,10 @@ Read in github.com/larpalpatin/LarpCeption at a521335, GPL-3.0-or-later.
 - **Differs from theirs:** weights are this run's own; slot 90, whose body waits for such jobs, never
   goes ahead, nor does one whose body waited 0.5 ms in its last 512 runs; their first eight takes of a batch
   are left as they are, ours follow the rule from the first (`order` has sorted them).
-- **Command memory:** items share 11 segments of 256 KiB past what each has by its place; one waits at
-  title+0x4d9f49c when they are gone and gives its own back only once every earlier item is submitted
-  (`FUN_1400049b0`, `FUN_1407d1550`). So nothing goes ahead with under 4 left (`least_spare=`, `short=`).
+- **Command memory:** of the title's 216 pages of 128 KiB items share 46 past what each has by its place
+  (384 pages now, [bv-ports.md](bv-ports.md) "The frame ring"); one waits at title+0x4d9f49c when they are
+  gone and gives its own back only once every earlier item is submitted (`FUN_1400049b0`, `FUN_1407d1550`).
+  So nothing goes ahead with under 4 left (`least_spare=`, `short=`).
 - **`level`:** with `jobs`, the title's job workers run at normal, not below it; the title's own is 2.
 - **Measured** (c3ready1: suburbs-south, 7 passes, the state changed every 5 s, passes 2-7 judged, window
   in front throughout; `runlog.py windows`): against the default set, `level` -1.75 ms a frame (+-0.96),
@@ -123,9 +124,9 @@ jump. It acts in every pass, so it shows only between runs.
 
 Rules that follow:
 
-- **`place` or `objplace` in any pass changes every pass of that run:** the fed heap, or the buffer
-  objects, then lie in mapped card memory throughout, and the objects bypass the slabs. Judge them in a
-  run of their own.
+- **`objplace` in any pass changes every pass of that run:** the buffer objects then lie in mapped card
+  memory throughout and bypass the slabs. Judge it in a run of its own. (`place` maps the fed heap for the
+  whole run too; the feed under its lock costs the same there, 0.12 us an announcement in c3bv2 and c3bv5.)
 - **`slabs`, `ahead` and `tex` act at first makings,** and what one pass makes stays for the next: judge
   them by the cost a making in their lines, not by frame time at one spot.
 - **`waits` is judged by list, queue and frame card time,** not by the zones: a zone's stamp stands before
@@ -281,3 +282,17 @@ larpalpatin (4, 5, join wake), cnf-extras (2, buffer and heap ahead), Nipeno (3)
 (barriers), GIMZZY (the thread set), DriifterSelf (cell cache), muffincobra (textures early), aptenstudio
 (read handles), DelusionFix (lock-free checks), SomeRandomGame (submit lean), gamingwithhomie (copy
 memo, real FFT).
+
+## Compute handed to draws (core 3, `barriers/chain.rs` `hands_over`)
+
+- On the console a barrier waits for whole pipeline stages, whatever resource it names (the GDK's enhanced barriers page).
+  So where a pass goes from compute to a target or a depth buffer the title may name the textures alone, and count on it for
+  the buffers the compute wrote. The host orders what is named, and the draws behind read them too early.
+- Seen in the far windows: CS_DistanceWindowEmissivesCulling (a1f6cdf8874960a9) counts the windows in view into two indirect
+  records; the title's call behind it names a G-buffer texture and the depth buffer; VS_DistantWindowEmissivesDeferred
+  (81749e9de9a48b7b) then drew 0 windows, while the colour pass, much later in the frame, drew all.
+- Such a call gets one global entry beside its own (`HANDOVER`: compute's writes, to shading and indirect arguments), if the
+  list dispatched since its last global entry for compute's writes. About 17 a frame, none an extra `Barrier` call.
+- `LARP_HANDOVER`: on (the default), `off`, `alternate:<seconds>`. The log's line "compute handed to draws" counts both.
+  A wait recorded after the title's call came too late (run nightwin2): the entry has to be in it.
+  (run nightwin4; test a_call_of_textures_alone_hands_the_buffers_over)

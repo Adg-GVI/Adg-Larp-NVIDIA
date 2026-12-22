@@ -405,6 +405,59 @@ fn blank(pads: &mut [Option<PadState>; PADS], keys: &mut Vec<KeyState>, stand_in
     *stand_in = PadState::default();
 }
 
+/// CGBJ C3FPV: the pads and keys through `larp-fpv`: all pads as one go in, and what it changed
+/// is changed on them (what it adds, on the first).
+#[cfg(windows)]
+fn through_fpv(
+    pads: &mut [Option<PadState>; PADS],
+    keys: &mut Vec<KeyState>,
+    stand_in: &mut PadState,
+    pad_in_use: bool,
+) -> larp_fpv::input::Step {
+    use larp_fpv::input::Pad;
+    let all = pads.iter().flatten().copied().reduce(merged);
+    let before = all.map(|p| Pad {
+        buttons: p.buttons,
+        left_trigger: p.left_trigger,
+        right_trigger: p.right_trigger,
+        left_x: p.left_x,
+        left_y: p.left_y,
+    });
+    let vks: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
+    let step = larp_fpv::input::step(before, &vks, pad_in_use, Instant::now());
+    if let (Some(before), Some(after)) = (before, step.pad)
+        && before != after
+    {
+        for (i, pad) in pads.iter_mut().flatten().enumerate() {
+            let put = |to: &mut f32, was: f32, is: f32| {
+                if was != is {
+                    *to = if i == 0 { is } else { 0.0 };
+                }
+            };
+            put(&mut pad.left_trigger, before.left_trigger, after.left_trigger);
+            put(&mut pad.right_trigger, before.right_trigger, after.right_trigger);
+            put(&mut pad.left_x, before.left_x, after.left_x);
+            put(&mut pad.left_y, before.left_y, after.left_y);
+            pad.buttons &= after.buttons;
+            if i == 0 {
+                pad.buttons |= after.buttons & !before.buttons;
+            }
+        }
+    }
+    if step.menu {
+        keys.clear();
+        *stand_in = PadState::default();
+        for pad in pads.iter_mut().flatten() {
+            *pad = PadState::default();
+        }
+    }
+    keys.retain(|k| !step.strip.contains(&k.virtual_key));
+    if let Some(vk) = step.tap {
+        keys.push(host::key_state(vk));
+    }
+    step
+}
+
 /// Esc held this long, with our window in front, asks a benchmark to stop.
 const ABORT_HOLD: Duration = Duration::from_secs(2);
 
@@ -591,10 +644,25 @@ impl Hub {
         if held != 0 {
             stand_in = PadState::default();
         }
+        // CGBJ C3FPV: the manual gears, the mirrors, the gauges' menu (docs/topics/fpv.md), unless
+        // something above has the input.
+        #[cfg(windows)]
+        let fpv = {
+            larp_fpv::hide(blocking);
+            if blocking || ours || held != 0 {
+                larp_fpv::input::close_menu();
+                larp_fpv::input::Step::default()
+            } else {
+                through_fpv(&mut pads, &mut keys, &mut stand_in, larp_controls::pad_in_use())
+            }
+        };
+        #[cfg(not(windows))]
+        let fpv = larp_fpv::input::Step::default();
+        larp_controls::set_pointer(fpv.menu);
         // The controls: no key or mouse while a benchmark or our menu has the
         // input; with the trainer's menu open the keys are its.
-        larp_controls::set_held(blocking || ours);
-        larp_controls::set_keys_away(held != 0);
+        larp_controls::set_held(blocking || ours || fpv.menu);
+        larp_controls::set_keys_away(held != 0 || fpv.aiming);
         stand_in.buttons &= !GUIDE;
         let events = self
             .state()
@@ -2360,6 +2428,8 @@ mod host {
                     k if k.len() >= 2 && k.starts_with(['F', 'f']) && k[1..].parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)) => {
                         0x6F + k[1..].parse::<u8>().unwrap_or(1)
                     }
+                    // CGBJ C3FPV: any other by its virtual key (`0xDB`).
+                    k if k.starts_with("0x") => u8::from_str_radix(&k[2..], 16).ok()?,
                     k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => {
                         k.as_bytes()[0].to_ascii_uppercase()
                     }

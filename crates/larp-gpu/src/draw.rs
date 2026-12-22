@@ -451,7 +451,7 @@ pub(crate) struct State {
     /// The host copies those recordings named (whether the index buffer's,
     /// the copy, the address and bytes asked): a draw that records nothing
     /// again still notes its use of each ([`crate::shadow::Shadow::used_by`]).
-    input_copies: Vec<(bool, std::sync::Arc<crate::shadow::Shadow>, u64, u64)>,
+    input_copies: Vec<(bool, Copied, u64, u64)>,
     /// CGBJ C3SKIP: per kind (graphics, compute), what the title set since
     /// that kind's last bind ([`Rebind`]).
     rebind: [Rebind; 2],
@@ -502,9 +502,31 @@ const BIND_PART_NAMES: [&str; 7] = ["sets", "checks", "tables", "memory", "user"
 
 /// The cycles since `mark` to part `part` of kind `k`'s bind; `mark` now.
 fn bind_part(k: usize, part: usize, mark: &mut u64) {
+    let scale = METERED.get();
+    if scale == 0 {
+        return;
+    }
     let now = crate::host::send_tsc();
-    bind_sum(BindSum::Part(k, part), now.wrapping_sub(*mark));
+    bind_sum(BindSum::Part(k, part), now.wrapping_sub(*mark) * u64::from(scale));
     *mark = now;
+}
+thread_local! {
+    /// CGBJ C3LMB: what this bind's times and table counts stand for: one
+    /// bind, or, timed at one in [`crate::lmbparts::EVERY`] (the part
+    /// `meter`), so many; 0 at the binds between. Then the count to the next.
+    static METERED: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
+    static METER_AT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+/// A bind begins: whether its parts are timed ([`METERED`]).
+#[inline]
+fn meter_bind() {
+    if !crate::lmbparts::on(crate::lmbparts::METER) {
+        METERED.set(1);
+        return;
+    }
+    let at = METER_AT.get();
+    METER_AT.set(if at + 1 >= crate::lmbparts::EVERY { 0 } else { at + 1 });
+    METERED.set(if at == 0 { crate::lmbparts::EVERY } else { 0 });
 }
 static DISPATCH_CYCLES: AtomicU64 = AtomicU64::new(0);
 
@@ -676,12 +698,20 @@ thread_local! {
 }
 
 fn tables_add(i: usize, by: u64) {
+    let scale = METERED.get();
+    if scale == 0 {
+        return;
+    }
+    let by = by * u64::from(scale);
     let k = TABLE_K.get();
     TABLE_LOCAL.with_borrow_mut(|(a, _)| a[k][i] += by);
 }
 
 /// The cycles since `mark` to place `part`; `mark` now.
 fn tables_part(part: usize, mark: &mut u64) {
+    if METERED.get() == 0 {
+        return;
+    }
     let now = crate::host::send_tsc();
     tables_add(part, now.wrapping_sub(*mark));
     *mark = now;
@@ -839,6 +869,25 @@ impl Asker {
     }
 }
 
+/// CGBJ C3LMB: a host copy as [`Memo::find`] gives it. The fed heap's is
+/// lent: it stands for the run ([`crate::heapfeed::copy_holding`]), and a
+/// count of it is one word that every recording thread wrote twice for each
+/// constant, vertex, index and root view a draw names.
+enum Copied {
+    Fed(&'static std::sync::Arc<crate::shadow::Shadow>),
+    Own(std::sync::Arc<crate::shadow::Shadow>),
+}
+impl std::ops::Deref for Copied {
+    type Target = std::sync::Arc<crate::shadow::Shadow>;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Copied::Fed(copy) => copy,
+            Copied::Own(copy) => copy,
+        }
+    }
+}
+
 /// Slots of a [`Memo`].
 const MEMO_SLOTS: usize = 64;
 
@@ -861,6 +910,10 @@ struct Memo {
     /// The count of changes and the frame the answers were given at.
     seq: u64,
     frame: u64,
+    /// CGBJ C3BV (cut `spans`): the answers kept by the span they hold for,
+    /// emptied with those above, and what the asks came to.
+    spans: spans::Spans<std::sync::Arc<crate::shadow::Shadow>>,
+    sums: spans::Sums,
     /// CGBJ C3DROPIT: the refreshes the list was asked (they go by the
     /// list's own key, not with the answers).
     asked: crate::bindfast::Refreshes,
@@ -872,16 +925,15 @@ impl Memo {
             self.slots.iter_mut().for_each(|s| *s = None);
             self.filled = 0;
         }
+        self.spans.clear();
     }
 
     /// The copy `crate::shadow::find(address, len)` gives now: kept, or
     /// found and kept.
     #[track_caller]
-    fn find(&mut self, address: u64, len: u64, asker: Asker) -> Option<std::sync::Arc<crate::shadow::Shadow>> {
+    fn find(&mut self, address: u64, len: u64, asker: Asker) -> Option<Copied> {
         #[cfg(feature = "diagnostics")]
         use crate::descriptor::host::drawstat;
-        #[cfg(not(feature = "diagnostics"))]
-        let _ = asker;
         // Bytes of the fed heap: its one copy, which every title buffer in
         // the heap answers with and no change replaces
         // (`crate::descriptor::host::fed_bytes`): no lookup, nothing kept.
@@ -902,7 +954,7 @@ impl Memo {
                     fresh.as_ref().map(|f| (f, address, len)),
                 );
             }
-            return Some(fed.clone());
+            return Some(if crate::lmbparts::on(crate::lmbparts::FED) { Copied::Fed(fed) } else { Copied::Own(fed.clone()) });
         }
         // Before the find: a change it does not see moves the count after.
         let seq = crate::descriptor::stage::seq();
@@ -937,8 +989,25 @@ impl Memo {
                 );
             }
             shadow.used_again();
-            return Some(shadow.clone());
+            self.sums.kept += 1;
+            return Some(Copied::Own(shadow.clone()));
         }
+        // CGBJ C3BV: by the span of an answer before (no piece's: those are
+        // answered ahead of the table; never a window's copy, whose use
+        // would be noted).
+        let by_span = spans::on();
+        if by_span
+            && let Some(end) = address.checked_add(len.max(1))
+            && !crate::pieces::holds(address, len)
+            && let Some(shadow) = self.spans.find(address, end)
+        {
+            self.sums.spans += 1;
+            if plain::checked() {
+                self.sums.check(shadow, address, len, seq);
+            }
+            return Some(Copied::Own(shadow.clone()));
+        }
+        self.sums.asked(address, len, asker);
         #[cfg(feature = "diagnostics")]
         drawstat::add(
             match asker {
@@ -947,14 +1016,24 @@ impl Memo {
             },
             1,
         );
-        let found = crate::shadow::find(address, len);
+        let found = if by_span {
+            match crate::shadow::find_spanned(address, len) {
+                Some((shadow, Some(span))) => {
+                    self.spans.keep(span, shadow.clone());
+                    return Some(Copied::Own(shadow));
+                }
+                found => found.map(|(shadow, _)| shadow),
+            }
+        } else {
+            crate::shadow::find(address, len)
+        };
         if let Some(shadow) = &found {
             if self.slots[i].is_none() {
                 self.filled += 1;
             }
             self.slots[i] = Some((address, len, shadow.clone()));
         }
-        found
+        found.map(Copied::Own)
     }
 }
 
@@ -1108,6 +1187,7 @@ impl State {
     /// reads slots others may have taken (logged once).
     pub(crate) fn tables_done(&mut self) {
         self.memo.clear();
+        self.memo.sums.tell();
         self.input_vertex = None;
         self.input_index = None;
         self.input_copies.clear();
@@ -1364,6 +1444,7 @@ impl Own {
 /// An entry of a list ([`State::list_entry`]): its word, whether its
 /// memory's work is owed again at its next use, how long the work done
 /// stands, and what the word is.
+#[derive(Clone, Copy)]
 struct Entry {
     word: u32,
     owed: bool,
@@ -2099,6 +2180,15 @@ impl Picks {
 
 /// CGBJ C3DROPIT: the heap pass's ask under one lock, its holds as one shared set.
 pub(crate) mod heapquick;
+/// CGBJ C3BV: the entries and lists a bind has nothing to do for.
+mod plain;
+mod spans;
+
+/// CGBJ C3BV: the lines of the cuts of the binds, where the run asks for them.
+pub(crate) fn cuts_begin() {
+    plain::begin();
+    spans::begin();
+}
 
 /// Per host heap, what its passes keep ([`State::heap_pass`]).
 static HEAP_PICKS: std::sync::Mutex<Option<std::collections::HashMap<usize, Picks>>> = std::sync::Mutex::new(None);
@@ -2227,7 +2317,7 @@ fn view_bias(
     roots: &[Root],
     blocks: &[UploadBlock],
     slot: u8,
-    find: impl FnOnce(u64) -> Option<std::sync::Arc<crate::shadow::Shadow>>,
+    find: impl FnOnce(u64) -> Option<Copied>,
 ) -> u32 {
     let Some(&Root::View(address, _)) = roots.get(usize::from(slot)) else {
         return 0;
@@ -2584,6 +2674,7 @@ impl State {
         *part = 0;
         scratch.clear();
         memo.clear();
+        memo.sums.tell();
         *input_vertex = None;
         *input_index = None;
         input_copies.clear();
@@ -3163,7 +3254,7 @@ impl State {
         if kind == USER_VIEW_BIAS {
             // ([`view_bias`]; a bind takes it with the list's memo,
             // `State::bind`.)
-            return view_bias(self.roots_ref(compute), &self.upload_blocks, slot, |a| crate::shadow::find(a, 1));
+            return view_bias(self.roots_ref(compute), &self.upload_blocks, slot, |a| crate::shadow::find(a, 1).map(Copied::Own));
         }
         if kind.wrapping_sub(larp_shader::emit::sites::USER_RTAS) < u32::from(larp_shader::emit::sites::RTAS_VIEWS) {
             // The host structure view a ray query traces (`bind` binds it); the shader
@@ -3443,6 +3534,7 @@ impl State {
         // the same pipeline (c3skip1: never nothing, so no bind is left out)
         // and the bind's time by part, for the `rebind` line.
         let k = usize::from(compute);
+        meter_bind(); // CGBJ C3LMB
         let _timer = BindTimer(crate::host::send_tsc(), k);
         let mut mark = crate::host::send_tsc();
         let pso = p.pso.as_raw() as usize;
@@ -3514,8 +3606,15 @@ impl State {
             }
         }
         bind_part(k, 0, &mut mark); // CGBJ C3SKIP: heaps, root signature, pipeline
+        let near = crate::sixty::cut(crate::sixty::CUT_NEAR);
         for stage in &p.stages {
-            let t = stage.translated();
+            // CGBJ C3BV: read beside the stage, or of the translation, which says the same.
+            let (stores, stores_by_address, user_data) = if near {
+                (stage.near.stores, stage.near.stores_by_address, &stage.near.user_data[..])
+            } else {
+                let t = stage.translated();
+                (t.stores, t.stores_by_address, &t.host.user_data[..])
+            };
             let plan = &stage.plan;
             // Diagnostics, with the fed heap's check: what the stage's roots
             // and tables ask of the fed heap is this program's.
@@ -3558,7 +3657,7 @@ impl State {
             if plan.memory && !plan.structures && !nort {
                 crate::rt::walks_unbuilt(&stage.shader.hash);
             }
-            STORES.set(t.stores);
+            STORES.set(stores);
             #[cfg(feature = "diagnostics")]
             crate::nullviews::begin();
             // A stage that reads a view descriptor through a table reads
@@ -3567,7 +3666,7 @@ impl State {
             made.clear();
             bind_part(k, 1, &mut mark); // the stage's checks
             let list_view = if plan.lists {
-                match self.table_lists(list, t, plan, compute, &mut made) {
+                match self.table_lists(list, stage, plan, compute, &mut made) {
                     Some(view) => Some(view),
                     None => {
                         made.clear();
@@ -3596,13 +3695,13 @@ impl State {
             bind_part(k, 2, &mut mark); // the tables' lists
             // What the shader stores through root views and raw addresses is
             // copied back into title memory afterwards.
-            let writes = t.stores;
+            let writes = stores;
             // Title memory by address: what the shader finds it by.
             let memory = if plan.memory {
                 // A shader that stores only through its views declares no copy of title memory
                 // by address written (every one was, each list: GBs a frame compared on the
                 // CPU).
-                let writes = writes && t.stores_by_address;
+                let writes = writes && stores_by_address;
                 let Some(ready) = self.memory_ready(list, compute, writes) else {
                     once!("draw: dropped, its shader reads title memory by address and no view heap holds its views");
                     return false;
@@ -3616,7 +3715,7 @@ impl State {
                 let mut values = std::mem::take(&mut self.scratch.values);
                 values.clear();
                 values.resize(dwords as usize, 0);
-                for u in &t.host.user_data {
+                for u in user_data {
                     if u.root == RootType::Other(larp_shader::emit::USER_VIEW_BIAS) {
                         let roots = if compute { &self.compute } else { &self.graphics };
                         values[u.index as usize] = view_bias(roots, &self.upload_blocks, u.slot, |a| {
@@ -4805,6 +4904,7 @@ impl State {
         #[cfg(feature = "diagnostics")]
         self.note_views(list, true, None);
         bind_sum(BindSum::Dispatched, 1);
+        crate::sixty::items::dispatched(); // CGBJ C3LMB
     }
 
     /// With the pass recorder on (`crate::passrec`), before an execution of
@@ -5079,7 +5179,7 @@ impl State {
                 label: name.clone(),
                 address: *address,
                 // A view of unknown length: its first 128 bytes.
-                len: len.unwrap_or(128).min(crate::capture::BYTES_SLOT),
+                len: len.unwrap_or(128).min(crate::capture::bytes_most()),
                 note: len.map(|l| format!("view {l:#x}")).unwrap_or_default(),
                 host: host.clone(),
             })
@@ -5653,6 +5753,7 @@ impl State {
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
             bind_sum(BindSum::Drawn, 1);
+            crate::sixty::items::drew(); // CGBJ C3LMB
         }
         self.queried(list, ran);
         if !ran {
@@ -5751,7 +5852,7 @@ impl State {
     fn table_lists(
         &mut self,
         list: &HostList,
-        t: &crate::pipeline::Translated,
+        stage: &crate::pipeline::host::Stage,
         plan: &crate::pipeline::host::Plan,
         compute: bool,
         made: &mut Vec<(u8, u32)>,
@@ -5766,7 +5867,7 @@ impl State {
         words.clear();
         starts.clear();
         let lists = (&mut words, &mut starts, &mut selected);
-        let handle = self.stage_lists(list, t, plan, compute, made, lists);
+        let handle = self.stage_lists(list, stage, plan, compute, made, lists);
         self.scratch.words = words;
         self.scratch.starts = starts;
         self.scratch.selected = selected;
@@ -5796,7 +5897,7 @@ impl State {
     fn stage_lists(
         &mut self,
         list: &HostList,
-        t: &crate::pipeline::Translated,
+        stage: &crate::pipeline::host::Stage,
         plan: &crate::pipeline::host::Plan,
         compute: bool,
         made: &mut Vec<(u8, u32)>,
@@ -5807,7 +5908,7 @@ impl State {
         // CGBJ C3RECALL: the tables part by place, for the `table lists` line.
         TABLE_K.set(usize::from(compute));
         tables_add(TC_CALLS, 1);
-        let mut tm = crate::host::send_tsc();
+        let mut tm = if METERED.get() == 0 { 0 } else { crate::host::send_tsc() };
         let Some(heap) = (match self.heaps[0] {
             0 => None,
             h => Some(crate::descriptor::heap(h as This)),
@@ -5838,13 +5939,16 @@ impl State {
                 objects: self.seen.objects_emptied,
             }
         };
-        if !t.host.half_views.is_empty() {
+        if stage.near.halves {
             crate::halves::add(crate::halves::N::Binds, 1);
         }
         tables_part(TP_PRE, &mut tm); // CGBJ C3RECALL
         // CGBJ C3SIXTY round 7: one vector for every table's `viewed` (it
         // goes back to the scratch at the end; an early return drops it).
         let mut viewed = std::mem::take(&mut self.scratch.viewed);
+        // CGBJ C3BV: whether this bind goes by `plain`, and what it counts.
+        let plain_way = plain::on();
+        let mut sums = plain::Sums::default();
         for table_plan in &plan.tables {
             let slot = table_plan.slot;
             let Some(&Root::Table(table)) = self.roots_ref(compute).get(usize::from(slot)) else {
@@ -5908,12 +6012,36 @@ impl State {
                 &selected[..]
             };
             let reads = Reads { named: &table_plan.named, bits: &table_plan.named_bits, picks };
-            let lent = self.lent.take().unwrap_or_default();
-            let mut built = std::mem::replace(self.built_mut(compute, at), lent);
-            let stood = self.stand(list, host, heap, heap_key, staged_here, (table, first, described), now, reads, &mut built);
-            self.lent = Some(std::mem::replace(self.built_mut(compute, at), built));
-            tables_part(if STAND_BUILT.get() { TP_BUILD } else { TP_STOOD }, &mut tm); // CGBJ C3RECALL
-            stood?;
+            // CGBJ C3BV: a list that stands and owes this stage nothing is
+            // read where it lies (with the check it is lent out too).
+            let idle = if plain_way { self.idle(list, heap_key, (compute, at, described), now, reads) } else { None };
+            if let Some(owed) = idle
+                && !plain::checked()
+            {
+                use crate::tablefill::{self, N};
+                // (What `stand` counts of such a list.)
+                tablefill::add(N::Found, 1);
+                if owed == 0 {
+                    tablefill::add(N::Skipped, 1);
+                }
+                tables_add(TC_STOOD, 1);
+                sums.idle += 1;
+                tables_part(TP_STOOD, &mut tm);
+            } else {
+                let lent = self.lent.take().unwrap_or_default();
+                let mut built = std::mem::replace(self.built_mut(compute, at), lent);
+                let place = (built.chunk, built.offset, built.owed);
+                let by_plain = plain_way.then_some(&mut sums);
+                let stood =
+                    self.stand(list, host, heap, heap_key, staged_here, (table, first, described), now, reads, by_plain, &mut built);
+                if idle.is_some() {
+                    sums.idle_checked(!STAND_BUILT.get() && place == (built.chunk, built.offset, built.owed));
+                }
+                self.lent = Some(std::mem::replace(self.built_mut(compute, at), built));
+                sums.lent += u32::from(!STAND_BUILT.get());
+                tables_part(if STAND_BUILT.get() { TP_BUILD } else { TP_STOOD }, &mut tm); // CGBJ C3RECALL
+                stood?;
+            }
             let reach = (table_plan.named.len() as u32).max(picks.last().map_or(0, |&k| k + 1));
             // The entries at which the shader is shown the unsigned twin of
             // a 16-bit float or signed view (`crate::halves`).
@@ -6005,6 +6133,7 @@ impl State {
                     if word.is_some_and(|w| w & larp_shader::emit::CONSTANTS_IN_HEAP != 0)
                         && let Some(View::Constant(address, size)) = crate::descriptor::view(table + k as u64 * 32)
                     {
+                        let t = stage.translated();
                         let place = (std::ptr::from_ref(t) as usize, slot, dword);
                         crate::constcheck::read_past(place, address, size, end, computed, || program_of(self.pipeline, t));
                     }
@@ -6012,6 +6141,9 @@ impl State {
             }
         }
         self.scratch.viewed = viewed;
+        if plain_way {
+            plain::add(&sums); // CGBJ C3BV
+        }
         tables_part(TP_OWN, &mut tm); // CGBJ C3RECALL
         // A stage that reads no view table here still reads its view.
         let lone = starts.is_empty();
@@ -6072,7 +6204,7 @@ impl State {
                     Source::Table(table) => &self.built_ref(compute, table).words,
                     Source::Own(start) => &words[start..start + p.len],
                 };
-                crate::shows::listed(list_words, |slot| host.cpu(slot).ptr, || program_of(self.pipeline, t));
+                crate::shows::listed(list_words, |slot| host.cpu(slot).ptr, || program_of(self.pipeline, stage.translated()));
             }
         }
         let view = match self.list_views.get(&(heap_key, target)) {
@@ -6105,6 +6237,9 @@ impl State {
     /// is read. None (and the list not made) if the description gives no
     /// layout, an entry needs a single slot and none is free, or there is no
     /// scratch memory.
+    ///
+    /// CGBJ C3BV: with `by_plain` (what it counts) an entry of a transient
+    /// table is found by [`plain::named`] where that finds it.
     #[allow(clippy::too_many_arguments)]
     fn stand(
         &mut self,
@@ -6116,6 +6251,7 @@ impl State {
         (table, first, described): (u64, u32, Described),
         now: Counts,
         reads: Reads<'_>,
+        by_plain: Option<&mut plain::Sums>,
         built: &mut Built,
     ) -> Option<()> {
         use crate::tablefill::{self, N};
@@ -6182,6 +6318,11 @@ impl State {
             // draws recorded before read that list where it lies).
             let mut changed = !from_before;
             let (mut carried, mut next_bytes) = (0u64, 0);
+            // CGBJ C3BV: not of a persistent table, which may be written
+            // meanwhile; its slots, bytes and constants, and the entries
+            // the other way finds.
+            let mut by_plain = by_plain.filter(|_| layout != 0);
+            let (mut plainly, mut others) = ([0u32; 3], 0u32);
             built.found.clear();
             if from_before {
                 built.found.resize(built.words.len().div_ceil(64), 0);
@@ -6228,31 +6369,79 @@ impl State {
                 if from_before {
                     built.found[k as usize / 64] |= 1 << (k % 64);
                 }
-                let t0 = crate::host::send_tsc(); // CGBJ C3RECALL
-                ENTRY_PATH.set(EP_OTHER);
-                let entry = match title(k).and_then(|_| bytes_word(list, host, handle(k))) {
-                    Some(word) => {
-                        built.bytes.push(k);
-                        tables_add(TC_BYTES, 1);
-                        ENTRY_PATH.set(EP_BYTES);
-                        Entry { word, owed: false, lasts: Lasts::List, own: Own::Place }
+                let timed = METERED.get() != 0;
+                let t0 = if timed { crate::host::send_tsc() } else { 0 }; // CGBJ C3RECALL
+                // CGBJ C3BV: an entry the list has only to name.
+                let checked = by_plain.is_some() && plain::checked();
+                let moved = if checked { crate::descriptor::stage::moved() } else { 0 };
+                let here = match (&mut by_plain, &record) {
+                    (Some(sums), Some(record)) => {
+                        plain::named(list, host, record, (entry_kind(e), staged_here, &self.live), sums)
                     }
-                    None => {
-                        tables_add(TC_LISTED, 1);
-                        self.list_entry(list, title(k), host, heap_key, staged_here, handle(k), entry_kind(e), reads.has(k), kept)?
+                    _ => None,
+                };
+                let entry = match here {
+                    Some(here) if !checked => {
+                        plainly[match here.path {
+                            EP_BYTES => {
+                                built.bytes.push(k);
+                                1
+                            }
+                            EP_CONSTANTS => 2,
+                            _ => 0,
+                        }] += 1;
+                        if timed {
+                            ENTRY_PATH.set(here.path);
+                        }
+                        here.entry
+                    }
+                    here => {
+                        others += u32::from(here.is_none());
+                        ENTRY_PATH.set(EP_OTHER);
+                        let other = match title(k).and_then(|_| bytes_word(list, host, handle(k))) {
+                            Some(word) => {
+                                built.bytes.push(k);
+                                tables_add(TC_BYTES, 1);
+                                ENTRY_PATH.set(EP_BYTES);
+                                Entry { word, owed: false, lasts: Lasts::List, own: Own::Place }
+                            }
+                            None => {
+                                tables_add(TC_LISTED, 1);
+                                self.list_entry(list, title(k), host, heap_key, staged_here, handle(k), entry_kind(e), reads.has(k), kept)?
+                            }
+                        };
+                        match (&mut by_plain, &record) {
+                            (Some(sums), Some(record)) if here.is_some() => plain::compare(here, other, moved, sums, |sums| {
+                                plain::named(list, host, record, (entry_kind(e), staged_here, &self.live), sums)
+                            }),
+                            _ => other,
+                        }
                     }
                 };
-                let cycles = crate::host::send_tsc().wrapping_sub(t0);
-                tables_add(T_ENTRY_CYCLES, cycles);
-                // CGBJ C3PATHS: by the path that found it.
-                let path = usize::from(ENTRY_PATH.get());
-                tables_add(T_PATHS + 2 * path, 1);
-                tables_add(T_PATHS + 2 * path + 1, cycles);
+                if timed {
+                    let cycles = crate::host::send_tsc().wrapping_sub(t0);
+                    tables_add(T_ENTRY_CYCLES, cycles);
+                    // CGBJ C3PATHS: by the path that found it.
+                    let path = usize::from(ENTRY_PATH.get());
+                    tables_add(T_PATHS + 2 * path, 1);
+                    tables_add(T_PATHS + 2 * path + 1, cycles);
+                }
                 changed |= entry.word != built.words[k as usize];
                 built.words[k as usize] = entry.word;
                 built.at[k as usize] = i as u16 + 1;
                 built.records[i] = record;
                 built.entries[i] = walked(e, &entry);
+            }
+            // CGBJ C3BV: (counted as the other way counts each.)
+            if let Some(sums) = by_plain {
+                let [slots, bytes, constants] = plainly;
+                (sums.slots, sums.bytes, sums.constants) = (sums.slots + slots, sums.bytes + bytes, sums.constants + constants);
+                sums.other += others;
+                tables_add(TC_LISTED, u64::from(slots + constants));
+                tables_add(TC_BYTES, u64::from(bytes));
+                if constants > 0 {
+                    bind_sum(BindSum::ConstantsInPlace, u64::from(constants));
+                }
             }
             built.owe();
             if changed {
@@ -6381,6 +6570,35 @@ impl State {
             tablefill::add(N::WorkedEntries, worked);
         }
         Some(())
+    }
+
+    /// CGBJ C3BV: how many entries the list at `at`, of a table `described`
+    /// so, is owed, if [`State::stand`] would find that it stands under the
+    /// counts `now` and has nothing to do for a stage that reads `reads`:
+    /// what that looks at, in place. None: it is to be asked.
+    fn idle(
+        &self,
+        list: &HostList,
+        heap_key: usize,
+        (compute, at, described): (bool, At, Described),
+        now: Counts,
+        reads: Reads<'_>,
+    ) -> Option<u32> {
+        let built: &Built = match at {
+            At::Slot(slot) => &self.table_slots[usize::from(compute)][usize::from(slot)].built,
+            At::Persistent(i) => self.persistent.get(i as usize)?,
+        };
+        let writes = match described {
+            Described::Persistent(i) => crate::tablefill::writes(i),
+            _ => 0,
+        };
+        let stands = built.made
+            && built.part == self.part
+            && built.list == list.id()
+            && built.live == self.live.serial()
+            && built.heap == heap_key
+            && built.writes == writes;
+        (stands && built.counts == now && built.idle(reads)).then_some(built.owed)
     }
 
     /// Diagnostics builds: the word a build finds
@@ -7054,6 +7272,7 @@ impl State {
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
             bind_sum(BindSum::Drawn, 1);
+            crate::sixty::items::drew(); // CGBJ C3LMB
         }
         self.queried(list, ran);
         if !ran {
@@ -7225,6 +7444,7 @@ impl State {
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
             bind_sum(BindSum::Drawn, 1);
+            crate::sixty::items::drew(); // CGBJ C3LMB
         }
         self.queried(list, ran);
         if !ran {
@@ -7470,8 +7690,10 @@ impl State {
         self.note_views(list, kind == DISPATCH, Some(if parts.is_some() { None } else { Some((arguments, len)) }));
         if kind == DISPATCH {
             bind_sum(BindSum::Dispatched, 1);
+            crate::sixty::items::dispatched(); // CGBJ C3LMB
         } else {
             bind_sum(BindSum::Drawn, 1);
+            crate::sixty::items::drew(); // CGBJ C3LMB
         }
         true
     }
@@ -7710,6 +7932,13 @@ impl Built {
     /// Whether the entry at slot `k` of the table is owed.
     fn owes(&self, k: u32) -> bool {
         self.owing.get(k as usize / 64).is_some_and(|w| w & 1 << (k % 64) != 0)
+    }
+
+    /// CGBJ C3BV: whether no entry a stage reads (`reads`) is owed.
+    fn idle(&self, reads: Reads<'_>) -> bool {
+        self.owed == 0
+            || self.owing.iter().zip(reads.bits).all(|(owing, bits)| owing & bits == 0)
+                && !reads.picks.iter().any(|&k| self.owes(k))
     }
 }
 

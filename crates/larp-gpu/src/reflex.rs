@@ -150,6 +150,9 @@ pub fn set(mode: Mode) {
 
 /// For the settings menu: how the mode stands now.
 pub fn status() -> String {
+    if crate::xess::live() {
+        return "Intel's XeLL does its work while XeSS generates frames.".to_owned(); // CGBJ C3XEFG
+    }
     let wanted = WANTED.load(Relaxed);
     if GIVEN.load(Relaxed) != wanted {
         return "Given to the driver at the title's next frame.".to_owned();
@@ -168,11 +171,17 @@ pub fn status() -> String {
 enum Backend {
     Nvapi(&'static Api),
     Streamline,
+    /// CGBJ C3XEFG: Intel's XeLL, while XeSS frame generation has the swap
+    /// chain (`crate::xess`: it runs with no other latency system).
+    Xell,
 }
 
 /// The calls while the mode is on. A change of what is asked for is given
 /// to the driver first.
 fn api() -> Option<Backend> {
+    if crate::xess::live() {
+        return Some(Backend::Xell);
+    }
     let wanted = WANTED.load(Relaxed);
     if GIVEN.load(Relaxed) != wanted {
         give(wanted);
@@ -199,7 +208,8 @@ pub(crate) fn presenting_frame() -> u64 {
 fn give(wanted: u8) {
     static GIVING: Mutex<()> = Mutex::new(());
     let _one = GIVING.lock().unwrap_or_else(PoisonError::into_inner);
-    if GIVEN.load(Relaxed) == wanted {
+    // CGBJ C3XEFG: a thread that asked right before XeLL took over.
+    if GIVEN.load(Relaxed) == wanted || (crate::xess::live() && wanted != Mode::Off as u8) {
         return;
     }
     let on = wanted != Mode::Off as u8;
@@ -261,6 +271,34 @@ fn give(wanted: u8) {
     };
     ACTIVE.store(active, Relaxed);
     GIVEN.store(wanted, Relaxed);
+}
+
+/// CGBJ C3XEFG: XeSS frame generation has the swap chain now
+/// (`crate::xess::live`): Reflex goes off, whatever is asked for.
+pub(crate) fn hand_over() {
+    if GIVEN.load(Relaxed) != NONE {
+        give(Mode::Off as u8);
+    }
+}
+
+/// CGBJ C3XEFG: XeSS frame generation let the swap chain go: the mode asked
+/// for is given to the driver again at the title's next frame.
+///
+/// The swap chain changes inside a present, whose start was marked with XeLL:
+/// Streamline is told of it too, as DLSS-G finds a present's frame, and so its
+/// tags, by that marker (c3xefg1, c3xefg2: the first present after XeSS said
+/// "Invalid backbuffer resource extent" though its extent was tagged).
+pub(crate) fn take_back() {
+    GIVEN.store(NONE, Relaxed);
+    let frame = presenting_frame();
+    if frame != 0 && crate::streamline::active() {
+        mark(Backend::Streamline, frame, Kind::PresentStart);
+    }
+}
+
+/// CGBJ C3XEFG: the last frame number given out.
+pub(crate) fn last_number() -> u64 {
+    LAST.load(Relaxed)
 }
 
 /// NVAPI's one export, which takes a function's number and returns the
@@ -380,6 +418,7 @@ static REFUSED: AtomicU64 = AtomicU64::new(0);
 fn mark(api: Backend, frame: u64, kind: Kind) {
     let given = match api {
         Backend::Streamline => crate::streamline::marker(kind as u32, frame),
+        Backend::Xell => crate::xess::marker(kind as u32, frame),
         Backend::Nvapi(api) => {
             let mut marker = Marker { version: version::<Marker>(), frame, kind: kind as u32, reserved0: 0, reserved: [0; 56] };
             // SAFETY: the host device and a structure of the version it names.
@@ -403,6 +442,7 @@ pub fn tick_begin() {
         let before = Instant::now();
         let slept_ok = match api {
             Backend::Streamline => crate::streamline::reflex_sleep(frame),
+            Backend::Xell => crate::xess::sleep(frame),
             // SAFETY: the host device.
             Backend::Nvapi(api) => unsafe { (api.sleep)(api.device as *mut c_void) == 0 },
         };
@@ -450,7 +490,7 @@ pub fn frame_posted(token: u64) {
         NOT_BEGUN.fetch_add(u64::from(built != 0), Relaxed);
         return;
     }
-    if !ACTIVE.load(Relaxed) {
+    if !ACTIVE.load(Relaxed) && !crate::xess::live() {
         return;
     }
     let frame = if built != 0 { (built, true) } else { (number(), false) };
@@ -566,13 +606,15 @@ pub(crate) fn present_end(frame: u64) {
 
 /// The log's line of what was counted since the last, while the mode is on.
 pub(crate) fn line() {
-    if !ACTIVE.load(Relaxed) {
+    let xell = crate::xess::live(); // CGBJ C3XEFG
+    if !ACTIVE.load(Relaxed) && !xell {
         return;
     }
     let sleeps = SLEEPS.swap(0, Relaxed);
     let slept = SLEPT_US.swap(0, Relaxed);
     tracing::debug!(
-        "Reflex since the last line: {} sleeps before a game tick, {:.1} ms on average, the longest {:.1} ms; presents with a tick's frame number {} and with one of their own {}; built frames the render thread did not begin {} and posted ones the submit thread did not {}; calls refused {}",
+        "{} since the last line: {} sleeps before a game tick, {:.1} ms on average, the longest {:.1} ms; presents with a tick's frame number {} and with one of their own {}; built frames the render thread did not begin {} and posted ones the submit thread did not {}; calls refused {}",
+        if xell { "XeLL" } else { "Reflex" },
         sleeps,
         slept as f64 / 1e3 / sleeps.max(1) as f64,
         LONGEST_US.swap(0, Relaxed) as f64 / 1e3,

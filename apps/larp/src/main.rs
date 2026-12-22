@@ -3,10 +3,18 @@
 //! Every command reads the user's own files and writes only to stdout or to
 //! the user's cache directory (outside the repository).
 
+// (A diagnostics build keeps the counting allocator of `larp-gpu`, `copystat.rs`.)
+#[cfg(not(feature = "diagnostics"))]
+#[global_allocator]
+static HEAP: heap::Heap = heap::Heap;
+
 mod agility;
 mod census;
 mod copyback;
 mod gtaplus; // CGBJ C3OWNED
+mod hair; // CGBJ C3LMB
+#[cfg(not(feature = "diagnostics"))]
+mod heap; // CGBJ C3LMB
 mod heap_events;
 mod hooks;
 mod inspect;
@@ -162,8 +170,33 @@ enum Console {
     SeriesS,
 }
 
+/// The collecting build of a profile-guided one (`probes/Build.ps1
+/// -Collect`: feature `pgo` with `-Cprofile-generate`; docs/topics/lmb-ports.md
+/// "Built from a profile"). The title's end is a `TerminateProcess`, which
+/// skips LLVM's write at exit, so the counters are written every 20 s, each
+/// write over the last (as the cores before did; larp-more-better writes
+/// them at the title's end).
+#[cfg(feature = "pgo")]
+fn profile_writes() {
+    unsafe extern "C" {
+        fn __llvm_profile_write_file() -> i32;
+    }
+    let writes = || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            // SAFETY: LLVM's profile runtime, linked in by -Cprofile-generate; no arguments. Counters other threads
+            // count meanwhile are read as they stand.
+            let code = unsafe { __llvm_profile_write_file() };
+            tracing::info!(code, "pgo: the profile's counters are written");
+        }
+    };
+    let _ = std::thread::Builder::new().name("larp-pgo".into()).spawn(writes);
+}
+
 fn main() -> Result<()> {
     larp_core::logging::init();
+    #[cfg(feature = "pgo")]
+    profile_writes();
     larp_tracy::thread_name("larp-main");
     larp_tracy::wait_for_profiler();
     // (ours, C3RELEASE) A double click: the play, with the folders of `larp-folders.ini`.

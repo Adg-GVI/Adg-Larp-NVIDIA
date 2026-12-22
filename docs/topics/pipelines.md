@@ -63,7 +63,7 @@ read back give the list's own keys, and writes the three files.
   (`make::worker_count`), all below normal priority (never above: 0x10E bluescreens).
 - Compute programs are the slowest: 1,723 took 2.9 s each on 16 threads, the longest 31 s (run
   c3cold1).
-- **Measured, run c3cold2** (5090, 32 threads, empty cache, an exe the driver had not seen): 102,843
+- **Measured, run c3cold2** (5090, 16 threads, empty cache, an exe the driver had not seen): 102,843
   queued 1.5 s after the programs were read, all made at the menu in 38 min 13 s; the compute
   programs about 11 minutes, the first pipeline of each set (nearly all of it mesh programs) 25 and
   a half, the other 80,000 one and a half. Nothing was compiled after the hold: `made_without`

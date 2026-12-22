@@ -5,7 +5,7 @@ window; Frame generation). Addresses are the image's (base 0x140000000, build 1.
 
 ## Game time (`victory-hle` `modules/gametime.rs`)
 
-- **Core 3** (`larp-hle` `gametime.rs`): the ceiling and the meter below; floor, interval and front-end budget are larp's `frame_rate`; DLSS 5 and the frame generation gate: [core3-additions.md](core3-additions.md).
+- **Core 3** (`larp-hle` `gametime.rs`): the ceiling and the meter below; floor, interval and front-end budget are larp's `frame_rate`; XeSS frame generation: [xess-frame-generation.md](xess-frame-generation.md); DLSS 5 and the frame generation gate: [core3-additions.md](core3-additions.md).
 - **Why the title played in slow motion:** its game clock steps
   `min(1/15 s, max(seconds, floor)) * scale` per frame, so below 15 fps every frame advances the
   world 66.7 ms however long it took (0.83x at 80 ms, 0.67x at 100 ms); above 30 fps it would
@@ -232,8 +232,8 @@ Unlocked is the default, in the benchmark (`probes\Run-Core2.ps1`) and in the us
 - **Core 3, render size** (`dlss.rs` `render_size`): the output's times the scale, on a 16-pixel grid,
   at most 4096 pixels a side: the title's tile lists hold column and row in 8 bits each
   (`CS_ShadowRenderTiledCascades` and 14 more). 4296x1800 native renders 4096x1712 and DLSS does the
-  rest (F10 and the log say so); 3440x1440 and 3840x2160 stay native. Models (`PRESETS`): NVIDIA's
-  defaults, K for DLAA, Quality, Balanced, M Performance, L Ultra Performance; `LARP_DLSS_PRESET`.
+  rest (F10 and the log say so); 3440x1440 and 3840x2160 stay native. Models (`PRESETS`): M, but L
+  for Ultra Performance ([lmb-ports.md](lmb-ports.md) "The model"); `LARP_DLSS_PRESET`.
 - **Output.** The title takes no display mode from the system: it picks the largest of five 16:9
   modes of its own (`{w, h, 60, 1}` at image+0x615c0c0, read by image+0x5a38910);
   `widescreen` replaces that entry before the title starts (byte-checked). The HUD and menus are

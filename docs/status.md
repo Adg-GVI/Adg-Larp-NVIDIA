@@ -24,11 +24,18 @@ orchestrating session folds it in here. Figures name their run; anything else is
   no frame generation), job workers at normal (`level`, c3ready1 -1.75 ms); `defer`, `ready` off; crash
   recorder off ([dropit-ports.md](topics/dropit-ports.md)). Next: Streamline's frame-timer resets,
   frame generation's switch-offs.
-- **Native (DLAA) is whole (dlss5fix2-3), at most 4096 a side ([display.md](topics/display.md));** 20-22 fps.
+- **DLSS: Quality with model M by default (c3dlss2-3, [lmb-ports.md](topics/lmb-ports.md));** native (DLAA) whole, at most 4096 a side.
+- **C3LMB (2026-12-21, [lmb-ports.md](topics/lmb-ports.md)):** larp-more-better's ports and ours; the benchmark's world follows its
+  camera; lod_scale 2; the fast build from a profile. Against main (c3lmb37): the same
+  frame (17.9 and 17.5 fps moving, lows within each other), detail 46-72 % up, nothing turning sharp along the way; at main's
+  settings 22.5 fps. Open: the frame (16,300 draws a frame with lod 2), blocky sun shadows of thin poles near the camera (at both
+  sizes), the 2 s after a camera jump, ERROR regions after a size change while playing, WARN windowwatch.
+- **C3BV (2026-12-22, [bv-ports.md](topics/bv-ports.md)), on main:** bandaid's and vodka's frame time; -3.1 to -4.2 ms
+  of 52.5, p99 85-91 -> 75-81 (c3bv5, c3bv7); merged, c3bvmain1 is clean.
 - Mod menu: Z-ROX plus5 (their free camera, Key bindings; ours the money rows, the benchmark, the
   Xbox button); hotkeys off but F4, its clash check names our F10 keys (page v6); the F3 panel goes
   beside it (v5). F10 Benchmark: parts or all, any number of runs. Tests only.
-- The hang (c3bench5): a title lookup with no exit (C3HANG guard in, unconfirmed). Open: pixel watch; frame recorder.
+- The hang (c3bench5): a title lookup with no exit (C3HANG guard in; it caught the lookup 16 times in run c3lmb14, which went on). Open: pixel watch; frame recorder.
 - **Input (C3TRUEKEYS, 2026-12-10, [controls.md](topics/controls.md)):** truekeys' native keys and mouse, its
   keybinds, F10 > Keys (truekeys3-6); driving, shooting and a real pad not seen in a run.
 - **RT off (C3NORT, merged to main 2026-12-15 (a1b83e3), [ray-tracing-off.md](topics/ray-tracing-off.md)):** F10 switch, off by
@@ -49,9 +56,6 @@ orchestrating session folds it in here. Figures name their run; anything else is
 - **Warnings**: rb9 none (C2WARN 6 in). **rb9 lost the HUD and minimap** in all shots (v20
   suspected, C2PIPE). Wedges: rb9's census named far wider mesh calls with unreadable p4 root
   views (C2PIC 3). `VICTORY_CORE2_EARLY_SPLIT` gave nothing (rb9 on/off windows): stays off.
-- **Frame (rb8a/rb8b, two flights)**: bench p50 30.7/30.2 ms, avg 33.8/33.4; card busy 23.6, idle
-  for work ~10 a frame. Early read-backs (C2FRAME, on with two flights) cut p1_rb_wait_ms 57 -> 48
-  without a frame gain; what the card waits for is C2FRAME 3. One flight: p50 33.5 (rb1a).
 - **Picture faults** (check24-39) left open with core 2: the Key Lento tree and road patch, stretched draws, flying
   cables; the details are in this file's git history before 2026-12-15 and topics/picture-faults.md.
 
@@ -142,4 +146,4 @@ C3VIEWS and C3FPS merged; C3NORT merged 2026-12-10. Core 2's unmerged WIP stays 
 1. Evenness: C3PICTURE on (c3pic4); DLSS-G one-frame switch-offs; WindowBefore (C3TAKES: asker).
    Core 3's next play (f3bffb8): map opens (C3MAPCRASH); C3HITCH 2's "siblings of misses" `in_time`
    vs `late`, long frames >= 150 ms named (14:37 play: 2 >= 500 ms); C3VIEWS `shapes` flat.
-2. Sizes: output 3440x1440, render 1080p (2580x1080); DLSS SR once the card is under budget.
+2. Sizes: output 3440x1440, render 2288x960 by default (DLSS Quality, M); why 0.75 pops more than 0.667 and native is open.

@@ -174,6 +174,7 @@ pub fn note_line(line: &str) {
     // CGBJ C3SIXTY round 5: a pass's cuts go on at its first mark (`LARP_SIXTY_CUTS=passes:..`).
     if let Mark::Segment { pass, .. } = &mark {
         crate::sixty::bench_pass(*pass);
+        crate::dlss::bench_pass(*pass); // CGBJ C3BV
         // CGBJ C3VRAM: and the kept mips' cap (`LARP_KEPT_MIPS_MB=passes:..`).
         crate::mips::bench_pass(*pass);
         // CGBJ C3NORT: and the programs skipped (`LARP_SKIP_PIPELINES=passes:..`).
@@ -322,7 +323,7 @@ pub(crate) struct Extra {
     /// Whether our window was the foreground window at the present (`None`: no window yet).
     pub front: Option<bool>,
     /// The recording cuts on at the frame (`crate::sixty`, their bits).
-    pub cuts: u32,
+    pub cuts: u64,
 }
 
 impl Extra {

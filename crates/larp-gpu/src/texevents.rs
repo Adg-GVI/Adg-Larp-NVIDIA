@@ -101,6 +101,8 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use crate::descriptor::View;
 
+mod shown; // CGBJ C3BV (cut `slots`)
+
 const BUFFER: u32 = 1;
 /// The most upload bytes that wait for a submission; past it an event's
 /// bytes are read and detiled at the drain instead.
@@ -803,19 +805,20 @@ struct Registry {
     entries: BTreeMap<u64, Entry>,
     /// Title slots whose host slot shows a texture of the registry: by
     /// handle the view it was made from, and by address the handles and
-    /// textures.
-    by_handle: BTreeMap<u64, Shown>,
+    /// textures. (CGBJ C3BV: this and `lingering` are counted by slot, so
+    /// that a slot neither names is known without the lock, [`shown`].)
+    by_handle: shown::Counted<Shown>,
     /// Title slots whose record a texture event wrote (device 0x230 through
     /// [`placed`]: the title's own view slot of the texture), with that
     /// record's key (`descriptor::record_key`). A record copied into a slot
     /// is not the slot's own ([`hold`]).
-    written: BTreeMap<u64, u64>,
+    written: crate::host::FastMap<u64, u64>,
     by_address: BTreeMap<u64, Vec<(u64, Arc<Hosted>)>>,
     /// Title slots whose host slot still shows a texture whose memory the
     /// title released ([`release`]): the view it was made from and the
     /// texture, until the slot is made again or made null ([`linger`]). The
     /// console's slot names the released memory until the title writes it.
-    lingering: BTreeMap<u64, (Shown, Arc<Hosted>)>,
+    lingering: shown::Counted<(Shown, Arc<Hosted>)>,
     /// By mip handle, in the order exchanged: the entries that wait behind
     /// the handle's entry until a drain has sent their texture's copies
     /// ([`handle_shows`], [`handle_sent`]).
@@ -883,7 +886,10 @@ static REGISTRY: Mutex<Option<Registry>> = Mutex::new(None);
 
 fn with_registry<R>(f: impl FnOnce(&mut Registry) -> R) -> R {
     let mut g = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
-    f(g.get_or_insert_with(Registry::default))
+    f(g.get_or_insert_with(|| {
+        shown::registry_made(); // CGBJ C3BV
+        Registry::default()
+    }))
 }
 
 /// An upload waiting for a drain.
@@ -1761,12 +1767,20 @@ fn from_level(w: &mut [u32; 10], base: u32, held: u32, levels: u32) -> bool {
 /// judged, was not made of it (the host had no memory for it, or the view
 /// does not fit it): it reads null and shows no texture of the registry.
 pub(crate) fn unshown(handle: u64) {
-    with_registry(|r| r.forget_slot(handle));
+    forget(handle);
+}
+
+/// The registry forgets what the slot at `handle` shows. CGBJ C3BV: with cut
+/// `slots`, not asked where no entry of it names the slot ([`shown`]).
+fn forget(handle: u64) {
+    if !shown::never_shown(handle) {
+        with_registry(|r| r.forget_slot(handle));
+    }
 }
 
 /// The title slot at `handle` shows no texture of the registry any more.
 pub(crate) fn not_shown(handle: u64) {
-    with_registry(|r| r.forget_slot(handle));
+    forget(handle);
     not_held(handle);
 }
 
@@ -2075,6 +2089,8 @@ pub(crate) fn hold(handle: u64, key: u64, view: &View, for_draw: bool) -> Hold {
     }
     let address = address(desc);
     let new_key = crate::resource::placed_desc_key(resource);
+    // CGBJ C3BV: counted before the lock is asked for ([`shown`]).
+    let claim = shown::claim(handle);
     let (texture, found) = with_registry(|r| {
         // What the slot is made of if it is made: read under the lock the
         // decision is taken under.
@@ -2157,6 +2173,7 @@ pub(crate) fn hold(handle: u64, key: u64, view: &View, for_draw: bool) -> Hold {
         }
         (texture, Ok((new, class, early, keep, diag)))
     });
+    drop(claim);
     let mut held = if HOLDING.load(Relaxed) > 0 { Some(held()) } else { None };
     let (new, class, early, keep, diag) = match found {
         Ok(found) => found,
@@ -2735,9 +2752,7 @@ fn release(start: u64, len: u64, why: usize) -> u64 {
         let mut unbind = Vec::new();
         for a in addresses {
             for (handle, hosted) in r.by_address.remove(&a).unwrap_or_default() {
-                if let Some(shown) = r.by_handle.remove(&handle) {
-                    r.lingering.insert(handle, (shown, hosted.clone()));
-                }
+                shown::hand_over(&mut r.by_handle, &mut r.lingering, handle, |shown| (shown, hosted.clone()));
                 unbind.push((handle, hosted));
             }
         }

@@ -181,6 +181,8 @@ frames (`mods/trainer/src/probe.rs`; the GPU side: [core2-textures.md](core2-tex
   `x,y,z` exactly there), settled 2 s (at most 20 s), held there each hook call and invincible; the
   clock stopped (`freeze_clock`; `VICTORY_PROBE_WEATHER=clear|sunny|...|0x<hash>` holds a
   weather); a script camera at FOV 60, no blend, moved at once to each next view. (code probe.rs)
+- `VICTORY_PROBE_CAR=<x>,<y>` (C3FPV, on its own): once play has begun the player is put on the ground
+  there and in a new car, free to drive by `VICTORY_KEYS`. (code probe.rs `register_car`)
 - `VICTORY_PROBE_WALK=<x1,y1,z1>/<x2,y2,z2>@<s>` (C3NORT round 78): the player is placed exactly at
   point 1 (z as given, the ped's root as `position()` reads it, about 1 m over his feet: indoors
   in the house he stood at z 7.0 in run freecam1; `VICTORY_PROBE_PLAYER` is then not used), and from the

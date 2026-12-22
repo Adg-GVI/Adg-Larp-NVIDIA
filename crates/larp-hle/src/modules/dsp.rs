@@ -28,12 +28,14 @@
 use std::ffi::c_void;
 use std::sync::Mutex;
 
+use super::bv_cpu;
 use super::dropit_cpu::{self, Count};
 use super::xasync::E_INVALIDARG;
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleModule, hle_export};
 
 mod real;
+mod wide; // CGBJ C3BV
 
 const E_POINTER: HRESULT = 0x8000_4003_u32 as i32;
 const E_OUTOFMEMORY: HRESULT = 0x8007_000E_u32 as i32;
@@ -84,6 +86,7 @@ pub mod conv {
     use std::sync::OnceLock;
 
     use super::real::{add_product, real_fft};
+    use super::wide;
 
     /// Frames in one block.
     pub const BLOCK: usize = 1024;
@@ -159,6 +162,9 @@ pub mod conv {
         acc: Vec<C>,
         /// `acc` interleaved, for [`Convolver::process_fast`].
         flat: Vec<f32>,
+        /// CGBJ C3BV (`reverb`): `process_fast` by `wide.rs`'s ways: the same
+        /// bits. May change from block to block.
+        pub wide: bool,
     }
 
     impl Convolver {
@@ -177,7 +183,13 @@ pub mod conv {
                 work: vec![(0.0, 0.0); N],
                 acc: vec![(0.0, 0.0); BLOCK],
                 flat: vec![0.0; N],
+                wide: false,
             })
+        }
+
+        /// The partitions the response has.
+        pub fn partitions(&self) -> usize {
+            self.partitions
         }
 
         /// One block: `output` is the convolution's newest 1024 samples,
@@ -234,13 +246,17 @@ pub mod conv {
         /// C3DROPIT (`cpu`): the same by `real.rs`'s ways.
         fn process_fast(&mut self, input: &[f32; BLOCK], gains: [f32; 2], output: &mut [f32]) {
             let fft = real_fft();
-            fft.forward(input, &mut self.work, &mut self.ring[self.pos * N..][..N]);
+            fft.forward(input, &mut self.work, &mut self.ring[self.pos * N..][..N], self.wide);
             self.flat.fill(0.0);
-            for k in 0..self.partitions {
-                let t = (self.pos + self.partitions - k) % self.partitions;
-                add_product(&mut self.flat, &self.ring[t * N..][..N], &self.ir[k * N..][..N]);
+            if self.wide {
+                wide::sum(&mut self.flat, &self.ring, &self.ir, self.pos);
+            } else {
+                for k in 0..self.partitions {
+                    let t = (self.pos + self.partitions - k) % self.partitions;
+                    add_product(&mut self.flat, &self.ring[t * N..][..N], &self.ir[k * N..][..N]);
+                }
             }
-            fft.inverse(&self.flat, &mut self.work);
+            fft.inverse(&self.flat, &mut self.work, self.wide);
 
             let scale = 2.0 / N as f32;
             let [g0, g1] = gains;
@@ -291,6 +307,7 @@ pub extern "system" fn XDspConnectWithMaximumStreamLimit(
         "audio DSP: connected"
     );
     dropit_cpu::start(); // C3DROPIT
+    bv_cpu::start(); // CGBJ C3BV
     let dsp = Box::new(Dsp {
         max_streams,
         active: Mutex::new(0),
@@ -424,8 +441,14 @@ pub extern "system" fn XDspSubmitCommand(
             // is time critical and may wait for no thread of ours.
             let fast = dropit_cpu::audio();
             dropit_cpu::add(Count::Reverb, 1);
+            c.wide = bv_cpu::reverb(); // CGBJ C3BV: the same bits.
             let since = dropit_cpu::clock();
+            let began = bv_cpu::clock();
             c.process(input, command.gains, output, fast);
+            // (The full transform, without the cut `audio`, has no such way.)
+            if fast {
+                bv_cpu::reverb_took(began, c.wide, c.partitions());
+            }
             let (time, times) =
                 if fast { (Count::ReverbNsNew, Count::ReverbNew) } else { (Count::ReverbNsOld, Count::ReverbOld) };
             dropit_cpu::took(since, time, times);

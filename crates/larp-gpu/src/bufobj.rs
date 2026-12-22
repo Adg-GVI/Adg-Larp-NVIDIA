@@ -24,7 +24,8 @@
 //! owns, and title memory's bytes go up to it ahead of the next
 //! submission; the whole object goes up again at each close of a write
 //! lock on it (`tex_unlock` at entry, mode other than read), seen opened or
-//! not. Nothing asks the write watch, refreshes, snapshots, compares or
+//! not (CGBJ C3BV: with cut `diff` what changed of it, `crate::shadow`).
+//! But for that, nothing asks the write watch, refreshes, snapshots, compares or
 //! writes back for it. Its range is not the GPU's: title memory stays the
 //! truth, for the title and for the layer's own readers of it. A list
 //! that reads it while a write lock on it is open is noted
@@ -148,6 +149,9 @@ pub(crate) struct Object {
     open: AtomicU32,
     /// Lock openings, closes and uploads so far (the check's generation).
     events: AtomicU64,
+    /// CGBJ C3BV: writes into its memory, and changes of its mapping, that the
+    /// write watch need not see ([`told`]).
+    told: AtomicU64,
     /// Registered by the API's creation inside the title's call.
     by_api: bool,
     /// Its memory is the caller's (the creation's memory field), not
@@ -189,6 +193,7 @@ impl Object {
             left: AtomicU8::new(0),
             open: AtomicU32::new(0),
             events: AtomicU64::new(0),
+            told: AtomicU64::new(0),
             by_api,
             borrowed,
             used: AtomicBool::new(false),
@@ -207,6 +212,12 @@ impl Object {
     /// Whether a write lock on it is open now.
     pub(crate) fn lock_open(&self) -> bool {
         self.open.load(Relaxed) > 0
+    }
+
+    /// CGBJ C3BV: how often [`told`] told of it. Read before its bytes are: a
+    /// count that stands says that none came that way since the last reading.
+    pub(crate) fn told(&self) -> u64 {
+        self.told.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// It leaves the class for `why` (the first reason only): counted, said
@@ -493,9 +504,23 @@ pub(crate) fn destination(at: usize, len: usize) {
     }
 }
 
+/// CGBJ C3BV (cut `diff`, `crate::shadow`): title memory `[at, at + len)`
+/// changed by another way than a processor's store (a device or the kernel
+/// wrote it, its mapping changed): the objects there are read whole at their
+/// next close, whatever the write watch names.
+#[inline]
+pub(crate) fn told(at: usize, len: usize) {
+    if len == 0 || !ANY.load(Relaxed) || !crate::sixty::cut_asked(crate::sixty::CUT_DIFF) {
+        return;
+    }
+    for object in meeting(&objects(), at, at.saturating_add(len)) {
+        object.told.fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+}
+
 /// Write locks opened on objects so far, counted after the object's own
 /// count ([`opened`]).
-static OPENED: AtomicU64 = AtomicU64::new(0);
+static OPENED: crate::apart::Apart<AtomicU64> = crate::apart::Apart(AtomicU64::new(0));
 
 /// A write lock (any mode but read) was opened on `object` (`tex_lock`
 /// returned true).
@@ -573,6 +598,13 @@ pub(crate) fn sent(object: &Object, why: Sent, bytes: &[u8]) {
     check::sent(object, bytes);
     #[cfg(not(feature = "diagnostics"))]
     let _ = object;
+}
+
+/// CGBJ C3BV: a write lock on an object closed and `bytes` of it went up, those
+/// that differed from its last upload (cut `diff`; counted with [`sent`]'s).
+pub(crate) fn sent_part(bytes: u64) {
+    add(CLOSES, 1);
+    add(CLOSE_BYTES, bytes);
 }
 
 /// A list of a program that stores by address declared every copy in the

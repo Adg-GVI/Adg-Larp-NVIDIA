@@ -2876,21 +2876,12 @@ pub(super) enum NotFed {
 /// table's fill; its
 /// address binders' are raw, structured or typed as their caller says.
 pub(super) fn fed_bytes(resource: &[u32; 14], desc: &[u32; 16]) -> Result<(u64, u32), NotFed> {
-    let words: &[u32; 10] = desc[..10].try_into().unwrap_or(&[0; 10]);
-    let desc_host = srv_desc(words);
-    // SAFETY: a buffer view's union member.
-    let b = unsafe { desc_host.Anonymous.Buffer };
-    // As `buffer_srv_on` tells the untyped views it makes raw (`raw_window`).
-    let raw = desc_host.Format == DXGI_FORMAT_R32_TYPELESS && b.Flags.0 & D3D12_BUFFER_SRV_FLAG_RAW.0 != 0;
-    let structured = desc_host.Format == DXGI_FORMAT_UNKNOWN && b.StructureByteStride > 0;
-    if !raw && !structured {
+    let Some((first, bytes)) = untyped_window(desc) else {
         return Err(NotFed::Typed);
-    }
+    };
     let base = u64::from(desc[10]) | u64::from(desc[11]) << 32;
     let width = u64::from(resource[4]) | u64::from(resource[5]) << 32;
-    let element = element_size(&desc_host);
-    let read = base.checked_add(b.FirstElement.saturating_mul(element)).unwrap_or(u64::MAX);
-    let bytes = u64::from(b.NumElements) * element;
+    let read = base.checked_add(first).unwrap_or(u64::MAX);
     match u32::try_from(bytes) {
         Ok(len)
             if len > 0
@@ -2901,6 +2892,24 @@ pub(super) fn fed_bytes(resource: &[u32; 14], desc: &[u32; 16]) -> Result<(u64, 
         }
         _ => Err(NotFed::Outside),
     }
+}
+
+/// The bytes of its title buffer a raw or structured shader view of placed
+/// memory reads: where they begin in it, and how many; `None` for a typed
+/// view. (Of the view's words but its address: `super::binder` keeps it.)
+pub(super) fn untyped_window(desc: &[u32; 16]) -> Option<(u64, u64)> {
+    let words: &[u32; 10] = desc[..10].try_into().unwrap_or(&[0; 10]);
+    let desc_host = srv_desc(words);
+    // SAFETY: a buffer view's union member.
+    let b = unsafe { desc_host.Anonymous.Buffer };
+    // As `buffer_srv_on` tells the untyped views it makes raw (`raw_window`).
+    let raw = desc_host.Format == DXGI_FORMAT_R32_TYPELESS && b.Flags.0 & D3D12_BUFFER_SRV_FLAG_RAW.0 != 0;
+    let structured = desc_host.Format == DXGI_FORMAT_UNKNOWN && b.StructureByteStride > 0;
+    if !raw && !structured {
+        return None;
+    }
+    let element = element_size(&desc_host);
+    Some((b.FirstElement.saturating_mul(element), u64::from(b.NumElements) * element))
 }
 
 /// [`buffer_srv`] on `shadow`, the copy of the title buffer `[address,

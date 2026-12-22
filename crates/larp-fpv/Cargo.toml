@@ -1,0 +1,36 @@
+[package]
+name = "larp-fpv"
+description = "First person, driving camera, mirrors, gauges and manual gears (from Villain-FPV, GPL-3.0-or-later)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+larp-loader.workspace = true
+tracing.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+type_complexity = "allow"
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+manual_clamp = "allow"
+missing_safety_doc = "allow"
+undocumented_unsafe_blocks = "allow"
+not_unsafe_ptr_arg_deref = "allow"

@@ -3,7 +3,7 @@ Adg-Larp-NVIDIA ({VERSION})
 
 Runs your own copy of the Xbox Series game natively on Windows, tuned for NVIDIA RTX cards.
 It is larp, a fork of VIctory, with our additions (keyboard and mouse, true widescreen, DLSS,
-the Z-ROX trainer, the F10 menu and more). Source and the full list of what we added:
+first person and driving, the Z-ROX trainer, the F10 menu and more). Source and the full list of what we added:
 the project's README.md. Licence: GPL-3.0-or-later (LICENSE.txt).
 
 This package contains no game files, code or assets. You need your own copy of the game
@@ -23,7 +23,7 @@ What you need
 Starting
 --------
 1. Unpack the whole folder anywhere you may write to (not under Program Files). Keep the
-   D3D12 and streamline folders beside larp.exe.
+   D3D12, streamline and xess folders beside larp.exe.
 2. Double-click larp.exe. At the first start it asks for three folders:
    - the game: your copy, the folder that holds game_scarlett_master.exe;
    - data: your saves and settings (keep it, back it up);
@@ -46,6 +46,7 @@ Keys
 ----
 F10    settings (Picture, Game, Mods, Keys, Benchmark); changes wait for Apply
 F3     performance panel
+F9     first person and driving (Villain-FPV): its menu. First person is the camera key's 4th step
 F4     the Z-ROX trainer (turn it on first: F10 > Mods), also the Xbox button or RB + D-pad left
 Keyboard and mouse (from truekeys) drive the game directly; F10 > Keys lists and changes them.
 PlayStation and Xbox pads work as they are.
@@ -74,10 +75,13 @@ D3D12\D3D12Core.dll   Microsoft's DirectX 12 Agility SDK runtime 1.620.2, unmodi
 streamline\           NVIDIA Streamline 2.14.16 (sl.*.dll), DLSS (nvngx_dlss.dll) and DLSS frame
                       generation (nvngx_dlssg.dll), unmodified and signed by NVIDIA
                       (licenses\NVIDIA-*.txt)
+xess\                 Intel XeSS frame generation (libxess_fg.dll) and XeLL (libxell.dll), SDK 3.0.2,
+                      unmodified and signed by Intel (licenses\Intel-XeSS-SDK-*.txt)
 
 Settings can also be given as environment variables (LARP_GAME_DIR, LARP_DATA_DIR,
 LARP_CACHE_DIR and the others in the project's docs); a variable that is set wins over
 larp-folders.ini.
 
 Credits: VIctory by Marvisak and its contributors; larp by its author; Darner by TrustNo1;
-Z-ROX; the forks named in the project's docs/topics/upstream.md. Made with Claude Code.
+truekeys by FiveNine; Villain-FPV by Villain-GH (licenses\Villain-FPV-CREDITS.md); bandaid by dasidk;
+vodka by skuza-oss; larp-more-better; Z-ROX; the forks named in the project's docs/topics/upstream.md. Made with Claude Code.

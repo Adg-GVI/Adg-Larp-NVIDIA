@@ -13,14 +13,18 @@ use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::Mutex;
 
-use opus_pure::OpusDecoder;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent};
 
+use super::bv_cpu;
 use super::dropit_cpu::{self, Count};
 use super::xasync::E_INVALIDARG;
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleModule, hle_export};
+
+mod repeat; // CGBJ C3BV
+
+use repeat::{Stream, Way};
 
 const E_NOTIMPL: HRESULT = 0x8000_4001_u32 as i32;
 const E_OUTOFMEMORY: HRESULT = 0x8007_000E_u32 as i32;
@@ -132,7 +136,7 @@ pub struct Connection {
 }
 
 struct State {
-    streams: Vec<Option<OpusDecoder>>,
+    streams: Vec<Option<Stream>>,
     /// Results not yet dequeued, per stream.
     queued: Vec<u32>,
     results: VecDeque<ApuResult>,
@@ -156,6 +160,7 @@ pub extern "system" fn XApuConnect(
         return E_INVALIDARG;
     }
     dropit_cpu::start(); // C3DROPIT
+    bv_cpu::start(); // CGBJ C3BV
     // SAFETY: checked non-null.
     let input = unsafe { &*input };
     if !(1..=500).contains(&input.streams)
@@ -279,7 +284,7 @@ pub extern "system" fn XApuEnqueueCommand(
             result.error = if decoder.is_some() {
                 ALREADY_ACTIVE
             } else {
-                match OpusDecoder::new(48_000, channels as usize) {
+                match Stream::new(channels as usize) {
                     Ok(d) if (1..=2).contains(&channels) => {
                         *decoder = Some(d);
                         S_OK
@@ -294,7 +299,7 @@ pub extern "system" fn XApuEnqueueCommand(
         DEACTIVATE => *decoder = None,
         RESET => {
             if let Some(d) = decoder {
-                let _ = d.reset_state();
+                d.reset();
             }
         }
         NOTIFY => {}
@@ -308,7 +313,13 @@ pub extern "system" fn XApuEnqueueCommand(
                     let pcm = if pooled { &mut state.scratch } else { &mut own };
                     dropit_cpu::add(Count::Opus, 1);
                     let since = dropit_cpu::clock();
-                    process(d, connection.options, &command, &mut result, pcm);
+                    // CGBJ C3BV: the same samples whichever way.
+                    let way = Way::now();
+                    // (What answers left to decode is the cut's, also once it is off.)
+                    let new = way == Way::Kept || d.owes();
+                    let began = bv_cpu::clock();
+                    process(d, connection.options, &command, &mut result, pcm, way);
+                    bv_cpu::opus_took(began, new);
                     let (time, times) =
                         if pooled { (Count::OpusNsNew, Count::OpusNew) } else { (Count::OpusNsOld, Count::OpusOld) };
                     dropit_cpu::took(since, time, times);
@@ -338,7 +349,7 @@ pub extern "system" fn XApuEnqueueCommand(
 /// Decodes one packet into the command's output buffer, keeping the frames
 /// from `first_frame` on, at most `frame_count` of them. `pcm` is room for
 /// the packet's samples, whatever it holds.
-fn process(decoder: &mut OpusDecoder, options: u32, command: &Process, result: &mut ApuResult, pcm: &mut Vec<f32>) {
+fn process(decoder: &mut Stream, options: u32, command: &Process, result: &mut ApuResult, pcm: &mut Vec<f32>, way: Way) {
     let channels = decoder.channels();
     let (input, input_length) = (command.input, command.input_length);
     let (output, output_length) = (command.output, command.output_length);
@@ -351,9 +362,7 @@ fn process(decoder: &mut OpusDecoder, options: u32, command: &Process, result: &
     }
     // SAFETY: the title's packet in its connection memory.
     let packet = unsafe { std::slice::from_raw_parts(input, input_length as usize) };
-    pcm.clear();
-    pcm.resize(MAX_FRAMES * channels, 0.0);
-    let decoded = match decoder.decode(packet, MAX_FRAMES, pcm) {
+    let decoded = match decoder.decode(packet, pcm, way) {
         Ok(n) => n,
         Err(e) => {
             odd("Opus stream: packet did not decode", command.id.stream as usize, format_args!("bytes={input_length} {e:?}"));
@@ -457,7 +466,9 @@ mod tests {
     use super::*;
 
     /// Packets decoded into one room kept for all, mono and stereo in turn and
-    /// a damaged one among them, give the results and samples of a room each.
+    /// a damaged one among them, give the results and samples of a room each;
+    /// and so they do when their samples are kept (CGBJ C3BV), the first time
+    /// and when they come again.
     #[test]
     fn a_room_kept_gives_the_same_samples() {
         let streams: Vec<(usize, Vec<Vec<u8>>)> = [1usize, 2]
@@ -478,8 +489,8 @@ mod tests {
                 (channels, packets.collect())
             })
             .into();
-        let run = |kept: bool| {
-            let mut decoders: Vec<_> = streams.iter().map(|s| OpusDecoder::new(48_000, s.0).unwrap()).collect();
+        let run = |kept: bool, way: Way| {
+            let mut decoders: Vec<_> = streams.iter().map(|s| Stream::new(s.0).unwrap()).collect();
             let mut room = vec![7f32; 99];
             let mut said = Vec::new();
             for p in 0..30 {
@@ -501,15 +512,18 @@ mod tests {
                     let mut result: ApuResult = unsafe { std::mem::zeroed() };
                     let mut own = Vec::new();
                     let pcm = if kept { &mut room } else { &mut own };
-                    process(decoder, if p % 2 == 0 { DEINTERLEAVED_OUTPUT } else { 0 }, &command, &mut result, pcm);
+                    process(decoder, if p % 2 == 0 { DEINTERLEAVED_OUTPUT } else { 0 }, &command, &mut result, pcm, way);
                     said.push(({ result.error }, { result.frames }, { result.output_length }));
                     said.extend(output.iter().map(|x| (0, x.to_bits(), 0)));
                 }
             }
             said
         };
-        let (each, kept) = (run(false), run(true));
+        let (each, kept) = (run(false, Way::Plain), run(true, Way::Plain));
         assert!(each == kept);
+        for way in [Way::Followed, Way::Kept, Way::Kept, Way::Plain] {
+            assert!(each == run(true, way), "{way:?}");
+        }
         assert!(each.iter().filter(|r| r.1 == 960 && r.2 != 0).count() > 50);
     }
 }

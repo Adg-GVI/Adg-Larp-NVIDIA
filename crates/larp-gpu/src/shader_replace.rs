@@ -1708,7 +1708,7 @@ fn inputs_mode_parse(text: Option<&str>) -> Result<InputsMode, String> {
 
 /// The run's [`InputsMode`] (a value not understood: on, said once).
 fn inputs_mode() -> InputsMode {
-    static MODE: OnceLock<InputsMode> = OnceLock::new();
+    static MODE: crate::apart::Apart<OnceLock<InputsMode>> = crate::apart::Apart(OnceLock::new());
     *MODE.get_or_init(|| {
         let text = std::env::var("LARP_REPLACE_INPUTS").ok();
         let mode = inputs_mode_parse(text.as_deref()).unwrap_or_else(|why| {

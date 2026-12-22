@@ -39,6 +39,9 @@ fn read<T: Copy + Default>(at: u64) -> Option<T> {
     let mut v = T::default();
     // SAFETY: `v` is plain data of that many bytes.
     let bytes = unsafe { std::slice::from_raw_parts_mut((&raw mut v).cast::<u8>(), size_of::<T>()) };
+    if crate::safecopy::named(at, bytes) {
+        return Some(v); // CGBJ C3LMB
+    }
     crate::host::read_into(at as *const u8, bytes).then_some(v)
 }
 
@@ -64,7 +67,9 @@ pub(crate) fn packed_indices(ib: u64) -> u64 {
     let indices = triangles + 4 * u64::from(d1);
     let mut furthest = 0u64;
     let mut records = vec![0u8; (blocks.min(4096) * 16) as usize];
-    if !records.is_empty() && crate::host::read_into((ib + 12) as *const u8, &mut records) {
+    if !records.is_empty()
+        && (crate::safecopy::named(ib + 12, &mut records) || crate::host::read_into((ib + 12) as *const u8, &mut records))
+    {
         for r in records.chunks_exact(16) {
             let x = u32::from_le_bytes([r[0], r[1], r[2], r[3]]);
             let y = u32::from_le_bytes([r[4], r[5], r[6], r[7]]);

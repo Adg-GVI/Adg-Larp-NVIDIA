@@ -107,7 +107,7 @@ Paths are under `crates/` unless stated.
 
 | Lesson (doc, section) | Larp's handling | Verdict |
 |---|---|---|
-| Never raise a thread's priority (decisions.md "Safety of the PC", 0x10E) | Only `THREAD_PRIORITY_BELOW_NORMAL` is set (`pipeline/blobs.rs`, `pipeline/make.rs`); no raise anywhere in `core3/` (grep `SetThreadPriority`, `SetPriorityClass`) | **handled** |
+| No whole pool of workers above normal priority (decisions.md "Safety of the PC", 0x10E) | Only `THREAD_PRIORITY_BELOW_NORMAL` is set (`pipeline/blobs.rs`, `pipeline/make.rs`); no raise anywhere in `core3/` (grep `SetThreadPriority`, `SetPriorityClass`) | **handled** |
 | Ours apart: our threads off the processors the title pins; the title's two priority-2 workers off the subrenders' processors (decisions.md C2Q3, C2REC) | `larp-hle/src/modules/placement.rs`: `title` mode translates the title's masks to host cores in order, binds each thread, ignores `SetThreadAffinityMask` of image threads; `LARP_CORES` | **different** (affinity only, as core 2's lever) |
 | The sampler crashed long drives in `RtlVirtualUnwind` (history/core2.md C2CH) | `larp-loader/src/stacks.rs` samples stacks only with `LARP_STACKS` | **handled** (do not set it in long drives) |
 | `timeBeginPeriod(1)` | `larp-hle/src/runtime.rs` | **handled** |

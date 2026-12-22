@@ -35,6 +35,9 @@ param([Parameter(Mandatory = $true)][string]$Tag, [Parameter(Mandatory = $true)]
 $lock = 'E:\CGBJ\Work\build.lock'
 $locklog = 'E:\CGBJ\Logs\build-lock.log'
 $lost = 'E:\CGBJ\Work\device-lost.txt'
+# Our own words, then Windows' for the two removals (0x887A0005, 0x887A0006): a run may write only those,
+# and was called finished then.
+$gonePattern = 'host GPU device removed|device removed: |host device was removed|GPU device instance has been suspended|0x887A000[5-7]'
 $log = "E:\CGBJ\Logs\probe-$Tag.log"
 $who = "Run.ps1 ${Tag}: $Exe"
 foreach ($play in 'E:\CGBJ\Cache', 'E:\CGBJ\Data') {
@@ -85,6 +88,8 @@ $env:LARP_DLSS_PATH = 'E:\CGBJ-deps\streamline-v2.14.16\bin\x64'
 $env:LARP_STREAMLINE_DIR = 'E:\CGBJ-deps\streamline-v2.14.16\bin\x64'
 # DLSS 5's runtime (NVIDIA's signed nvngx_dlssnr.dll; on with the dlss5 setting or LARP_DLSS5=1).
 $env:LARP_DLSS5_PATH = 'E:\CGBJ-deps\ngx-sdk-dlnr-2\lib\Windows_x86_64\rel'
+# XeSS frame generation (frame_generator = xess): Intel's signed libraries, SDK 3.0.2.
+$env:LARP_XESS_PATH = 'E:\CGBJ-deps\xess-sdk-3.0.2\bin'
 # (The crash recorder, LARP_D3D12_DRED=1, only when asked for: it costs every frame; docs/topics/workflow.md.)
 Remove-Item Env:LARP_D3D12_DRED -ErrorAction SilentlyContinue
 $env:VICTORY_NO_CRASH_DIALOG = '1'
@@ -146,7 +151,7 @@ try {
     if (-not $seen -and $shell.HasExited) { $why = 'larp did not start'; $code = 1; break }
     $now = (Get-Item $log -ErrorAction SilentlyContinue).Length
     if ($now -ne $size) { $size = $now; $grewAt = Get-Date }
-    if (Select-String -Path $log -Pattern 'host GPU device removed|device removed: |host device was removed' -Quiet -ErrorAction SilentlyContinue) {
+    if (Select-String -Path $log -Pattern $gonePattern -Quiet -ErrorAction SilentlyContinue) {
       $why = 'the host device was removed'; $code = 4; Start-Sleep 5; break
     }
     if ($Bench -and (Select-String -Path "$log.out" -Pattern '^benchmark +not available' -Quiet -ErrorAction SilentlyContinue)) {
@@ -163,12 +168,27 @@ try {
     Remove-Item "$log.out"
   }
   if ($code -eq 4) {
-    $gone = Select-String -Path $log -Pattern 'host GPU device removed|device removed: |host device was removed' -List
+    $gone = Select-String -Path $log -Pattern $gonePattern -List
     $head = (& git -C E:\CGBJ rev-parse --short HEAD 2>$null)
     $text = ($gone.Line -replace '\x1b\[[0-9;]*m', '')
+    # Windows' own records of the run: when it called the card hung (its dump's name) and reset it. They tell
+    # whether our waits ended because of the reset, which our log cannot. And whether the display changed
+    # under the game (a remote session connecting): that run's figures do not count.
+    $records = foreach ($q in @{ LogName = 'System'; ProviderName = 'nvlddmkm'; StartTime = $started },
+      @{ LogName = 'Microsoft-Windows-WerKernel/Operational'; StartTime = $started }) {
+      try { Get-WinEvent -FilterHashtable $q -MaxEvents 20 -ErrorAction Stop } catch { }
+    }
+    $records = @($records | Sort-Object TimeCreated | ForEach-Object {
+        # (The card driver's words are in the record's data, without a message.)
+        $said = "$(if ($_.Message) { $_.Message } else { $_.Properties.Value -join ' ' })" -replace '\s+', ' '
+        '  {0:HH:mm:ss.fff} {1} {2}: {3}' -f $_.TimeCreated, $_.ProviderName, $_.Id, $said.Substring(0, [Math]::Min(200, $said.Length))
+      })
+    $shown = @(Select-String -Path $log -Pattern 'window: the display is now' -ErrorAction SilentlyContinue).Count
     @(
       "run $Tag at $(Get-Date -Format s), main ${head}: the host device was removed (log $log)",
       $text.Substring(0, [Math]::Min(400, $text.Length)),
+      "The display changed $shown times during the run. Windows' records of it:",
+      $(if ($records) { $records } else { '  none' }),
       'Find the cause from the code and the log, commit the fix, then delete this file in that commit.'
     ) | Set-Content $lost
     Write-Host "DEVICE LOST: $lost written; every launch refuses until the fix's commit deletes it"

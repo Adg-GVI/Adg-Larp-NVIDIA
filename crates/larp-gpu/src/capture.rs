@@ -743,12 +743,23 @@ pub(crate) fn bytes_wanted() -> Option<&'static [BytesWanted]> {
 /// exposure programs' is 1392 bytes, its switches from byte 0x3f0 on).
 #[cfg(feature = "diagnostics")]
 pub(crate) const BYTES_SLOT: u64 = 2048;
+/// Bytes read of each view of a named draw: [`BYTES_SLOT`], or what
+/// `LARP_DUMP_DRAW_BYTES_MOST` asks (a list of records read whole, in as
+/// many slots as it takes; at most 1 MiB).
+#[cfg(feature = "diagnostics")]
+pub(crate) fn bytes_most() -> u64 {
+    static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MOST.get_or_init(|| {
+        let asked = std::env::var("LARP_DUMP_DRAW_BYTES_MOST").ok().and_then(|v| v.trim().parse().ok());
+        asked.unwrap_or(BYTES_SLOT).clamp(BYTES_SLOT, 1 << 20)
+    })
+}
 /// Slots of the readback buffer of [`draw_bytes`] (8 MiB).
 #[cfg(feature = "diagnostics")]
 const BYTES_SLOTS: u64 = 1 << 12;
 
 /// A view [`draw_bytes`] is to read: its name and kind (`s1+8 srv`), the
-/// title address and the bytes to read there (at most [`BYTES_SLOT`]),
+/// title address and the bytes to read there (at most [`bytes_most`]),
 /// what else to say of it, and where the host holds the bytes (buffer,
 /// offset, what the buffer is, the bytes of the view's memory it holds
 /// from there) or why that is not read.
@@ -841,7 +852,7 @@ pub(crate) fn draw_bytes(
     let mut barrier = false;
     let mut reads = Vec::with_capacity(views.len());
     for v in views {
-        let len = v.len.min(BYTES_SLOT);
+        let len = v.len.min(bytes_most());
         let mut title = vec![0u8; len as usize];
         let title = (v.address != 0 && crate::host::read_title(v.address as *const u8, &mut title)).then_some(title);
         let host = v.host.and_then(|(buffer, offset, what, held)| {
@@ -853,12 +864,13 @@ pub(crate) fn draw_bytes(
             if n == 0 {
                 return Err(format!("{what}: offset {offset:#x} past its end ({width:#x}), or nothing held there"));
             }
-            if bytes.next >= BYTES_SLOTS {
+            let slots = n.div_ceil(BYTES_SLOT);
+            if bytes.next + slots > BYTES_SLOTS {
                 bytes.full += 1;
                 return Err(format!("{what}: no room left in the readback buffer"));
             }
             let slot = bytes.next;
-            bytes.next += 1;
+            bytes.next += slots;
             // What shaders of the list wrote before, first.
             if !barrier {
                 crate::barriers::wait(list, crate::barriers::Wait::Dump);

@@ -295,13 +295,26 @@ struct State {
 // SAFETY: D3D12 objects are free-threaded; the upload mapping is written
 // only by the thread that cut its range.
 unsafe impl Send for State {}
+// SAFETY: as above; a shared look ([`seen`]) reads the maps and the pieces' numbers only.
+unsafe impl Sync for State {}
 
-static STATE: Mutex<Option<State>> = Mutex::new(None);
-/// Signalled when a submission took what waited.
+/// CGBJ C3LMB: looked at by many threads at once: the recording threads ask
+/// it several times a ray-tracing geometry, and stood behind one another.
+static STATE: RwLock<Option<State>> = RwLock::new(None);
+/// Signalled when a submission took what waited; its lock is held from the
+/// look at the bytes to the wait, and taken by the submission after it let
+/// go of the state ([`take`]).
 static DRAINED: Condvar = Condvar::new();
+static DRAIN: Mutex<()> = Mutex::new(());
 
-fn state() -> std::sync::MutexGuard<'static, Option<State>> {
-    STATE.lock().unwrap_or_else(|e| e.into_inner())
+/// The state, to change it.
+fn state() -> std::sync::RwLockWriteGuard<'static, Option<State>> {
+    STATE.write().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The state, to look at it.
+fn seen() -> std::sync::RwLockReadGuard<'static, Option<State>> {
+    STATE.read().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The host copy object of each slot (an own buffer's in each of its
@@ -817,21 +830,21 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
 /// Waits, if upload bytes over the bound wait for a submission, until one
 /// took them (at most a second, counted); then counts `len` with them.
 fn wait_for_room(len: u64) {
-    let mut g = state();
-    let busy = |g: &Option<State>| g.as_ref().is_some_and(|s| s.bytes > 0 && s.bytes + len > MOST);
-    if busy(&g) {
+    let busy = || seen().as_ref().is_some_and(|s| s.bytes > 0 && s.bytes + len > MOST);
+    if busy() {
         add(WAITS, 1);
         let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
-        while busy(&g) {
+        let mut drain = DRAIN.lock().unwrap_or_else(|e| e.into_inner());
+        while busy() {
             let left = until.saturating_duration_since(std::time::Instant::now());
             if left.is_zero() {
                 add(WAIT_TIMEOUTS, 1);
                 break;
             }
-            g = DRAINED.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner()).0;
+            drain = DRAINED.wait_timeout(drain, left).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
-    g.get_or_insert_with(State::default).bytes += len;
+    state().get_or_insert_with(State::default).bytes += len;
 }
 
 fn release_room(len: u64) {
@@ -851,6 +864,8 @@ pub(crate) fn take() -> Vec<crate::host::CopyUp> {
     s.bytes = 0;
     drop(g);
     if had != 0 {
+        // (Who looked before the bytes went waits by now.)
+        drop(DRAIN.lock().unwrap_or_else(|e| e.into_inner()));
         DRAINED.notify_all();
     }
     copies
@@ -947,7 +962,7 @@ pub fn system(address: u64) -> Option<u64> {
     if !holds(address, 1) {
         return None;
     }
-    let g = state();
+    let g = seen();
     let (a, p) = g.as_ref()?.at(address)?;
     Some(p.system as u64 + (address - a))
 }
@@ -980,7 +995,7 @@ pub(crate) fn readable(at: u64, len: u64, reader: Reader) -> u64 {
     if !holds(at, len) {
         return at;
     }
-    let g = state();
+    let g = seen();
     let Some((a, p)) = g.as_ref().and_then(|s| s.at(at)) else {
         add(READ_NO_PIECE, 1);
         return at;
@@ -999,7 +1014,7 @@ pub(crate) fn readable_unwritten(at: u64, len: u64, reader: Reader) -> Option<u6
     if !holds(at, len) {
         return Some(at);
     }
-    let g = state();
+    let g = seen();
     let Some((a, p)) = g.as_ref().and_then(|s| s.at(at)) else {
         add(READ_NO_PIECE, 1);
         return Some(at);
@@ -1085,7 +1100,7 @@ pub(crate) fn ours(at: usize, len: usize, kind: Ours) {
     if RANGE[1].load(Relaxed) == 0 || !crate::pager::in_arena(at, len.max(1)) {
         return;
     }
-    let meets = state().as_ref().is_some_and(|s| !s.meeting(at, at + len.max(1)).is_empty());
+    let meets = seen().as_ref().is_some_and(|s| !s.meeting(at, at + len.max(1)).is_empty());
     if meets {
         add(OURS + kind as usize, 1);
     }
@@ -1100,7 +1115,7 @@ pub fn alias_source(object: usize, size: u64) -> Option<u64> {
     if RANGE[1].load(Relaxed) == 0 {
         return None;
     }
-    let g = state();
+    let g = seen();
     let s = g.as_ref()?;
     let Some(&address) = s.by_object.get(&object) else {
         add(ALIAS_NO_PIECE, 1);
@@ -1120,7 +1135,7 @@ pub(crate) fn header(header: u64, vb: u64) {
     if !holds(vb, 1) {
         return;
     }
-    let g = state();
+    let g = seen();
     let Some(s) = g.as_ref() else { return };
     let same = match (s.at(header), s.at(vb)) {
         (Some((a, _)), Some((b, _))) => a == b,

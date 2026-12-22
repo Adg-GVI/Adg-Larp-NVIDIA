@@ -128,3 +128,36 @@ functions (`--exe` names `larp+0x..` from the build's PDB).
   chain of waits between them (read the `wait_*`/`top_*`, `rest`, `card_title`,
   `rec_span_share`). `largest=` names the largest part either way, `bound_share` its share.
 
+## The tail line
+
+`sixty tail:` (`crates/larp-gpu/src/sixty/tail.rs`, with `LARP_SIXTY` 1 or 2; `LARP_SIXTY_TAIL=0` leaves it out) says every
+five seconds what the longest frames have that the others have not; the line above has only medians and sums. At each present
+every counter is read, and its growth since the present before is that frame's. A frame over 1.45 times the window's median is
+long. `long_by=<counter>:+<more>/<median>` are the counters whose mean over the long frames is most above their median over all
+the window's frames (ms; `io.requests`, `io.kb`, `rec.items` and `faults` are counts), `worst_by` the same for the longest frame.
+
+- `cpu.<role>` a role's threads together, `cpu1.<role>` its busiest thread, `cpu.<name>` the layer's, the host's and the
+  title's other threads by name or function, `cpu.all` the process;
+- `wait.<role>@<place>` and `sleep.<role>@<place>` the title's waits (counted in the frame they end in), `waits.<role>`
+  their sum, `throttle.*`, `call.execute`, `call.present`, `tick`;
+- `rec.*` the recording's items, wall, span, longest item and lone time; `submit.<place>` the submission's places.
+
+With `LARP_SIXTY=2` a second line, `sixty tail functions:`, names the functions that run longer in a long frame than in another
+(the sampler's threads, `<slot>/<function>:+<more>/<others>`, ms a frame; `parked`: before a system call, place unknown).
+
+`python probes\runlog.py tail <tag>` weighs the run's lines by their long frames.
+
+## Places
+
+`LARP_PCS=<file>` (with `LARP_SIXTY`; `sixty/places.rs`): from 90 s on, every 3 ms, where each thread that ran since the look
+before stands, with the two title or layer functions that called it. A place's weight says only its share of its kind of
+thread; what a kind took is its threads' own cycles (`= <kind> <cycles>`), by which the reader scales the shares.
+`python probes/pcs.py <file> <larp.exe> [kinds] [--by function|line|from|<text>]` reads it with the exe's `.pdb`. The kinds
+`rec:<function>/<int>/<slot>` are one draw list's recording, waits and system calls among them: where its time goes.
+
+## Items one by one
+
+`LARP_ITEMS=<file>` (`sixty/items.rs`): a line for every item recorded (when, how long, its draw list, draws, dispatches) and
+every present. `python probes/items.py <file>` shows which lists long frames have more of. A frame is what lies between two
+runs of the lighting list; the presents' lengths are not the recording's (frame generation, the queue), so a long present says
+nothing of the items beside it.

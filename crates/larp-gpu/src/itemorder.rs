@@ -83,9 +83,9 @@ pub fn tsc() -> u64 {
 
 /// A thread's `cycles` (they count as the time stamp counter does) in us, by
 /// that counter's rate since [`START`] (`LARP_SIXTY`'s own rate is there only
-/// with its report on). 0 before the rate is known.
-fn us_of(cycles: u64) -> u64 {
-    let Some(&(at, then)) = START.get() else { return 0 };
+/// with its report on). 0 before the rate is known; the first call begins the counting.
+pub(crate) fn us_of(cycles: u64) -> u64 {
+    let &(at, then) = START.get_or_init(|| (Instant::now(), tsc()));
     let ticks = tsc().saturating_sub(then);
     if ticks == 0 { 0 } else { (cycles as f64 * at.elapsed().as_secs_f64() * 1e6 / ticks as f64) as u64 }
 }
@@ -230,12 +230,14 @@ pub enum Waits {
 pub struct Item {
     pub at: usize,
     waits: Waits,
+    /// The address of the counter it takes (0 none).
+    counter: usize,
     key: u64,
     lighting: bool,
 }
 
 impl Item {
-    pub const NONE: Item = Item { at: 0, waits: Waits::Blocked, key: 0, lighting: false };
+    pub const NONE: Item = Item { at: 0, waits: Waits::Blocked, counter: 0, key: 0, lighting: false };
 
     /// The ring's item at `at`; `lighting` is the offset of lighting's
     /// function in the title's image.
@@ -249,18 +251,19 @@ impl Item {
         let key = crate::sixty::item_word(at);
         // SAFETY: the item's first word is its draw list, whose first word is
         // its counter or null, as the title's workers read them.
-        let waits = unsafe {
+        let (waits, counter) = unsafe {
             let list = (at as *const usize).read_unaligned();
             let counter = if list == 0 { 1 } else { (list as *const usize).read_unaligned() };
-            match counter {
+            let waits = match counter {
                 1 => Waits::Blocked,
                 _ if counter != 0 && (counter as *const i32).read_volatile() > SIGNALLED => Waits::Blocked,
                 _ if waits_inside(key) => Waits::Inside,
                 0 => Waits::Nothing,
                 _ => Waits::Signalled,
-            }
+            };
+            (waits, if counter == 1 { 0 } else { counter })
         };
-        Item { at, waits, key, lighting: key != 0 && key as u32 == lighting }
+        Item { at, waits, counter, key, lighting: key != 0 && key as u32 == lighting }
     }
 }
 
@@ -284,6 +287,59 @@ fn heaviest_first(items: &mut [Item], weight: impl Fn(u64) -> u32) -> usize {
         items[k..=j].rotate_right(1);
     }
     most
+}
+
+/// CGBJ C3LMB (the part `group` of the cut `lmb`): of the items that take one
+/// counter the heaviest, of [`HEAVY_US`] or more, takes the place of the first of
+/// them, and those between move one of their own places back; the others
+/// stay. All of them may run once a job of the title's has signalled the
+/// counter ([`SIGNALLED`]), and the main view's 17 (`FUN_140137470`) are begun
+/// in the ring's order: the one the frame waits for longest, of 31 ms, was the
+/// twelfth of them and began 4 ms after the first. What it overtakes waits on
+/// the same counter and has begun by the time it could be waited for, so a wait
+/// in its body costs what it did before; [`waits_inside`] is not asked (one wait
+/// of [`WAITED_US`] for a lock would keep it back for half a minute, and did in
+/// 95 of 100 frames of run c3lmb19), only [`WAITER`] stays.
+/// Returns how many went first.
+fn heaviest_of_each_group(items: &mut [Item], weight: impl Fn(u64) -> u32) -> usize {
+    let of = |item: &Item, counter: usize| {
+        item.counter == counter && matches!(item.waits, Waits::Blocked | Waits::Signalled)
+    };
+    let mut moved = 0;
+    for i in 0..items.len() {
+        let counter = items[i].counter;
+        if counter == 0 || !of(&items[i], counter) || items[..i].iter().any(|x| of(x, counter)) {
+            continue;
+        }
+        let mut best = (i, weight(items[i].key));
+        for (j, item) in items.iter().enumerate().skip(i + 1).filter(|(_, x)| of(x, counter)) {
+            let w = weight(item.key);
+            if w >= HEAVY_US && w > best.1 && item.key as u32 != WAITER {
+                best = (j, w);
+            }
+        }
+        let (j, _) = best;
+        if j == i {
+            continue;
+        }
+        let first = items[j];
+        let mut free = j;
+        for k in (i..j).rev() {
+            if of(&items[k], counter) {
+                items[free] = items[k];
+                free = k;
+            }
+        }
+        items[free] = first;
+        moved += 1;
+    }
+    moved
+}
+
+/// Groups whose heaviest went first since the last line of `lmb`.
+static GROUPED: AtomicU64 = AtomicU64::new(0);
+pub fn grouped() -> u64 {
+    GROUPED.swap(0, Relaxed)
 }
 
 /// The batches since the last line (the wakes since the start).
@@ -328,6 +384,9 @@ static HELD_WAKES: AtomicU64 = AtomicU64::new(0);
 /// A batch of `items`, in the ring's order, put in the order to take them.
 pub fn order(items: &mut [Item]) {
     let chosen = heaviest_first(items, weight);
+    if crate::lmbparts::on(crate::lmbparts::GROUP) {
+        GROUPED.fetch_add(heaviest_of_each_group(&mut items[chosen..], weight) as u64, Relaxed);
+    }
     // CGBJ C3READY: these run out of the ring's order too.
     for (i, first) in FIRST.iter().enumerate() {
         first.store(if i < chosen { items[i].at } else { 0 }, Relaxed);
@@ -439,8 +498,9 @@ const HEAVY_US: u32 = 3_000;
 /// Nothing goes out of order with less than this left of the command memory
 /// all items share. An item has segments of its own by how many unfinished
 /// ones are before it, none from the seventh on (`FUN_1455cc030`,
-/// `FUN_1407d1550`: 6, 4, 3, 2, 1, 1, 0, 0 for eight threads); past those it
-/// takes from the 11 all share, waits while there are none (title+0x49b0),
+/// `FUN_1407d1550`: with the title's 216 pages 42, 32, 25, 19, 15, 13, 11, 9 for
+/// eight threads); past those it takes from the 46 all share (more of both with
+/// `larp_hle::bvpatch`'s ring), waits while there are none (title+0x49b0),
 /// and gives them back only once every item before it is submitted. So what
 /// runs far ahead must leave some to the items the others wait for.
 const SPARE_LEAST: usize = 4;
@@ -621,7 +681,38 @@ mod tests {
     use super::*;
 
     fn item(key: u64, waits: Waits) -> Item {
-        Item { at: key as usize, waits, key, lighting: false }
+        Item { at: key as usize, waits, counter: 0, key, lighting: false }
+    }
+
+    #[test]
+    fn lmb_the_heaviest_of_a_group_goes_first_and_the_rest_stay() {
+        use Waits::*;
+        let one = |key, waits, counter| Item { counter, ..item(key, waits) };
+        let of = |items: &mut [Item]| (heaviest_of_each_group(items, |k| (k % 100) as u32 * 1000), keys(items));
+        // The group of 0x40: 2, 5, 31, 7. The others keep their places, the group its order.
+        let mut items = [
+            one(1, Nothing, 0),
+            one(2, Blocked, 0x40),
+            one(90, Blocked, 0x80),
+            one(5, Blocked, 0x40),
+            one(6, Nothing, 0),
+            one(31, Blocked, 0x40),
+            one(7, Blocked, 0x40),
+        ];
+        assert_eq!(of(&mut items), (1, vec![1, 31, 90, 2, 6, 5, 7]));
+        assert_eq!(of(&mut items), (0, vec![1, 31, 90, 2, 6, 5, 7]));
+        // Two groups at once, one signalled already; light ones stay.
+        let mut items = [one(3, Signalled, 8), one(1, Blocked, 16), one(9, Signalled, 8), one(2, Blocked, 16)];
+        assert_eq!(of(&mut items), (1, vec![9, 1, 3, 2]));
+        // The one that waits for the others' jobs keeps its place, one that once waited for a lock does not.
+        let waiter = 1u64 << 63 | 90 << 47 | u64::from(WAITER);
+        let once = 0x8000_0004_0044_4499;
+        ran(once, 9_000, WAITED_US);
+        for (key, first) in [(waiter, 0), (once, 1)] {
+            let mut items = [one(3, Blocked, 8), one(key, Blocked, 8)];
+            assert_eq!(heaviest_of_each_group(&mut items, |k| if k == key { 99_000 } else { 3_000 }), first);
+        }
+        assert_eq!(of(&mut []), (0, vec![]));
     }
 
     /// The one to take of `items` whose weight is their key in ms.

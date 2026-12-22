@@ -343,11 +343,33 @@ pub(super) struct Lowering {
     pub ordered_views: bool,
     /// [`EXCHANGED_ADDS`].
     pub exchanged_adds: bool,
+    /// [`ROUNDED_POINT_SAMPLES`].
+    pub rounded_points: bool,
+    /// [`BOUNDED_SCALAR_READS`].
+    pub bounded_scalar_reads: bool,
+    /// [`CUBE_ARRAYS`].
+    pub cube_arrays: bool,
 }
 
 /// The lowering details of the program in `c`.
 pub(super) fn lowering(c: &Container) -> Lowering {
     lowering_of(hash(c))
+}
+
+/// CGBJ C3LMB, the three lists from larp-more-better v0.8.1 (GPL-3.0-or-later).
+/// Programs whose samples of the console's 2D array dimension read a cube array (`lower`, `array_kind`): the code
+/// works out a face and adds 8 times the slice. Read as a 2D array the sample gets nothing (black).
+const CUBE_ARRAYS: &[u64] = include!("by_hash/cube_arrays.rs");
+/// Programs whose point samples through an immediate sampler that rounds (truncation bit clear) move their
+/// coordinates up by 1/512 of a texel, so NVIDIA's truncating sampler reads the texel the console rounds to.
+const ROUNDED_POINT_SAMPLES: &[u64] = include!("by_hash/rounded_point_samples.rs");
+/// Programs whose scalar buffer reads at a computed offset must stop at the title's view: each such entry is a slot
+/// alone, so D3D12 gives zero past the view, as the console's range check does.
+const BOUNDED_SCALAR_READS: &[u64] = include!("by_hash/bounded_scalar_reads.rs");
+
+/// A list's switch: `0` leaves the list out; the listed programs' keys take it ([`rules_for`]), no other's.
+fn listed_on(name: &str) -> bool {
+    std::env::var(name).ok().as_deref().map(str::trim) != Some("0")
 }
 
 fn lowering_of(h: u64) -> Lowering {
@@ -360,6 +382,9 @@ fn lowering_of(h: u64) -> Lowering {
         own_barriers: OWN_BARRIERS.iter().find(|e| e.0 == h).map(|e| e.1),
         ordered_views: ORDERED_VIEWS.contains(&h),
         exchanged_adds: EXCHANGED_ADDS.contains(&h),
+        rounded_points: ROUNDED_POINT_SAMPLES.contains(&h) && listed_on("LARP_ROUNDED_POINTS"),
+        bounded_scalar_reads: BOUNDED_SCALAR_READS.contains(&h) && listed_on("LARP_BOUNDED_SCALAR_READS"),
+        cube_arrays: CUBE_ARRAYS.contains(&h) && listed_on("LARP_CUBE_ARRAYS"),
     }
 }
 
@@ -375,6 +400,9 @@ thread_local! {
             own_barriers: None,
             ordered_views: false,
             exchanged_adds: false,
+            rounded_points: false,
+            bounded_scalar_reads: false,
+            cube_arrays: false,
         }) };
 }
 
@@ -496,8 +524,19 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
     // the lowering lists
     let l = lowering_of(h);
     if l != Lowering::default() {
-        let Lowering { alike, halves, batch, counted, chosen_samplers, own_barriers, ordered_views, exchanged_adds } =
-            l;
+        let Lowering {
+            alike,
+            halves,
+            batch,
+            counted,
+            chosen_samplers,
+            own_barriers,
+            ordered_views,
+            exchanged_adds,
+            rounded_points,
+            bounded_scalar_reads,
+            cube_arrays,
+        } = l;
         f.u64(4);
         for on in [alike, halves, batch, counted, chosen_samplers] {
             f.bool(on);
@@ -511,6 +550,16 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         }
         f.bool(ordered_views);
         f.bool(exchanged_adds);
+        // (fed only when on: the other programs' keys stay as they were)
+        if rounded_points {
+            f.u64(9);
+        }
+        if bounded_scalar_reads {
+            f.u64(10);
+        }
+        if cube_arrays {
+            f.u64(40);
+        }
         any = true;
     }
     if idle_lds_reads_of(h) {
@@ -570,5 +619,22 @@ impl Feed {
         for item in items {
             each(self, item);
         }
+    }
+}
+
+#[cfg(test)]
+mod lmb_tests {
+    use super::*;
+
+    #[test]
+    fn the_ported_lists_name_their_programs_only() {
+        assert_eq!((CUBE_ARRAYS.len(), ROUNDED_POINT_SAMPLES.len(), BOUNDED_SCALAR_READS.len()), (6, 1, 2));
+        for &h in CUBE_ARRAYS {
+            assert!(lowering_of(h).cube_arrays, "{h:016x}");
+        }
+        assert!(lowering_of(ROUNDED_POINT_SAMPLES[0]).rounded_points);
+        assert!(BOUNDED_SCALAR_READS.iter().all(|&h| lowering_of(h).bounded_scalar_reads));
+        let none = lowering_of(0);
+        assert!(!none.cube_arrays && !none.rounded_points && !none.bounded_scalar_reads);
     }
 }

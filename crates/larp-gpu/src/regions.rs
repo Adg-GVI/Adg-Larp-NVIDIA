@@ -24,6 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 // CGBJ C3DROPIT: the ranges read without a lock.
 mod fast;
 use fast::{Ask, OwnedFast, OwnedTable, Ranges};
+mod gap; // CGBJ C3BV
 
 /// What is counted per reservation.
 #[derive(Clone, Copy)]
@@ -355,10 +356,9 @@ pub(crate) fn touches_taken(at: usize, len: usize) -> bool {
         return false;
     }
     let end = at.saturating_add(len.max(1));
-    if let Some(answer) = OWNED_FAST.answer(Ask::TouchesTaken, at, end) {
-        return answer;
-    }
-    meeting(&owned_map(), at, end).any(|r| r.2 == Owner::Taken)
+    // CGBJ C3BV (cut `gap`): from the thread's own last answers first.
+    let on = crate::sixty::cut(crate::sixty::CUT_GAP);
+    gap::GAPS.with(|gaps| gap::touches_taken(on, &OWNED_FAST, &OWNED, gaps, at, end))
 }
 
 /// Whether all of `[at, at + len)` lies in one taken buffer.
@@ -401,6 +401,7 @@ pub(crate) fn outside_taken(from: usize, to: usize) -> Vec<(usize, usize)> {
 /// of it is the GPU's already.
 pub(crate) fn take(start: usize, len: usize) -> bool {
     let Some(end) = start.checked_add(len).filter(|_| len > 0) else { return false };
+    gap::begun(); // CGBJ C3BV
     let mut owned = OWNED.write().unwrap_or_else(|e| e.into_inner());
     if !owned.insert_taken(start, end) {
         return false;

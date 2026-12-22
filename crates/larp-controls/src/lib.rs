@@ -40,6 +40,7 @@ mod meter;
 mod meter_font;
 pub mod mouse;
 pub mod peek; // (read by `larp-hle`, CGBJ C3NORT)
+pub mod pedals; // CGBJ C3FPV
 mod phone_hud;
 mod phone_navigation;
 mod picker;
@@ -127,6 +128,11 @@ pub fn pad_in_use() -> bool {
 /// mouse still looks around.
 pub fn set_keys_away(away: bool) {
     KEYS_AWAY.store(away, Ordering::Release);
+}
+
+/// CGBJ C3FPV: a menu of ours has the mouse as its pointer: the Windows cursor is out.
+pub fn set_pointer(out: bool) {
+    engine::POINTER.store(out, Ordering::Relaxed);
 }
 
 pub(crate) fn keys_away() -> bool {

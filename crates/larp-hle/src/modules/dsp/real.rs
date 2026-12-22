@@ -19,11 +19,12 @@
 use std::sync::OnceLock;
 
 use super::conv::{BLOCK, N};
+use super::wide; // CGBJ C3BV
 
-type C = (f32, f32);
+pub(super) type C = (f32, f32);
 
 /// The half-size complex transform of the `N`-point real one.
-const M: usize = BLOCK;
+pub(super) const M: usize = BLOCK;
 
 pub(super) struct RealFft {
     /// `(cos, sin)` of 2πk/M for k in 0..M/2 (the M-point complex transform).
@@ -51,14 +52,18 @@ pub(super) fn real_fft() -> &'static RealFft {
 }
 
 impl RealFft {
-    /// In place, unnormalized, `M` points.
-    fn run(&self, buf: &mut [C], inverse: bool) {
+    /// In place, unnormalized, `M` points. `wide` (CGBJ C3BV, `reverb`): its
+    /// butterflies in vectors, the same bits.
+    fn run(&self, buf: &mut [C], inverse: bool, wide: bool) {
         let buf = &mut buf[..M];
         for i in 0..M {
             let j = self.reversed[i] as usize;
             if i < j {
                 buf.swap(i, j);
             }
+        }
+        if wide && wide::run(buf, &self.twiddles, inverse) {
+            return;
         }
         let mut len = 2;
         while len <= M {
@@ -81,13 +86,14 @@ impl RealFft {
 
     /// Bins 0..BLOCK of the `N`-point transform of `input` followed by
     /// `BLOCK` zeros, into `slot` (interleaved re/im, as the `N`-point
-    /// transform's first `BLOCK` bins). `work`: at least `M` long.
-    pub(super) fn forward(&self, input: &[f32; BLOCK], work: &mut [C], slot: &mut [f32]) {
+    /// transform's first `BLOCK` bins). `work`: at least `M` long. `wide` as
+    /// [`RealFft::run`] has it.
+    pub(super) fn forward(&self, input: &[f32; BLOCK], work: &mut [C], slot: &mut [f32], wide: bool) {
         for (w, pair) in work.iter_mut().zip(input.as_chunks::<2>().0) {
             *w = (pair[0], pair[1]);
         }
         work[BLOCK / 2..M].fill((0.0, 0.0));
-        self.run(work, false);
+        self.run(work, false, wide);
         slot[0] = work[0].0 + work[0].1;
         slot[1] = 0.0;
         slot[M] = work[M / 2].0;
@@ -110,7 +116,7 @@ impl RealFft {
     /// 0..BLOCK are `acc` (interleaved; bin `BLOCK` zero; bin 0's imaginary
     /// part left out, as the real part of the full inverse leaves it),
     /// unnormalized: `work[n]` is samples `2n` and `2n + 1`.
-    pub(super) fn inverse(&self, acc: &[f32], work: &mut [C]) {
+    pub(super) fn inverse(&self, acc: &[f32], work: &mut [C], wide: bool) {
         let acc = &acc.as_chunks::<2>().0[..M];
         work[0] = (acc[0][0], acc[0][0]);
         work[M / 2] = (2.0 * acc[M / 2][0], -2.0 * acc[M / 2][1]);
@@ -124,7 +130,7 @@ impl RealFft {
             work[k] = (er - oi, ei + or);
             work[M - k] = (er + oi, or - ei);
         }
-        self.run(work, true);
+        self.run(work, true, wide);
     }
 }
 
@@ -188,7 +194,7 @@ mod tests {
         for p in 0..partitions {
             let block: [f32; BLOCK] = std::array::from_fn(|i| next() * (-((p * BLOCK + i) as f32) / 9000.0).exp() * 0.05);
             let mut slot = vec![0.0; N];
-            real_fft().forward(&block, &mut work, &mut slot);
+            real_fft().forward(&block, &mut work, &mut slot, false);
             ir.extend(slot);
         }
         ir
@@ -249,7 +255,8 @@ mod tests {
         let mut next = noise(7);
         let input: [f32; BLOCK] = std::array::from_fn(|_| next());
         let mut out = [0f32; BLOCK];
-        let mut time = |fast: bool| {
+        let mut time = |fast: bool, wide: bool| {
+            convolver.wide = wide;
             let mut best = f64::MAX;
             for _ in 0..1000 {
                 let at = std::time::Instant::now();
@@ -258,7 +265,11 @@ mod tests {
             }
             best
         };
-        let (old, new) = (time(false), time(true));
-        println!("timing reverb block, 94 partitions: {old:.1} us before, {new:.1} after, {:.2}x", old / new);
+        let (old, new, wide) = (time(false, false), time(true, false), time(true, true));
+        println!(
+            "timing reverb block, 94 partitions: {old:.1} us before, {new:.1} after, {:.2}x; {wide:.1} with `reverb`, {:.2}x",
+            old / new,
+            new / wide
+        );
     }
 }

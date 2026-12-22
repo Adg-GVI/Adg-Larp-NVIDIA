@@ -26,6 +26,7 @@
 # Frame generation is off in every bench run (the user, 2026-12-11; LARP_FRAME_GENERATION wins over the run's
 #   settings copy); -FG leaves it to the settings.
 # -Extra: more switches ('A=1;B=2'), passed on.
+# -DataBase: another folder of saves and settings to begin from (Run.ps1 copies it over the run's own).
 # -World real|clean (VICTORY_BENCH_WORLD, C3BENCH 2026-12-06): real (the default) leaves traffic,
 #   parked vehicles and people to the game and flies the street-level phases (settle, look, route)
 #   unless -Phases names others; clean is the deterministic one: no traffic, parked cars or people,
@@ -47,7 +48,7 @@ param([Parameter(Mandatory = $true)][string]$Tag, [string]$Spots = 'all', [strin
       [string]$Clock = '', [string]$Weather = '', [switch]$Shots, [switch]$NoPanel, [string]$Extra = '',
       [ValidateSet('real', 'clean')][string]$World = 'real',
       [string]$TargetDir = '', [switch]$NoBuild, [string]$Cuts = '',
-      [ValidateSet('release', 'tracy')][string]$Flavor = 'release', [string]$Tracy = '', [switch]$PresentMon, [switch]$FG, [switch]$Windows)
+      [ValidateSet('release', 'tracy')][string]$Flavor = 'release', [string]$Tracy = '', [switch]$PresentMon, [switch]$FG, [switch]$Windows, [string]$DataBase = '')
 # (Not 'Stop': cargo writes its progress to stderr, which Windows PowerShell turns into errors,
 # and Build.ps1 runs in this session: run benchs1 stopped at "Compiling" with no build.)
 $ErrorActionPreference = 'Continue'
@@ -80,8 +81,8 @@ if ($Weather) { $set = "$set;VICTORY_BENCH_WEATHER=$Weather" }
 if ($Cuts) {
   $states = @($Cuts -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
   # A state: none, or marks, feed, jobs (C3SIXTY round 11), defer (C3DEFER), runs (C3RUNS), close, long, pace, picture (C3PICTURE), or a port's word (docs/topics/dropit-ports.md) joined by '+'.
-  $bad = @($states | Where-Object { $_ -ne 'none' -and @($_ -split '\+' | Where-Object { $_ -notin @('marks', 'feed', 'jobs', 'defer', 'runs', 'close', 'long', 'pace', 'picture', 'pass', 'quick', 'slabs', 'ahead', 'place', 'order', 'side', 'wake', 'denorm', 'join', 'bind', 'locks', 'lean', 'stream', 'audio', 'tex', 'sweep', 'waits', 'rtwaits', 'objplace', 'level', 'ready') }).Count -gt 0 })
-  if ($bad.Count -gt 0) { Write-Host "-Cuts states are none, or marks, feed, jobs, defer, runs, close, long, pace, picture, pass, quick, slabs, ahead, place, order, side, wake, denorm, join, bind, locks, lean, stream, audio, tex, sweep, waits, rtwaits, objplace, level, ready joined by '+': '$Cuts'"; exit 1 }
+  $bad = @($states | Where-Object { $_ -ne 'none' -and @($_ -split '\+' | ForEach-Object { $_ -replace '^-', '' } | Where-Object { $_ -notin @('marks', 'feed', 'jobs', 'defer', 'runs', 'close', 'long', 'pace', 'picture', 'pass', 'quick', 'slabs', 'ahead', 'place', 'order', 'side', 'wake', 'denorm', 'join', 'bind', 'locks', 'lean', 'stream', 'audio', 'tex', 'sweep', 'waits', 'rtwaits', 'objplace', 'level', 'ready', 'lmb', 'base', 'bv', 'weigh', 'boost', 'rtread', 'gap', 'binder', 'plain', 'spans', 'diff', 'slots', 'held', 'xma', 'reverb', 'opus', 'scratch', 'still', 'blocks', 'near', 'rtpool') }).Count -gt 0 })
+  if ($bad.Count -gt 0) { Write-Host "-Cuts states are none, or marks, feed, jobs, defer, runs, close, long, pace, picture, pass, quick, slabs, ahead, place, order, side, wake, denorm, join, bind, locks, lean, stream, audio, tex, sweep, waits, rtwaits, objplace, level, ready, lmb, weigh, boost, rtread, gap, binder, plain, spans, diff, slots, held, xma, reverb, opus, scratch, still, blocks, near, rtpool, or base (the default ones without C3BV's) and bv (C3BV's), joined by '+' (a word with '-' in front is taken away): '$Cuts'"; exit 1 }
   if (-not $Windows -and $states.Count -ne $Passes) { Write-Host "-Cuts names $($states.Count) states for $Passes passes (one a pass)"; exit 1 }
   if ($Windows) { $set = "$set;LARP_SIXTY=2;LARP_SIXTY_CUTS=windows:$($states -join ',')" } else { $set = "$set;LARP_SIXTY_CUTS=passes:$($states -join ',')" }
 }
@@ -215,7 +216,8 @@ try {
   }
   $exe = Join-Path $dir "$Flavor\larp.exe"
   $set = "$set;VICTORY_CLOCK=$benchClock"
-  & (Join-Path $PSScriptRoot 'Run.ps1') -Tag $Tag -Exe $exe -Extra $set -Wait $wait -Bench -PresentMon:$PresentMon
+  $data = if ($DataBase) { @{ DataBase = $DataBase } } else { @{} }
+  & (Join-Path $PSScriptRoot 'Run.ps1') -Tag $Tag -Exe $exe -Extra $set -Wait $wait -Bench -PresentMon:$PresentMon @data
   $code = $LASTEXITCODE
 } finally {
   if ($job) { Wait-Job $job -Timeout 30 | Out-Null; Stop-Job $job -ErrorAction SilentlyContinue; Remove-Job $job -Force -ErrorAction SilentlyContinue }

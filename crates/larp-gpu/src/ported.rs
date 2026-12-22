@@ -56,6 +56,37 @@ fn say_switches() {
     });
 }
 
+// ---------------------------------------------------------------- compute handed to draws
+
+/// A title call that takes a pass from compute to draws and names no buffer
+/// (`crate::barriers::chain`): counted, and whether it gets the buffers' barrier.
+/// `LARP_HANDOVER`: on (the default), `off`, `alternate:<seconds>` (on, off, on, ...).
+pub(crate) fn handover() -> bool {
+    static MODE: OnceLock<Result<bool, u64>> = OnceLock::new();
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    let mode = MODE.get_or_init(|| match env("LARP_HANDOVER").as_deref() {
+        Some("off" | "0") => Ok(false),
+        Some(v) => v.strip_prefix("alternate:").and_then(|s| s.parse().ok()).filter(|&s| s > 0).map_or(Ok(true), Err),
+        None => Ok(true),
+    });
+    let on = match *mode {
+        Ok(on) => on,
+        Err(seconds) => START.get_or_init(std::time::Instant::now).elapsed().as_secs() / seconds % 2 == 0,
+    };
+    HANDED[usize::from(!on)].fetch_add(1, Relaxed);
+    on
+}
+
+/// Calls given the barrier, and calls left without it (the switch), since the last report.
+static HANDED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+fn report_handover() {
+    let [given, left] = [0, 1].map(|k| HANDED[k].swap(0, Relaxed));
+    if given + left > 0 {
+        tracing::info!("compute handed to draws: in 5 s {given} title barrier calls given the buffers' barrier, {left} left without (LARP_HANDOVER)");
+    }
+}
+
 // ---------------------------------------------------------------- mesh rows
 
 /// `LARP_MESH_ROWS`: 0 larp's own path (the default: no such record in c3bench2, and the clamp
@@ -483,6 +514,7 @@ fn roots_line() {
 /// Called with the frame line (`crate::host` `Meter::frame`, about once a second): the lines
 /// above every 5 s.
 pub(crate) fn report() {
+    report_handover();
     static LAST: AtomicU64 = AtomicU64::new(0);
     let now = crate::host::now_us();
     let last = LAST.load(Relaxed);
@@ -601,10 +633,9 @@ pub(crate) mod testcard {
                 self.fence
                     .SetEventOnCompletion(self.value, windows::Win32::Foundation::HANDLE::default())
                     .expect("waited");
-                assert!(
-                    self.device.GetDeviceRemovedReason().is_ok(),
-                    "the device is removed"
-                );
+                if let Err(why) = self.device.GetDeviceRemovedReason() {
+                    panic!("the device is removed: {why}");
+                }
                 self.allocator.Reset().expect("reset");
                 self.list.Reset(&self.allocator, None).expect("reset");
             }

@@ -290,6 +290,11 @@ pub struct Glide {
 }
 
 impl Glide {
+    /// How fast it moves the camera, m/s.
+    pub fn speed(&self) -> Vec3 {
+        if self.t1 > self.t0 { (self.to.0 - self.from.0) * (1.0 / (self.t1 - self.t0)) } else { Vec3::ZERO }
+    }
+
     /// Where the glide has the camera at `t` (held at its ends).
     pub fn at(&self, t: f32) -> (Vec3, Rotation) {
         let u = if self.t1 > self.t0 { ((t - self.t0) / (self.t1 - self.t0)).clamp(0.0, 1.0) } else { 1.0 };
@@ -1300,6 +1305,9 @@ impl Bench {
                     *gl = Some(k);
                     *glides += 1;
                 }
+                if let Some(k) = *gl {
+                    camera::follow(g, &self.free, k.at(t).0, if t < k.t1 { k.speed() } else { Vec3::ZERO });
+                }
                 if now.saturating_sub(*checked) >= CHECK_EVERY_MS {
                     *checked = now;
                     *checks += 1;
@@ -1514,6 +1522,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_glide_s_speed_is_how_the_camera_moves() {
+        // The route flown as the step does it: where the world streams around moves with the camera, step by step.
+        let s = &spots::SPOTS[spots::SPOTS.iter().position(|s| s.slug == "suburbs-south").unwrap()];
+        let (mut last, mut most) = (None::<Glide>, 0.0f32);
+        for i in 0..600 {
+            let t = i as f32 / 30.0;
+            if let Some(k) = next_glide(s, Phase::Route, t, last) {
+                last = Some(k);
+            }
+            let k = last.unwrap();
+            let moved = k.at(t + 0.02).0 - k.at(t).0;
+            assert!((moved - k.speed() * 0.02).length() < 1e-3, "at {t}");
+            most = most.max(k.speed().length());
+        }
+        assert!((15.0..25.0).contains(&most), "{most} m/s");
     }
 
     #[test]

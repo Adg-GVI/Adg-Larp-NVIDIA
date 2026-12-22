@@ -10,6 +10,7 @@
 
 pub mod apu;
 pub mod audio;
+mod bv_cpu; // CGBJ C3BV
 pub mod d3d12x;
 pub mod display;
 mod dropit_cpu;

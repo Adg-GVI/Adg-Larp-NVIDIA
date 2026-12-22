@@ -116,11 +116,12 @@ pub(super) fn accept_key() -> Option<u8> {
 }
 
 /// larp's own keys, taken whatever the bindings say.
-const LARPS_KEYS: [(u8, &str); 5] = [
+const LARPS_KEYS: [(u8, &str); 6] = [
     (0x70, "the settings menu (F10)"),
     (0x72, "larp's performance panel"),
     (0x75, "the settings menu (F10)"),
     (0x76, "larp's frame capture"),
+    (0x78, "the first person and driving menu"), // CGBJ C3FPV
     (0x79, "the settings menu (F10)"),
 ];
 

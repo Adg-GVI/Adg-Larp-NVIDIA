@@ -2,6 +2,23 @@
 
 Newest first. One entry per item. Grep before trying something.
 
+## 2026-12-21 Moved from decisions.md: Guard stripes, copy compare level 1, game time and the 30 fps unlock on (decided 2026-11-29)
+- `VICTORY_GUARD_STRIPES` (stripes1: guard-lock waits 154-198 -> 13-41 ms a frame),
+  `VICTORY_COPY_COMPARE` level 1 (compare1 −1.08 ± 0.61), `VICTORY_GAME_TIME`, `VICTORY_UNLOCKED`.
+  Evidence: history/core1.md 2026-11-29 "Session (b)"; topics/core1-memory.md. (run stripes1)
+
+## 2026-12-21 Moved from decisions.md: Two-stage submission on (`VICTORY_SUBMIT_STAGES`) (decided 2026-11-30)
+- Prepare k+1 while k is sent; nothing the title or card sees changes. abD4: submitting thread
+  −2.74 ms, frame −0.81. Evidence: topics/core1-submit.md, history/core1.md 2026-11-30. (run abD4)
+
+## 2026-12-21 Moved from decisions.md: Root constants on (`VICTORY_FSPX_CONSTANTS`, `0` off) (decided 2026-11-27)
+- After the 0x1c8/0x1b8/mesh fixes the picture and frame time are the same as tables, with fewer
+  tables. Evidence: history/picture.md, history/descriptors.md 2026-11-27. (run constdefault)
+
+## 2026-12-21 Moved from decisions.md: Ray tracing on through the launcher (`VICTORY_BVH_BUILDER=1` in `Play-VIctory.cmd`; the code default is off) (decided 2026-12-01)
+- 0 dropped passes, no device loss (rtdrops3, 9-10 fps); RT cores stages 1/2 on with it. Costs
+  ~28 ms a frame of CPU on core 1. Evidence: topics/ray-tracing.md, history/ray-tracing.md. (run rtdrops3)
+
 ## 2026-12-05 Moved from decisions.md: `VICTORY_HOT_PAGES` stays off (decided 2026-11-29)
 - Leaving hot blocks unguarded is a loss on Windows (+10.57 ± 0.40 ms, perfab2). Evidence:
   history/core1.md 2026-11-29. (run perfab2)

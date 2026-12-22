@@ -916,7 +916,18 @@ pub fn reflex(blake3_hex: &str, base: usize) {
 static GLOBAL_TABLE_BINDS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 static GLOBAL_TABLE_WRITTEN: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 static GLOBAL_TABLE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-static GLOBAL_TABLE_COUNTS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+/// CGBJ C3BV (cut `blocks`, docs/topics/bv-ports.md "Global tables, a lock each"; bandaid's `LARP_LOCK_SHARD`,
+/// GPL-3.0-or-later): a lock for each block, on lines of its own. A bind rewrites its own block's table alone, and
+/// the title rewrites different ones on several threads at once with no lock at all; one lock for all made them
+/// wait for each other. With the cut off the lock for all is held around the block's, so both ways keep each other
+/// out of a block while the cut is switched.
+#[repr(align(128))]
+struct BlockLock(std::sync::Mutex<()>);
+static GLOBAL_TABLE_BLOCKS: [BlockLock; 64] = [const { BlockLock(std::sync::Mutex::new(())) }; 64];
+/// First binds of a frame, those that found another thread in one, their waits (ns), and binds from inside another
+/// block's, which take no lock of their own. (None of the last: nothing the 60 setters call, 763 functions, is a
+/// bind; what they call through a pointer the count here shows.)
+static GLOBAL_TABLE_COUNTS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 thread_local! {
     /// This thread is inside a bind that holds the lock (a block's setter
     /// may bind another block).
@@ -947,10 +958,34 @@ fn global_table_bound<const N: usize>(context: u64, block: u64) -> u64 {
     let written = index < GLOBAL_TABLE_WRITTEN[1].load(Ordering::Relaxed)
         // SAFETY: the title's array of a byte per block, in its image.
         && unsafe { ((GLOBAL_TABLE_WRITTEN[0].load(Ordering::Relaxed) + index) as *const u8).read_volatile() } & 1 != 0;
-    if written || GLOBAL_TABLE_INSIDE.get() {
+    if written {
         return original(context, block);
     }
-    let held = match GLOBAL_TABLE_LOCK.try_lock() {
+    global_table_first(larp_hle::sixty::cut(larp_hle::sixty::CUT_BLOCKS), original, context, block)
+}
+
+/// A bind whose block's table is not written yet: `original` with no other thread in the same block, or, without
+/// `blocks`, in any.
+fn global_table_first(blocks: bool, original: extern "system" fn(u64, u64) -> u64, context: u64, block: u64) -> u64 {
+    if GLOBAL_TABLE_INSIDE.get() {
+        GLOBAL_TABLE_COUNTS[3].fetch_add(1, Ordering::Relaxed);
+        return original(context, block);
+    }
+    let own = GLOBAL_TABLE_BLOCKS.get(block as u32 as usize).map(|b| &b.0);
+    let all = (own.is_none() || !blocks).then(|| global_table_held(&GLOBAL_TABLE_LOCK));
+    let own = own.map(global_table_held);
+    GLOBAL_TABLE_COUNTS[0].fetch_add(1, Ordering::Relaxed);
+    GLOBAL_TABLE_INSIDE.set(true);
+    let result = original(context, block);
+    GLOBAL_TABLE_INSIDE.set(false);
+    drop(own);
+    drop(all);
+    result
+}
+
+/// `lock` held; a wait for it is counted.
+fn global_table_held(lock: &'static std::sync::Mutex<()>) -> std::sync::MutexGuard<'static, ()> {
+    match lock.try_lock() {
         Ok(held) => held,
         Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
         Err(std::sync::TryLockError::WouldBlock) => {
@@ -962,15 +997,12 @@ fn global_table_bound<const N: usize>(context: u64, block: u64) -> u64 {
                     GLOBAL_TABLE_COUNTS[0].load(Ordering::Relaxed) + 1
                 );
             }
-            GLOBAL_TABLE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+            let began = std::time::Instant::now();
+            let held = lock.lock().unwrap_or_else(|e| e.into_inner());
+            GLOBAL_TABLE_COUNTS[2].fetch_add(began.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            held
         }
-    };
-    GLOBAL_TABLE_COUNTS[0].fetch_add(1, Ordering::Relaxed);
-    GLOBAL_TABLE_INSIDE.set(true);
-    let result = original(context, block);
-    GLOBAL_TABLE_INSIDE.set(false);
-    drop(held);
-    result
+    }
 }
 
 extern "system" fn global_table_bound_gfx(context: u64, block: u64) -> u64 {
@@ -2301,5 +2333,53 @@ pub fn speech(blake3_hex: &str, base: usize) {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (speech lines)", f.rva),
             Err(e) => tracing::warn!("hook: {name} at title+{:#x} not placed: {e} (speech lines)", f.rva),
         }
+    }
+}
+
+#[cfg(test)]
+mod global_table_tests {
+    use super::*;
+
+    /// Threads in each block now, and the most that were in any two at once.
+    static IN: [AtomicUsize; 80] = [const { AtomicUsize::new(0) }; 80];
+    static ALL: AtomicUsize = AtomicUsize::new(0);
+    static MOST: AtomicUsize = AtomicUsize::new(0);
+
+    extern "system" fn setter(round: u64, block: u64) -> u64 {
+        assert_eq!(IN[block as usize].fetch_add(1, Ordering::SeqCst), 0, "two threads in block {block}");
+        MOST.fetch_max(ALL.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+        if round.is_multiple_of(64) {
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
+        ALL.fetch_sub(1, Ordering::SeqCst);
+        IN[block as usize].fetch_sub(1, Ordering::SeqCst);
+        round ^ block
+    }
+
+    fn run(blocks: impl Fn(u64) -> bool + Sync) -> usize {
+        MOST.store(0, Ordering::SeqCst);
+        std::thread::scope(|s| {
+            for t in 0..4u64 {
+                let blocks = &blocks;
+                s.spawn(move || {
+                    for i in 0..4000u64 {
+                        // (Blocks 64 and on have no lock of their own.)
+                        let block = (i * 7 + t * 3) % 5 + if i % 9 == 0 { 63 } else { 0 };
+                        assert_eq!(global_table_first(blocks(i + t), setter, i, block), i ^ block);
+                    }
+                });
+            }
+        });
+        MOST.load(Ordering::SeqCst)
+    }
+
+    /// One thread at a time in a block with its own lock, with the one for all, and while they change; different
+    /// blocks at once with their own alone.
+    #[test]
+    fn a_block_has_one_thread_in_it() {
+        assert_eq!(run(|_| false), 1);
+        assert!(run(|_| true) > 1);
+        run(|i| i / 100 % 2 == 0);
+        assert_eq!(GLOBAL_TABLE_COUNTS[3].load(Ordering::Relaxed), 0);
     }
 }

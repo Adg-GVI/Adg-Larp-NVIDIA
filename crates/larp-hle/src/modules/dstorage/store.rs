@@ -379,9 +379,9 @@ fn write(store: &Store, mut files: Files) {
 /// title gave it (lower case), its size and its modification time.
 pub(crate) struct FileId {
     path: Box<str>,
-    path_hash: u64,
-    size: u64,
-    time: u64,
+    pub(super) path_hash: u64,
+    pub(super) size: u64,
+    pub(super) time: u64,
 }
 
 impl FileId {

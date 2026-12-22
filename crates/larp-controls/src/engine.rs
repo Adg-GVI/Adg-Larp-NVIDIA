@@ -297,6 +297,8 @@ struct Controls {
     cable_watch_ms: u64,
     /// When the pressure actions' states were last looked up.
     pressure_states_ms: u64,
+    /// CGBJ C3FPV: when the pedals' states were looked up.
+    pedals_ms: u64,
     /// The meter on the game's own UI (ui.rs).
     meter_ui: crate::ui::Meter,
     native_warned: std::collections::BTreeSet<usize>,
@@ -435,6 +437,8 @@ static PRESSURE_ALT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// The step wants the Windows cursor out (a menu, `[mouse] menu_cursor`); the window procedure
 /// (on the window's thread, which owns the cursor's show count) does it and notes it in CURSOR_OUT.
 static CURSOR_WANT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// CGBJ C3FPV: a menu of ours wants it ([`crate::set_pointer`]).
+pub(crate) static POINTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static CURSOR_OUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// A message of the title's window, on the window's thread: the cursor out for a menu or hidden
@@ -444,7 +448,7 @@ pub fn window_message(hwnd: host::os::Hwnd, msg: u32, wparam: usize, lparam: isi
     use windows_sys::Win32::UI::WindowsAndMessaging::{HTCLIENT, SC_KEYMENU, WM_MOUSEWHEEL, WM_SETCURSOR, WM_SYSCOMMAND};
     // The menu's cursor: out while a menu is up, back (hidden) when the menu closes; the arrow
     // over the game's picture.
-    let want = CURSOR_WANT.load(Ordering::Relaxed);
+    let want = cursor_wanted();
     if want && (!CURSOR_OUT.load(Ordering::Relaxed) || host::os::cursor_pinned()) {
         host::os::cursor_out();
         CURSOR_OUT.store(true, Ordering::Relaxed);
@@ -479,7 +483,7 @@ pub fn window_message(hwnd: host::os::Hwnd, msg: u32, wparam: usize, lparam: isi
 
 /// A menu has the cursor: it is out, or about to be.
 pub fn cursor_wanted() -> bool {
-    CURSOR_WANT.load(Ordering::Relaxed)
+    CURSOR_WANT.load(Ordering::Relaxed) || POINTER.load(Ordering::Relaxed)
 }
 
 fn has_fishing_binding(base: usize, id: usize) -> bool {
@@ -1702,6 +1706,20 @@ fn tick(k: &mut Controls) {
         hooks::set_pressure_states(&states);
     }
 
+    // CGBJ C3FPV: the keys' pedals go through our gearbox while no pad is played with.
+    if crate::pedals::routed() {
+        crate::pedals::tick();
+        if k.pad {
+            crate::pedals::set_states([0; 4]);
+        } else if now.saturating_sub(k.pedals_ms) >= 250 {
+            k.pedals_ms = now;
+            crate::pedals::set_states(crate::pedals::ACTIONS.map(|n| {
+                // SAFETY: as for play_state; reads only.
+                k.action_id(n).and_then(|id| unsafe { hooks::action_state(base, id) }).unwrap_or(0)
+            }));
+        }
+    }
+
     // The mouse (only for the game's own window, not in menus that took the pad).
     let wheel_now = wheel_held || k.ids.wheel.is_some_and(|id| values.contains_key(&id));
     let live = focus.is_some() && state != "menu" && !phone_here;
@@ -2201,6 +2219,7 @@ fn start() -> bool {
         cable_ms: 0,
         cable_watch_ms: 0,
         pressure_states_ms: 0,
+        pedals_ms: 0,
         meter_ui: crate::ui::Meter::default(),
         map_state: "",
         taps: Vec::new(),

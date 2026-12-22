@@ -171,7 +171,8 @@ suburbs-north, suburbs-south, 4 passes, `passes:768,none,none,768`):
 
 ## Thread priorities
 
-- Never above normal (0x10E, 2026-11-27). The layer lowers only: its pipeline workers and blob
+- No whole pool of workers above normal (0x10E, 2026-11-27; `docs/decisions.md` "Safety of the PC"). The
+  title's reading threads go up to normal ([lmb-ports.md](lmb-ports.md) "The reading threads"). Lowered are the layer's pipeline workers and blob
   writer to below normal; with `LARP_SIXTY_BG=low` the D3D12 runtime's background threads to
   lowest; the jobs cut (above) the title's job workers at 0..2 to below normal.
 - The jobs keeper lowers only threads its registry names job workers (the title's

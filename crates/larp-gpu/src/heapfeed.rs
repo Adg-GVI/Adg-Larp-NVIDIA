@@ -109,11 +109,11 @@ impl Event {
 const EVENTS: usize = 9;
 
 /// Whether the title-side hooks are all in ([`hooked`]).
-static HOOKED: AtomicBool = AtomicBool::new(false);
+static HOOKED: crate::apart::Apart<AtomicBool> = crate::apart::Apart(AtomicBool::new(false));
 
 /// Whether the heap is not fed: said once, at the first ask for its title
 /// buffer that finds it cannot be ([`feeding`], [`refused`]).
-static NOT_FED: AtomicBool = AtomicBool::new(false);
+static NOT_FED: crate::apart::Apart<AtomicBool> = crate::apart::Apart(AtomicBool::new(false));
 
 /// The title-side hooks are all in: announcements will come. Without this
 /// the heap is not fed.
@@ -272,7 +272,7 @@ fn feed() -> std::sync::MutexGuard<'static, Feed> {
 
 /// The heap's title range `[start, end)` once its card buffer is made (0, 0
 /// before): asked with no lock. Set once, under the feed's lock.
-static RANGE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+static RANGE: crate::apart::Apart<[AtomicU64; 2]> = crate::apart::Apart([const { AtomicU64::new(0) }; 2]);
 
 /// Whether copies are queued (asked at every submission).
 static QUEUED: AtomicBool = AtomicBool::new(false);
@@ -524,7 +524,7 @@ pub(crate) fn holds(at: u64, len: u64) -> bool {
 /// The fed heap's copy once its card buffer is made, with no lock: it is
 /// made once and never let go (the feed holds it for the run), so what
 /// is made on its buffer or answers with it needs no count of its own.
-static FED: OnceLock<Arc<Shadow>> = OnceLock::new();
+static FED: crate::apart::Apart<OnceLock<Arc<Shadow>>> = crate::apart::Apart(OnceLock::new());
 
 /// [`FED`], if title memory `[at, at + len)` lies in the fed heap.
 pub(crate) fn copy_holding(at: u64, len: u64) -> Option<&'static Arc<Shadow>> {
@@ -583,8 +583,15 @@ pub fn written(address: usize, len: usize, event: Event) {
         return;
     }
     // Where the bytes not yet queued begin, and upload memory made for the
-    // range there.
+    // range there. CGBJ C3BV (cut `place`): what goes up in place has no part
+    // in the feed.
     let mut at = address;
+    if stop != 0 {
+        match place::written(start, address.max(start), end.min(stop)) {
+            Some(left) => at = left,
+            None => return,
+        }
+    }
     let mut made: Option<Made> = None;
     // Whether this announcement is counted among those refused in part.
     let mut refused = false;
@@ -624,11 +631,10 @@ pub fn written(address: usize, len: usize, event: Event) {
             let mut kept = 0;
             for &(a, b) in pieces {
                 match feed.put(start, a, b, &mut made, defer) {
-                    Ok(queued) => {
+                    Ok(()) => {
                         kept += b - a;
-                        let at = if queued { 2 * event as usize } else { IN_PLACE };
-                        count(at, 1);
-                        count(at + 1, (b - a) as u64);
+                        count(2 * event as usize, 1);
+                        count(2 * event as usize + 1, (b - a) as u64);
                         // With the check: the differing runs this covers are stated.
                         #[cfg(feature = "diagnostics")]
                         if let Feed { follow, model: Some(model), .. } = &mut *feed {
@@ -661,7 +667,6 @@ pub fn written(address: usize, len: usize, event: Event) {
         if defer {
             make_deferred();
         }
-        place::make_writes();
         place::wrote(writing);
         crate::sixty::fed(held_us, section);
         // Made for a range that came out otherwise: dropped unlocked.
@@ -713,7 +718,10 @@ pub fn cards_own(ranges: &[(usize, usize)]) {
             _ => joined.push((a, b)),
         }
     }
-    feed().cards_own = joined;
+    let mut feed = feed();
+    // (Under the lock: both say the same.)
+    place::cards_own(&joined);
+    feed.cards_own = joined;
 }
 
 /// The heap's named parts are now `named` (the title's frame heaps' buffers
@@ -1604,6 +1612,11 @@ pub(crate) fn report(frames: f64) {
 /// queue was sent, and the submissions put behind it: `crate::host`
 /// `copy_line`.)
 pub(crate) fn line(frames: f64) {
+    let [in_place, in_place_bytes, own, own_bytes] = place::take_counts();
+    count(IN_PLACE, in_place);
+    count(IN_PLACE + 1, in_place_bytes);
+    count(REFUSED, own);
+    count(REFUSED + 1, own_bytes);
     let c: [u64; 2 * EVENTS + 8] = std::array::from_fn(|i| COUNTS[i].swap(0, Ordering::Relaxed));
     if !made() {
         return;
@@ -1748,10 +1761,10 @@ pub(crate) fn cuts() -> bool {
 /// pieces taken by `number`. The submission's queue goes behind them where
 /// its lists are sent (`Host::behind_copies`).
 pub(crate) fn send(host: &crate::host::Host, number: u64) {
-    let (queued, buffer, parity, open) = {
+    let (queued, buffer, parity) = {
         let mut feed = feed();
         // CGBJ C3DROPIT: the submission is cut here.
-        let open = place::cut(number);
+        place::cut(number);
         QUEUED.store(false, Ordering::Release);
         let queued = std::mem::take(&mut feed.queued);
         // CGBJ C3SIXTY round 4: copies of these made with the lock let go.
@@ -1760,15 +1773,12 @@ pub(crate) fn send(host: &crate::host::Host, number: u64) {
             feed.staging.taken(q.arena, number);
         }
         let Some(heap) = &feed.heap else { return };
-        (queued, heap.shadow.buffer.clone(), parity, open)
+        (queued, heap.shadow.buffer.clone(), parity)
     };
-    // The writes in place decided before the cut are made before its lists
-    // go, and before a copy queued behind one goes to the copy queue.
-    let t0 = crate::host::send_tsc();
-    place::wait(&open);
     if queued.is_empty() {
         return;
     }
+    let t0 = crate::host::send_tsc();
     // Every copy reserved before the turn is made before the copy queue
     // reads its upload memory (cut `feed`; none are reserved without it).
     wait_pending(parity);

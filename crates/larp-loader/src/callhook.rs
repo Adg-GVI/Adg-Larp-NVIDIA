@@ -93,7 +93,7 @@ fn after_code(after: usize) -> Vec<u8> {
 }
 
 /// Our code on a fresh page near `near_to`, made executable.
-fn place(near_to: usize, code: &[u8]) -> Result<usize> {
+pub fn place(near_to: usize, code: &[u8]) -> Result<usize> {
     if code.len() > 4096 {
         bail!("hook thunk too large");
     }
@@ -112,7 +112,7 @@ fn place(near_to: usize, code: &[u8]) -> Result<usize> {
 ///
 /// # Safety
 /// `at..at + bytes.len()` is mapped code no thread is running.
-unsafe fn write_code(at: usize, bytes: &[u8]) -> Result<()> {
+pub unsafe fn write_code(at: usize, bytes: &[u8]) -> Result<()> {
     let mut old = 0;
     // SAFETY: the caller's range.
     if unsafe { VirtualProtect(at as _, bytes.len(), PAGE_EXECUTE_READWRITE, &mut old) } == 0 {
@@ -127,7 +127,8 @@ unsafe fn write_code(at: usize, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn rel32(from_end: usize, to: usize) -> Result<[u8; 4]> {
+/// The operand of a jump or call that ends at `from_end`, to `to`.
+pub fn rel32(from_end: usize, to: usize) -> Result<[u8; 4]> {
     let rel = to as i64 - from_end as i64;
     match i32::try_from(rel) {
         Ok(r) => Ok(r.to_le_bytes()),

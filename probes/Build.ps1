@@ -13,8 +13,29 @@
 #   powershell -NoProfile -File probes\Build.ps1 -TargetDir E:\CGBJ\Work\target-c3bench
 #   powershell -NoProfile -File probes\Build.ps1 -TargetDir E:\CGBJ\target -Diag
 #   powershell -NoProfile -File probes\Build.ps1 -TargetDir E:\CGBJ\Work\target-c3nort -Capture
-param([Parameter(Mandatory = $true)][string]$TargetDir, [switch]$Diag, [switch]$Capture, [int]$LockWait = 7200,
-      [string]$Dxc = 'E:\CGBJ-deps\dxc-1.10.2611\bin\x64\dxc.exe', [string]$Who = '')
+# -Fast (C3LMB): the release exe with link-time optimisation over everything, one codegen unit and the instructions
+# of x86-64-v3 (AVX2, which the title itself needs): slower to build, for the play build and for judging frames. With
+# E:\CGBJ-deps\pgo\larp.profdata there, laid out by what that run went through (docs/topics/lmb-ports.md "Built from a
+# profile"; functions changed since are built as without it).
+# -Collect: the build that gathers such a profile, slow to run, into <TargetDir>\x86_64-pc-windows-msvc\release. Fly it, then
+# probes\Build.ps1 -Merge makes the profile of what it wrote.
+# -ProfileData: another file than that for -Merge and -Fast, for a line whose code is not main's yet.
+param([string]$TargetDir = '', [switch]$Diag, [switch]$Capture, [switch]$Fast, [switch]$Collect, [switch]$Merge, [int]$LockWait = 7200,
+      [string]$Dxc = 'E:\CGBJ-deps\dxc-1.10.2611\bin\x64\dxc.exe', [string]$Who = '',
+      [string]$ProfileData = 'E:\CGBJ-deps\pgo\larp.profdata')
+$profdata = $ProfileData; $raw = 'E:\CGBJ\Work\pgo-raw'
+if ($Merge) {
+  $files = @(Get-ChildItem $raw -Filter *.profraw -ErrorAction SilentlyContinue)
+  if (-not $files) { Write-Host "no profile in $raw"; exit 1 }
+  $tool = Join-Path (rustc --print sysroot).Trim() 'lib\rustlib\x86_64-pc-windows-msvc\bin\llvm-profdata.exe'
+  New-Item -ItemType Directory -Force (Split-Path $profdata) | Out-Null
+  & $tool merge -o $profdata $files.FullName
+  $code = $LASTEXITCODE
+  Write-Host ("merge exit {0}: {1} files, {2:N1} MB" -f $code, $files.Count, ((Get-Item $profdata).Length / 1MB))
+  if ($code -eq 0) { Remove-Item $files.FullName }
+  exit $code
+}
+if (-not $TargetDir) { Write-Host 'no -TargetDir'; exit 1 }
 if (-not (Test-Path $Dxc)) { Write-Host "no dxc at $Dxc"; exit 1 }
 # The main checkout's lock, also when run from a worktree.
 $lock = 'E:\CGBJ\Work\build.lock'
@@ -41,10 +62,18 @@ try {
   if ((Get-PSDrive E).Free / 1GB -lt 20) { Write-Host 'under 20 GB free on E: no build (CLAUDE.md)'; exit 3 }
   Set-Location $repo
   $env:DXC = $Dxc
+  if ($Fast -or $Collect) {
+    $env:CARGO_PROFILE_RELEASE_LTO = 'fat'
+    $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
+    $guided = if ($Collect) { "-C profile-generate=$raw" } elseif (Test-Path $profdata) { "-C profile-use=$profdata" }
+    $env:RUSTFLAGS = ($env:RUSTFLAGS, '-C target-cpu=x86-64-v3', $guided | Where-Object { $_ }) -join ' '
+  }
   $sw = [Diagnostics.Stopwatch]::StartNew()
   # @(...) keeps one argument an array: a lone string would splat character by character.
   $kind = @(if ($Diag) { '--profile', 'diag', '--features', 'diagnostics' }
             elseif ($Capture) { '--profile', 'capture', '--features', 'capture' }
+            # (With --target the flags stay off the build scripts, which would write profiles of their own.)
+            elseif ($Collect) { '--release', '--features', 'pgo', '--target', 'x86_64-pc-windows-msvc' }
             else { '--release' })
   & cargo build @kind -p larp --target-dir $TargetDir 2>&1 |
     Select-String -Pattern '^error|Finished|could not compile|without the Z-ROX mod menu|the trainer''s build' | Select-Object -Last 12

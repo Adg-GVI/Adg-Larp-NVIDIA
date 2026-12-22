@@ -14,12 +14,7 @@ use crate::math::{Rotation, Vec3, wrap_angle};
 
 /// The rotation order the game's camera commands take for (pitch, roll, yaw).
 const ORDER: u32 = 2;
-/// Further than this from the player the world streams around the camera.
-const FOCUS_FROM_M: f32 = 150.0;
-/// The focus is renewed this often, or sooner once the camera moved this far ...
-const FOCUS_EVERY_MS: u64 = 3_000;
-const FOCUS_MOVE_M: f32 = 40.0;
-/// ... and ends by itself this long after the last time.
+/// The world streams around the camera ([`follow`]) until this long after the last step that said so.
 const FOCUS_HOLD_MS: u64 = 5_000;
 /// How often the player's stand-still task is looked at.
 const STAND_CHECK_MS: u64 = 1_000;
@@ -227,8 +222,8 @@ pub struct Out {
     anchor: Vec3,
     /// When the player's stand-still task was last looked at.
     stood: u64,
-    /// Where the streaming focus was last put, and when.
-    focus: Option<(Vec3, u64)>,
+    /// Whether the world streams around the camera.
+    focus: bool,
     /// Glides whose line passed through the map since [`take_bumps`] last read it.
     bumps: u32,
     /// The camera each glide starts from, made once and reused: a new one a glide ran the game out of
@@ -257,11 +252,11 @@ pub fn take_out(g: &Game, shared: &Shared, fov: f32) -> Result<()> {
         game_fn!(ad::CAM_START_RENDERING, fn(usize, u32, u8))(d, 0, 1);
     }
     let _ = me.stand_still();
-    *shared.borrow_mut() = Some(Out { cam, position: from.position, anchor, stood: g.now_ms(), focus: None, bumps: 0, start: None });
+    *shared.borrow_mut() = Some(Out { cam, position: from.position, anchor, stood: g.now_ms(), focus: false, bumps: 0, start: None });
     Ok(())
 }
 
-/// Every step while the camera is out: the player held, the world streaming around a far camera. If the
+/// Every step while the camera is out: the player held. If the
 /// game took the camera or the screen (a cutscene, a load), the view goes back to the player.
 pub fn step(g: &Game, shared: &Shared) {
     let mut slot = shared.borrow_mut();
@@ -284,19 +279,17 @@ pub fn step(g: &Game, shared: &Shared) {
         let _ = me.entity().set_position(out.anchor);
         let _ = me.entity().stop();
     }
-    let far = (out.position - out.anchor).length() > FOCUS_FROM_M;
-    match out.focus {
-        Some(_) if !far => {
-            g.set_focus(None, 0);
-            out.focus = None;
-        }
-        Some((at, since)) if (out.position - at).length() < FOCUS_MOVE_M && now.saturating_sub(since) < FOCUS_EVERY_MS => {}
-        _ if far => {
-            g.set_focus(Some(out.position), FOCUS_HOLD_MS);
-            out.focus = Some((out.position, now));
-        }
-        _ => {}
-    }
+}
+
+/// The world streams around the camera as it does around a player who moves so: at every step from where the camera
+/// is now, with its speed (m/s), by which the game loads ahead. (Until run c3lmb30 it stayed at the player for the
+/// first 150 m, then hopped 40 m and more to where the camera was going, at a speed of 0: up to 134 m off, still in 98 %
+/// of the frames, and what comes in came in hops. `docs/topics/benchmark-flight.md` "The world follows the camera".)
+pub fn follow(g: &Game, shared: &Shared, at: Vec3, speed: Vec3) {
+    let mut slot = shared.borrow_mut();
+    let Some(out) = slot.as_mut() else { return };
+    g.set_focus(Some((at, speed)), FOCUS_HOLD_MS);
+    out.focus = true;
 }
 
 /// Puts the camera at `position` looking `rotation` at once.
@@ -361,7 +354,7 @@ pub fn bring_back(g: &Game, shared: &Shared) {
     if let Some(s) = out.start {
         s.destroy();
     }
-    if out.focus.is_some() {
+    if out.focus {
         g.set_focus(None, 0);
     }
     if let Ok(me) = g.player() {

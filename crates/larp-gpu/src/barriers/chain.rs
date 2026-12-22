@@ -77,12 +77,14 @@ pub(crate) struct List {
     /// Whether [`State`] holds anything: a chain, barriers, a wait owed. (One thread at a time
     /// records a list, and hands it on through a lock: `crate::defer`.)
     live: AtomicBool,
+    /// A dispatch of the title's ran since its last barrier for all memory ([`hands_over`]).
+    unhanded: AtomicBool,
     state: Mutex<State>,
 }
 
 impl List {
     pub(crate) fn new(raw: ID3D12GraphicsCommandList) -> windows::core::Result<List> {
-        Ok(List { seven: raw.cast()?, raw, live: AtomicBool::new(false), state: Mutex::default() })
+        Ok(List { seven: raw.cast()?, raw, live: AtomicBool::new(false), unhanded: AtomicBool::new(false), state: Mutex::default() })
     }
 
     /// The list, for a call that is no work and orders none (state for later work, a marker, a
@@ -110,6 +112,7 @@ impl List {
     /// barriers held are recorded, narrowed for it, and the chain goes on.
     #[inline]
     pub(crate) fn dispatching(&self, indirect: bool) -> &ID3D12GraphicsCommandList {
+        self.unhanded.store(true, Relaxed);
         if self.live.load(Relaxed) {
             self.dispatched(crate::sixty::cut(crate::sixty::CUT_WAITS), indirect);
         }
@@ -131,11 +134,19 @@ impl List {
     /// The list is opened anew: nothing held. (Its close recorded what was: a list is closed
     /// through [`Deref`].)
     pub(crate) fn opened(&self) {
+        self.unhanded.store(false, Relaxed);
         if self.live.swap(false, Relaxed) {
             let mut s = self.state();
             count(LOST, u64::from(s.pending()) + u64::from(s.owed.is_some()));
             *s = State::default();
         }
+    }
+
+    /// Whether a title call of these entries needs [`HANDOVER`] beside them ([`hands_over`]).
+    pub(crate) fn hands_over(&self, globals: &[Global], textures: &[Texture]) -> bool {
+        let (adds, unhanded) = hands_over(self.unhanded.load(Relaxed), globals, textures);
+        self.unhanded.store(unhanded, Relaxed);
+        adds
     }
 
     #[inline]
@@ -179,6 +190,31 @@ impl Deref for List {
         self.work();
         &self.raw
     }
+}
+
+/// The buffers a compute pass wrote, for the draws behind it: their shaders and their indirect
+/// arguments (docs/topics/dropit-ports.md "Compute handed to draws").
+pub(crate) const HANDOVER: Global = Global {
+    sync: [SYNC_COMPUTE_SHADING, SYNC_ALL_SHADING | SYNC_EXECUTE_INDIRECT],
+    access: [ACCESS_UNORDERED_ACCESS, ACCESS_SHADER_RESOURCE | super::ACCESS_INDIRECT_ARGUMENT],
+};
+
+/// Whether a title call needs [`HANDOVER`] beside its entries, and whether dispatches are left
+/// `unhanded` behind it. The console waits for whole stages of its pipeline whatever resource a
+/// barrier names, so the title names only textures where a pass goes from compute to a target or
+/// a depth buffer and relies on it for the buffers the compute wrote; the host orders what is
+/// named alone.
+fn hands_over(unhanded: bool, globals: &[Global], textures: &[Texture]) -> (bool, bool) {
+    let written = |g: &Global| {
+        g.sync[0] & SYNC_HAS_COMPUTE != 0 && (g.access[0] == ACCESS_COMMON || g.access[0] & ACCESS_UNORDERED_ACCESS != 0)
+    };
+    if !unhanded || globals.iter().any(written) {
+        return (false, false);
+    }
+    let adds = textures
+        .iter()
+        .any(|t| t.sync[0] & SYNC_HAS_COMPUTE != 0 && t.sync[1] & (super::SYNC_DEPTH_STENCIL | super::SYNC_RENDER_TARGET) != 0);
+    (adds, !adds)
 }
 
 /// Where barriers go: one `Barrier` call of these entries.

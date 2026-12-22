@@ -26,7 +26,8 @@
                                                        bound, submit split, wait places, sampler (C3SIXTY)
   python probes\\runlog.py windows <tag> [lead]        a bench whose cuts change every 5 s (Run-Bench -Cuts -Windows):
                                                        the states compared at the same places, with their error (C3READY)
-  python probes\\runlog.py dropit <tag> [name]         the ports' lines (`c3dropit <name>:`), medians per bench pass
+  python probes\\runlog.py tail <tag> [--after S]        the longest frames: what they have above the median frame (C3LMB)
+  python probes\\runlog.py dropit <tag> [name]         the ports' lines (`c3dropit <name>:`, `c3bv <name>:`), medians per bench pass
   python probes\\runlog.py sixty-passes <tag>           a bench with one cuts state a pass (Run-Bench -Cuts):
                                                        per-segment deltas against pass 1's state, noise floor
   python probes\\runlog.py pacing <tag>                 a bench's present intervals per pass and phase: median,
@@ -3521,7 +3522,7 @@ def dropit(tag: str, only: str | None = None) -> str:
         if m:
             passes.append((t, int(m.group(1)), m.group(2)))
             continue
-        m = re.search(r"c3dropit ([a-z]+): (.*)", msg)
+        m = re.search(r"c3(?:dropit |bv )?([a-z]+): (.*)", msg)
         if not m or (only and m.group(1) != only):
             continue
         name, rest = m.group(1), m.group(2)
@@ -3559,6 +3560,70 @@ def dropit(tag: str, only: str | None = None) -> str:
             if any(v not in ("0", "-") for v in row):
                 out.append(f"  {k:<22}" + "".join(f" {v:>11}" for v in row))
     out += ["", f"checks that did not say ok: {len(bad)}"] + bad[:20]
+    return "\n".join(out)
+
+
+def tail(tag: str, after: int | None = None) -> str:
+    """The longest frames (C3LMB, `sixty tail:`, docs/topics/core3-sixty-line.md "The tail line"): what
+    they have above the median frame, the lines weighted by their long frames; by cuts where a run
+    switches them. A counter a line does not name counts as nothing above."""
+    run = Run(tag)
+    state = "-"
+    got: dict[str, list] = {}
+    for t, _lvl, _tgt, msg in run.lines:
+        if m := re.search(r"\bcuts=(\S+)", msg):
+            state = m.group(1)
+        m = re.search(r"sixty tail: frames=(\d+) long=(\d+)(?: median_ms=(\S+) long_ms=(\S+) worst_ms=(\S+) long_by=(\S+) worst_by=(\S+))?", msg)
+        if m and t >= (after or 0):
+            got.setdefault(state, []).append((t, m))
+    if not got:
+        return f"{tag}: no `sixty tail:` lines"
+    out = []
+    # The functions the sampler saw (`LARP_SIXTY=2`), weighted by the lines' long frames.
+    seen: dict[str, list[float]] = {}
+    long_seen = 0
+    for t, _lvl, _tgt, msg in run.lines:
+        m = re.search(r"sixty tail functions: long=(\d+) looks=\d+ (\S*)", msg)
+        if not m or t < (after or 0):
+            continue
+        n = int(m.group(1))
+        long_seen += n
+        for part in m.group(2).split(","):
+            if k := re.match(r"(.+):\+?(-?[\d.]+)/([\d.]+)$", part):
+                v = seen.setdefault(k.group(1), [0.0, 0.0, 0])
+                v[0] += float(k.group(2)) * n
+                v[1] += float(k.group(3)) * n
+                v[2] += n
+    if long_seen:
+        out += [f"{tag}: functions with more time in the {long_seen} long frames than in the others (ms a frame):",
+                f"  {'':<44}{'more':>9}{'others':>9}{'named in':>10}"]
+        for k, (more, other, n) in sorted(seen.items(), key=lambda x: -x[1][0])[:40]:
+            out.append(f"  {k:<44}{more / long_seen:>9.2f}{other / n:>9.2f}{100 * n / long_seen:>9.0f}%")
+    for state, rows in got.items():
+        frames = sum(int(m.group(1)) for _, m in rows)
+        long = sum(int(m.group(2)) for _, m in rows)
+        out += ["", f"{tag}: {len(rows)} lines, {frames} frames, {long} long ({100 * long / max(frames, 1):.1f} %), cuts={state}"]
+        rows = [(t, m) for t, m in rows if m.group(4)]
+        if not rows:
+            continue
+        mean = lambda i: sum(float(m.group(i)) * int(m.group(2)) for _, m in rows) / long
+        out.append(f"  a long frame {mean(4):.1f} ms, the median frame {mean(3):.1f} ms")
+        by: dict[str, list[float]] = {}
+        for _, m in rows:
+            for part in m.group(6).split(","):
+                k = re.match(r"(.+):\+([\d.]+)/([\d.]+)$", part)
+                if k:
+                    v = by.setdefault(k.group(1), [0.0, 0.0, 0])
+                    n = int(m.group(2))
+                    v[0] += float(k.group(2)) * n
+                    v[1] += float(k.group(3)) * n
+                    v[2] += n
+        out.append(f"  {'above the median frame':<44}{'more':>9}{'median':>9}{'named in':>10}")
+        for k, (more, med, n) in sorted(by.items(), key=lambda x: -x[1][0])[:34]:
+            out.append(f"  {k:<44}{more / long:>9.1f}{med / n:>9.1f}{100 * n / long:>9.0f}%")
+        out.append("  the longest:")
+        for t, m in sorted(rows, key=lambda x: -float(x[1].group(5)))[:6]:
+            out.append(f"  {t:>5} s {float(m.group(5)):>7.1f} ms  {m.group(7)[:330]}")
     return "\n".join(out)
 
 
@@ -3762,6 +3827,8 @@ def main(argv: list[str]) -> int:
         print(windows(args[0], int(args[1]) if len(args) > 1 else 1))
     elif op == "dropit":
         print(dropit(args[0], args[1] if len(args) > 1 else None))
+    elif op == "tail":
+        print(tail(args[0], after))
     elif op == "pacing":
         print(pacing(args[0]))
     elif op == "presentmon":

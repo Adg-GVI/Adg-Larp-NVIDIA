@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use crate::object::{self, E_INVALIDARG, HRESULT, Iid, Object, QUEUE, S_OK, Table, This, guid};
 use crate::resource::PAGEABLE_IIDS;
 
+mod held; // CGBJ C3BV (cut `held`)
+
 const QUEUE_IIDS: [Iid; 4] = [
     guid(
         0x0ec870a6,
@@ -76,7 +78,11 @@ static WAITING: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new())
 /// narrower lock would free no one to send. It also keeps a queue from
 /// being freed while a pass reads it from its copy of [`WAITING`]
 /// ([`release`]).
-static RELEASING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+///
+/// CGBJ C3BV: with cut `held` only a fence's signal, a present and the
+/// release of a queue wait for it; the others leave a word for its holder
+/// ([`held`]), who looks at it after each let-go ([`look_again`]).
+static RELEASING: held::Passes = held::Passes::new();
 
 /// Who waits to take [`RELEASING`] ([`RELEASE_WAITED`]'s places).
 #[derive(Clone, Copy)]
@@ -104,8 +110,10 @@ static RELEASE_WAITED: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 /// [`RELEASING`], taken for `by`, its wait counted.
 fn releasing(by: Releaser) -> std::sync::MutexGuard<'static, ()> {
     let waiting = std::time::Instant::now();
-    let one = lock(&RELEASING);
-    RELEASE_WAITED[by as usize].fetch_add(waiting.elapsed().as_micros() as u64, Ordering::Relaxed);
+    let one = RELEASING.wait();
+    let us = waiting.elapsed().as_micros() as u64;
+    RELEASE_WAITED[by as usize].fetch_add(us, Ordering::Relaxed);
+    held::waited(by as usize, us); // CGBJ C3BV
     one
 }
 
@@ -328,12 +336,49 @@ fn hold(this: This, what: impl FnOnce() -> Held) -> bool {
 /// list's bottom-of-pipe write may be into a fence), never from inside
 /// one. `by` says who calls, for the count of waits to take
 /// [`RELEASING`].
+///
+/// CGBJ C3BV: with cut `held` a call of the title's queues, the thread
+/// after a landing and the one that watches a memory value do not wait for
+/// another thread's pass: that thread looks again for them ([`held`]), and
+/// what this caller's queue holds goes out a moment later, in its order, as
+/// if the queue had stood at its wait that much longer. A signal of the
+/// queue's given meanwhile goes behind it ([`hold`]). A fence's signal waits
+/// as before, and so does a present.
 pub(crate) fn release_held(all: bool, by: Releaser) {
     if lock(&WAITING).is_empty() {
         return;
     }
     let _zones = crate::submitzones::enter(crate::submitzones::Place::Release);
-    let _one = releasing(by);
+    let goes_on = !all && matches!(by, Releaser::Queue | Releaser::Helper | Releaser::Watcher);
+    let one = if goes_on && crate::sixty::cut(crate::sixty::CUT_HELD) {
+        let Some(one) = RELEASING.or_leave_word() else {
+            held::went_on(by as usize);
+            return;
+        };
+        one
+    } else {
+        releasing(by)
+    };
+    release_pass(all, &one);
+    drop(one);
+    look_again();
+}
+
+/// CGBJ C3BV: after [`RELEASING`] was let go, by whoever had it: a pass for
+/// each word left meanwhile ([`held`]). Never a forced one.
+fn look_again() {
+    while let Some(one) = RELEASING.word_left() {
+        let _zones = crate::submitzones::enter(crate::submitzones::Place::Release);
+        held::again();
+        release_pass(false, &one);
+    }
+}
+
+/// One pass of [`release_held`] over the queues, with [`RELEASING`] held
+/// (`one`).
+fn release_pass(all: bool, one: &std::sync::MutexGuard<'_, ()>) {
+    RELEASING.begins(one);
+    held::passed();
     // Whether a queue is left standing at a memory value: the last pass
     // over the queues says (it moves nothing).
     let mut at_value;
@@ -588,7 +633,7 @@ fn cpu_store_waits() -> Vec<crate::list::ValueWait> {
     }
     // As a pass reads the queues ([`release_held`]): a queue is freed only
     // with `RELEASING` held.
-    let _one = releasing(Releaser::Present);
+    let one = releasing(Releaser::Present);
     let queues = lock(&WAITING).clone();
     let mut standing = Vec::new();
     let mut signalled = Vec::new();
@@ -605,6 +650,8 @@ fn cpu_store_waits() -> Vec<crate::list::ValueWait> {
             _ => None,
         }));
     }
+    drop(one);
+    look_again(); // CGBJ C3BV
     standing.retain(|wait| {
         let (address, bytes) = wait.place();
         let (address, bytes) = (address as u64, bytes as u64);
@@ -707,6 +754,7 @@ pub(crate) extern "system" fn create(
         return E_INVALIDARG;
     };
     tracing::debug!(?desc, "queues: command queue made");
+    held::queue_made(); // CGBJ C3BV
     let queue = Box::new(Queue {
         object: if crate::device::newer() {
             Object::new(&NEWER_FUNCTIONS)
@@ -771,14 +819,24 @@ extern "system" fn query(this: This, iid: *const Iid, out: *mut This) -> HRESULT
 /// takes the queue off the list and frees it before either is let go: no
 /// one finds it there freed. A release that leaves a reference takes
 /// neither.
+///
+/// CGBJ C3BV: with cut `held` a submission or signal of this queue's may
+/// have left what it holds to another thread's pass ([`held`]), and this
+/// thread may come to the lock before that one looks again: what can go out
+/// goes first, as it did when the submission waited for the pass itself.
 extern "system" fn release(this: This) -> u32 {
     let _api = api!("queue::release"); // CGBJ C3MAP
-    object::release_boxed_held::<Queue, _>(this, || {
+    let left = object::release_boxed_held::<Queue, _>(this, || {
         let one = releasing(Releaser::Queue);
+        if !lock(&queue(this).held).is_empty() {
+            release_pass(false, &one);
+        }
         let mut waiting = lock(&WAITING);
         waiting.retain(|&q| q != this as usize);
         (one, waiting)
-    })
+    });
+    look_again(); // CGBJ C3BV
+    left
 }
 
 /// Runs the lists' host lists and waits for them (decision 0007). A queue
@@ -793,12 +851,15 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
     if let Some(host) = crate::host::host() {
         // SAFETY: the title passes `count` lists.
         let lists = unsafe { std::slice::from_raw_parts(lists, count as usize) };
-        // CGBJ C3DEFER: the lists' queued calls have run before any is read.
-        for &list in lists {
-            crate::list::drain(list, "submission");
-        }
         larp_tracy::title_thread_name("title: submits");
         let _zones = crate::submitzones::enter(crate::submitzones::Place::Queue);
+        // CGBJ C3DEFER: the lists' queued calls have run before any is read.
+        {
+            let _zone = crate::submitzones::enter(crate::submitzones::Place::Drain);
+            for &list in lists {
+                crate::list::drain(list, "submission");
+            }
+        }
         #[cfg(feature = "diagnostics")]
         crate::passes::submitted(
             this as usize,
@@ -1427,5 +1488,35 @@ mod cpu_store_tests {
         crate::list::list_writes(at + 4, 4);
         assert!(crate::list::written_by_lists(at, 8), "the same 8-byte word");
         assert!(!crate::list::written_by_lists(at + 8, 8), "the next word");
+    }
+}
+
+/// CGBJ C3BV: a queue's last reference let go with work left to another
+/// thread's pass (cut `held`).
+#[cfg(test)]
+mod last_release_tests {
+    use super::*;
+
+    #[test]
+    fn what_a_queue_was_left_to_send_goes_out_before_it_is_freed() {
+        let (mut q, mut met, mut unmet) = (std::ptr::null(), std::ptr::null(), std::ptr::null());
+        let desc = QueueDesc { kind: 0, priority: 0, flags: 0, nodes: 1 };
+        assert_eq!(create(std::ptr::null(), &desc, &QUEUE_IIDS[0], &mut q), S_OK);
+        for f in [&mut met, &mut unmet] {
+            let made = crate::fence::create(std::ptr::null(), 0, 0, &crate::fence::FENCE_IIDS[0], f);
+            assert_eq!(made, S_OK);
+        }
+        // Another thread's pass had gone past the queue as these came: a
+        // signal that nothing holds up, and one behind a wait not met.
+        lock(&queue(q).held).extend([Held::Signal(met as usize, 5), Held::Wait(met as usize, 9), Held::Signal(unmet as usize, 7)]);
+        lock(&WAITING).push(q as usize);
+        assert_eq!(release(q), 0);
+        assert!(!lock(&WAITING).contains(&(q as usize)));
+        // (Behind the flights of tests beside this one, if there are any.)
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while crate::fence::value(met) != 5 && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!((crate::fence::value(met), crate::fence::value(unmet)), (5, 0));
     }
 }

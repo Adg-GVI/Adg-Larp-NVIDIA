@@ -1,7 +1,9 @@
-//! Frame generation between the title's presented frames, by one of two
+//! Frame generation between the title's presented frames, by one of three
 //! generators: NVIDIA's DLSS frame generation, through NVIDIA Streamline
-//! ([`crate::streamline`]), or AMD's FSR frame generation
-//! ([`crate::fsrfg`]). How many frames are generated to each of
+//! ([`crate::streamline`]), AMD's FSR frame generation ([`crate::fsrfg`]) or
+//! Intel's XeSS frame generation ([`crate::xess`], CGBJ C3XEFG: only where it
+//! is named; like Streamline it shows and paces the frames itself, on a swap
+//! chain of its own, which the host makes for it). How many frames are generated to each of
 //! the title's (none, or one, two or three: 2x to 4x) and by which
 //! generator are asked for at any time ([`ask`], [`ask_generator`], from the
 //! layer's settings: at the start and from its menu), within what the
@@ -130,10 +132,12 @@ pub enum Generator {
     Dlss,
     /// AMD's, through its FidelityFX runtime ([`crate::fsrfg`]).
     Fsr,
+    /// Intel's XeSS-FG ([`crate::xess`]), which also shows the frames.
+    Xess,
 }
 
 impl Generator {
-    const BOTH: [Generator; 2] = [Generator::Dlss, Generator::Fsr];
+    const ALL: [Generator; 3] = [Generator::Dlss, Generator::Fsr, Generator::Xess];
 
     fn index(self) -> usize {
         self as usize
@@ -143,6 +147,7 @@ impl Generator {
         match self {
             Generator::Dlss => "DLSS",
             Generator::Fsr => "FSR",
+            Generator::Xess => "XeSS",
         }
     }
 }
@@ -150,13 +155,13 @@ impl Generator {
 /// The count last given to [`ask`].
 static ASKED: AtomicU32 = AtomicU32::new(0);
 
-/// The generator last given to [`ask_generator`]: 1 DLSS, 2 FSR, 0 the
+/// The generator last given to [`ask_generator`]: 1 DLSS, 2 FSR, 3 XeSS, 0 the
 /// default.
 static ASKED_GENERATOR: AtomicU32 = AtomicU32::new(0);
 
 /// [`prepare`]'s findings by generator: the most frames it generates to one
 /// of the title's, or why it is not there.
-static OFFERED: [OnceLock<Result<u32, String>>; 2] = [OnceLock::new(), OnceLock::new()];
+static OFFERED: [OnceLock<Result<u32, String>>; 3] = [const { OnceLock::new() }; 3];
 
 /// The versions of FSR frame generation AMD's runtime offers on the card,
 /// newest first; and the one it runs for the last context made.
@@ -164,7 +169,7 @@ static FSR_VERSIONS: OnceLock<Vec<String>> = OnceLock::new();
 static FSR_RUNS: Mutex<Option<String>> = Mutex::new(None);
 
 /// Why a generator was given up for the run, once it was.
-static GAVE_UP: [OnceLock<String>; 2] = [OnceLock::new(), OnceLock::new()];
+static GAVE_UP: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
 
 /// Frame generation does without [`prepare`] only where the layer does not
 /// answer the title's upscaler.
@@ -205,12 +210,34 @@ fn most_now(generator: Generator, offered: u32) -> u32 {
     }
 }
 
+/// Debugging: `LARP_FRAME_GENERATOR_TURNS=<seconds>:<n>,<n>,..` takes the
+/// generators of these numbers ([`ask_generator`]'s) in turn, each that long,
+/// from when the frames are first steady: the change between them, and one
+/// against the other, in one run.
+fn turn() -> Option<u32> {
+    static TURNS: OnceLock<Option<(u64, Vec<u32>)>> = OnceLock::new();
+    static BEGAN: OnceLock<Instant> = OnceLock::new();
+    let (seconds, of) = TURNS.get_or_init(|| turns(&std::env::var("LARP_FRAME_GENERATOR_TURNS").ok()?)).as_ref()?;
+    if BEGAN.get().is_none() && !crate::fgsettle::open() {
+        return of.first().copied();
+    }
+    let gone = BEGAN.get_or_init(Instant::now).elapsed().as_secs();
+    Some(of[(gone / seconds) as usize % of.len()])
+}
+
+fn turns(text: &str) -> Option<(u64, Vec<u32>)> {
+    let (seconds, of) = text.trim().split_once(':')?;
+    let of = of.split(',').map(|n| n.trim().parse().ok().filter(|n| (1..=3).contains(n))).collect::<Option<Vec<u32>>>()?;
+    Some((seconds.trim().parse().ok().filter(|s| *s > 0)?, of))
+}
+
 /// The generator [`ask_generator`] named; unless it named one, DLSS where it
 /// can generate, else FSR where it can.
 fn chosen() -> Generator {
-    match ASKED_GENERATOR.load(Relaxed) {
+    match turn().unwrap_or_else(|| ASKED_GENERATOR.load(Relaxed)) {
         1 => Generator::Dlss,
         2 => Generator::Fsr,
+        3 => Generator::Xess,
         _ if !can(Generator::Dlss) && can(Generator::Fsr) => Generator::Fsr,
         _ => Generator::Dlss,
     }
@@ -241,13 +268,13 @@ pub fn ask(count: u32) -> u32 {
     wanted().1
 }
 
-/// Asks for a generator (1 DLSS, 2 FSR; `None`: the default, DLSS where it
+/// Asks for a generator (1 DLSS, 2 FSR, 3 XeSS; `None`: the default, DLSS where it
 /// can generate, else FSR), from any thread at any time; taken at the
 /// title's next present.
 pub fn ask_generator(which: Option<u32>) {
     ASKED_GENERATOR.store(
         match which {
-            Some(n @ (1..=2)) => n,
+            Some(n @ (1..=3)) => n,
             _ => 0,
         },
         Relaxed,
@@ -282,6 +309,11 @@ pub fn status() -> String {
         match generator {
             Generator::Dlss => format!("DLSS generates {count} to each frame ({}x); Streamline shows and paces them.", count + 1),
             Generator::Fsr => format!("FSR generates {count} to each frame ({}x), by {}.", count + 1, fsr_version()),
+            Generator::Xess => format!(
+                "XeSS generates {count} to each frame ({}x), shows and paces them, by {}.",
+                count + 1,
+                XE_VERSIONS.get().map_or("?", String::as_str)
+            ),
         }
     };
     if asked > most {
@@ -342,7 +374,7 @@ pub fn generated_each() -> u32 {
 
 /// The generator that generates now.
 pub fn running() -> Option<Generator> {
-    Generator::BOTH.into_iter().find(|g| g.index() as u32 + 1 == RUNNING.load(Relaxed))
+    Generator::ALL.into_iter().find(|g| g.index() as u32 + 1 == RUNNING.load(Relaxed))
 }
 
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -376,11 +408,12 @@ pub fn set_camera_source(source: fn() -> Option<Camera>) {
 /// each generator's answer, and what frame generation starts with.
 pub fn prepare() -> Vec<String> {
     let mut lines = Vec::new();
-    for generator in Generator::BOTH {
+    for generator in Generator::ALL {
         let found = OFFERED[generator.index()]
             .get_or_init(|| match generator {
                 Generator::Dlss => available_dlss(),
                 Generator::Fsr => available_fsr(),
+                Generator::Xess => available_xess(),
             })
             .clone();
         let name = generator.name();
@@ -391,6 +424,7 @@ pub fn prepare() -> Vec<String> {
                 match generator {
                     Generator::Dlss => String::new(),
                     Generator::Fsr => format!("; versions {}", FSR_VERSIONS.get().map_or(String::new(), |v| v.join(", "))),
+                    Generator::Xess => format!("; {}", XE_VERSIONS.get().map_or("?", String::as_str)),
                 }
             ),
             Err(why) => format!("frame generation by {name} not there: {why}"),
@@ -441,6 +475,18 @@ fn available_fsr() -> Result<u32, String> {
     }
     let _ = FSR_VERSIONS.set(versions);
     Ok(FSR_MOST)
+}
+
+/// CGBJ C3XEFG: the most frames XeSS generates to one of the title's (Intel's
+/// library says: one on another maker's card), or why it is not there.
+fn available_xess() -> Result<u32, String> {
+    let host = crate::host::host().ok_or("no host D3D12 device")?;
+    let (most, versions) = crate::xess::most(&host.device)?;
+    let _ = XE_VERSIONS.set(versions);
+    if CAMERA_SOURCE.get().is_none() {
+        return Err(NO_CAMERA_HOOK.to_owned());
+    }
+    Ok(most.min(MOST_GENERATED))
 }
 
 /// What the layer's answer to the title's upscaler dispatch (DLSS's or
@@ -542,11 +588,11 @@ fn inputs_for_present(submitted: Option<Inputs>, on: bool) -> (Option<Inputs>, b
 
 // Since the last report.
 /// By generator ([`Generator::index`]).
-static GENERATED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+static GENERATED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static PRESENTED: AtomicU64 = AtomicU64::new(0);
 static TITLE_FRAMES: AtomicU64 = AtomicU64::new(0);
 /// By generator.
-static FAILED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+static FAILED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static NO_INPUTS: AtomicU64 = AtomicU64::new(0);
 static NO_CAMERA: AtomicU64 = AtomicU64::new(0);
 static STEPPED_ASIDE: AtomicU64 = AtomicU64::new(0);
@@ -624,7 +670,10 @@ fn input_copies(depth: &ID3D12Resource, vectors: &ID3D12Resource) -> Option<Arc<
 /// `title_list`: the frame's depth and motion vectors are copied where the
 /// dispatch stands, and its camera is read.
 pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
-    if generated_each() == 0 {
+    // CGBJ C3XEFG: also while it is asked for and not on yet: FSR and XeSS come
+    // on once presents with inputs have been steady (`crate::fgsettle`), and
+    // without copies before that no present ever had any.
+    if generated_each() == 0 && wanted().1 == 0 {
         return;
     }
     let _zone = larp_tracy::zone!("frame generation: copy the frame's inputs");
@@ -994,6 +1043,7 @@ impl Presenting {
         let whole = [pictures.made_for.0, pictures.made_for.1] == size;
         // The layer's panel over the picture, if one shows: its buffer.
         let mut panel = None;
+        let mut canvas = None; // CGBJ C3FPV
         // CGBJ C3PICTURE (docs/topics/display.md "Even pacing"): the buffer's last present has
         // gone through the present queue before our list writes it.
         if let Some(pictures) = crate::picpace::host_pictures(&host.device) {
@@ -1025,6 +1075,10 @@ impl Presenting {
                         crate::planes::record(host, list, &back, size, format, plane, *viewed, true);
                     }
                 }
+                // CGBJ C3FPV: the gauges and their menu, blended over it.
+                canvas = crate::overlay::canvas::record(host, list, &back, size, format, || {
+                    to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                });
                 if crate::overlay::shown() {
                     to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
                     panel = crate::overlay::record(host, list, &back, format, size[0], size[1]);
@@ -1035,6 +1089,9 @@ impl Presenting {
         if let Some(panel) = panel {
             // Until that list has run (or at once, if it did not).
             self.retire(Box::new(panel));
+        }
+        if let Some(canvas) = canvas {
+            self.retire(Box::new(canvas));
         }
         if ran {
             self.present(host);
@@ -1261,7 +1318,13 @@ pub(crate) fn present(
     format: DXGI_FORMAT,
     plain: bool,
 ) -> bool {
-    let target = wanted();
+    let mut target = wanted();
+    // CGBJ C3XEFG: DLSS goes on until XeSS can take the swap chain
+    // ([`xess_wanted`]): its pipelines take ten seconds to compile the first
+    // time in a loaded game (c3xefg1: 11 s with no frame generated).
+    if target.0 == Generator::Xess && target.1 != 0 && !crate::xess::live() && SL_EACH.load(Relaxed) != 0 {
+        target = (Generator::Dlss, SL_EACH.load(Relaxed));
+    }
     // CGBJ C3DLSS5: every present counts toward steady frames.
     crate::fgsettle::presented(!plain && held(&SUBMITTED).is_some());
     // DLSS: Streamline generates, presents and paces.
@@ -1279,8 +1342,23 @@ pub(crate) fn present(
     if SL_EACH.load(Relaxed) != 0 {
         streamline_off();
     }
+    // CGBJ C3XEFG: XeSS generates, presents and paces.
+    if target.0 == Generator::Xess && target.1 != 0 {
+        {
+            let mut presenting = held(&PRESENTING);
+            if presenting.is_some() {
+                switch(&mut presenting, host, swap_chain, (window, format), (Generator::Fsr, 0));
+            }
+        }
+        xess_frame(host, swap_chain, shown, size, window, format, plain, target.1);
+        return false;
+    }
     if target.1 == 0 && generated_each() == 0 {
-        // Off, and nothing of ours is left.
+        // Off, and nothing of ours is left (CGBJ C3XEFG: nor copies made
+        // while it was asked for and not on yet).
+        if held(&COPIES).is_some() {
+            forget_inputs();
+        }
         return false;
     }
     // CGBJ C3DLSS5: FSR switches on only once the frames are steady.
@@ -1463,7 +1541,7 @@ pub(crate) fn present(
     if feature.is_none() || failure.is_some() {
         failed.fetch_add(1, Relaxed);
         if let Some(why) = failure {
-            static SAID: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+            static SAID: [AtomicBool; 3] = [const { AtomicBool::new(false) }; 3];
             if !SAID[generator.index()].swap(true, Relaxed) {
                 tracing::error!(
                     "{} frame generation: {why}; the frame is presented as it is (said once; counted)",
@@ -1755,6 +1833,41 @@ fn sl_stretched(side: &mut Presenting, window: [u32; 2], format: DXGI_FORMAT) ->
     Some(t)
 }
 
+/// Records the HUD-less colour of a frame, the title's picture before its
+/// interface planes and our panel go over it, into `kept`, a texture of the
+/// window's size: a copy, or drawn stretched where the picture has not that
+/// size (`stretch`).
+fn record_hudless(
+    host: &Host,
+    list: &ID3D12GraphicsCommandList,
+    shown: &crate::resource::HostTexture,
+    kept: &ID3D12Resource,
+    window: [u32; 2],
+    format: DXGI_FORMAT,
+    stretch: bool,
+) {
+    // SAFETY: an open list of ours; the title's picture read where its
+    // layout holds a copy's read or bracketed to where one does; our
+    // picture in its state of rest, left in it.
+    unsafe {
+        if stretch {
+            let (read, unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_SHADER_RESOURCE);
+            crate::barriers::record_textures(list, &read);
+            list.ResourceBarrier(&[transition(kept, PICTURE_REST, D3D12_RESOURCE_STATE_RENDER_TARGET)]);
+            crate::planes::record(host, list, kept, window, format, &shown.texture, format, false);
+            list.ResourceBarrier(&[transition(kept, D3D12_RESOURCE_STATE_RENDER_TARGET, PICTURE_REST)]);
+            crate::barriers::record_textures(list, &unread);
+        } else {
+            let (read, unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
+            crate::barriers::record_textures(list, &read);
+            list.ResourceBarrier(&[transition(kept, PICTURE_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
+            list.CopyResource(kept, &shown.texture);
+            list.ResourceBarrier(&[transition(kept, D3D12_RESOURCE_STATE_COPY_DEST, PICTURE_REST)]);
+            crate::barriers::record_textures(list, &unread);
+        }
+    }
+}
+
 /// The title presents a frame with DLSS chosen, `count` frames to be
 /// generated to each (0: off): its camera and inputs are given to Streamline
 /// for the present the caller then makes as it always does (false: the
@@ -1907,27 +2020,8 @@ fn streamline_frame(
     let stretch = size != window;
     let mut tagged = false;
     let ran = p.run(host, |list| {
-        // SAFETY: an open list of ours; the title's picture read where its
-        // layout holds a copy's read or bracketed to where one does; our
-        // picture and input copies in their states of rest, left in them.
-        unsafe {
-            if let Some(kept) = &hudless {
-                if stretch {
-                    let (read, unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_SHADER_RESOURCE);
-                    crate::barriers::record_textures(list, &read);
-                    list.ResourceBarrier(&[transition(kept, PICTURE_REST, D3D12_RESOURCE_STATE_RENDER_TARGET)]);
-                    crate::planes::record(host, list, kept, window, format, &shown.texture, format, false);
-                    list.ResourceBarrier(&[transition(kept, D3D12_RESOURCE_STATE_RENDER_TARGET, PICTURE_REST)]);
-                    crate::barriers::record_textures(list, &unread);
-                } else {
-                    let (read, unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
-                    crate::barriers::record_textures(list, &read);
-                    list.ResourceBarrier(&[transition(kept, PICTURE_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
-                    list.CopyResource(kept, &shown.texture);
-                    list.ResourceBarrier(&[transition(kept, D3D12_RESOURCE_STATE_COPY_DEST, PICTURE_REST)]);
-                    crate::barriers::record_textures(list, &unread);
-                }
-            }
+        if let Some(kept) = &hudless {
+            record_hudless(host, list, shown, kept, window, format, stretch);
         }
         let extent = |w: u32, h: u32| crate::streamline::Extent { top: 0, left: 0, width: w, height: h };
         tagged = crate::streamline::tag(
@@ -2097,6 +2191,336 @@ fn streamline_frame(
     false
 }
 
+/// CGBJ C3XEFG (docs/topics/xess-frame-generation.md): our
+/// lists and HUD-less picture for XeSS-FG's tags, as [`SL_SIDE`]; the next
+/// frame starts its history anew; what was told for the last present; and the
+/// failures in a row.
+static XE_SIDE: Mutex<Option<Presenting>> = Mutex::new(None);
+static XE_ANEW: AtomicBool = AtomicBool::new(true);
+static XE_TOLD: AtomicU32 = AtomicU32::new(XE_NONE);
+static XE_FAILURES: AtomicU32 = AtomicU32::new(0);
+/// The version line of Intel's libraries.
+static XE_VERSIONS: OnceLock<String> = OnceLock::new();
+
+/// [`XE_TOLD`]: no present of this swap chain yet; off for it; on with the
+/// history started anew (no frame is generated then); on.
+const XE_NONE: u32 = 0;
+const XE_OFF: u32 = 1;
+const XE_RESET: u32 = 2;
+const XE_ON: u32 = 3;
+
+/// XeSS-FG's presents since the last line: by what was told for each and what
+/// the library says it showed. The kinds add up to the presents.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct XeSpan {
+    presents: u64,
+    off: u64,
+    reset: u64,
+    /// Told on, and frames generated to it.
+    generated: u64,
+    /// Told on, and none generated.
+    missed: u64,
+    /// Frames shown, the title's own among them.
+    shown: u64,
+}
+
+impl XeSpan {
+    fn present(&mut self, told: u32, shown: u32) {
+        self.presents += 1;
+        self.shown += u64::from(shown);
+        *match (told, shown) {
+            (XE_ON, 2..) => &mut self.generated,
+            (XE_ON, _) => &mut self.missed,
+            (XE_RESET, _) => &mut self.reset,
+            _ => &mut self.off,
+        } += 1;
+    }
+}
+
+/// The last frames given or left out, oldest first, for the WARN of a frame
+/// none was generated to: number, what was told, the last inputs again,
+/// render size, vectors' size, HUD-less picture; and what was read of its
+/// present before the next: frames shown, result.
+type XeGiven = (u64, &'static str, bool, [u32; 2], [u32; 2], bool, Option<(u32, i32)>);
+static XE_GIVEN: Mutex<VecDeque<XeGiven>> = Mutex::new(VecDeque::new());
+
+fn xess_given(given: XeGiven) {
+    let mut all = held(&XE_GIVEN);
+    if all.len() == 5 {
+        all.pop_front();
+    }
+    all.push_back(given);
+}
+
+static XE_SPAN: Mutex<(XeSpan, Option<Instant>)> = Mutex::new((
+    XeSpan { presents: 0, off: 0, reset: 0, generated: 0, missed: 0, shown: 0 },
+    None,
+));
+
+/// For the host, at each present, before its swap chain is used: XeSS-FG is to
+/// have the window's swap chain, made with these flags; `None`: a plain one
+/// (Streamline's proxy where that is set up). It comes on once the frames are
+/// steady and its pipelines are compiled, which goes on beside the frames.
+pub(crate) fn xess_wanted(host: &Host, format: DXGI_FORMAT) -> Option<u32> {
+    let (generator, count) = wanted();
+    if generator != Generator::Xess || count == 0 {
+        crate::xess::cool();
+        return None;
+    }
+    if !crate::xess::takes(format) {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::warn!(format = format.0, "XeSS frame generation: does not take pictures of this format; off (said once)");
+        }
+        return None;
+    }
+    let flags = held(&SUBMITTED)
+        .as_ref()
+        .map(|i| crate::xess::flags(i.depth_inverted, i.vectors_jittered, i.vectors_at_output));
+    if let Some(now) = crate::xess::live_flags() {
+        return Some(flags.unwrap_or(now));
+    }
+    match crate::xess::warmed(&host.device, flags?) {
+        Ok(true) if crate::fgsettle::open() => flags,
+        Ok(_) => None,
+        Err(why) => {
+            give_up(generator, format_args!("{why}"));
+            None
+        }
+    }
+}
+
+/// Its swap chain could not be made.
+pub(crate) fn xess_failed(why: &str) {
+    give_up(Generator::Xess, format_args!("its swap chain could not be made: {why}"));
+}
+
+/// The host is about to let its swap chain go for another kind: nothing here
+/// names it or its buffers after, and no list of ours runs.
+pub(crate) fn let_go_of_swap_chain() {
+    if SL_EACH.load(Relaxed) != 0 {
+        streamline_off();
+    }
+    if let Some(mut p) = held(&PRESENTING).take() {
+        DROPPED.fetch_add(p.waiting.len() as u64, Relaxed);
+        p.waiting.clear();
+        p.wait();
+    }
+    for side in [&SL_SIDE, &XE_SIDE] {
+        if let Some(p) = held(side).take() {
+            p.wait();
+        }
+    }
+    crate::xess::enable(false);
+    forget_inputs();
+    XE_ANEW.store(true, Relaxed);
+    XE_TOLD.store(XE_NONE, Relaxed);
+    held(&XE_GIVEN).clear();
+    // What it did since its last line: the time without it is not its.
+    {
+        let mut span = held(&XE_SPAN);
+        let (did, began) = (std::mem::take(&mut span.0), span.1.take());
+        if let Some(began) = began.filter(|_| did.presents != 0) {
+            xess_say(did, began.elapsed().as_secs_f64().max(0.001));
+        }
+    }
+    GENERATED_EACH.store(0, Relaxed);
+    RUNNING.store(0, Relaxed);
+    crate::fgsettle::off();
+}
+
+/// What the last present did, as the library says: counted, a failure said
+/// once for each result, the counts every ten seconds.
+fn xess_last_present() {
+    let told = XE_TOLD.load(Relaxed);
+    if told == XE_NONE {
+        return;
+    }
+    let Some(status) = crate::xess::status() else { return };
+    if let Some(given) = held(&XE_GIVEN).back_mut() {
+        given.6 = Some((status.presented, status.result));
+    }
+    let more = u64::from(status.presented.saturating_sub(1));
+    PRESENTED.fetch_add(u64::from(status.presented), Relaxed);
+    GENERATED[Generator::Xess.index()].fetch_add(more, Relaxed);
+    // The panel's shown rate (F9).
+    crate::overlay::perf::presented_more(more);
+    if told == XE_ON && status.presented < 2 {
+        static SAID: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+        let mut said = held(&SAID);
+        if !said.contains(&status.result) {
+            said.push(status.result);
+            tracing::warn!(
+                result = status.result,
+                presented = status.presented,
+                enabled = status.enabled,
+                last_given = ?held(&XE_GIVEN),
+                "XeSS frame generation: no frame generated to one it was told to: {} (said once for each result; counted)",
+                crate::xess::result_name(status.result)
+            );
+        }
+    }
+    let mut span = held(&XE_SPAN);
+    span.0.present(told, status.presented);
+    let now = Instant::now();
+    let since = *span.1.get_or_insert(now);
+    let seconds = now.duration_since(since).as_secs_f64();
+    if seconds >= 10.0 {
+        xess_say(std::mem::take(&mut span.0), seconds);
+        span.1 = Some(now);
+    }
+}
+
+fn xess_say(s: XeSpan, seconds: f64) {
+    tracing::info!(
+        presents = s.presents,
+        generated = s.generated,
+        reset = s.reset,
+        off = s.off,
+        missed = s.missed,
+        title_fps = format_args!("{:.1}", s.presents as f64 / seconds),
+        shown_fps = format_args!("{:.1}", s.shown as f64 / seconds),
+        "XeSS frame generation: running"
+    );
+}
+
+/// The title presents a frame with XeSS chosen, `count` frames to be generated
+/// to each: its camera and inputs are given to XeSS-FG for the present the
+/// caller then makes on its proxy as it always does, which becomes the
+/// generated frame and this one, each shown at its time. A frame without
+/// inputs has it off, or while it is on the last ones with a reset
+/// ([`inputs_for_present`]).
+#[allow(clippy::too_many_arguments)]
+fn xess_frame(
+    host: &Host,
+    swap_chain: &IDXGISwapChain3,
+    shown: &crate::resource::HostTexture,
+    size: [u32; 2],
+    window: [u32; 2],
+    format: DXGI_FORMAT,
+    plain: bool,
+    count: u32,
+) {
+    let _zone = larp_tracy::zone!("frame generation: XeSS's inputs");
+    let submitted = held(&SUBMITTED).take();
+    if !crate::xess::live() {
+        // Still the plain swap chain ([`xess_wanted`]).
+        if !crate::fgsettle::open() {
+            crate::fgsettle::HELD.fetch_add(1, Relaxed);
+            crate::fgsettle::say_held("XeSS");
+        }
+        return;
+    }
+    const XESS: usize = Generator::Xess as usize;
+    if generated_each() != count || running() != Some(Generator::Xess) {
+        if let Err(why) = crate::xess::count(count) {
+            give_up(Generator::Xess, format_args!("{why}"));
+            return;
+        }
+        GENERATED_EACH.store(count, Relaxed);
+        RUNNING.store(XESS as u32 + 1, Relaxed);
+        crate::fgsettle::off();
+    }
+    TITLE_FRAMES.fetch_add(1, Relaxed);
+    xess_last_present();
+    let off = |counter: &AtomicU64| {
+        counter.fetch_add(1, Relaxed);
+        crate::xess::enable(false);
+        XE_ANEW.store(true, Relaxed);
+        XE_TOLD.store(XE_OFF, Relaxed);
+        xess_given((crate::reflex::presenting_frame(), "off", false, [0; 2], [0; 2], false, None));
+    };
+    // Every present carries its number, generated to or not.
+    let frame = crate::reflex::presenting_frame();
+    let numbered = frame != 0 && crate::xess::seen(frame);
+    if numbered && let Err(why) = crate::xess::present_id(frame) {
+        return xess_frame_failed(&why, off);
+    }
+    if plain || !numbered {
+        return off(&STEPPED_ASIDE);
+    }
+    let (inputs, held_over) = inputs_for_present(submitted, crate::xess::enabled());
+    let Some(inputs) = inputs else { return off(&NO_INPUTS) };
+    let Some(view) = inputs.camera.as_ref().and_then(|camera| View::of(camera, &inputs)) else { return off(&NO_CAMERA) };
+    let reset = inputs.reset || XE_ANEW.load(Relaxed);
+    let mut side = held(&XE_SIDE);
+    if side.is_none() {
+        *side = Presenting::new(host, swap_chain, (window, format));
+    }
+    let Some(p) = side.as_mut() else { return xess_frame_failed("no fence", off) };
+    let step = p.last.replace(Instant::now()).map_or(0.0, |last| last.elapsed().as_secs_f32() * 1e3);
+    let hudless: Option<ID3D12Resource> = if size == window {
+        p.pictures_for(size, format, 0, &[]).map(|pictures| pictures.kept.clone())
+    } else {
+        sl_stretched(p, window, format)
+    };
+    // Before the tags, and the present's number again after: what it is given
+    // while it is off is not taken (c3xefg3: the first frame's present had no
+    // number, -14, and none was generated to the one after it).
+    let was_on = crate::xess::enabled();
+    if !crate::xess::enable(true) {
+        drop(side);
+        return xess_frame_failed("it could not be switched on", off);
+    }
+    if !was_on && let Err(why) = crate::xess::present_id(frame) {
+        drop(side);
+        return xess_frame_failed(&why, off);
+    }
+    let mut tagged = Ok(());
+    let ran = p.run(host, |list| {
+        if let Some(kept) = &hudless {
+            record_hudless(host, list, shown, kept, window, format, size != window);
+        }
+        // Copied by it on this list: ours may be written again at once.
+        tagged = crate::xess::tag(
+            frame,
+            list,
+            crate::xess::Tag { texture: &inputs.copies.depth, state: INPUT_REST, size: inputs.render },
+            crate::xess::Tag { texture: &inputs.copies.vectors, state: INPUT_REST, size: inputs.vectors_size },
+            hudless.as_ref().map(|kept| crate::xess::Tag { texture: kept, state: PICTURE_REST, size: window }),
+        );
+    });
+    p.retire(Box::new((hudless.clone(), inputs.copies.clone())));
+    drop(side);
+    let given = if !ran { Err("a list of ours did not run".to_owned()) } else { tagged }.and_then(|()| {
+        crate::xess::constants(
+            frame,
+            &crate::xess::Constants {
+                view: single(&view.from_world),
+                projection: single(&view.to_clip),
+                jitter: inputs.jitter,
+                vectors_scale: inputs.vectors_scale.map(|v| if v == 0.0 { 1.0 } else { v }),
+                reset: u32::from(reset),
+                frame_ms: step,
+            },
+        )
+    });
+    if let Err(why) = given {
+        return xess_frame_failed(&why, off);
+    }
+    crate::fgsettle::on("XeSS", count);
+    XE_FAILURES.store(0, Relaxed);
+    XE_ANEW.store(false, Relaxed);
+    XE_TOLD.store(if reset { XE_RESET } else { XE_ON }, Relaxed);
+    let told = if reset { "reset" } else { "on" };
+    xess_given((frame, told, held_over, inputs.render, inputs.vectors_size, hudless.is_some(), None));
+    HELD_OVER.fetch_add(u64::from(held_over), Relaxed);
+    RESETS.fetch_add(u64::from(reset), Relaxed);
+}
+
+/// A frame could not be given to XeSS-FG: presented as it is, and after
+/// [`FAILURES_TO_GIVE_UP`] in a row the generator is given up.
+fn xess_frame_failed(why: &str, off: impl FnOnce(&AtomicU64)) {
+    off(&FAILED[Generator::Xess.index()]);
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Relaxed) {
+        tracing::error!("XeSS frame generation: {why}; the frame is presented as it is (said once; counted)");
+    }
+    if XE_FAILURES.fetch_add(1, Relaxed) + 1 >= FAILURES_TO_GIVE_UP {
+        give_up(Generator::Xess, format_args!("{FAILURES_TO_GIVE_UP} frames in a row failed, the last: {why}"));
+    }
+}
+
 /// The swap chain's buffers are about to be made again: nothing of ours
 /// waits to be shown, and no list of ours that names a buffer still runs.
 pub(crate) fn before_resize() {
@@ -2108,6 +2532,11 @@ pub(crate) fn before_resize() {
         if let Some(p) = held(&SL_SIDE).as_ref() {
             p.wait();
         }
+    }
+    // CGBJ C3XEFG: its copies' lists have run; it starts anew at the new size.
+    if let Some(p) = held(&XE_SIDE).as_ref() {
+        p.wait();
+        XE_ANEW.store(true, Relaxed);
     }
     let mut presenting = held(&PRESENTING);
     let Some(p) = presenting.as_mut() else { return };
@@ -2156,13 +2585,13 @@ pub(crate) fn report(frames: f64) {
     }
     let take = |v: &AtomicU64| v.swap(0, Relaxed) as f64;
     let per_second = |v: f64| if seconds > 0.0 { v / seconds } else { 0.0 };
-    let [dlss, fsr] = [Generator::Dlss, Generator::Fsr].map(|g| g.index());
+    let [dlss, fsr, xess] = Generator::ALL.map(|g| g.index());
     let (presented, title) = (take(&PRESENTED), take(&TITLE_FRAMES));
     tracing::debug!(
-        "  frame generation {}: per second {:.1} frames generated by DLSS and {:.1} by FSR, {:.1} presented by \
+        "  frame generation {}: per second {:.1} frames generated by DLSS, {:.1} by FSR and {:.1} by XeSS, {:.1} presented by \
          it, {:.1} of the title's frames; per frame of the title {:.2} input copies, {:.2} presented as they are \
-         for no submitted dispatch, {:.2} for no camera, {:.2} read back at once, {:.2} failed with DLSS and \
-         {:.2} with FSR (generation, feature or list), {:.2} resets, {:.2} of its own pictures shown late (the \
+         for no submitted dispatch, {:.2} for no camera, {:.2} read back at once, {:.2} failed with DLSS, \
+         {:.2} with FSR and {:.2} with XeSS (generation, feature or list), {:.2} resets, {:.2} of its own pictures shown late (the \
          next frame was there), {:.2} generated pictures let go; {} inputs of lists never submitted; since the \
          start {} FSR contexts made, {} input copy pairs",
         match (running(), generated_each()) {
@@ -2171,6 +2600,7 @@ pub(crate) fn report(frames: f64) {
         },
         per_second(take(&GENERATED[dlss])),
         per_second(take(&GENERATED[fsr])),
+        per_second(take(&GENERATED[xess])),
         per_second(presented),
         per_second(title),
         take(&COPIED) / frames,
@@ -2179,6 +2609,7 @@ pub(crate) fn report(frames: f64) {
         take(&STEPPED_ASIDE) / frames,
         take(&FAILED[dlss]) / frames,
         take(&FAILED[fsr]) / frames,
+        take(&FAILED[xess]) / frames,
         take(&RESETS) / frames,
         take(&LATE) / frames,
         take(&DROPPED) / frames,
@@ -2190,6 +2621,28 @@ pub(crate) fn report(frames: f64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn turns_are_read_whole_or_not_at_all() {
+        use super::turns;
+        assert_eq!(turns("20:1,3"), Some((20, vec![1, 3])));
+        for bad in ["", "20", "0:1,3", "20:", "20:1,4", "x:1"] {
+            assert_eq!(turns(bad), None, "{bad}");
+        }
+    }
+
+    /// CGBJ C3XEFG: XeSS's presents by kind add up, and only one told on that
+    /// showed a second frame counts as generated to.
+    #[test]
+    fn xess_presents_add_up_by_kind() {
+        use super::{XE_OFF, XE_ON, XE_RESET, XeSpan};
+        let mut s = XeSpan::default();
+        for (told, shown) in [(XE_OFF, 1), (XE_RESET, 1), (XE_ON, 2), (XE_ON, 2), (XE_ON, 4), (XE_ON, 1), (XE_ON, 0)] {
+            s.present(told, shown);
+        }
+        assert_eq!(s, XeSpan { presents: 7, off: 1, reset: 1, generated: 3, missed: 2, shown: 11 });
+        assert_eq!(s.off + s.reset + s.generated + s.missed, s.presents);
+    }
+
     /// CGBJ C3ERRORS: the line a DLSS-G skip gets names the last 16
     /// presents, oldest first, with what DLSS-G was told for each.
     #[test]

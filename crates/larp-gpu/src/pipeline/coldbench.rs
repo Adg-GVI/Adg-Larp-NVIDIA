@@ -286,3 +286,68 @@ fn cold_bench() {
     let ms = |i: usize| us[i].load(Relaxed) as f64 / 1e3 / n;
     println!("twins: {n} pairs on 12 threads: first {:.1} ms, same programs other state {:.1} ms, quad mask variant {:.1} ms", ms(0), ms(1), ms(2));
 }
+
+/// CGBJ C3LMB: the programs of the three lists taken from larp-more-better (`emit/by_hash.rs` `CUBE_ARRAYS`,
+/// `ROUNDED_POINT_SAMPLES`, `BOUNDED_SCALAR_READS`), the title's own code: each rule changes its programs, and every
+/// pipeline of the user's list with one of them is made on the card. Run alone (it sets the rules' switches).
+#[test]
+#[ignore = "reads the user's pipeline lists"]
+fn ported_lists_make_their_pipelines() {
+    let dir = std::path::PathBuf::from(std::env::var_os("LARP_CENSUS_DIR").expect("LARP_CENSUS_DIR"));
+    crate::shader_replace::open().expect("the replacements' folder");
+    let list = super::created::list_of(&dir);
+    let containers = super::created::containers_of(&dir);
+    caches(false);
+    let wanted = [
+        ("LARP_CUBE_ARRAYS", "55e52a40b5d79b20"),
+        ("LARP_CUBE_ARRAYS", "a885ba5d98ce46bf"),
+        ("LARP_CUBE_ARRAYS", "5d4389902b7a1230"),
+        ("LARP_CUBE_ARRAYS", "84d690628d0f4d29"),
+        ("LARP_CUBE_ARRAYS", "3418d12baef02f3c"),
+        ("LARP_CUBE_ARRAYS", "9ef4880c6edb2123"),
+        ("LARP_ROUNDED_POINTS", "52a86f2c41d1882b"),
+        ("LARP_BOUNDED_SCALAR_READS", "fd67a8f1ed9dbd52"),
+        ("LARP_BOUNDED_SCALAR_READS", "99c77b686a2d332c"),
+    ];
+    let (mut faults, mut made) = (Vec::new(), 0);
+    for (switch, hash) in wanted {
+        let Some(c) = containers.get(hash) else {
+            faults.push(format!("{hash}: not in the list"));
+            continue;
+        };
+        let Some((stage, _)) = list.iter().flat_map(|l| &l.shaders).find(|(_, h)| h == hash) else {
+            faults.push(format!("{hash}: in no pipeline"));
+            continue;
+        };
+        let code = |on: bool| {
+            // SAFETY: this test runs alone.
+            unsafe { std::env::set_var(switch, if on { "1" } else { "0" }) };
+            super::fresh_shader(stage, c).translated().map(|t| (t.host.dxil.clone(), t.replaced, format!("{:?}", t.host.slot_views)))
+        };
+        let (off, on) = (code(false), code(true));
+        match (&off, &on) {
+            (Some(a), Some(b)) if b.1 => println!("{hash} {stage}: a replacement stands in ({} bytes, {})", b.0.len(), a.0 == b.0),
+            (Some(a), Some(b)) if a.0 == b.0 && a.2 == b.2 => faults.push(format!("{hash}: {switch} changes nothing")),
+            (Some(a), Some(b)) => println!(
+                "{hash} {stage}: {} bytes without the rule, {} with it; views alone in a slot {} then {}",
+                a.0.len(), b.0.len(), a.2, b.2
+            ),
+            _ => faults.push(format!("{hash}: does not translate (off {}, on {})", off.is_some(), on.is_some())),
+        }
+        let (mut n, mut failed) = (0, 0);
+        for l in list.iter().filter(|l| l.shaders.iter().any(|(_, h)| h == hash)).take(8) {
+            let shaders: Option<Vec<_>> =
+                l.shaders.iter().map(|(s, h)| containers.get(h).map(|c| super::fresh_shader(s, c))).collect();
+            let Some(shaders) = shaders else { continue };
+            n += 1;
+            failed += usize::from(HostPipeline::new(&shaders, l.graphics().as_deref(), false).is_none());
+        }
+        println!("  {n} pipelines, {failed} not made");
+        made += n - failed;
+        if failed > 0 || n == 0 {
+            faults.push(format!("{hash}: {failed} of {n} pipelines not made"));
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+    assert!(made >= wanted.len());
+}

@@ -62,6 +62,12 @@ is logged as "picture meters: alarm: a dark area appeared or grew in frame F, bo
 - **Saved samples.** `VICTORY_METERS_SAVE=<n>` saves the small image (RGB) and its detail map
   (16-bit) every n seconds. They go to `VICTORY_METERS_DIR`, by default
   `E:\VictoryRecord\meters\run-<unix s>`, at most 30 MB a run.
+- **Every frame** (core 3, tests). `VICTORY_METERS_FRAMES=1` samples every present, up to 8 on the card
+  at once, for a fault of a single frame. A frame whose middle luma is at or below 16 gets a line
+  ("picture meters: frame F is near black") and, with `VICTORY_METERS_SAVE` set, its small image
+  (`black-f<F>.png`; the images every n seconds are then not saved). Every 5 s a line counts the
+  frames measured and those not. A sample takes some 28 ms on the meters' thread (c3fpv8), so above
+  about 35 fps the lines fall behind the picture; the frame numbers stay right.
 - **Cost** (card test `meters::tests::meters_on_the_card_and_their_cost`, 3440x1440
   R10G10B10A2, test build without optimisation), once a second:
   - the card: 0.10 ms a sample;
@@ -229,3 +235,16 @@ frame's working textures to the pass that wrote the fault.
   pair far above that floor, or in the same segment across builds with turns (`benchmark.md`
   "Program census and turns").
 
+## Quality that pops in along the way (`probes\pops.py`, `probes\steps.py`)
+
+Two readings of one flight (`Run-Bench -Phases 'settle,route'`, `LARP_STEPS=<csv>`), by the metre of road:
+
+- **`pops.py`**, in the picture: `record` takes the middle of the window up to ten times a second while the route is flown (six
+  at the user's settings, 3.5 m apart); `read` lays each picture over the one before by optical flow, at the same size, and
+  counts the surfaces that got more than 1.3 times as detailed at once, less those that lost as much; `show` marks the worst.
+  Checked on made pictures: nothing popping reads 0, a part turned sharp 200 tiles, the same turned soft 232 the other way.
+- **`steps.py`**, in what the title streams: from `larp_hle::steps`, a line a frame (the camera, the streaming focus, textures
+  and modules that came in): how far the focus is from the camera, and how unevenly things arrive (`burst`, variance by mean).
+
+A surface that comes near also shows a little more than it did, whatever the renderer: read the figures of two arms of one
+flight against each other, not one alone.

@@ -272,10 +272,17 @@ unsafe fn row(count: u32, rows: *const Row, index: u32, state: *const u8, now: b
     let Some(slot) = find_slot(state as usize) else {
         // A pressure action the keys don't drive (a native key): its values scaled, the rest
         // (history included) as the game has it.
-        let Some((m, p)) = pressure else { return original };
+        let pedal = crate::pedals::is(state as usize);
+        if pressure.is_none() && !pedal {
+            return original;
+        }
+        let (m, p) = pressure.unwrap_or((1.0, 1.0));
         let mut copy = original.read_unaligned();
         copy[1] = (f32::from_bits(copy[1]) * m).to_bits();
         copy[3] = (f32::from_bits(copy[3]) * p).to_bits();
+        if pedal {
+            pedal_row(state as usize, &mut copy);
+        }
         let cell = &CELLS[CELL_AT.fetch_add(1, Ordering::Relaxed) % CELLS.len()];
         let out = cell.0.get();
         (*out).row = copy;
@@ -298,6 +305,7 @@ unsafe fn row(count: u32, rows: *const Row, index: u32, state: *const u8, now: b
         copy[2] = SOURCE;
     }
     copy[3] = further(f32::from_bits(copy[3]), prev).to_bits();
+    pedal_row(state as usize, &mut copy);
     let cell = &CELLS[CELL_AT.fetch_add(1, Ordering::Relaxed) % CELLS.len()];
     let out = cell.0.get();
     // Our history ring: a 0 entry at time 0 (long ago), then the changes, oldest first.
@@ -325,11 +333,29 @@ unsafe fn row(count: u32, rows: *const Row, index: u32, state: *const u8, now: b
     out.cast::<Row>().cast_const()
 }
 
+/// CGBJ C3FPV: a pedal's values as the gearbox gives them (`crate::pedals`).
+fn pedal_row(state: usize, copy: &mut Row) {
+    if let Some((now, before)) = crate::pedals::read(state, f32::from_bits(copy[1])) {
+        for (at, v) in [(0, now), (2, before)] {
+            if v != 0.0 {
+                copy[at] = SOURCE;
+            }
+            copy[at + 1] = v.to_bits();
+        }
+    }
+}
+
 // --- Pressed bit ---------------------------------------------------------------------------
 
 unsafe extern "system" fn digital_press(action: *const u8) -> bool {
     let base = BASE.load(Ordering::Relaxed);
     let native: unsafe extern "system" fn(*const u8) -> bool = std::mem::transmute(base + DIGITAL_PRESS as usize);
+    // CGBJ C3FPV: a pedal the gearbox answers for.
+    if !action.is_null()
+        && let Some(down) = crate::pedals::down(action as usize + 0xD0)
+    {
+        return down;
+    }
     if native(action) {
         if !action.is_null() {
             // A pressure action with the meter at (about) zero: let go, so raising the meter again

@@ -17,6 +17,7 @@ larp-game.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 memchr.workspace = true
+mimalloc.workspace = true
 clap.workspace = true
 walkdir.workspace = true
 larp-tracy.workspace = true
@@ -50,6 +51,8 @@ tracy = ["larp-tracy/tracy"]
 # NVIDIA's Aftermath on Windows (`larp-gpu` `aftermath.rs`, `LARP_AFTERMATH`): built only
 # when asked for (`--features aftermath`).
 aftermath = ["larp-hle/aftermath"]
+# The collecting build of a profile-guided one (`probes/Build.ps1 -Collect`): the counters are written while the game runs.
+pgo = []
 
 [lints]
 workspace = true

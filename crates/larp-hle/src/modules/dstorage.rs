@@ -23,7 +23,6 @@
 #![allow(non_snake_case)]
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::{CStr, c_char, c_void};
 use std::os::windows::fs::FileExt;
@@ -34,14 +33,19 @@ use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use larp_formats::bcpack::{self, Tables};
 use larp_gpu::mips::Destination;
 
+mod again; // CGBJ C3LMB
 mod inflate;
 mod readers;
+mod scratch; // CGBJ C3BV
 mod stats;
 mod store;
 mod tally;
 
+pub(crate) use again::report as kept; // CGBJ C3LMB
+use scratch::{Scratch, Source, Stage};
 use stats::{Phase, Served, Stamp};
 
+use super::bv_cpu;
 use super::dropit_cpu::{self, Count};
 use super::xasync::{E_INVALIDARG, E_NOTIMPL, E_PENDING};
 use super::xgameruntime::{Guid, HRESULT, Methods, Object, S_OK, add_ref, missing, put};
@@ -452,6 +456,7 @@ fn scheduler() -> Option<&'static Scheduler> {
             .count();
         tracing::debug!(workers = started, "dstorage: workers");
         dropit_cpu::start(); // C3DROPIT
+        bv_cpu::start(); // CGBJ C3BV
         #[cfg(feature = "diagnostics")]
         larp_gpu::on_report(stats::report);
     });
@@ -507,6 +512,9 @@ fn work(scheduler: &'static Scheduler) {
         let served = *result.as_ref().unwrap_or(&Served::Failed);
         tally::ended(served);
         stats::finished(&job.request, served);
+        // CGBJ C3LMB: for the longest frames' line.
+        larp_gpu::sixty::note(larp_gpu::sixty::Note::Requests, 1);
+        larp_gpu::sixty::note(larp_gpu::sixty::Note::RequestKb, u64::from(job.request.destination_size) >> 10);
         lanes = scheduler.lock();
         lanes.finish(&job, result.map(drop));
         if std::mem::take(&mut lanes.starved) {
@@ -875,7 +883,11 @@ extern "system" fn submit(this: QueueRef) {
     let pending = lanes.lanes.get(&id).map_or(0, |l| l.unsubmitted.len());
     tracing::trace!(commands = pending, "dstorage: submit");
     lanes.submit(id);
-    scheduler.work.notify_all();
+    // CGBJ C3BV (bandaid's `LARP_DSTORAGE_SKIP_EMPTY_WAKE`): nothing given, nobody woken. A worker that found no room
+    // for a read is woken by the end of another ([`work`], `starved`).
+    if pending > 0 {
+        scheduler.work.notify_all();
+    }
 }
 
 /// Ends the queue whatever its reference count: what was not started never
@@ -947,16 +959,19 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         // at the failed request (runs amd-C and amd-C2, seconds after the
         // world's first frame). It is read beside and copied in: our copy
         // faults into the guard like the title's own writes.
-        let bounce = options & MEMORY_SOURCE == 0;
+        // (CGBJ C3BV: a mip buffer is the layer's own memory, which nothing
+        // guards, and a failed read's bytes are never looked at: read there at
+        // once. After vodka's.)
+        let bounce = options & MEMORY_SOURCE == 0 && !(bv_cpu::scratch() && matches!(into, Some(Destination::Buffer(_))));
+        if options & MEMORY_SOURCE == 0 && !bounce {
+            bv_cpu::add(bv_cpu::Count::PlainDirect, size as u64);
+        }
         return timed(Phase::Write, || {
             into_destination(request, into, size, |out| {
                 if !bounce {
                     return read_into(request, out).map(|()| size);
                 }
-                let mut data = vec![0; size];
-                read_into(request, &mut data)?;
-                out.copy_from_slice(&data);
-                Ok(size)
+                scratch::beside(out, bv_cpu::scratch(), |data| read_into(request, data))
             })
         })
         .map(|()| Served::Plain)
@@ -1010,6 +1025,18 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         })?;
         return Ok(Served::Stored);
     }
+    // CGBJ C3LMB (`keep`): a zlib block made before.
+    let again = again::wanted(request, file_id(request));
+    if let Some(bytes) = again.as_ref().and_then(again::get) {
+        let n = bytes.len().min(size);
+        timed(Phase::Write, || {
+            into_destination(request, into, size, |out| {
+                out[..n].copy_from_slice(&bytes[..n]);
+                Ok(n)
+            })
+        })?;
+        return Ok(Served::Stored);
+    }
     let source = unpacked_source(request, bc)?;
     let mut kept = None;
     timed(Phase::Write, || {
@@ -1017,6 +1044,9 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
             let n = unpack(request, bc, tables, &source, out)?;
             if let Some(wanted) = &wanted {
                 kept = timed(Phase::Store, || wanted.keep(&out[..n]));
+            }
+            if let Some(key) = again {
+                again::put(key, &out[..n]);
             }
             Ok(n)
         })
@@ -1048,13 +1078,13 @@ fn file_id(request: &Request) -> Option<&store::FileId> {
 
 /// A compressed request's source as the last stage takes it: read, and
 /// with zlib before BCPack (the console's order) inflated.
-fn unpacked_source(request: &Request, bc: u8) -> Result<Cow<'static, [u8]>, HRESULT> {
+fn unpacked_source(request: &Request, bc: u8) -> Result<Source, HRESULT> {
     let source = read_source(request).map_err(|hr| fail(request, hr, "reading the source"))?;
     if bc != 0 && request.options & ZLIB != 0 {
-        let mut packed = vec![0; request.intermediate_size as usize];
+        let mut packed = Scratch::new(Stage::Intermediate, request.intermediate_size as usize, bv_cpu::scratch());
         let n = inflate(&source, &mut packed).map_err(|hr| fail(request, hr, "zlib"))?;
         packed.truncate(n);
-        return Ok(Cow::Owned(packed));
+        return Ok(Source::Buffer(packed));
     }
     Ok(source)
 }
@@ -1167,17 +1197,17 @@ fn load_bcpack_tables() -> Result<Tables, String> {
 
 /// A compressed request's source: borrowed from memory, or read from the
 /// file.
-fn read_source(request: &Request) -> Result<Cow<'static, [u8]>, HRESULT> {
+fn read_source(request: &Request) -> Result<Source, HRESULT> {
     let _zone = larp_tracy::zone!("dstorage: read the source");
     let size = request.source_size as usize;
     if request.options & MEMORY_SOURCE != 0 {
         // SAFETY: the title's source holds `size` bytes until completion.
         let bytes = unsafe { std::slice::from_raw_parts(request.source.cast(), size) };
-        return Ok(Cow::Borrowed(bytes));
+        return Ok(Source::Title(bytes));
     }
-    let mut bytes = vec![0; size];
+    let mut bytes = Scratch::new(Stage::Source, size, bv_cpu::scratch());
     read_into(request, &mut bytes)?;
-    Ok(Cow::Owned(bytes))
+    Ok(Source::Buffer(bytes))
 }
 
 /// Fills `out` (the source size) from the request's file or memory.
@@ -1242,8 +1272,14 @@ fn into_destination(
             // SAFETY: the buffer holds the request's `destination_size`
             // bytes, at least `len`, and the request's hold keeps them until
             // it has run.
-            let out = unsafe { std::slice::from_raw_parts_mut(request.destination.cast::<u8>(), len) };
-            return fill(out).map(drop);
+            let out = unsafe {
+                std::slice::from_raw_parts_mut(request.destination.cast::<u8>(), len.max(request.destination_size as usize))
+            };
+            let done = fill(&mut out[..len])?;
+            // What the request leaves of its bytes reads as zeros, whatever
+            // read the buffer held before (`larp_gpu::mips` "readpool").
+            out[done.min(len)..].fill(0);
+            return Ok(());
         }
         // (None: a page destination, which `execute` fails before.)
         Some(Destination::Refused) | None => return Err(E_INVALIDARG),

@@ -132,6 +132,9 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 // CGBJ C3DROPIT: the entries in use, for the sweep.
 mod keptlist;
+// CGBJ C3BV: the views a list needs only the slot of.
+mod plainviews;
+pub(crate) use plainviews::{Plain, plain};
 
 use super::{KIND_SHIFT, MIP, PLACED, Record, View, view_at};
 use crate::object::This;
@@ -141,6 +144,8 @@ const BLOCK: u32 = 256;
 /// Frames after its last use at which a kept view is let go, and how often
 /// the submitting thread looks.
 const IDLE_FRAMES: u64 = 4;
+/// The age at which a use is noted again ([`touch`]).
+const NOTED_FRAMES: u64 = 3;
 const SWEEP_FRAMES: u64 = 4;
 /// The views of per-frame memory a thread has in one set at most: past it
 /// the thread begins another set within the frame (a title that presents
@@ -565,7 +570,7 @@ impl Drop for Live {
 
 /// Changes of the host copies buffer views find by address: a count, and
 /// the last [`LOG`] of them as (count after it, start, end).
-static SEQ: AtomicU64 = AtomicU64::new(0);
+static SEQ: crate::apart::Apart<AtomicU64> = crate::apart::Apart(AtomicU64::new(0));
 static CHANGES: Mutex<VecDeque<(u64, u64, u64)>> = Mutex::new(VecDeque::new());
 
 /// The host copy that answers for addresses in `[start, end)` may be
@@ -670,7 +675,7 @@ pub(crate) fn changed(start: u64, end: u64) {
 /// kept by address let go as idle ([`sweep`]) ends uncounted: a slot a live
 /// list named shows the same view until the list ends ([`Live`]), and
 /// nothing met it, so the list's word for it stands.
-static MOVED: AtomicU64 = AtomicU64::new(0);
+static MOVED: crate::apart::Apart<AtomicU64> = crate::apart::Apart(AtomicU64::new(0));
 
 fn moved_now() {
     MOVED.fetch_add(1, Release);
@@ -789,7 +794,8 @@ pub(crate) struct Kept {
 #[derive(Default)]
 struct Entry {
     /// The record words it answers and its slot: the generation (with
-    /// [`TEXTURE`] for what it views) above, the heap slot below; 0 none.
+    /// [`TEXTURE`] for what it views and [`plainviews::PLAIN`]) above, the
+    /// heap slot below; 0 none.
     key: AtomicU64,
     /// The frame of its last use plus one (written at most once a frame,
     /// [`touch`]); 0: it holds no view.
@@ -850,7 +856,7 @@ fn entry_made(i: u32) -> Option<&'static Entry> {
 
 /// Whether the entry key `key` answers for records of `generation`.
 fn answers(key: u64, generation: u32) -> bool {
-    key != 0 && (key >> 32) as u32 & !TEXTURE == generation
+    key != 0 && (key >> 32) as u32 & !(TEXTURE | plainviews::PLAIN) == generation
 }
 
 /// The ranges of the kept views that have one, for [`changed`]: by the
@@ -1409,8 +1415,17 @@ fn now() -> u64 {
 
 /// A use at frame `now` noted in `used`: written only if it is another
 /// frame's, so a view's word is written once a frame, not at every use.
+///
+/// CGBJ C3LMB: with the part `look` only where the last note is
+/// [`NOTED_FRAMES`] frames old (which [`sweep`] allows for): every write
+/// takes the entry's line from the other recording threads, which read its
+/// key from there.
 fn touch(used: &AtomicU64, now: u64) {
-    if used.load(Relaxed) != now {
+    let noted = used.load(Relaxed);
+    if noted == now || crate::lmbparts::on(crate::lmbparts::LOOK) && noted + NOTED_FRAMES > now {
+        return;
+    }
+    {
         used.store(now, Relaxed);
     }
 }
@@ -1503,6 +1518,10 @@ fn take_kept(i: u32, generation: u32) -> Got {
     if super::host::is_texture_view(&kept.view) {
         flags |= TEXTURE;
     }
+    // CGBJ C3BV: whatever the cut is.
+    if kept.plain() {
+        flags |= plainviews::PLAIN;
+    }
     let new = u64::from(generation | flags) << 32 | u64::from(kept.staged.index);
     let old = {
         let mut ranged = RANGED.lock().unwrap_or_else(|e| e.into_inner());
@@ -1582,6 +1601,10 @@ fn take_entry(r: &Record, make: bool) -> Got {
     let mut flags = 0;
     if super::host::is_texture_view(&kept.view) {
         flags |= TEXTURE;
+    }
+    // CGBJ C3BV: whatever the cut is.
+    if kept.plain() {
+        flags |= plainviews::PLAIN;
     }
     let new = u64::from(generation | flags) << 32 | u64::from(kept.staged.index);
     let old = {
@@ -1904,6 +1927,22 @@ pub(crate) fn carry(view: &View, i: u32, generation: u32) -> [u32; 5] {
     })
 }
 
+/// CGBJ C3BV (`super::binder`): what [`carry`] says of a raw or structured
+/// shader view of the first `bytes` bytes of the title buffer `[at, at +
+/// width)`, named whole by the record words `i` and `generation`, where
+/// those are bytes of the fed heap; `None` where [`carry`] is to be asked
+/// (`bytes` 0 among them).
+pub(super) fn carry_fed(at: u64, width: u64, bytes: u32, i: u32, generation: u32) -> Option<[u32; 5]> {
+    let fed = bytes > 0
+        && !crate::pieces::holds(at, 1)
+        && crate::heapfeed::copy_holding(at, width.max(1)).is_some()
+        && crate::heapfeed::holds(at, u64::from(bytes));
+    fed.then(|| {
+        ways::add(Way::Bytes);
+        bytes_words(&Record { i, generation, carried: [0; 5] }, at, bytes)
+    })
+}
+
 /// A thread's own: the staging slots it took and has not used, its set of
 /// views of per-frame memory, and the views it made at a bind in that set.
 struct Mine {
@@ -2156,7 +2195,7 @@ pub(crate) fn sweep() {
             // (No use and a key: a view put since the look at its use.)
             if key != 0
                 && (used == 0
-                    || used + IDLE_FRAMES >= now
+                    || used + IDLE_FRAMES + NOTED_FRAMES > now
                     || e.key.compare_exchange(key, 0, AcqRel, Relaxed).is_err())
             {
                 return true;
@@ -2225,7 +2264,7 @@ pub(crate) fn sweep() {
         if let Some(shared) = shared.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             let idle: Vec<u64> = shared
                 .iter()
-                .filter(|(_, view)| view.used.load(Relaxed) + IDLE_FRAMES < now)
+                .filter(|(_, view)| view.used.load(Relaxed) + IDLE_FRAMES + NOTED_FRAMES <= now)
                 .map(|(key, _)| *key)
                 .collect();
             gone.extend(idle.iter().filter_map(|key| shared.remove(key)));

@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard};
 use std::time::Instant;
 
+use super::bv_cpu;
 use super::dropit_cpu::{self, Count};
 use super::xasync::E_INVALIDARG;
 use super::xgameruntime::{HRESULT, S_OK};
@@ -293,6 +294,7 @@ pub extern "system" fn AcpHalAllocateShapeContexts(contexts: *mut ShapeContexts)
     }
     *allocated = Some(arrays.map(|p| p as usize));
     dropit_cpu::start(); // C3DROPIT
+    bv_cpu::start(); // CGBJ C3BV
     let mut xma = XMA.write().unwrap_or_else(|e| e.into_inner());
     xma.array = arrays[4] as usize;
     xma.slots = (0..counts[4]).map(|_| Slot { voice: Mutex::new(None), ring: Mutex::new(Taken::default()) }).collect();
@@ -369,6 +371,10 @@ struct Voice {
     pcm: VecDeque<i16>,
     /// C3DROPIT (`cpu`): the frame being decoded, room kept between frames.
     frame: Vec<i16>,
+    /// The bits of that frame, gathered out of its packets.
+    encoded: Vec<u8>,
+    /// CGBJ C3BV (`xma`): where the next frame is expected.
+    walk: xma::Walk,
     /// Samples per channel still to drop (start or loop subframe skips).
     skip: usize,
     ended: bool,
@@ -559,11 +565,13 @@ impl Xma {
             "XMA voice: enabled"
         );
         // C3DROPIT (`cpu`): the buffers of voices disabled before.
-        let (pcm, frame) = if dropit_cpu::audio() { pool::take() } else { (VecDeque::new(), Vec::new()) };
+        let (pcm, frame, encoded) = if dropit_cpu::audio() { pool::take() } else { Default::default() };
         *voice = Some(Voice {
             decoder: None,
             pcm,
             frame,
+            encoded,
+            walk: xma::Walk::default(),
             skip: context.field(1, 24, 3) as usize * xma::SUBFRAME_SAMPLES,
             ended: false,
             trace: Trace {
@@ -600,7 +608,7 @@ impl Xma {
             return;
         };
         if dropit_cpu::audio() {
-            pool::give(std::mem::take(&mut voice.pcm), std::mem::take(&mut voice.frame));
+            pool::give(std::mem::take(&mut voice.pcm), std::mem::take(&mut voice.frame), std::mem::take(&mut voice.encoded));
         }
         let t = &voice.trace;
         // TEMPORARY (phone audio): a voice that decoded bad frames or wrote nothing but zeros.
@@ -769,11 +777,14 @@ fn step(index: u32, context: Context, voice: &mut Voice, ring: &Mutex<Taken>) ->
     let Some(out) = heap_bytes(address as u32, BLOCK_BYTES) else {
         return false;
     };
-    for pair in out.as_chunks_mut::<2>().0 {
-        let sample = voice.pcm.pop_front().unwrap_or(0);
-        voice.trace.peak = voice.trace.peak.max(sample.saturating_abs());
-        pair.copy_from_slice(&sample.to_le_bytes());
-    }
+    // CGBJ C3BV (`xma`): the block copied whole.
+    let loudest = if bv_cpu::xma() {
+        bv_cpu::add(bv_cpu::Count::XmaBlocks, 1);
+        take_block(&mut voice.pcm, out)
+    } else {
+        pop_block(&mut voice.pcm, out)
+    };
+    voice.trace.peak = voice.trace.peak.max(loudest);
     voice.trace.produced += SAMPLES_PER_BLOCK / context.channels();
     let write = (write + 1) % size;
     let _ring = lock(ring);
@@ -783,6 +794,41 @@ fn step(index: u32, context: Context, voice: &mut Voice, ring: &Mutex<Taken>) ->
         context.set_field(1, 31, 1, 0);
     }
     true
+}
+
+/// Moves the first samples of `pcm` into `out`, 16 bits each, zeros after the
+/// last; the loudest of them.
+fn pop_block(pcm: &mut VecDeque<i16>, out: &mut [u8]) -> i16 {
+    let mut loudest = 0i16;
+    for pair in out.as_chunks_mut::<2>().0 {
+        let sample = pcm.pop_front().unwrap_or(0);
+        loudest = loudest.max(sample.saturating_abs());
+        pair.copy_from_slice(&sample.to_le_bytes());
+    }
+    loudest
+}
+
+/// CGBJ C3BV (`xma`): [`pop_block`] from the ring's two parts, as slices.
+/// After vodka's `fill_block` (`crates/larp-hle/src/modules/audio.rs`),
+/// GPL-3.0-or-later.
+fn take_block(pcm: &mut VecDeque<i16>, out: &mut [u8]) -> i16 {
+    let out = out.as_chunks_mut::<2>().0;
+    let count = pcm.len().min(out.len());
+    let (first, second) = pcm.as_slices();
+    let first = &first[..first.len().min(count)];
+    let second = &second[..count - first.len()];
+    let (start, rest) = out.split_at_mut(first.len());
+    let (middle, end) = rest.split_at_mut(second.len());
+    let mut loudest = 0i16;
+    for (from, to) in [(first, start), (second, middle)] {
+        for (&sample, pair) in from.iter().zip(to) {
+            loudest = loudest.max(sample.saturating_abs());
+            *pair = sample.to_le_bytes();
+        }
+    }
+    end.fill([0; 2]);
+    pcm.drain(..count);
+    loudest
 }
 
 /// Decodes the next frame of the current input into `voice.pcm`; false
@@ -827,7 +873,21 @@ fn decode(context: Context, voice: &mut Voice) -> bool {
     // C3DROPIT (`cpu`): the decoder's quicker ways, the same samples.
     let fast = dropit_cpu::audio();
     let since = dropit_cpu::clock();
-    let Some(frame) = xma::read_frame_with(data, at, fast) else {
+    // CGBJ C3BV (`xma`): the frame's place from the one before it, its bits
+    // read and its samples made in vectors, the same samples.
+    let wide = bv_cpu::xma();
+    let began = bv_cpu::clock();
+    let found = if wide {
+        xma::read_frame_walking(data, at, &mut voice.encoded, &mut voice.walk)
+    } else {
+        // (What it said is of frames read with the cut on, one after the other.)
+        voice.walk = xma::Walk::default();
+        xma::read_frame_with(data, at, fast).map(|f| {
+            voice.encoded = f.data;
+            xma::Placed { bits: f.bits, start: f.start, next: f.next, walked: false }
+        })
+    };
+    let Some(frame) = found else {
         // This input is used up.
         context.set_field(0, 20 + current, 1, 0);
         return true;
@@ -837,16 +897,17 @@ fn decode(context: Context, voice: &mut Voice) -> bool {
         xma::Decoder::new(channels, RATES[context.field(1, 27, 2) as usize])
     });
     decoder.fast = fast;
+    decoder.wide = wide;
     let mut pcm = if fast { std::mem::take(&mut voice.frame) } else { Vec::with_capacity(xma::FRAME_SAMPLES * channels) };
     pcm.clear();
     voice.trace.frames += 1;
-    if let Err(e) = decoder.decode(&frame.data, frame.bits, &mut pcm) {
+    if let Err(e) = decoder.decode(&voice.encoded, frame.bits, &mut pcm) {
         voice.trace.bad_frames += 1;
         if voice.trace.bad_frames <= 2 {
             tracing::debug!(
                 at,
                 bits = frame.bits,
-                head = ?&frame.data[..frame.data.len().min(8)],
+                head = ?&voice.encoded[..voice.encoded.len().min(8)],
                 %e,
                 "XMA frame: did not decode"
             );
@@ -857,6 +918,7 @@ fn decode(context: Context, voice: &mut Voice) -> bool {
     } else {
         dropit_cpu::took(since, Count::XmaNsOld, Count::XmaFramesOld);
     }
+    bv_cpu::xma_took(began, wide, frame.walked);
     let mut next = frame.next.unwrap_or(0);
     let loops = context.field(0, 12, 8);
     let loop_end = context.field(4, 0, 26) as usize;
@@ -1197,5 +1259,39 @@ mod tests {
         let mut out = Vec::new();
         xma.enabled_into(&mut out);
         assert_eq!(out, [0, 63, 64, 130, 191]);
+    }
+
+    /// CGBJ C3BV: a block copied whole is the block popped sample by sample,
+    /// wherever the samples lie in their ring, a short tail, an empty ring and
+    /// the loudest sample among them, whichever took the blocks before.
+    #[test]
+    fn a_block_copied_is_the_block_popped() {
+        let mut x = 0x2545_f491u32;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x >> 8
+        };
+        let mut one: VecDeque<i16> = VecDeque::with_capacity(700);
+        let mut other = one.clone();
+        let (mut wrapped, mut tails) = (0, 0);
+        for round in 0..2000 {
+            // (Now and then nothing comes, until the ring is empty.)
+            let most = if round % 20 < 6 { 0 } else { 200 + next() as usize % 400 };
+            while one.len() < most {
+                let sample = if next() % 50 == 0 { i16::MIN } else { next() as i16 };
+                one.push_back(sample);
+                other.push_back(sample);
+            }
+            wrapped += usize::from(!other.as_slices().1.is_empty());
+            tails += usize::from((1..SAMPLES_PER_BLOCK).contains(&other.len()));
+            let [mut popped, mut copied] = [[0xAAu8; BLOCK_BYTES]; 2];
+            let loudest = pop_block(&mut one, &mut popped);
+            assert_eq!(take_block(&mut other, &mut copied), loudest, "round {round}");
+            assert!(popped == copied && one == other, "round {round}");
+            std::mem::swap(&mut one, &mut other);
+        }
+        assert!(wrapped > 50 && tails > 20, "{wrapped} wrapped, {tails} tails");
     }
 }

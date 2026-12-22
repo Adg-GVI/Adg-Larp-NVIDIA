@@ -221,8 +221,18 @@ fn count(queue: usize, at: usize) {
 pub(crate) fn submitted(queue: usize) {
     #[cfg(feature = "diagnostics")]
     count(queue, 0);
-    #[cfg(not(feature = "diagnostics"))]
-    let _ = queue;
+    if queue == COMPUTE {
+        COMPUTE_RAN.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// CGBJ C3BV: whether [`COMPUTE`] has had a submission (async compute, off
+/// with the title's eight recording threads). What a list reads is then to
+/// be noted by name, for the order between the two host queues.
+static COMPUTE_RAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn compute_ran() -> bool {
+    COMPUTE_RAN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A submission's lists went to host queue `queue`; `beside`: the other
