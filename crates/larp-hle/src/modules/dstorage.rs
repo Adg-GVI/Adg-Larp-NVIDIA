@@ -371,6 +371,8 @@ struct Lanes {
     /// Bytes of staging held by running requests, and the limit.
     staged: u64,
     staging: u64,
+    /// CGBJ C3V9: reads that run now.
+    running: usize,
     /// A start waited for staging space since the last finish.
     starved: bool,
     /// Weighted round robin: each class's virtual time (bytes × cost), and
@@ -434,6 +436,7 @@ fn scheduler() -> Option<&'static Scheduler> {
                     next_seq: 0,
                     staged: 0,
                     staging: STAGING,
+                    running: 0,
                     starved: false,
                     clock: [0; 3],
                     now: 0,
@@ -463,7 +466,29 @@ fn scheduler() -> Option<&'static Scheduler> {
     Some(scheduler)
 }
 
+/// CGBJ C3V9 (cut `readers`): how many reads may run at once.
+fn most_readers() -> usize {
+    if larp_gpu::sixty::cut(larp_gpu::sixty::CUT_READERS) { larp_gpu::v09::readers() } else { usize::MAX }
+}
+
+/// CGBJ C3V9: how many workers `reads` waiting reads are woken for where `running` run and `most` may.
+fn wakes(reads: usize, running: usize, most: usize) -> usize {
+    reads.min(most.saturating_sub(running))
+}
+
 impl Scheduler {
+    /// CGBJ C3V9: reads were submitted: the workers that may start one wake, not all of them for the lock the caller
+    /// still holds (without the cut: all, as before).
+    fn wake(&self, lanes: &Lanes) {
+        let most = most_readers();
+        if most == usize::MAX {
+            self.work.notify_all();
+            return;
+        }
+        let reads = lanes.lanes.values().map(|l| l.reads.len()).sum();
+        (0..wakes(reads, lanes.running, most)).for_each(|_| self.work.notify_one());
+    }
+
     fn lock(&self) -> MutexGuard<'_, Lanes> {
         self.lanes.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -531,6 +556,12 @@ impl Lanes {
     fn start(&mut self) -> Option<Job> {
         let busy = || self.lanes.iter().filter(|(_, l)| !l.reads.is_empty());
         let (_, class) = busy().map(|(_, l)| (self.clock[l.class], l.class)).min()?;
+        // CGBJ C3V9: as many as may run at once do. Each goes on with the next read as it is done with one, so none is
+        // left behind.
+        if self.running >= most_readers() {
+            larp_gpu::v09::add(larp_gpu::v09::N::ReadsHeld, 1);
+            return None;
+        }
         let (_, _, id) = busy()
             .filter(|(_, l)| l.class == class)
             .filter_map(|(&id, l)| Some((l.clock, l.reads.front()?.0, id)))
@@ -545,6 +576,8 @@ impl Lanes {
         let (seq, request, queued, into) = lane.reads.pop_front()?;
         lane.running.insert(seq, request.address_destination());
         self.staged += staging;
+        self.running += 1;
+        larp_gpu::v09::read_starts(queued.waited(), self.running);
         let size = u64::from(request.destination_size.max(request.source_size)).max(1);
         self.now = self.clock[class];
         self.clock[class] += size * COST[class];
@@ -562,6 +595,8 @@ impl Lanes {
 
     fn finish(&mut self, job: &Job, result: Result<(), HRESULT>) {
         self.staged -= job.staging;
+        self.running -= 1;
+        larp_gpu::v09::read_ends(self.running);
         if let Some(lane) = self.lanes.get_mut(&job.lane) {
             lane.running.remove(&job.seq);
             if let Err(hr) = result {
@@ -858,7 +893,7 @@ fn queue(this: QueueRef, command: Command) {
         // ever make room. They go now.
         if !lane.unsubmitted.is_empty() {
             lanes.submit(id);
-            scheduler.work.notify_all();
+            scheduler.wake(&lanes);
             continue;
         }
         lanes = scheduler
@@ -886,7 +921,7 @@ extern "system" fn submit(this: QueueRef) {
     // CGBJ C3BV (bandaid's `LARP_DSTORAGE_SKIP_EMPTY_WAKE`): nothing given, nobody woken. A worker that found no room
     // for a read is woken by the end of another ([`work`], `starved`).
     if pending > 0 {
-        scheduler.work.notify_all();
+        scheduler.wake(&lanes);
     }
 }
 
@@ -1238,15 +1273,115 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
 }
 
 fn read_file(file: &std::fs::File, offset: u64, out: &mut [u8]) -> Result<(), HRESULT> {
-    let mut done = 0;
+    read_whole(offset, out, |out, at| file.seek_read(out, at), std::thread::sleep)
+}
+
+/// CGBJ C3V9 (vodka 0.9, #4657, GPL-3.0-or-later): how long a read that Windows refused for want of memory waits before
+/// it asks again, in milliseconds. The title takes a failed read for a broken file.
+const READ_WAITS_MS: [u64; 8] = [2, 5, 10, 20, 50, 100, 300, 1000];
+
+/// Whether Windows refused for want of memory or of a pool or quota of its own, which passes: not enough memory (8),
+/// out of memory (14), no system resources (1450 to 1452), working set quota (1453), commitment limit (1455).
+fn passes(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(8 | 14 | 1450..=1453 | 1455))
+}
+
+fn read_whole(
+    offset: u64,
+    out: &mut [u8],
+    mut read: impl FnMut(&mut [u8], u64) -> std::io::Result<usize>,
+    mut wait: impl FnMut(std::time::Duration),
+) -> Result<(), HRESULT> {
+    let (mut done, mut waits) = (0, READ_WAITS_MS.iter());
     loop {
         if done == out.len() {
             break Ok(());
         }
-        match file.seek_read(&mut out[done..], offset + done as u64) {
+        match read(&mut out[done..], offset + done as u64) {
             Ok(0) => break Err(END_OF_FILE),
             Ok(n) => done += n,
+            Err(error) if passes(&error) && waits.len() > 0 => {
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| {
+                    tracing::warn!(%error, "dstorage: Windows is short of memory for a read; it is asked again (said once)");
+                });
+                waits.next().into_iter().for_each(|&ms| wait(std::time::Duration::from_millis(ms)));
+            }
             Err(error) => break Err(from_win32(&error)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod c3v9_tests {
+    use super::*;
+
+    #[test]
+    fn c3v9_a_read_short_of_memory_is_asked_again_from_where_it_was() {
+        let run = |answers: &[std::io::Result<usize>]| {
+            let (mut answers, mut waited, mut asked) = (answers.iter(), Vec::new(), Vec::new());
+            let mut out = [0u8; 8];
+            let result = read_whole(
+                100,
+                &mut out,
+                |out, at| {
+                    asked.push(at);
+                    match answers.next() {
+                        Some(Ok(n)) => {
+                            out[..*n].fill(at as u8);
+                            Ok(*n)
+                        }
+                        Some(Err(e)) => Err(std::io::Error::from_raw_os_error(e.raw_os_error().unwrap_or(0))),
+                        None => Err(std::io::Error::from_raw_os_error(1450)),
+                    }
+                },
+                |t| waited.push(t.as_millis() as u64),
+            );
+            (result, out, asked, waited)
+        };
+        let short = |code| Err(std::io::Error::from_raw_os_error(code));
+        let (result, out, asked, waited) = run(&[Ok(3), short(1450), short(8), Ok(5)]);
+        assert_eq!((result, out), (Ok(()), [100, 100, 100, 103, 103, 103, 103, 103]));
+        assert_eq!((asked, waited), (vec![100, 103, 103, 103], vec![2, 5]));
+        // Another error is the read's own at once, and so is the end of the file.
+        let (result, _, _, waited) = run(&[Ok(3), short(5)]);
+        assert_eq!((result, waited.len()), (Err(from_win32(&std::io::Error::from_raw_os_error(5))), 0));
+        assert_eq!(run(&[Ok(3), Ok(0)]).0, Err(END_OF_FILE));
+        // One that does not pass ends the read after the last wait.
+        let (result, _, asked, waited) = run(&[]);
+        assert_eq!(result, Err(from_win32(&std::io::Error::from_raw_os_error(1450))));
+        assert_eq!((asked.len(), waited), (READ_WAITS_MS.len() + 1, READ_WAITS_MS.to_vec()));
+    }
+
+    /// Workers that start, end and are woken as the scheduler does it: however reads come, all are run, and never more
+    /// at once than may.
+    #[test]
+    fn c3v9_the_readers_woken_run_every_read() {
+        for most in [1, 3, 6] {
+            let (mut waiting, mut running, mut done, mut came) = (0usize, 0usize, 0u64, 0u64);
+            let mut rng = 0x5EED_u64 + most as u64;
+            for _ in 0..20_000 {
+                rng = rng.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                if rng >> 62 == 0 {
+                    let more = (rng >> 40 & 15) as usize;
+                    waiting += more;
+                    came += more as u64;
+                    // Each worker woken starts one read, or none is left.
+                    for _ in 0..wakes(waiting, running, most) {
+                        assert!(running < most && waiting > 0);
+                        (waiting, running) = (waiting - 1, running + 1);
+                    }
+                } else if running > 0 {
+                    // One is done and goes on with the next.
+                    (running, done) = (running - 1, done + 1);
+                    if waiting > 0 {
+                        (waiting, running) = (waiting - 1, running + 1);
+                    }
+                }
+                assert!(running <= most);
+                assert!(waiting == 0 || running == most, "reads wait while a worker sleeps");
+                assert_eq!(came, done + (waiting + running) as u64);
+            }
         }
     }
 }

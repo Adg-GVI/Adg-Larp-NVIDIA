@@ -1036,6 +1036,24 @@ pub(crate) fn refused(kind: Refused, at: usize, len: usize) {
     }
 }
 
+thread_local! {
+    /// CGBJ C3OPEN: the title's view-heap slot this thread's heap pass
+    /// (`crate::draw` `State::heap_pass`) looks at; none outside it.
+    static PASS_SLOT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// CGBJ C3OPEN: the heap pass on this thread looks at title slot `slot`
+/// (none: it is done), which the lines of the asks it makes name.
+pub(crate) fn pass_looks(slot: Option<u32>) {
+    PASS_SLOT.set(slot);
+}
+
+/// CGBJ C3OPEN: the title slot an ask made now on this thread is for, if
+/// the heap pass makes it ([`pass_looks`]).
+pub(crate) fn pass_slot() -> Option<u32> {
+    PASS_SLOT.get()
+}
+
 /// An ask of `[at, at + len)` made at `asker`, answered by the window of
 /// title memory outside buffers `[start, start + bytes)`, meets a taken
 /// buffer: the window is mirrored as any window, so on the card the ask
@@ -1044,7 +1062,8 @@ pub(crate) fn refused(kind: Refused, at: usize, len: usize) {
 /// making and at every later ask of it; a window that only lies beside a
 /// taken buffer is [`window_beside_taken`].)
 /// Counted with [`REFUSED`] and said as an error, the first [`SAID_EACH`]
-/// one by one with the buffers met and the frame.
+/// one by one with the buffers met and the frame; `slot`: the view-heap
+/// slot of an ask of the heap pass ([`pass_slot`]).
 #[cold]
 pub(crate) fn window_over_taken(at: usize, len: usize, start: usize, bytes: usize, asker: &'static std::panic::Location<'static>) {
     let nth = REFUSED[Refused::WindowPart as usize].fetch_add(1, Relaxed) + 1;
@@ -1054,6 +1073,7 @@ pub(crate) fn window_over_taken(at: usize, len: usize, start: usize, bytes: usiz
             len,
             window = format_args!("{start:#x}+{bytes:#x}"),
             asker = %asker,
+            slot = pass_slot(),
             nth,
             frame = crate::frame::current(),
             buffers = %taken_met(start, bytes),
@@ -1270,6 +1290,37 @@ pub(crate) fn asked_after_let_go(at: usize, end: usize, gones: u64) -> Option<St
     let all = GONE.lock().unwrap_or_else(|e| e.into_inner());
     let_go_holding(&all, at, end, gones)
         .map(|g| format!("after the let-go #{} of {:#x}+{:#x} in frame {}", g.nth, g.start, g.end - g.start, g.gone))
+}
+
+/// CGBJ C3OPEN: the ranges of the let-gos kept, for many questions at once
+/// ([`let_go_holding`] looks through all of them at each): in order of
+/// their starts, each with the furthest end of those up to it.
+pub(crate) struct LetGone(Vec<(usize, usize)>);
+
+impl LetGone {
+    /// The let-gos kept now. Copied under the lock that the title's
+    /// releases take, into room made before it; put in order after it.
+    pub(crate) fn now() -> LetGone {
+        let mut ranges = Vec::with_capacity(GONE_KEPT);
+        ranges.extend(GONE.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|g| (g.start, g.end)));
+        LetGone::of(ranges)
+    }
+
+    fn of(mut ranges: Vec<(usize, usize)>) -> LetGone {
+        ranges.sort_unstable();
+        let mut furthest = 0;
+        for range in &mut ranges {
+            furthest = furthest.max(range.1);
+            range.1 = furthest;
+        }
+        LetGone(ranges)
+    }
+
+    /// Whether one of them held all of `[at, end)`.
+    pub(crate) fn held(&self, at: usize, end: usize) -> bool {
+        let begun = self.0.partition_point(|r| r.0 <= at);
+        self.0[..begun].last().is_some_and(|r| end <= r.1)
+    }
 }
 
 /// CGBJ C3NORT errors71: whether a buffer let go before a window ask of
@@ -1746,5 +1797,27 @@ mod c3takes_tests {
         assert!(let_go_holding(&all, at, end, 8).is_none());
         // An ask reaching past the buffer is not held by it.
         assert!(let_go_holding(&all, at, end + 4, 9).is_none());
+    }
+}
+
+/// CGBJ C3OPEN: the let-gos' ranges answer many questions as a look
+/// through all of them does.
+#[cfg(test)]
+mod c3open_tests {
+    use super::LetGone;
+
+    #[test]
+    fn the_let_gos_ranges_answer_as_a_look_through_all() {
+        // One inside another, two that meet, one twice, one apart.
+        let ranges = [(0x100, 0x900), (0x200, 0x300), (0x900, 0xa00), (0x9f0, 0xb00), (0x200, 0x300), (0x1000, 0x1010)];
+        let gone = LetGone::of(ranges.to_vec());
+        for at in (0..0x1100usize).step_by(0x10) {
+            for len in [1, 0x10, 0x11, 0x100, 0x700, 0x800, 0x801] {
+                let end = at + len;
+                let held = ranges.iter().any(|&(from, to)| from <= at && end <= to);
+                assert_eq!(gone.held(at, end), held, "{at:#x}..{end:#x}");
+            }
+        }
+        assert!(!LetGone::of(Vec::new()).held(0, 1));
     }
 }

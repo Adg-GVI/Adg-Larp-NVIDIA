@@ -61,7 +61,7 @@ and `settings.rs`, `larp-game` `settings.rs`.
 - **Frame generation**: FSR's takes HDR10 pictures as PQ with the display's range (`fsrfg.rs`).
   DLSS-G gets the swap chain as it is.
 - **Not converted to PQ**: larp's own drawing on the back buffer (the F9 panel, `planes`), which
-  look dimmer in HDR. The picture meters and DLSS 5 assume SDR values.
+  look dimmer in HDR. The picture meters assume SDR values; DLSS 5 converts there and back (card test only).
 
 ## Runs
 

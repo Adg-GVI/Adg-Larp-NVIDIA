@@ -1,5 +1,6 @@
-//! CGBJ C3DLSS5: DLSS 5, NVIDIA's 3D-guided neural rendering, on DLSS's
-//! upscaled picture (off by default; the layer's settings, [`set`]).
+//! CGBJ C3DLSS5: DLSS 5, NVIDIA's 3D-guided neural rendering, on the
+//! picture the title's tone mapping made (off by default; the layer's
+//! settings, [`set`]).
 //!
 //! # Where it comes from
 //!
@@ -23,53 +24,48 @@
 //!
 //! # The pass ([`record`])
 //!
-//! Where DLSS evaluated into the title's list (`crate::dlss` `dispatch`),
-//! and only there: the title's own upscaler and FSR get none. As NVIDIA's
-//! own integration does it (RTX Remix's `dispatchDlssNR`), the feature runs
-//! at the output size on the upscaled colour, with the render-size depth
-//! and motion vectors DLSS took, and in SDR: the model works on display
-//! values. With the context's FFX_HDR the upscaled colour is linear and
-//! the title's tone mapping comes after it, so
+//! The model works on what a display shows. So it runs behind the draw that
+//! makes that picture, the title's composite pass ([`TONE_MAPS`]: exposure,
+//! bloom, local tone mapping, looks and the display's curve, 3440x1440 to
+//! R10G10B10A2 on this PC), and before anything of the interface is drawn
+//! over it. Until C3D5 (2026-12-23) it ran on DLSS's linear picture, behind
+//! an exposure we metered and a curve of ours that stood for all that, and
+//! the model was shown a picture 3.5 times as bright as the player's (run
+//! c3d5a: 0.487 against 0.138 of full scale): the title brings each pixel's
+//! surroundings toward mid grey by its own tables, by place and hour, and
+//! nothing fixed before it says what will be shown.
 //!
-//! 1. the picture's exposure: the title's exposure texture over its
-//!    pre-exposure where it hands one over; else, as NVIDIA meters the
-//!    picture before the model, ours: `meter` sums the logarithm of the
-//!    luminance of every 64th pixel, `settle` takes the exposure that
-//!    brings their mean to mid grey (0.18), a tenth of the way a frame, at
-//!    once after a reset. This title hands none over (its context asks the
-//!    upscaler to find the exposure, its pre-exposure is 1);
-//! 2. `encode` maps the exposed colour to a display's values: the ACES
-//!    curve and the sRGB encoding, as RTX Remix's fast tone mapping does.
-//!    The encoding matters: the model takes what it is given as shown on a
-//!    display, and linear values look to it like a picture far too dark.
-//!    It also writes the control mask (all ones: the effect everywhere, as
-//!    the settings ask);
+//! 1. Where DLSS evaluated into the title's list (`crate::dlss` `dispatch`),
+//!    and only there (the title's own upscaler and FSR get none), the
+//!    render-size depth and motion vectors it took are kept ([`given`]):
+//!    the title may use their memory again before its tone mapping;
+//! 2. behind the composite pass's draw (`crate::draw`), if its one target is
+//!    of DLSS's output size, `encode` copies the picture for the model and
+//!    writes the control mask (all ones: the effect everywhere, as the
+//!    settings ask). An HDR10 picture is brought into a display's range
+//!    first (203 nits is 1, a shoulder from 0.75);
 //! 3. NGX evaluates DLSSNR from that into a texture of ours;
-//! 4. `decode` undoes it into the title's output: the model's colour,
-//!    linear, times what the curve took from the title's own colour at that
-//!    pixel (so a pixel the model leaves alone comes back as it was),
-//!    keeping the title's colour where it was bright and in the curve's
-//!    shoulder (RTX Remix's highlight recovery and its thresholds). It sums
-//!    how far the shown picture moved, at the metered pixels.
+//! 4. `decode` brings the result to the picture's format (HDR10: back
+//!    through the same curve) and it is copied over the picture. It sums
+//!    how far the picture moved, at every 8th pixel of every 8th row.
 //!
-//! The sums and the exposure are read back some frames later ([`measured`])
-//! for the log and the menu's line: "on" is what the picture shows, not
-//! that NGX was called.
+//! The sums are read back some frames later ([`measured`]) for the log and
+//! the menu's line: "on" is what the picture shows, not that NGX was called.
 //!
-//! Without FFX_HDR the colour is clamped into [0, 1] and written back as
-//! the model gives it. Our three textures (the model's input and output at
-//! the output size, the mask at the inputs' size) allow simultaneous
-//! access, so they stay in the common layout for every use; global barriers
-//! order the passes, NGX and what follows. Root signature, pipelines and
+//! Our textures (the model's input and output and the result at the
+//! output's size, the mask at the inputs' size) allow simultaneous access,
+//! so they stay in the common layout for every use; global barriers order
+//! the passes, NGX and what follows. Root signature, pipelines and
 //! the shader-visible heap are ours; the title's next draw or dispatch sets
 //! its own again (`crate::draw::State::after_foreign`, as after NGX).
 //!
 //! The feature is made on the list where it is first needed, for the
 //! output's size (again when it changes), with preset B, the light network
-//! RTX Remix picks. Its parameter map comes from NGX's capability
-//! parameters, as NVIDIA's helper asks. A creation NGX refuses is not tried
-//! again for the same size; 30 failed evaluations in a row give it up for
-//! the run. Either is said once, and the picture stays as DLSS made it.
+//! RTX Remix picks (`LARP_DLSS5_PRESET`: another, by its number). Its
+//! parameter map comes from NGX's capability parameters, as NVIDIA's helper
+//! asks. A creation NGX refuses is not tried again for the same size; 30
+//! failed evaluations in a row give it up for the run. Either is said once,
+//! and the picture stays as the title made it.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -91,8 +87,40 @@ const BLEND_NONE: i32 = 0;
 const BLEND_MIN: i32 = 2;
 /// Failed evaluations in a row that give the feature up for the run.
 const FAILURES: u32 = 30;
-/// How far our metered exposure goes to its target in a frame, in stops.
-const ADAPT: f32 = 0.1;
+/// The title's composite pass: its pixel shaders' hashes (`PS_Composite`
+/// and its variants with motion blur, noise, a dirt mask and masked looks,
+/// shaders.rpf).
+const TONE_MAPS: [&str; 12] = [
+    "7c649c422f6208e4",
+    "6318f669e4f17d65",
+    "21da915f3071c7a5",
+    "5970ee6dbc47ec61",
+    "bfd618d6a92d6fbd",
+    "04162eaed327d750",
+    "0d516ef9c316e80e",
+    "edc1d860ca8cdb6f",
+    "be9c4e3519c1360a",
+    "31d25b75128c30a0",
+    "7e423c68e6346a24",
+    "7a5b7c591df68abf",
+];
+/// DLSS evaluations in a row with no composite pass behind them after which
+/// that is said.
+const UNSEEN: u32 = 600;
+
+/// Whether the pixel shader `hash` is the title's composite pass.
+pub(crate) fn tone_maps(hash: &str) -> bool {
+    hash.get(..16).is_some_and(|h| TONE_MAPS.iter().any(|t| t.eq_ignore_ascii_case(h)))
+}
+
+/// The network asked for: `LARP_DLSS5_PRESET` (0 the runtime's own choice,
+/// 1 to 7 A to G), else [`PRESET_B`].
+fn preset() -> i32 {
+    static PRESET: OnceLock<i32> = OnceLock::new();
+    *PRESET.get_or_init(|| {
+        std::env::var("LARP_DLSS5_PRESET").ok().and_then(|v| v.trim().parse().ok()).filter(|n| (0..=7).contains(n)).unwrap_or(PRESET_B)
+    })
+}
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -256,7 +284,7 @@ fn make_feature(ngx: &Ngx, core: &Core, list: *mut c_void, size: [u32; 2]) -> Re
     map.set_u32(c"VisibilityNodeMask", 1);
     map.set_u32(c"DLSSNR.Width", size[0]);
     map.set_u32(c"DLSSNR.Height", size[1]);
-    map.set_i32(c"DLSSNR.Hint.Render.Preset", PRESET_B);
+    map.set_i32(c"DLSSNR.Hint.Render.Preset", preset());
     let mut handle = std::ptr::null_mut();
     if let Some(host) = crate::host::host() {
         host.log_video_memory("right before the DLSS 5 feature is made");
@@ -283,35 +311,25 @@ const SOURCE: &str = r#"
 cbuffer Constants : register(b0) {
     uint2 size;       // the picture's
     uint2 mask_size;  // the inputs'
-    float scale;      // one over the pre-exposure
-    uint flags;       // 1: linear HDR; 2: an exposure texture; 4: a reset
+    uint flags;       // 1: the picture is HDR10 (PQ)
     uint serial;      // the run's number
-    float adapt;      // the metered exposure's step to its target
+    float scale;      // `fill`: how bright
+    uint unused;
 };
-Texture2D<float4> exposure_texture : register(t0);
-RWTexture2D<float4> picture : register(u0);
+Texture2D<float4> picture : register(t0);
+RWTexture2D<float4> result : register(u0);
 RWTexture2D<float4> model_in : register(u1);
 RWTexture2D<float4> mask : register(u2);
 RWTexture2D<float4> model_out : register(u3);
-// 0: sum of (log2 luminance + 20) * 64; 4: pixels in it; 8: the exposure;
-// 12: 1 once there is one; 16: sum of |shown after - before| * 4096;
-// 20: sum of the shown level before * 4096; 24: pixels in both; 28: serial.
+// 0: sum of |the picture after - before| * 4096; 4: sum of its level before
+// * 4096; 8: pixels in both; 12: serial.
 RWByteAddressBuffer meters : register(u4);
 
 static const uint STEP = 8;  // every 8th pixel of every 8th row is metered
+static const float KNEE = 0.75;  // HDR10: where the shoulder begins
 
-float exposure() {
-    if (flags & 2) {
-        float t = exposure_texture.Load(int3(0, 0, 0)).r;
-        return t > 0.0 && t < 1.0e30 ? scale * t : scale;
-    }
-    return asfloat(meters.Load(8));
-}
 bool3 not_finite(float3 c) {
     return (asuint(c) & 0x7F800000) == 0x7F800000;
-}
-float3 aces(float3 x) {
-    return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
 }
 float3 to_display(float3 c) {
     return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(max(c, 1.0e-8), 1.0 / 2.4) - 0.055;
@@ -319,47 +337,42 @@ float3 to_display(float3 c) {
 float3 to_linear(float3 c) {
     return c <= 0.04045 ? c / 12.92 : pow(max((c + 0.055) / 1.055, 1.0e-8), 2.4);
 }
-float3 shown(float3 c, float e) {
-    c = not_finite(c) ? 0.0 : max(c, 0.0);
-    return (flags & 1) ? to_display(aces(c * e)) : saturate(c);
+// HDR10 to and from linear, 203 nits as 1.
+float3 from_pq(float3 c) {
+    float3 p = pow(max(c, 0.0), 1.0 / 78.84375);
+    return pow(max(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p), 1.0 / 0.1593017578125) * (10000.0 / 203.0);
 }
-float level(float3 c) {
-    return dot(c, float3(0.2126, 0.7152, 0.0722));
+float3 to_pq(float3 x) {
+    float3 p = pow(max(x, 0.0) * (203.0 / 10000.0), 0.1593017578125);
+    return pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), 78.84375);
 }
-
-[numthreads(8, 8, 1)]
-void meter(uint3 id : SV_DispatchThreadID) {
-    uint2 p = id.xy * STEP + STEP / 2;
-    if (any(p >= size)) return;
-    float3 c = picture[p].rgb;
-    if (any(not_finite(c))) return;
-    float l = level(max(c, 0.0));
-    if (l < 1.0e-6) return;  // black says nothing of the light
-    uint was;
-    meters.InterlockedAdd(0, uint((clamp(log2(l), -20.0, 20.0) + 20.0) * 64.0 + 0.5), was);
-    meters.InterlockedAdd(4, 1, was);
-}
-
-[numthreads(1, 1, 1)]
-void settle(uint3 id : SV_DispatchThreadID) {
-    uint n = meters.Load(4);
-    bool known = meters.Load(12) == 1;
-    float e = known ? asfloat(meters.Load(8)) : scale;
-    if (n > 0) {
-        float target = 0.18 / exp2(float(meters.Load(0)) / float(n) / 64.0 - 20.0);
-        e = known && !(flags & 4) ? exp2(lerp(log2(e), log2(target), adapt)) : target;
-        known = true;
+// The picture as a display shows it, 0 to 1.
+float3 shown(float3 c) {
+    c = not_finite(c) ? 0.0 : saturate(c);
+    if (flags & 1) {
+        float3 x = from_pq(c);
+        float3 t = max(x - KNEE, 0.0) / (1.0 - KNEE);
+        c = to_display(x <= KNEE ? x : KNEE + (1.0 - KNEE) * t / (1.0 + t));
     }
-    meters.Store4(0, uint4(0, 0, asuint(e), known ? 1 : 0));
-    meters.Store4(16, uint4(0, 0, 0, serial));
+    return c;
+}
+// What gives `s` when shown.
+float3 unshown(float3 s) {
+    if (flags & 1) {
+        float3 y = to_linear(s);
+        float3 u = clamp((y - KNEE) / (1.0 - KNEE), 0.0, 0.98);
+        s = to_pq(y <= KNEE ? y : KNEE + (1.0 - KNEE) * u / (1.0 - u));
+    }
+    return s;
 }
 
 [numthreads(8, 8, 1)]
 void encode(uint3 id : SV_DispatchThreadID) {
     uint2 p = id.xy;
+    if (all(p == 0)) meters.Store4(0, uint4(0, 0, 0, serial));
     if (all(p < mask_size)) mask[p] = float4(1.0, 1.0, 1.0, 1.0);
     if (any(p >= size)) return;
-    model_in[p] = float4(shown(picture[p].rgb, exposure()), 1.0);
+    model_in[p] = float4(shown(picture[p].rgb), 1.0);
 }
 
 [numthreads(8, 8, 1)]
@@ -367,30 +380,15 @@ void decode(uint3 id : SV_DispatchThreadID) {
     uint2 p = id.xy;
     if (any(p >= size)) return;
     float4 c = picture[p];
+    float3 before = model_in[p].rgb;
     float3 s = model_out[p].rgb;
-    float e = exposure();
-    float3 r = c.rgb;
-    if (!any(not_finite(s)) && !any(not_finite(c.rgb))) {
-        s = saturate(s);
-        r = s;
-        if (flags & 1) {
-            float3 x = max(c.rgb, 0.0) * e;
-            float3 curved = aces(x);
-            r = to_linear(s) * (x / max(curved, 1.0e-6)) / e;
-            float3 before = to_display(curved);
-            float bright = smoothstep(1.0, 8.0, max(max(x.r, x.g), x.b));
-            float shoulder = smoothstep(0.75, 0.99, max(max(before.r, before.g), before.b));
-            r = min(lerp(r, c.rgb, bright * shoulder), 65504.0);
-        }
-        picture[p] = float4(r, c.a);
-    }
+    s = any(not_finite(s)) ? before : saturate(s);
+    result[p] = float4(unshown(s), c.a);
     if (all(p % STEP == STEP / 2)) {
-        float3 before = shown(c.rgb, e);
-        float3 moved = abs(shown(r, e) - before);
         uint was;
-        meters.InterlockedAdd(16, uint(dot(moved, 1.0 / 3.0) * 4096.0 + 0.5), was);
-        meters.InterlockedAdd(20, uint(dot(before, 1.0 / 3.0) * 4096.0 + 0.5), was);
-        meters.InterlockedAdd(24, 1, was);
+        meters.InterlockedAdd(0, uint(dot(abs(s - before), 1.0 / 3.0) * 4096.0 + 0.5), was);
+        meters.InterlockedAdd(4, uint(dot(before, 1.0 / 3.0) * 4096.0 + 0.5), was);
+        meters.InterlockedAdd(8, 1, was);
     }
 }
 
@@ -401,24 +399,16 @@ void fill(uint3 id : SV_DispatchThreadID) {
     if (any(p >= size)) return;
     float2 u = float2(p) / float2(size);
     float d = 0.5 + 0.5 * sin(float(p.x) * 0.07) * sin(float(p.y) * 0.05);
-    picture[p] = float4(float3(0.2 + 0.8 * u.x, 0.3 + 0.5 * u.y, 0.25) * (0.5 + d) * scale, 1.0);
+    result[p] = float4(float3(0.2 + 0.8 * u.x, 0.3 + 0.5 * u.y, 0.25) * (0.5 + 0.5 * d) * scale, 1.0);
 }
 "#;
 
 /// The passes' entries, in the order of [`Pass::pipelines`].
-const ENTRIES: [windows::core::PCSTR; 5] = [
-    windows::core::s!("encode"),
-    windows::core::s!("decode"),
-    windows::core::s!("meter"),
-    windows::core::s!("settle"),
-    windows::core::s!("fill"),
-];
+const ENTRIES: [windows::core::PCSTR; 3] = [windows::core::s!("encode"), windows::core::s!("decode"), windows::core::s!("fill")];
 const ENCODE: usize = 0;
 const DECODE: usize = 1;
-const METER: usize = 2;
-const SETTLE: usize = 3;
 #[cfg(test)]
-const FILL: usize = 4;
+const FILL: usize = 2;
 
 /// The constants (`cbuffer Constants`).
 #[repr(C)]
@@ -426,16 +416,14 @@ const FILL: usize = 4;
 struct Constants {
     size: [u32; 2],
     mask_size: [u32; 2],
-    scale: f32,
     flags: u32,
     serial: u32,
-    adapt: f32,
+    scale: f32,
+    unused: u32,
 }
 const CONSTANTS: u32 = (size_of::<Constants>() / 4) as u32;
 const _: () = assert!(CONSTANTS == 8);
-const HDR: u32 = 1;
-const EXPOSURE: u32 = 2;
-const RESET: u32 = 4;
+const PQ: u32 = 1;
 /// Every how many pixels one is metered, each way (the shader's `STEP`).
 const STEP: u32 = 8;
 
@@ -447,7 +435,7 @@ const RUNS: u32 = 16;
 /// in flight.
 const READ_AFTER: u32 = 8;
 /// Bytes of the meters' buffer (the shader's `meters`).
-const METERS: u64 = 32;
+const METERS: u64 = 16;
 
 /// Why DLSS 5 was given up for the run.
 static GIVEN_UP: OnceLock<String> = OnceLock::new();
@@ -463,9 +451,12 @@ fn give_up(why: String) {
 struct Kit {
     size: [u32; 2],
     mask_size: [u32; 2],
+    /// The picture's format, and `result`'s.
+    format: DXGI_FORMAT,
     model_in: ID3D12Resource,
     model_out: ID3D12Resource,
     mask: ID3D12Resource,
+    result: ID3D12Resource,
 }
 
 /// What the passes record with: the heap of their views, the root
@@ -479,7 +470,7 @@ struct Pass {
     next: AtomicU32,
     root: ID3D12RootSignature,
     pipelines: [OnceLock<Option<ID3D12PipelineState>>; ENTRIES.len()],
-    /// The meters' sums and the exposure, kept from run to run.
+    /// The meters' sums.
     meters: ID3D12Resource,
     /// Each run's meters, read back, and where they are mapped.
     back: ID3D12Resource,
@@ -606,13 +597,14 @@ impl Pass {
             .as_ref()
     }
 
-    /// Our textures for a picture of `size` and inputs of `mask_size`: the
-    /// ones there are if they fit, else new ones.
-    fn kit(&self, device: &ID3D12Device, size: [u32; 2], mask_size: [u32; 2]) -> Option<Kit> {
+    /// Our textures for a picture of `size` and `format` and inputs of
+    /// `mask_size`: the ones there are if they fit, else new ones.
+    fn kit(&self, device: &ID3D12Device, size: [u32; 2], mask_size: [u32; 2], format: DXGI_FORMAT) -> Option<Kit> {
         let mut kit = self.kit.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(k) = kit.as_ref()
             && k.size == size
             && k.mask_size == mask_size
+            && k.format == format
         {
             return Some(k.clone());
         }
@@ -623,6 +615,8 @@ impl Pass {
                 model_in: texture(device, size, DXGI_FORMAT_R16G16B16A16_FLOAT)?,
                 model_out: texture(device, size, DXGI_FORMAT_R16G16B16A16_FLOAT)?,
                 mask: texture(device, mask_size, DXGI_FORMAT_R8G8B8A8_UNORM)?,
+                result: texture(device, size, format)?,
+                format,
             })
         })();
         match made {
@@ -630,13 +624,14 @@ impl Pass {
                 tracing::info!(
                     picture = format_args!("{}x{}", size[0], size[1]),
                     inputs = format_args!("{}x{}", mask_size[0], mask_size[1]),
-                    "DLSS 5: textures made for the model's input, output and control mask"
+                    format = format.0,
+                    "DLSS 5: textures made for the model's input, output, control mask and result"
                 );
                 *kit = Some(k.clone());
                 Some(k)
             }
             Err(e) => {
-                give_up(format!("its textures for {}x{} ({e})", size[0], size[1]));
+                give_up(format!("its textures for {}x{}, format {} ({e})", size[0], size[1], format.0));
                 None
             }
         }
@@ -659,7 +654,7 @@ impl Pass {
             Ok(f) => {
                 tracing::info!(
                     output = format_args!("{}x{}", size[0], size[1]),
-                    preset = "B",
+                    preset = ["default", "A", "B", "C", "D", "E", "F", "G"][preset() as usize],
                     "DLSS 5: feature made (NVIDIA's DLSSNR)"
                 );
                 let f = Arc::new(f);
@@ -734,9 +729,6 @@ fn buffer(device: &ID3D12Device, kind: D3D12_HEAP_TYPE, bytes: u64) -> windows::
 /// What a run did to the picture, from its meters.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Measured {
-    /// The exposure the curve took the title's colours at (none metered
-    /// yet, or the title's own texture: what the buffer holds).
-    pub(crate) exposure: f32,
     /// The picture's mean level as the model saw it, 0 to 1 (a display's
     /// values), and how far the passes moved it on average.
     pub(crate) level: f32,
@@ -747,12 +739,11 @@ pub(crate) struct Measured {
 
 /// The meters `words` of run `serial`; none if they are another run's or
 /// hold no pixel.
-fn measure(words: [u32; 8], serial: u32) -> Option<Measured> {
-    let pixels = words[6];
-    (words[7] == serial && pixels > 0).then(|| Measured {
-        exposure: f32::from_bits(words[2]),
-        level: (f64::from(words[5]) / 4096.0 / f64::from(pixels)) as f32,
-        change: (f64::from(words[4]) / 4096.0 / f64::from(pixels)) as f32,
+fn measure(words: [u32; 4], serial: u32) -> Option<Measured> {
+    let pixels = words[2];
+    (words[3] == serial && pixels > 0).then(|| Measured {
+        level: (f64::from(words[1]) / 4096.0 / f64::from(pixels)) as f32,
+        change: (f64::from(words[0]) / 4096.0 / f64::from(pixels)) as f32,
         pixels,
     })
 }
@@ -763,7 +754,18 @@ fn metered(size: [u32; 2]) -> u32 {
     side(size[0]) * side(size[1])
 }
 
-/// Whether shaders on the host can read and write `format` through a
+/// `format` as shaders view it: the plain form of a typeless or sRGB one
+/// (the composite pass writes a display's values itself).
+fn viewed(format: DXGI_FORMAT) -> DXGI_FORMAT {
+    match format {
+        DXGI_FORMAT_R8G8B8A8_TYPELESS | DXGI_FORMAT_R8G8B8A8_UNORM_SRGB => DXGI_FORMAT_R8G8B8A8_UNORM,
+        DXGI_FORMAT_R10G10B10A2_TYPELESS => DXGI_FORMAT_R10G10B10A2_UNORM,
+        DXGI_FORMAT_R16G16B16A16_TYPELESS => DXGI_FORMAT_R16G16B16A16_FLOAT,
+        f => f,
+    }
+}
+
+/// Whether shaders on the host can load `format` and store to it through a
 /// typed unordered access view.
 fn loads_and_stores(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
     let mut support = D3D12_FEATURE_DATA_FORMAT_SUPPORT { Format: format, ..Default::default() };
@@ -772,19 +774,9 @@ fn loads_and_stores(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
         device.CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, (&raw mut support).cast(), size_of_val(&support) as u32)
     };
     asked.is_ok()
+        && support.Support1.0 & D3D12_FORMAT_SUPPORT1_SHADER_LOAD.0 != 0
         && support.Support1.0 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW.0 != 0
-        && support.Support2.0 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD.0 != 0
         && support.Support2.0 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE.0 != 0
-}
-
-/// Whether shaders can load `format` through a shader resource view.
-fn loadable(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
-    let mut support = D3D12_FEATURE_DATA_FORMAT_SUPPORT { Format: format, ..Default::default() };
-    // SAFETY: as in `loads_and_stores`.
-    let asked = unsafe {
-        device.CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, (&raw mut support).cast(), size_of_val(&support) as u32)
-    };
-    asked.is_ok() && support.Support1.0 & D3D12_FORMAT_SUPPORT1_SHADER_LOAD.0 != 0
 }
 
 /// Everything before and after, for every resource: between our passes,
@@ -809,26 +801,37 @@ fn flush(list7: &ID3D12GraphicsCommandList7) {
 /// What `crate::dlss` `dispatch` hands over after DLSS evaluated: host
 /// resources (borrowed for the call) and the dispatch's values.
 pub(crate) struct Taken {
-    /// The title's output, DLSS's picture, in the unordered access layout.
-    pub(crate) picture: *mut c_void,
     /// DLSS's depth and motion vectors, readable by shaders.
     pub(crate) depth: *mut c_void,
     pub(crate) vectors: *mut c_void,
-    /// The title's exposure texture, if it gave one.
-    pub(crate) exposure: Option<*mut c_void>,
     /// The part of depth and motion vectors that holds this frame.
     pub(crate) inputs: [u32; 2],
+    /// The size of DLSS's picture.
+    pub(crate) output: [u32; 2],
     /// What turns the motion vectors into pixels of the inputs.
     pub(crate) vectors_scale: [f32; 2],
-    pub(crate) pre_exposure: f32,
     pub(crate) reset: bool,
-    /// The context's FFX_HDR and FFX_DEPTH_INVERTED.
-    pub(crate) hdr: bool,
+    /// The context's FFX_DEPTH_INVERTED.
     pub(crate) depth_inverted: bool,
 }
 
+/// What the model takes beside the picture: depth and motion vectors in
+/// their state of rest, readable by compute shaders, and what
+/// [`Taken`] says of them.
+#[derive(Clone)]
+struct Guides {
+    copies: Arc<crate::dlssfg::InputCopies>,
+    inputs: [u32; 2],
+    output: [u32; 2],
+    vectors_scale: [f32; 2],
+    depth_inverted: bool,
+    /// The frame they were taken in.
+    frame: u64,
+}
+
 /// Records `encode`, the feature's evaluation and `decode` into open list
-/// `list` (its `ID3D12GraphicsCommandList7` form `list7`). NGX's result.
+/// `list` (its `ID3D12GraphicsCommandList7` form `list7`), from and back into
+/// `picture`, which a use before left in `layout`. NGX's result.
 #[allow(clippy::too_many_arguments)]
 fn run(
     device: &ID3D12Device,
@@ -838,13 +841,13 @@ fn run(
     kit: &Kit,
     feature: &Feature,
     ngx: &Ngx,
-    taken: &Taken,
+    guides: &Guides,
     picture: &ID3D12Resource,
-    format: DXGI_FORMAT,
+    layout: u32,
+    pq: bool,
     reset: bool,
 ) -> u32 {
-    let [Some(encode), Some(decode), Some(meter), Some(settle)] = [ENCODE, DECODE, METER, SETTLE].map(|e| pass.pipeline(device, e))
-    else {
+    let [Some(encode), Some(decode)] = [ENCODE, DECODE].map(|e| pass.pipeline(device, e)) else {
         return 0xBAD0_0000;
     };
     let serial = pass.next.fetch_add(1, Relaxed);
@@ -863,29 +866,13 @@ fn run(
             Texture2D: D3D12_TEX2D_SRV { MostDetailedMip: 0, MipLevels: 1, ..Default::default() },
         },
     };
-    // SAFETY: the title's exposure texture, alive through the call.
-    let exposure = taken.exposure.as_ref().and_then(|e| unsafe { ID3D12Resource::from_raw_borrowed(e) }).and_then(|e| {
-        // SAFETY: a live resource.
-        let d = unsafe { e.GetDesc() };
-        (d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && loadable(device, d.Format)).then_some((e, d.Format))
-    });
-    let mut flags = 0;
-    if taken.hdr {
-        flags |= HDR;
-    }
-    if exposure.is_some() {
-        flags |= EXPOSURE;
-    }
-    if reset {
-        flags |= RESET;
-    }
     let constants = Constants {
         size: kit.size,
         mask_size: kit.mask_size,
-        scale: if taken.pre_exposure.is_finite() && taken.pre_exposure > 0.0 { 1.0 / taken.pre_exposure } else { 1.0 },
-        flags,
+        flags: if pq { PQ } else { 0 },
         serial,
-        adapt: ADAPT,
+        scale: 0.0,
+        unused: 0,
     };
     let table = D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) };
     let groups = |size: [u32; 2]| (size[0].div_ceil(8), size[1].div_ceil(8));
@@ -902,11 +889,8 @@ fn run(
     };
     // SAFETY: slots of our heap and live resources.
     unsafe {
-        match exposure {
-            Some((e, f)) => device.CreateShaderResourceView(e, Some(&srv(f)), cpu(0)),
-            None => device.CreateShaderResourceView(None::<&ID3D12Resource>, Some(&srv(DXGI_FORMAT_R32_FLOAT)), cpu(0)),
-        }
-        device.CreateUnorderedAccessView(picture, None::<&ID3D12Resource>, Some(&uav(format)), cpu(1));
+        device.CreateShaderResourceView(picture, Some(&srv(kit.format)), cpu(0));
+        device.CreateUnorderedAccessView(&kit.result, None::<&ID3D12Resource>, Some(&uav(kit.format)), cpu(1));
         device.CreateUnorderedAccessView(&kit.model_in, None::<&ID3D12Resource>, Some(&uav(DXGI_FORMAT_R16G16B16A16_FLOAT)), cpu(2));
         device.CreateUnorderedAccessView(&kit.mask, None::<&ID3D12Resource>, Some(&uav(DXGI_FORMAT_R8G8B8A8_UNORM)), cpu(3));
         device.CreateUnorderedAccessView(&kit.model_out, None::<&ID3D12Resource>, Some(&uav(DXGI_FORMAT_R16G16B16A16_FLOAT)), cpu(4));
@@ -923,21 +907,17 @@ fn run(
         };
         device.CreateUnorderedAccessView(&pass.meters, None::<&ID3D12Resource>, Some(&raw), cpu(5));
     }
-    crate::shows::wrote(cpu(1), Some(picture), "as DLSS 5's view of the upscaled picture");
+    crate::shows::wrote(cpu(0), Some(picture), "as DLSS 5's view of the title's picture");
+    crate::shows::wrote(cpu(1), Some(&kit.result), "as DLSS 5's view of its result");
     crate::shows::wrote(cpu(2), Some(&kit.model_in), "as DLSS 5's view of the model's input");
     crate::shows::wrote(cpu(3), Some(&kit.mask), "as DLSS 5's view of its control mask");
     crate::shows::wrote(cpu(4), Some(&kit.model_out), "as DLSS 5's view of the model's output");
     crate::shows::wrote(cpu(5), Some(&pass.meters), "as DLSS 5's view of its meters");
     let whole = [kit.size[0].max(kit.mask_size[0]), kit.size[1].max(kit.mask_size[1])];
-    flush(list7);
-    start(meter);
-    let (x, y) = groups(kit.size.map(|n| n.div_ceil(STEP)));
-    // SAFETY: an open list with our pipeline bound.
-    unsafe { list.Dispatch(x, y, 1) };
-    flush(list7);
-    start(settle);
-    // SAFETY: as above.
-    unsafe { list.Dispatch(1, 1, 1) };
+    let first = [0; 6];
+    let [read, unread] = crate::barriers::around(picture, first, layout, crate::barriers::ACCESS_SHADER_RESOURCE);
+    let [write, unwritten] = crate::barriers::around(picture, first, layout, crate::barriers::ACCESS_COPY_DEST);
+    crate::barriers::record_textures(list, &[read]);
     flush(list7);
     start(encode);
     let (x, y) = groups(whole);
@@ -948,13 +928,13 @@ fn run(
         let _held = crate::dlss::lock();
         let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
         let [w, h] = kit.size;
-        let [iw, ih] = taken.inputs;
+        let [iw, ih] = guides.inputs;
         let none = std::ptr::null_mut();
         map.set_resource(c"DLSSNR.Color", kit.model_in.as_raw());
         map.set_resource(c"DLSSNR.Output", kit.model_out.as_raw());
         map.set_resource(c"DLSSNR.Backbuffer", none);
-        map.set_resource(c"DLSSNR.MVec", taken.vectors);
-        map.set_resource(c"DLSSNR.Depth", taken.depth);
+        map.set_resource(c"DLSSNR.MVec", guides.copies.vectors.as_raw());
+        map.set_resource(c"DLSSNR.Depth", guides.copies.depth.as_raw());
         map.set_resource(c"DLSSNR.BidirectionalDistortionField", none);
         map.set_resource(c"DLSSNR.ControlMask", kit.mask.as_raw());
         map.set_resource(c"DLSSNR.UI", none);
@@ -967,12 +947,12 @@ fn run(
         map.set_i32(c"DLSSNR.MaskBlendMode", if characters >= 0.0 { BLEND_MIN } else { BLEND_NONE });
         map.set_f32(c"DLSSNR.SkinStructureStrength", characters.max(0.0));
         map.set_i32(c"DLSSNR.Reset", i32::from(reset));
-        map.set_i32(c"DLSSNR.DepthInverted", i32::from(taken.depth_inverted));
+        map.set_i32(c"DLSSNR.DepthInverted", i32::from(guides.depth_inverted));
         map.set_i32(c"DLSSNR.Enabled", 1);
         map.set_i32(c"DLSSNR.UICorrection", 0);
         map.set_f32(c"DLSSNR.Intensity", knob(Knob::Intensity));
-        map.set_f32(c"DLSSNR.MVecScaleX", taken.vectors_scale[0]);
-        map.set_f32(c"DLSSNR.MVecScaleY", taken.vectors_scale[1]);
+        map.set_f32(c"DLSSNR.MVecScaleX", guides.vectors_scale[0]);
+        map.set_f32(c"DLSSNR.MVecScaleY", guides.vectors_scale[1]);
         let rects: [(&std::ffi::CStr, &std::ffi::CStr, &std::ffi::CStr, &std::ffi::CStr, [u32; 2]); 7] = [
             (c"DLSSNR.ColorSubrectBaseX", c"DLSSNR.ColorSubrectBaseY", c"DLSSNR.ColorSubrectWidth", c"DLSSNR.ColorSubrectHeight", [w, h]),
             (c"DLSSNR.OutputSubrectBaseX", c"DLSSNR.OutputSubrectBaseY", c"DLSSNR.OutputSubrectWidth", c"DLSSNR.OutputSubrectHeight", [w, h]),
@@ -1016,6 +996,18 @@ fn run(
         // SAFETY: an open list with our pipeline bound.
         unsafe { list.Dispatch(x, y, 1) };
         flush(list7);
+        // SAFETY: an open list; the picture in a copy's layout for the copy
+        // of our result, of its size and format's family, over it.
+        unsafe {
+            crate::barriers::record_textures(list, &[unread, write]);
+            let location = |texture: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION {
+                pResource: std::mem::transmute_copy(texture),
+                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            };
+            list.CopyTextureRegion(&location(picture), 0, 0, 0, &location(&kit.result), None);
+            crate::barriers::record_textures(list, &[unwritten]);
+        }
         // SAFETY: the meters' buffer whole, into this run's place of the
         // read-back buffer; global barriers order the copy.
         unsafe { list.CopyBufferRegion(&pass.back, u64::from(serial % RUNS) * METERS, &pass.meters, 0, METERS) };
@@ -1023,6 +1015,8 @@ fn run(
         if let Some(m) = serial.checked_sub(READ_AFTER).and_then(|s| pass.measured(s)) {
             say_measured(m, kit.size);
         }
+    } else {
+        crate::barriers::record_textures(list, &[unread]);
     }
     result
 }
@@ -1031,8 +1025,8 @@ fn run(
 // In the title's list
 // ---------------------------------------------------------------------------
 
-/// Since the last report: evaluations, failures, and dispatches DLSS 5 was
-/// asked for but could not run on (not available, given up, a resource
+/// Since the last report: evaluations, failures, and composite passes DLSS 5
+/// was asked for but could not run on (not available, given up, a resource
 /// missing). Since the start: features made and released.
 static EVALUATED: AtomicU64 = AtomicU64::new(0);
 static FAILED: AtomicU64 = AtomicU64::new(0);
@@ -1051,8 +1045,8 @@ static MEASURES: AtomicU64 = AtomicU64::new(0);
 /// Every how many measures one is said in the log.
 const SAY_EVERY: u64 = 600;
 
-/// A run's meters came back: kept for [`status`], said at the 60th (the
-/// exposure has settled) and every [`SAY_EVERY`] after.
+/// A run's meters came back: kept for [`status`], said at the 60th and every
+/// [`SAY_EVERY`] after.
 fn say_measured(m: Measured, size: [u32; 2]) {
     *MEASURED.lock().unwrap_or_else(|e| e.into_inner()) = Some(m);
     let n = MEASURES.fetch_add(1, Relaxed) + 1;
@@ -1060,7 +1054,6 @@ fn say_measured(m: Measured, size: [u32; 2]) {
         tracing::info!(
             change_percent = format_args!("{:.2}", m.change * 100.0),
             level = format_args!("{:.3}", m.level),
-            exposure = m.exposure,
             pixels = m.pixels,
             pixels_expected = metered(size),
             evaluations = n,
@@ -1069,13 +1062,57 @@ fn say_measured(m: Measured, size: [u32; 2]) {
     }
 }
 
+/// What DLSS took last ([`given`]).
+static GUIDES: Mutex<Option<Guides>> = Mutex::new(None);
+/// The title's reset came with a dispatch no evaluation took yet.
+static RESET: AtomicBool = AtomicBool::new(false);
+/// Dispatches since the last composite pass seen.
+static WAITING: AtomicU32 = AtomicU32::new(0);
+
+/// Whether DLSS 5 is asked for and nothing is known against it: it takes
+/// each frame's depth and motion vectors ([`given`]).
+pub(crate) fn takes_inputs() -> bool {
+    asked() && GIVEN_UP.get().is_none() && ANSWER.get().is_none_or(|a| a.available)
+}
+
 /// DLSS evaluated into `list` (`crate::dlss` `dispatch`): where DLSS 5 is
-/// asked for, it is recorded behind it (module comment), and the title's
-/// state is set again by its next draw or dispatch.
-pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, taken: &Taken) {
-    if !asked() {
+/// asked for, the depth and motion vectors it took are copied for the
+/// composite pass of the frame ([`record`]). One pair of copies: the lists
+/// run in the title's order, whatever order they are recorded in.
+pub(crate) fn given(list: &HostList, taken: &Taken) {
+    if !takes_inputs() {
         return;
     }
+    // SAFETY: the host textures DLSS just read, alive while the title's
+    // resources are, through this call.
+    let [depth, vectors] = [&taken.depth, &taken.vectors].map(|p| unsafe { ID3D12Resource::from_raw_borrowed(p) });
+    let (Some(depth), Some(vectors)) = (depth, vectors) else { return };
+    let Some(copies) = crate::dlssfg::copy_inputs(list, depth, vectors) else { return };
+    if taken.reset {
+        RESET.store(true, Relaxed);
+    }
+    *GUIDES.lock().unwrap_or_else(|e| e.into_inner()) = Some(Guides {
+        copies,
+        inputs: taken.inputs,
+        output: taken.output,
+        vectors_scale: taken.vectors_scale,
+        depth_inverted: taken.depth_inverted,
+        frame: crate::frame::current(),
+    });
+    if WAITING.fetch_add(1, Relaxed) + 1 == UNSEEN {
+        tracing::warn!(
+            output = format_args!("{}x{}", taken.output[0], taken.output[1]),
+            "DLSS 5: asked for, and {UNSEEN} of DLSS's pictures in a row had no composite pass of the title's behind them: \
+             the picture stays as it is (another program tone maps, or into another size)"
+        );
+    }
+}
+
+/// The title's composite pass was drawn on `list` into its one target, title
+/// resource `target` (`crate::draw`): where DLSS 5 is asked for and the
+/// picture is DLSS's of this frame, it is recorded behind the draw (module
+/// comment), and the title's state is set again by its next draw or dispatch.
+pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, target: usize) {
     let skip = || {
         SKIPPED.fetch_add(1, Relaxed);
     };
@@ -1089,28 +1126,34 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, taken: &Ta
         }
         return skip();
     }
+    let frame = crate::frame::current();
+    let guides = GUIDES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // (The two lists may be recorded on two threads, either first.)
+    let Some(guides) = guides.filter(|g| g.frame.abs_diff(frame) <= 1) else { return skip() };
     let (Some(ngx), Some(core), Some(host)) = (crate::dlss::ngx(), CORE.get(), crate::host::host()) else {
         return skip();
     };
-    if taken.depth.is_null() || taken.vectors.is_null() {
-        return skip();
-    }
-    // SAFETY: the host texture of the title's output, alive while the
-    // title's resource is, through this call.
-    let Some(picture) = (unsafe { ID3D12Resource::from_raw_borrowed(&taken.picture) }) else { return skip() };
+    let Some(shown) = crate::resource::host_copy_made(target as crate::object::This) else { return skip() };
+    let picture = &shown.texture;
     // SAFETY: a live resource.
     let desc = unsafe { picture.GetDesc() };
-    if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.DepthOrArraySize != 1 || desc.SampleDesc.Count != 1 {
-        give_up(format!("the output is no plain 2D texture ({desc:?})"));
-        return skip();
-    }
-    if !loads_and_stores(&host.device, desc.Format) {
-        give_up(format!("shaders cannot read and write the output's format {} on this host", desc.Format.0));
-        return skip();
-    }
     let size = [desc.Width as u32, desc.Height];
+    if size != guides.output {
+        // Another view's (a phone's camera, a security screen).
+        return skip();
+    }
+    WAITING.store(0, Relaxed);
+    if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.DepthOrArraySize != 1 || desc.SampleDesc.Count != 1 {
+        give_up(format!("the picture is no plain 2D texture ({desc:?})"));
+        return skip();
+    }
+    let format = viewed(desc.Format);
+    if !loads_and_stores(&host.device, format) {
+        give_up(format!("shaders cannot read and write the picture's format {} on this host", desc.Format.0));
+        return skip();
+    }
     let Some(pass) = pass(&host.device) else { return skip() };
-    let Some(kit) = pass.kit(&host.device, size, taken.inputs) else { return skip() };
+    let Some(kit) = pass.kit(&host.device, size, guides.inputs, format) else { return skip() };
     let raw = list.list.as_raw();
     let Some(feature) = pass.feature(ngx, core, raw, size) else {
         // A failed creation may have set NGX's state on the list.
@@ -1120,35 +1163,37 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, taken: &Ta
     // History is reset where the title resets it, and where the last
     // evaluation was not the frame before (off, or the output's size
     // changed).
-    let frame = crate::frame::current();
     let last = LAST.swap(frame, Relaxed);
     let size_key = u64::from(size[0]) << 32 | u64::from(size[1]);
-    let reset = taken.reset || last == 0 || frame > last + 1 || LAST_SIZE.swap(size_key, Relaxed) != size_key;
-    crate::cardzones::own(list, "layer: DLSS 5 on DLSS's picture");
+    let reset =
+        RESET.swap(false, Relaxed) | (last == 0 || frame > last + 1) | (LAST_SIZE.swap(size_key, Relaxed) != size_key);
+    crate::cardzones::own(list, "layer: DLSS 5 on the title's tone-mapped picture");
     #[cfg(feature = "diagnostics")]
-    list.note_op(|| "DLSS 5 (ours): DLSS's picture through NVIDIA's DLSSNR".to_owned());
-    let result = run(&host.device, &list.list, list.list.seven(), pass, &kit, &feature, ngx, taken, picture, desc.Format, reset);
+    list.note_op(|| "DLSS 5 (ours): the title's tone-mapped picture through NVIDIA's DLSSNR".to_owned());
+    let layout = crate::barriers::LAYOUT_RENDER_TARGET;
+    let pq = crate::hdr::presenting_pq();
+    let result = run(&host.device, &list.list, list.list.seven(), pass, &kit, &feature, ngx, &guides, picture, layout, pq, reset);
     state.after_foreign(list);
     list.keep(&kit.model_in);
     list.keep(&kit.model_out);
     list.keep(&kit.mask);
-    list.hold(Box::new(feature));
+    list.keep(&kit.result);
+    list.hold(Box::new((feature, guides.copies.clone())));
     if succeeded(result) {
         EVALUATED.fetch_add(1, Relaxed);
         FAILING.store(0, Relaxed);
         if !SAID_FIRST.swap(true, Relaxed) {
             tracing::info!(
                 output = format_args!("{}x{}", size[0], size[1]),
-                inputs = format_args!("{}x{}", taken.inputs[0], taken.inputs[1]),
-                hdr = taken.hdr,
-                exposure_texture = taken.exposure.is_some(),
-                pre_exposure = taken.pre_exposure,
+                format = desc.Format.0,
+                inputs = format_args!("{}x{}", guides.inputs[0], guides.inputs[1]),
+                hdr10 = pq,
                 intensity = knob(Knob::Intensity),
                 structure = knob(Knob::Structure),
                 tone = knob(Knob::Tone),
                 model = knob(Knob::Model),
                 characters = knob(Knob::Characters),
-                "DLSS 5: first evaluation recorded on DLSS's picture"
+                "DLSS 5: first evaluation recorded on the title's tone-mapped picture"
             );
         }
     } else {
@@ -1185,7 +1230,7 @@ pub fn status() -> String {
         let moved = MEASURED.lock().unwrap_or_else(|e| e.into_inner()).map_or(String::new(), |m| {
             format!(", changing the picture by {:.1}% on average", m.change * 100.0)
         });
-        format!("On: NVIDIA's DLSSNR on DLSS's picture, {}x{}{moved}.", key >> 32, key & 0xFFFF_FFFF)
+        format!("On: NVIDIA's DLSSNR on the finished picture, {}x{}{moved}.", key >> 32, key & 0xFFFF_FFFF)
     } else {
         "On; waiting for DLSS's next picture.".to_owned()
     }
@@ -1199,7 +1244,7 @@ pub(crate) fn report(frames: f64) {
     }
     let per = |v: &AtomicU64| v.swap(0, Relaxed) as f64 / frames;
     tracing::debug!(
-        "  DLSS 5 (NVIDIA's DLSSNR on DLSS's picture) per frame: {:.2} evaluated, {:.2} failed, {:.2} asked but not \
+        "  DLSS 5 (NVIDIA's DLSSNR on the tone-mapped picture) per frame: {:.2} evaluated, {:.2} failed, {:.2} asked but not \
          run; since the start {} features made, {} released{}",
         per(&EVALUATED),
         per(&FAILED),
@@ -1218,41 +1263,39 @@ mod tests {
     /// none; the count is the shader's (pixel 4 of every 8, each way).
     #[test]
     fn the_meters_are_read_as_the_shader_writes_them() {
-        let words = [0, 0, 2.0f32.to_bits(), 1, 4096, 4096 * 5, 10, 7];
+        let words = [4096, 4096 * 5, 10, 7];
         let m = measure(words, 7).expect("run 7's");
-        assert_eq!((m.exposure, m.pixels), (2.0, 10));
+        assert_eq!(m.pixels, 10);
         assert!((m.change - 0.1).abs() < 1e-6 && (m.level - 0.5).abs() < 1e-6);
         assert_eq!(measure(words, 8), None);
-        assert_eq!(measure([0, 0, 0, 0, 0, 0, 0, 7], 7), None);
+        assert_eq!(measure([0, 0, 0, 7], 7), None);
         for n in 1..40u32 {
             assert_eq!(metered([n, 8]), (0..n).filter(|p| p % STEP == STEP / 2).count() as u32);
         }
     }
 
-    fn half(bits: u16) -> f32 {
-        let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
-        let exp = i32::from((bits >> 10) & 0x1F);
-        let man = f32::from(bits & 0x3FF);
-        sign * match exp {
-            0 => man * 2f32.powi(-24),
-            31 => f32::NAN,
-            e => (1.0 + man / 1024.0) * 2f32.powi(e - 15),
-        }
+    /// The title's composite pass is known by its 16 hex digits, whatever
+    /// follows them; no other program is.
+    #[test]
+    fn the_composite_pass_is_known_by_its_hash() {
+        assert!(tone_maps("7c649c422f6208e4") && tone_maps("7A5B7C591DF68ABF36a0659b"));
+        assert!(!tone_maps("7c649c422f6208e") && !tone_maps("7affbd5bbaa830f3") && !tone_maps(""));
     }
 
     /// On the card: NGX finds NVIDIA's DLSSNR runtime, answers its
-    /// availability, makes the feature for a 3840x2160 picture with
-    /// 1920x1080 inputs, and runs it with our passes over twelve frames of
-    /// a test picture; the picture read back is finite and changed. Prints
-    /// the card's time for the model and for our passes. Then that the
-    /// model's work reaches the picture: at intensity 1 it moves far more
-    /// than at intensity 0 (our passes alone), and a picture 40 times as
-    /// bright is shown to the model at the same level. With
-    /// LARP_STREAMLINE_DIR set NGX is started by Streamline, as in the
-    /// game, where the runtime was not found until 2026-12-10.
+    /// availability, makes the feature for this PC's picture (3440x1440
+    /// from 2288x960 inputs) and runs it with our passes over twelve frames
+    /// of a test picture in the title's format, R10G10B10A2. Prints the
+    /// card's time for the model and for the whole. The model is shown the
+    /// picture's own level; at intensity 0 the picture comes back as it was
+    /// to a step of its format, also as HDR10, and at intensity 1 it moves
+    /// far more. With LARP_STREAMLINE_DIR set NGX is started by Streamline,
+    /// as in the game, where the runtime was not found until 2026-12-10.
     #[test]
     #[ignore = "the card and NVIDIA's runtimes: LARP_DLSS_PATH (DLSS), LARP_DLSS5_PATH (DLSSNR), LARP_STREAMLINE_DIR (as the game); --test-threads 1"]
     fn dlss5_answers_and_runs_on_the_card() {
+        const LAYOUT: u32 = crate::barriers::LAYOUT_UNORDERED_ACCESS;
+        const PICTURE: DXGI_FORMAT = DXGI_FORMAT_R10G10B10A2_UNORM;
         let host = crate::host::host().expect("a host device");
         let device = &host.device;
         let prepared = crate::dlss::prepare();
@@ -1266,9 +1309,10 @@ mod tests {
         let ngx = crate::dlss::ngx().expect("NGX ready (DLSS available: LARP_DLSS_PATH)");
         let core = CORE.get().expect("NGX's core functions");
         let pass = pass(device).expect("our heap and root signature");
-        let size = [3840u32, 2160];
-        let inputs = [1920u32, 1080];
-        let kit = pass.kit(device, size, inputs).expect("our textures");
+        let size = [3440u32, 1440];
+        let inputs = [2288u32, 960];
+        assert!(loads_and_stores(device, PICTURE));
+        let kit = pass.kit(device, size, inputs, PICTURE).expect("our textures");
         // SAFETY: plain object creation; the test's own queue, lists and
         // fence; each list is closed before it runs and waited for.
         unsafe {
@@ -1289,9 +1333,19 @@ mod tests {
                 device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, None, &mut made).expect("a texture");
                 made.expect("a texture")
             };
-            let picture = make(size, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            let depth = make(inputs, DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-            let vectors = make(inputs, DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            let picture = make(size, PICTURE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            let guides = Guides {
+                copies: Arc::new(crate::dlssfg::InputCopies {
+                    depth: make(inputs, DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                    vectors: make(inputs, DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                    made_for: [(0, 0, 0); 2],
+                }),
+                inputs,
+                output: size,
+                vectors_scale: [1.0, 1.0],
+                depth_inverted: true,
+                frame: 0,
+            };
             let queue: ID3D12CommandQueue = device
                 .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })
                 .expect("a queue");
@@ -1301,14 +1355,14 @@ mod tests {
                 device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None).expect("a list");
             let list7: ID3D12GraphicsCommandList7 = list.cast().expect("ID3D12GraphicsCommandList7");
             let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).expect("a fence");
-            let mut sent = 0u64;
-            let submit = |sent: &mut u64| {
+            let sent = std::cell::Cell::new(0u64);
+            let submit = || {
                 list.Close().expect("the list closes");
                 queue.ExecuteCommandLists(&[Some(list.cast::<ID3D12CommandList>().expect("a command list"))]);
-                *sent += 1;
-                queue.Signal(&fence, *sent).expect("a signal");
+                sent.set(sent.get() + 1);
+                queue.Signal(&fence, sent.get()).expect("a signal");
                 let began = std::time::Instant::now();
-                while fence.GetCompletedValue() < *sent {
+                while fence.GetCompletedValue() < sent.get() {
                     assert!(began.elapsed().as_secs() < 30, "the card did not finish in 30 s");
                     std::thread::sleep(std::time::Duration::from_millis(1));
                 }
@@ -1318,32 +1372,9 @@ mod tests {
                 allocator.Reset().expect("the allocator resets");
                 list.Reset(&allocator, None).expect("the list resets");
             };
-            // The test picture, by our `fill`.
-            let fill = pass.pipeline(device, FILL).expect("the fill pipeline");
-            let slot = pass.next.fetch_add(1, Relaxed) % RUNS * PER_RUN;
-            let cpu = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + ((slot + 1) * pass.step) as usize };
-            device.CreateUnorderedAccessView(&picture, None::<&ID3D12Resource>, None, cpu);
-            let constants = Constants { size, mask_size: inputs, scale: 1.0, flags: 0, serial: 0, adapt: ADAPT };
-            list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
-            list.SetComputeRootSignature(&pass.root);
-            list.SetPipelineState(fill);
-            list.SetComputeRoot32BitConstants(0, CONSTANTS, (&raw const constants).cast(), 0);
-            list.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) });
-            list.Dispatch(size[0].div_ceil(8), size[1].div_ceil(8), 1);
-            // The feature, made on the same list.
+            // The feature, on a list of its own.
             let feature = pass.feature(ngx, core, list.as_raw(), size).expect("NGX makes the DLSSNR feature");
-            submit(&mut sent);
-            // Twelve frames, each timed: before our first pass, before NGX,
-            // after NGX, after our second pass.
-            const FRAMES: u32 = 12;
-            let mut stamps: Option<ID3D12QueryHeap> = None;
-            device
-                .CreateQueryHeap(
-                    &D3D12_QUERY_HEAP_DESC { Type: D3D12_QUERY_HEAP_TYPE_TIMESTAMP, Count: 4, NodeMask: 0 },
-                    &mut stamps,
-                )
-                .expect("a query heap");
-            let stamps = stamps.expect("a query heap");
+            submit();
             let back = |bytes: u64| -> ID3D12Resource {
                 let desc = D3D12_RESOURCE_DESC {
                     Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
@@ -1362,25 +1393,36 @@ mod tests {
                     .expect("a read-back buffer");
                 made.expect("a read-back buffer")
             };
-            let times = back(4 * 8);
+            let mut stamps: Option<ID3D12QueryHeap> = None;
+            device
+                .CreateQueryHeap(
+                    &D3D12_QUERY_HEAP_DESC { Type: D3D12_QUERY_HEAP_TYPE_TIMESTAMP, Count: 2, NodeMask: 0 },
+                    &mut stamps,
+                )
+                .expect("a query heap");
+            let stamps = stamps.expect("a query heap");
+            let times = back(2 * 8);
             let frequency = queue.GetTimestampFrequency().expect("the queue's clock") as f64;
-            let taken = Taken {
-                picture: picture.as_raw(),
-                depth: depth.as_raw(),
-                vectors: vectors.as_raw(),
-                exposure: None,
-                inputs,
-                vectors_scale: [1.0, 1.0],
-                pre_exposure: 1.0,
-                reset: false,
-                hdr: true,
-                depth_inverted: true,
+            // The time between the two stamps of the list just run, in ms.
+            let took = || {
+                let mut at = std::ptr::null_mut();
+                times.Map(0, None, Some(&mut at)).expect("the times map");
+                let t = std::slice::from_raw_parts(at.cast::<u64>(), 2);
+                let ms = (t[1].wrapping_sub(t[0])) as f64 / frequency * 1000.0;
+                times.Unmap(0, None);
+                ms
             };
-            let mut model_ms = Vec::new();
-            let mut ours_ms = Vec::new();
-            for frame in 0..FRAMES {
-                // The picture as `fill` makes it, each frame (the model
-                // works on it in place).
+            let median = |mut v: Vec<f64>| {
+                v.sort_by(|a, b| a.total_cmp(b));
+                v[v.len() / 2]
+            };
+            // The test picture, by our `fill`, as bright as `scale` says.
+            let fill = pass.pipeline(device, FILL).expect("the fill pipeline");
+            let filled = |scale: f32| {
+                let slot = pass.next.fetch_add(1, Relaxed) % RUNS * PER_RUN;
+                let cpu = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + ((slot + 1) * pass.step) as usize };
+                device.CreateUnorderedAccessView(&picture, None::<&ID3D12Resource>, None, cpu);
+                let constants = Constants { size, mask_size: inputs, flags: 0, serial: 0, scale, unused: 0 };
                 list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
                 list.SetComputeRootSignature(&pass.root);
                 list.SetPipelineState(fill);
@@ -1388,23 +1430,87 @@ mod tests {
                 list.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) });
                 list.Dispatch(size[0].div_ceil(8), size[1].div_ceil(8), 1);
                 flush(&list7);
-                list.EndQuery(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 0);
-                let result = run(device, &list, &list7, pass, &kit, &feature, ngx, &taken, &picture, DXGI_FORMAT_R16G16B16A16_FLOAT, frame == 0);
-                assert!(succeeded(result), "NGX's evaluation failed: {result:#x}");
-                list.EndQuery(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 3);
-                list.ResolveQueryData(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 0, 4, &times, 0);
-                submit(&mut sent);
+            };
+            // The picture as it is on the card, and one of ours to compare.
+            let pitch = u64::from(size[0] * 4).next_multiple_of(256);
+            let read = back(pitch * u64::from(size[1]));
+            let texels = || -> Vec<[f32; 3]> {
+                let [there, home] = crate::barriers::around(&picture, [0; 6], LAYOUT, crate::barriers::ACCESS_COPY_SOURCE);
+                crate::barriers::record_textures(&list, &[there]);
+                let dst = D3D12_TEXTURE_COPY_LOCATION {
+                    pResource: std::mem::transmute_copy(&read),
+                    Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                        PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                            Offset: 0,
+                            Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                                Format: PICTURE,
+                                Width: size[0],
+                                Height: size[1],
+                                Depth: 1,
+                                RowPitch: pitch as u32,
+                            },
+                        },
+                    },
+                };
+                let src = D3D12_TEXTURE_COPY_LOCATION {
+                    pResource: std::mem::transmute_copy(&picture),
+                    Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+                };
+                list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
+                crate::barriers::record_textures(&list, &[home]);
+                submit();
                 let mut at = std::ptr::null_mut();
-                times.Map(0, None, Some(&mut at)).expect("the times map");
-                let t = std::slice::from_raw_parts(at.cast::<u64>(), 4);
-                let whole = (t[3].wrapping_sub(t[0])) as f64 / frequency * 1000.0;
-                times.Unmap(0, None);
-                ours_ms.push(whole);
-            }
-            // The model's own time: the frames again with the evaluation
-            // alone between the stamps.
+                read.Map(0, None, Some(&mut at)).expect("the picture maps");
+                let words = std::slice::from_raw_parts(at.cast::<u32>(), (pitch / 4 * u64::from(size[1])) as usize);
+                let mut out = Vec::new();
+                for y in (0..size[1] as usize).step_by(7) {
+                    for x in (0..size[0] as usize).step_by(11) {
+                        let w = words[y * (pitch / 4) as usize + x];
+                        out.push([w & 1023, w >> 10 & 1023, w >> 20 & 1023].map(|v| v as f32 / 1023.0));
+                    }
+                }
+                read.Unmap(0, None);
+                out
+            };
+            // Twelve frames at an intensity: what the meters say of the last,
+            // the times of all, and how far the read-back is from the fill.
+            const FRAMES: u32 = 12;
+            let at = |intensity: f64, scale: f32, pq: bool| {
+                set(Knob::Intensity, Some(intensity));
+                filled(scale);
+                let before = texels();
+                let mut ms = Vec::new();
+                for frame in 0..FRAMES {
+                    filled(scale);
+                    list.EndQuery(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 0);
+                    let result = run(device, &list, &list7, pass, &kit, &feature, ngx, &guides, &picture, LAYOUT, pq, frame == 0);
+                    assert!(succeeded(result), "NGX's evaluation failed: {result:#x}");
+                    list.EndQuery(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 1);
+                    list.ResolveQueryData(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, &times, 0);
+                    submit();
+                    ms.push(took());
+                }
+                let m = pass.measured(pass.next.load(Relaxed) - 1).expect("the last run's meters");
+                assert_eq!(m.pixels, metered(size), "pixels metered");
+                let after = texels();
+                let far = before.iter().zip(&after).flat_map(|(b, a)| (0..3).map(move |i| (b[i] - a[i]).abs()));
+                let (sum, most) = far.fold((0.0, 0.0f32), |(sum, most), d| (sum + f64::from(d), most.max(d)));
+                let mean = sum / (before.len() * 3) as f64;
+                let level = before.iter().flatten().map(|v| f64::from(*v)).sum::<f64>() / (before.len() * 3) as f64;
+                eprintln!(
+                    "DLSS 5 at intensity {intensity}, picture x{scale}, HDR10 {pq}: {m:?}; read back: level before {level:.4}, moved \
+                     {mean:.5} on average, {most:.5} at most; {:.3} ms with our passes",
+                    median(ms)
+                );
+                (m, level, mean, most)
+            };
+            // The model's own time.
+            let _ = at(1.0, 0.5, false);
+            let mut alone = Vec::new();
             for _ in 0..FRAMES {
-                list.EndQuery(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 1);
+                list.EndQuery(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 0);
                 {
                     let _held = crate::dlss::lock();
                     let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
@@ -1412,125 +1518,26 @@ mod tests {
                     let result = (ngx.evaluate)(list.as_raw(), feature.handle as *const c_void, map.params, std::ptr::null());
                     assert!(succeeded(result), "NGX's evaluation failed: {result:#x}");
                 }
-                list.EndQuery(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 2);
-                list.ResolveQueryData(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 1, 2, &times, 8);
-                submit(&mut sent);
-                let mut at = std::ptr::null_mut();
-                times.Map(0, None, Some(&mut at)).expect("the times map");
-                let t = std::slice::from_raw_parts(at.cast::<u64>(), 4);
-                model_ms.push((t[2].wrapping_sub(t[1])) as f64 / frequency * 1000.0);
-                times.Unmap(0, None);
+                list.EndQuery(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 1);
+                list.ResolveQueryData(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, &times, 0);
+                submit();
+                alone.push(took());
             }
-            // The picture after the last frame of our passes and the model
-            // (the model-alone frames wrote only its own output): read back
-            // after one more full frame.
-            list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
-            list.SetComputeRootSignature(&pass.root);
-            list.SetPipelineState(fill);
-            list.SetComputeRoot32BitConstants(0, CONSTANTS, (&raw const constants).cast(), 0);
-            list.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) });
-            list.Dispatch(size[0].div_ceil(8), size[1].div_ceil(8), 1);
-            flush(&list7);
-            let result = run(device, &list, &list7, pass, &kit, &feature, ngx, &taken, &picture, DXGI_FORMAT_R16G16B16A16_FLOAT, false);
-            assert!(succeeded(result), "NGX's evaluation failed: {result:#x}");
-            let pitch = u64::from(size[0]) * 8;
-            let read = back(pitch * u64::from(size[1]));
-            let [there, home] = crate::barriers::around(&picture, [0; 6], crate::barriers::LAYOUT_UNORDERED_ACCESS, crate::barriers::ACCESS_COPY_SOURCE);
-            crate::barriers::record_textures(&list, &[there]);
-            let dst = D3D12_TEXTURE_COPY_LOCATION {
-                pResource: std::mem::transmute_copy(&read),
-                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                    PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
-                        Offset: 0,
-                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
-                            Format: DXGI_FORMAT_R16G16B16A16_FLOAT,
-                            Width: size[0],
-                            Height: size[1],
-                            Depth: 1,
-                            RowPitch: pitch as u32,
-                        },
-                    },
-                },
-            };
-            let src = D3D12_TEXTURE_COPY_LOCATION {
-                pResource: std::mem::transmute_copy(&picture),
-                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
-            };
-            list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
-            crate::barriers::record_textures(&list, &[home]);
-            submit(&mut sent);
-            let mut at = std::ptr::null_mut();
-            read.Map(0, None, Some(&mut at)).expect("the picture maps");
-            let texels = std::slice::from_raw_parts(at.cast::<u16>(), (pitch / 2 * u64::from(size[1])) as usize);
-            // The fill's colour at each sampled texel, against what came back.
-            let (mut finite, mut sampled, mut change) = (0u64, 0u64, 0f64);
-            for y in (0..size[1]).step_by(37) {
-                for x in (0..size[0]).step_by(41) {
-                    let i = (y as usize * size[0] as usize + x as usize) * 4;
-                    let got = [half(texels[i]), half(texels[i + 1]), half(texels[i + 2])];
-                    let u = [x as f32 / size[0] as f32, y as f32 / size[1] as f32];
-                    let d = 0.5 + 0.5 * (x as f32 * 0.07).sin() * (y as f32 * 0.05).sin();
-                    let want = [(0.2 + 0.8 * u[0]) * (0.5 + d), (0.3 + 0.5 * u[1]) * (0.5 + d), 0.25 * (0.5 + d)];
-                    sampled += 1;
-                    if got.iter().all(|v| v.is_finite()) {
-                        finite += 1;
-                        change += got.iter().zip(want).map(|(g, w)| f64::from((g - w).abs())).sum::<f64>() / 3.0;
-                    }
-                }
-            }
-            read.Unmap(0, None);
-            let median = |v: &mut Vec<f64>| {
-                v.sort_by(|a, b| a.total_cmp(b));
-                v[v.len() / 2]
-            };
             eprintln!(
-                "DLSS 5 on the card, 3840x2160 from 1920x1080 inputs, preset B: the model alone {:.3} ms (median of \
-                 {FRAMES}), the model with our two passes {:.3} ms; first frame with ours {:.3} ms",
-                median(&mut model_ms),
-                median(&mut ours_ms.clone()),
-                ours_ms[0],
+                "DLSS 5 on the card, {size:?} from {inputs:?} inputs, preset {}: the model alone {:.3} ms (median of {FRAMES})",
+                preset(),
+                median(alone)
             );
-            eprintln!(
-                "DLSS 5: {finite} of {sampled} sampled texels finite; mean change from the test picture {:.4}",
-                change / finite.max(1) as f64
-            );
-            assert_eq!(finite, sampled, "the picture has texels that are not finite");
-            assert!(change / finite as f64 > 1e-4, "the picture came back unchanged");
-            // What the meters say, at an intensity and a brightness.
-            let mut at = |intensity: f64, bright: f32| {
-                set(Knob::Intensity, Some(intensity));
-                let constants = Constants { scale: bright, ..constants };
-                for frame in 0..FRAMES {
-                    list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
-                    list.SetComputeRootSignature(&pass.root);
-                    list.SetPipelineState(fill);
-                    list.SetComputeRoot32BitConstants(0, CONSTANTS, (&raw const constants).cast(), 0);
-                    // (Views of a slot of its own: the runs go round the heap.)
-                    let slot = pass.next.fetch_add(1, Relaxed) % RUNS * PER_RUN;
-                    let cpu = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + ((slot + 1) * pass.step) as usize };
-                    device.CreateUnorderedAccessView(&picture, None::<&ID3D12Resource>, None, cpu);
-                    list.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) });
-                    list.Dispatch(size[0].div_ceil(8), size[1].div_ceil(8), 1);
-                    flush(&list7);
-                    let result = run(device, &list, &list7, pass, &kit, &feature, ngx, &taken, &picture, DXGI_FORMAT_R16G16B16A16_FLOAT, frame == 0);
-                    assert!(succeeded(result), "NGX's evaluation failed: {result:#x}");
-                    submit(&mut sent);
-                }
-                let m = pass.measured(pass.next.load(Relaxed) - 1).expect("the last run's meters");
-                eprintln!("DLSS 5 at intensity {intensity}, picture x{bright}: {m:?}");
-                assert_eq!(m.pixels, metered(size), "pixels metered");
-                m
-            };
-            let (none, full, bright) = (at(0.0, 1.0), at(1.0, 1.0), at(1.0, 40.0));
+            let (none, hdr10, full, dim) = (at(0.0, 0.5, false), at(0.0, 0.7, true), at(1.0, 0.5, false), at(1.0, 0.1, false));
             set(Knob::Intensity, None);
-            // (Measured 2026-12-10: 0.0002 at intensity 0, 0.0027 at 1. The
-            // ramp holds nothing the model knows, so the ratio counts; how
-            // far it moves a scene is the game's log line to say.)
-            assert!(none.change < 0.001, "our passes alone moved the picture: {none:?}");
-            assert!(full.change > none.change * 5.0, "the model's work does not reach the picture: {full:?} against {none:?}");
-            assert!((bright.level - full.level).abs() < 0.01, "the model is shown another level for a brighter picture");
+            // One step of the format, and half a step more for the halves the
+            // model's textures hold (HDR10: its shoulder there and back, steeper).
+            assert!(none.3 < 1.6 / 1023.0, "intensity 0 moved the picture: {none:?}");
+            assert!(hdr10.3 < 5.0 / 1023.0, "intensity 0 moved an HDR10 picture: {hdr10:?}");
+            assert!(full.2 > none.2.max(1.0e-4) * 5.0, "the model's work does not reach the picture: {full:?} against {none:?}");
+            for m in [&none, &full, &dim] {
+                assert!((f64::from(m.0.level) - m.1).abs() < 0.01, "the model was shown another level than the picture's: {m:?}");
+            }
             drop(feature);
         }
     }

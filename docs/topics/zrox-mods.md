@@ -95,7 +95,9 @@ Headings are radians (0 north, counter-clockwise); `Vec3` x east, y north, z up,
 - Storage: `g.store()` (`store.txt` in `mods\<package>\`, saved ~1 s after a change; `get_i64`,
   `set`, `set_vec3`, `with_prefix`, `remove`, `save`); files `read_mod_file`, `read_mod_text`,
   `write_mod_file` (temp then swap), `delete_mod_file`, `mod_files`; `..`, drives, absolute paths
-  refused. Example: teleports. (code zrox)
+  refused. Example: teleports. (code zrox) A scripted run (`zrox::host::scripted()`: `VICTORY_BENCH` or
+  `VICTORY_PROBE_VIEW`) does not save it, and the trainer does not put its saved switches back there: flights ran
+  at the player's frozen noon, and left their outfits in the player's file (C3SHAD).
 - Events (Z-ROX compares state itself: the player every 100 ms, asked-for pools every 250 ms):
   `m.on_game_event` (`PlayerDied`, `EnteredVehicle`, `ZoneEntered`, model, weapon, wanted level,
   interior, waypoint), `m.zone(name, Zone::circle(..))`, `m.on_entity_created/removed(kind, ..)`;

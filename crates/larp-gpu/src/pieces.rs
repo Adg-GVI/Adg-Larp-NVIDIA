@@ -806,8 +806,21 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
     };
     // SAFETY: the upload memory cut for these `len` bytes.
     let into = unsafe { std::slice::from_raw_parts_mut(data, len) };
-    if !crate::host::read_title(system as *const u8, into) {
-        add(UNREADABLE, 1);
+    crate::v09::add(crate::v09::N::Pieces, 1);
+    // CGBJ C3V9 (cut `pieces`): the copy lies whole in the arena, whose live blocks are committed: read where it is. A
+    // page that is gone all the same faults, and the kernel reads as before (after vodka 0.9's `read_system`).
+    let in_place = crate::sixty::cut(crate::sixty::CUT_PIECES) && crate::pager::in_arena(system, len) && {
+        let read = crate::safecopy::copy_known(system as *const u8, into.as_mut_ptr(), len);
+        crate::v09::add(if read { crate::v09::N::PiecesInPlace } else { crate::v09::N::PiecesFaulted }, 1);
+        read
+    };
+    if !in_place {
+        crate::v09::add(crate::v09::N::PiecesKernel, 1);
+        if !crate::host::read_title(system as *const u8, into) {
+            add(UNREADABLE, 1);
+            // CGBJ C3V9 (vodka a9ddea7): nothing of what the upload memory held before goes up beside a part.
+            into.fill(0);
+        }
     }
     let mut g = state();
     let s = g.get_or_insert_with(State::default);

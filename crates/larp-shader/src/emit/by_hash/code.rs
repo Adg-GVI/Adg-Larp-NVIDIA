@@ -809,5 +809,75 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
             // 768 s_nop 0; 76c v_add_nc_u32 v5, s3, v5: the lane's own slot
         ],
     },
+    // The lamps' shadow atlas above Low (rt_local_shadows), its two translated writers: the byte in
+    // the layout of shaders/replace/lamp_atlas.hlsli, `round(63 v) << 2 | 3 - min(class, 3)`, where the
+    // title's is `min(class, 3) << 6 | round(63 sqrt(v))`, which its own tiled lighting reads as a
+    // plain byte / 255 (docs/topics/lamp-shadows.md "The atlas's byte"). In both, the root's word
+    // makes the room for the shift. That the byte needs another layout, and where these two make
+    // it, is larpcity/larp PR #3096's (eipastel, GPL-3.0); read here in the title's code again.
+    //
+    // CS_TraceShadowRays_ScreenSpaceOnlyFullRes (eb9a057a81d18c42): v5, clamped to 0..1 at 0x6000,
+    // is what both stores (0x6404, 0x6410) put out; the low bits stay 0, a settled value (the title's
+    // class is 0, a new one: its shadow would read 3/255 lit, frame after frame).
+    Code {
+        len: 29632,
+        fnv: 0x40c3_10aa_bce1_82f4,
+        from: 0x60d0,
+        to: 0x60f0,
+        every_host: true,
+        words: &[
+            0x4C0C_0880, // 60d0 v_sub_nc_u32 v6, 0, v4 (0x60d4; the title's 0x60d0 is v_sqrt_f32 v5, v5)
+            0xBEA4_047E, // 60d4 s_mov_b64 s[36:37], exec
+            0xBE86_047E, // 60d8 s_mov_b64 s[6:7], exec
+            0xD54B_0005, // 60dc v_fma_f32 v5, 63.0, v5, 0.5
+            0x03C2_0AFF, // 60e0
+            0x427C_0000, // 60e4
+            0x7E0A_0F05, // 60e8 v_cvt_u32_f32 v5, v5
+            0x340A_0A82, // 60ec v_lshlrev_b32 v5, 2, v5
+        ],
+    },
+    // CS_TraceShadowRays_ScreenSpaceOnlyCheckerboard (e6ac855a4cddb16d): the lane's own pixel, v5,
+    // settled ...
+    Code {
+        len: 32896,
+        fnv: 0x342a_9848_c7dc_1377,
+        from: 0x6ccc,
+        to: 0x6cf0,
+        every_host: true,
+        words: &[
+            0x4C16_0A80, // 6ccc v_sub_nc_u32 v11, 0, v5 (0x6cd0; the title's 0x6ccc is v_sqrt_f32 v9, v9)
+            0x8700_7E50, // 6cd0 s_and_b32 s0, s80, exec_lo
+            0xBEA4_037E, // 6cd4 s_mov_b32 s36, exec_lo
+            0x8727_007E, // 6cd8 s_and_b32 s39, exec_lo, s0
+            0xD54B_0009, // 6cdc v_fma_f32 v9, 63.0, v9, 0.5
+            0x03C2_12FF, // 6ce0
+            0x427C_0000, // 6ce4
+            0x7E0A_0F09, // 6ce8 v_cvt_u32_f32 v5, v9
+            0x340A_0A82, // 6cec v_lshlrev_b32 v5, 2, v5
+        ],
+    },
+    // ... and the pair's other pixel, v7 (clamped to 0..1 at 0x6b9c), whose class is in v7 by 0x6f94:
+    // 1 from half lit up, else 0, so that a shadow is 0 here too.
+    Code {
+        len: 32896,
+        fnv: 0x342a_9848_c7dc_1377,
+        from: 0x6f50,
+        to: 0x6f54,
+        every_host: true,
+        words: &[
+            0x7E0C_0307, // 6f50 v_mov_b32 v6, v7 (v_sqrt_f32 v6, v7)
+        ],
+    },
+    Code {
+        len: 32896,
+        fnv: 0x342a_9848_c7dc_1377,
+        from: 0x6f94,
+        to: 0x6f9c,
+        every_host: true,
+        words: &[
+            0xD76F_0006, // 6f94 v_lshl_or_b32 v6, v6, 2, v7 (v6, v7, 6, v6)
+            0x041D_0506, // 6f98
+        ],
+    },
 ]
 }

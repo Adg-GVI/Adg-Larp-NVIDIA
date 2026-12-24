@@ -415,12 +415,10 @@ impl Mouse {
 pub(super) fn sample(keys: &[KeyState]) -> Option<PadState> {
     let b = config()?;
     let mut m = mouse();
-    // SAFETY: plain Win32 queries.
-    let hwnd = unsafe { wm::GetForegroundWindow() };
-    let mut pid = 0;
-    unsafe { wm::GetWindowThreadProcessId(hwnd, &mut pid) };
+    // Null while the game's window is not the one in front.
+    let hwnd = larp_loader::game_window::in_front().unwrap_or(std::ptr::null_mut());
     // (ours, C3BENCH) A benchmark holding the input lets the mouse go as the menu does.
-    if MENU_OPEN.load(Relaxed) || crate::bench::holds_input() || hwnd.is_null() || pid != std::process::id() {
+    if MENU_OPEN.load(Relaxed) || crate::bench::holds_input() || hwnd.is_null() {
         crate::mouselook::set_captured(hwnd, false);
         *m = Mouse::default();
         *wheel() = Wheel::default();

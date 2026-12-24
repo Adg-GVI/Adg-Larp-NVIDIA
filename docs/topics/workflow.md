@@ -127,16 +127,41 @@ those over 4 m) and the openings, by seconds after the load.
 
 The process may have two visible top-level windows when the swap chain is made: the title's (`sgaWindowClass`) and
 the shell's `PseudoConsoleWindow` (c3nort6). `title_window` takes the window `larp-hle`'s hook marked
-(`larp.wndproc`), else the first visible window whose class is no console's.
+(`larp.wndproc`), else the first visible window whose class is no console's. `larp_hle::bench::to_front` asks that same
+one to the front, once a second until it is there (120 s at most): `window: in front` with its handle, or a WARN that names
+the window in front. The console's, asked, hands the front to the terminal and takes the focus from the game (C3FRONT2).
+The input goes by the same mark: [controls.md](controls.md) "The game's window".
 - At the swap chain's making: `window: the swap chain presents to this window` (handle, thread, `same_thread`, class,
   whose, and the process's visible top-level windows then).
 - `larp-window-watch` (below normal priority) sends it `WM_NULL` every 2 s (`SendMessageTimeoutW`, abort if hung, 1 s).
-  An episode's first unanswered ask is a WARN `window: its thread has not answered for N s` (thread, `IsHungAppWindow`,
-  16 frames `module+0xrva`, `crate::sixty::stack_text`); then `... answers again after N s`. Eight said, later counted.
-  Where the innermost title frame is FUN_140126820 (errors77) the line is an INFO: the title parks its window thread
+  An episode's first unanswered ask is a WARN `window: its thread has not answered an ask for N s` (thread,
+  `IsHungAppWindow`, 16 frames `module+0xrva`, `crate::sixty::stack_text`). From then it is asked every 0.1 s, until
+  `... answers again after N s`. Eight said, later counted. N counts from the unanswered ask: the first line says about
+  1.0 s, the second how long the thread was silent less the up to 2 s before it was asked. (Logs before C3OPEN count from
+  the last answer: 3.0 and 5.0 s are their smallest figures, whatever the silence.)
+- Where the innermost title frame is FUN_140126820 (errors77) the line is an INFO: the title parks its window thread
   there on purpose (`Sleep(1)` on DAT_14745563c while FUN_143239250's init step runs; c3nort76play 15 s, 5.0 s),
   unless `IsHungAppWindow` already says hung; a park that turns hung later is one WARN `Windows counts it hung`.
+- The WARN ends in `during the title's frame reset, asked for by a changed setting` while such a reset is on (its frame
+  and the next, `reset_on`): it runs on the title's Render thread, which owns the window. It stays a WARN: how the reset's
+  1.5-3.2 s (the user's play) divide between the title's work, larp and D3D12 is not measured.
 - Every 30 s: `window watch since the start` (asks, unanswered, episodes with their seconds).
+
+## The console's window apart (`apps/larp/src/console.rs`, CGBJ C3OPEN)
+
+Windows counts a classic console's window (`ConsoleWindowClass`) as a window of the first program in it. A double-clicked
+`larp.exe` is that program where conhost is the default (Windows 10); from `GTA6_Larp.bat` it is cmd.exe.
+
+- With such a window of larp's own in front, NVIDIA's driver holds each `Present` for 300 ms and more: 27 long frames in 3
+  rounds of 4 s, up to 5 s after the game had the front back, and the mouse held in the console (c3open2). Another
+  program's window beside or over the game: no long frame. Apart, the same rounds had none (c3open3); with
+  `LARP_CONSOLE_APART=0` in the same program they were back, 48 of 302 to 611 ms, all of them there (c3open10).
+- So a double click, `larp run ... --execute` and `larp setup` start the game in a process of its own there
+  (`console: the game runs in a process of its own`), with the same arguments, and wait until no other program is left in
+  the console.
+  `LARP_CONSOLE_APART=0`: it stays in the console's process.
+- To reproduce: `Run.ps1 -ClassicConsole` with `probes/focusflip.py <tag>` beside it, which puts the console, a window
+  beside the picture and windows over it in front by turns, and samples who has the front and the mouse.
 
 ## Tests on the card
 

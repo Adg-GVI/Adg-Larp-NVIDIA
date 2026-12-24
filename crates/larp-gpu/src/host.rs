@@ -24,6 +24,7 @@ use crate::hostmem::Pool;
 
 mod lean; // CGBJ C3DROPIT (cut `lean`)
 mod lost; // CGBJ C3BV
+pub(crate) mod surplus; // CGBJ C3V9 (cut `surplus`)
 use lost::wait_card;
 #[cfg(feature = "diagnostics")]
 use lost::wait_long;
@@ -2758,7 +2759,17 @@ fn take_chunk(host: &Host, size: u64) -> Option<Chunk> {
         ALIVE[5].fetch_add(1, Ordering::Relaxed);
         return Some(chunk);
     }
+    // CGBJ C3V9: one the pool had no room for, before one is made.
+    if let Some(chunk) = surplus::take(size) {
+        ALIVE[5].fetch_add(1, Ordering::Relaxed);
+        return Some(chunk);
+    }
+    let began = std::time::Instant::now();
     let (buffer, data) = scratch_buffer(host, size)?;
+    let ns = began.elapsed().as_nanos() as u64;
+    crate::v09::add(crate::v09::N::ChunksMade, 1);
+    crate::v09::add(crate::v09::N::ChunkMakeNs, ns);
+    crate::v09::top(crate::v09::Top::ChunkMake, ns);
     name(&buffer, || "list scratch".into());
     // SAFETY: a live buffer.
     let gpu = unsafe { buffer.GetGPUVirtualAddress() };
@@ -2793,16 +2804,12 @@ fn give_chunks(chunks: Vec<(Chunk, u64)>) {
                     ALIVE[3].fetch_add(1, Ordering::Relaxed);
                     ALIVE[4].fetch_add(size, Ordering::Relaxed);
                 }
-                Some(chunk) => {
-                    ALIVE[1].fetch_sub(1, Ordering::Relaxed);
-                    ALIVE[2].fetch_sub(size, Ordering::Relaxed);
-                    freed.push(chunk);
-                }
+                Some(chunk) => freed.push((chunk, size)),
             }
         }
     }
-    // Freed outside the lock.
-    drop(freed);
+    // Parked for the next taker (CGBJ C3V9, cut `surplus`), else freed, outside the lock.
+    surplus::turned_away(freed).into_iter().for_each(|(chunk, size)| surplus::free(chunk, size));
 }
 
 /// What the host keeps for copies in the card's own memory
@@ -12348,6 +12355,7 @@ impl Meter {
         let dropped = crate::draw::take_dropped() as f64 / frames;
         self.plots.taken(&TAKEN_EACH_SECOND);
         let indirect = crate::list::take_indirect() as f64 / frames;
+        let skipped = crate::list::take_skipped() as f64 / frames;
         let mesh_largest = MESH_GROUPS[0].swap(0, Ordering::Relaxed);
         let mesh_groups = MESH_GROUPS[1].swap(0, Ordering::Relaxed) as f64 / frames;
         let [spent, full] = [0, 1].map(|i| BUDGET_SPENT[i].swap(0, Ordering::Relaxed));
@@ -12607,7 +12615,8 @@ impl Meter {
             tracing::info!(
                 "{fps:.1} fps, {ms:.1} ms/frame ({cpu:.1} ms preparing: copies {copy_ms:.1} ms {copy_mb:.1} MB; {gpu:.1} ms \
                  on the GPU; {back_ms:.1} ms copying back {back_mb:.1} MB), {draws:.0} draws/frame; dropped per frame: \
-                 {dropped:.0} without a host pipeline ({making} being made), {indirect:.0} indirect executions",
+                 {dropped:.0} without a host pipeline ({making} being made), {indirect:.0} indirect executions, \
+                 {skipped:.0} more left out as asked (LARP_SKIP_PIPELINES)",
                 making = crate::pipeline::making(),
             );
             crate::cardzones::report();
@@ -13070,9 +13079,9 @@ impl Host {
 /// the process may also own a visible `PseudoConsoleWindow` (the console of a shell that started
 /// larp), and the first visible window in the enumeration's order was taken, so the picture could
 /// go to that window while the title's stayed white and never went borderless (run c3nort5). The
-/// title's window is the one `larp-hle`'s window hook marked (the `larp.wndproc` property); without
-/// one, the first visible window that is no console's.
-fn title_window() -> Option<HWND> {
+/// title's window is the one `larp-hle`'s window hook marked (the `larp.wndproc` property,
+/// `larp_loader::game_window::MARK`); without one, the first visible window that is no console's.
+pub fn title_window() -> Option<HWND> {
     /// The first visible window of the process with the hook's mark, and the first without a
     /// console's class.
     struct Found {
@@ -13805,7 +13814,7 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
             bottom: height as i32,
         };
         AdjustWindowRect(&mut rect, WS_OVERLAPPEDWINDOW, false)?;
-        CreateWindowExW(
+        let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
             w!("Adg-Larp-NVIDIA"),
@@ -13818,7 +13827,14 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
             None,
             Some(instance.into()),
             None,
-        )
+        )?;
+        // The input's mark of the game's window (`larp_loader::game_window::FALLBACK_MARK`), whatever
+        // its value. Not the title's: [`title_window`] would take this one over a window the title
+        // makes later.
+        if let Err(e) = SetPropW(hwnd, w!("larp.fallback"), Some(HANDLE(hwnd.0))) {
+            tracing::warn!(error = %e, "window: larp's own is not marked as the game's: it gets no keys and no mouse");
+        }
+        Ok(hwnd)
     }
 }
 

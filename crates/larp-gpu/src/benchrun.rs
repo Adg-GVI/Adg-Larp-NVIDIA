@@ -191,6 +191,10 @@ pub fn note_line(line: &str) {
     run.note(mark, now);
     if ends && !ENDED.swap(true, Relaxed) {
         drop(run);
+        // CGBJ C3OPEN: the request is flown, so the variable goes, as when it is withdrawn: the mod menu's Freeze
+        // time leaves the clock to the benchmark while it is set (docs/topics/trainer.md "Freeze time").
+        // SAFETY: as in `request_abort`; the flight starts nothing without it, and a new `request` sets it.
+        unsafe { std::env::remove_var("VICTORY_BENCH") };
         std::thread::Builder::new()
             .name("bench end".into())
             .spawn(finish)

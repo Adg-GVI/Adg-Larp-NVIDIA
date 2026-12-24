@@ -5,7 +5,7 @@
 //! `RIDEV_INPUTSINK`); what comes while the title's window is in front goes to the camera
 //! ([`crate::camera::feed`]).
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
@@ -24,6 +24,8 @@ use crate::host::os;
 
 /// The cursor is held in the title's window (and hidden there, `engine::window_message`).
 static HELD: AtomicBool = AtomicBool::new(false);
+/// The window it was last held in, told once each (0: none yet).
+static HELD_IN: AtomicUsize = AtomicUsize::new(0);
 /// The mouse was used since [`take_used`]: counts moved, and a button or the wheel.
 static MOVED: AtomicU32 = AtomicU32::new(0);
 static PRESSED: AtomicBool = AtomicBool::new(false);
@@ -103,27 +105,42 @@ unsafe extern "system" fn message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
-/// Holds the cursor in the client area of `window`, or lets it go (None). Told again at each look:
-/// Windows drops the hold when another window comes forward or the window moves.
+/// Holds the cursor in the client area of `window`, or lets it go (None, or a window with no client
+/// area). Told again at each look: Windows drops the hold when another window comes forward or the
+/// window moves.
 pub fn hold(window: Option<os::Hwnd>) {
-    let Some(hwnd) = window else {
+    let Some((hwnd, area)) = window.and_then(|hwnd| Some((hwnd, client_on_screen(hwnd)?))) else {
         if HELD.swap(false, Ordering::Relaxed) {
             // SAFETY: frees the cursor.
             unsafe { ClipCursor(std::ptr::null()) };
         }
         return;
     };
+    // SAFETY: a rectangle of ours.
+    unsafe { ClipCursor(&area) };
+    HELD.store(true, Ordering::Relaxed);
+    if HELD_IN.swap(hwnd as usize, Ordering::Relaxed) != hwnd as usize {
+        tracing::info!(
+            hwnd = format_args!("{:#x}", hwnd as usize),
+            class = %larp_loader::game_window::class_of(hwnd),
+            client = format_args!("{},{} {}x{}", area.left, area.top, area.right - area.left, area.bottom - area.top),
+            "controls: the mouse is held in this window"
+        );
+    }
+}
+
+/// The client area of `hwnd` in screen pixels; None when it has none (minimised).
+fn client_on_screen(hwnd: os::Hwnd) -> Option<RECT> {
     // SAFETY: plain queries on a window of this process.
     unsafe {
         let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
         if GetClientRect(hwnd, &mut client) == 0 || client.right <= 0 || client.bottom <= 0 {
-            return;
+            return None;
         }
         let mut from = POINT { x: 0, y: 0 };
         let mut to = POINT { x: client.right, y: client.bottom };
         ClientToScreen(hwnd, &mut from);
         ClientToScreen(hwnd, &mut to);
-        ClipCursor(&RECT { left: from.x, top: from.y, right: to.x, bottom: to.y });
+        Some(RECT { left: from.x, top: from.y, right: to.x, bottom: to.y })
     }
-    HELD.store(true, Ordering::Relaxed);
 }

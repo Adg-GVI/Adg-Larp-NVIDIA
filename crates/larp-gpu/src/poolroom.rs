@@ -85,15 +85,20 @@ pub(crate) fn opened(arena: u64, asked: bool) {
     }
 }
 
-/// What the PC has over its reserve: its memory's and its commit limit's, the less.
-fn ram_spare() -> u64 {
+/// What the PC has free: memory, and what Windows still lets programs commit (0 where it does not say).
+pub(crate) fn pc_free() -> [u64; 2] {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     // SAFETY: plain data the call fills in; a sized structure.
-    let [memory, commit] = unsafe {
+    unsafe {
         let mut m: MEMORYSTATUSEX = std::mem::zeroed();
         m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
         if GlobalMemoryStatusEx(&mut m) == 0 { [0; 2] } else { [m.ullAvailPhys, m.ullAvailPageFile] }
-    };
+    }
+}
+
+/// What the PC has over its reserve: its memory's and its commit limit's, the less.
+fn ram_spare() -> u64 {
+    let [memory, commit] = pc_free();
     COMMIT.store(commit, Relaxed);
     memory.saturating_sub(RAM_FREE).min(commit.saturating_sub(COMMIT_FREE))
 }

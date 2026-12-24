@@ -2,6 +2,129 @@
 
 Newest first. One entry per item. Grep before trying something.
 
+## 2026-12-24 C3OPEN: one pipeline of each set of programs no run has drawn with, made ahead
+- c3xell3, a death: three first draws held frames of 0.5 to 1.5 s, two of them with a blob. Missing was the driver's own code for the set.
+- Shown on the card across two processes: 50 sets given before 8.9 ms on average, 50 others 945 ms. The driver keeps it by exe folder.
+- c3open5 (a new folder, no pass): 320 of 691 first draws of sets not loaded over 100 ms, the longest 3.4 s. After the pass of c3open7
+  (8,284 of 9,406 sets), the same start, c3open8: 0 of 168, the longest 44 ms; of sets loaded 2 of 747 (195 ms at most).
+- Cost, two at a time: 24.4 -> 25.3 ms a frame while it runs, about an hour once a folder (c3open6). Twelve in play: c3open7, one frame of 8.6 s.
+- The play build had its 9,406 made at the menu in 5 minutes (c3openwarm); c3openplay after it, a death in it: no first draw over 50 ms.
+- c3open4, Jason's death on the play's cache: no first draw over 50 ms; two frames of 0.5 and 0.8 s at the respawn, the title's own jobs.
+- [pipelines.md](../topics/pipelines.md) "One of each other set, ahead". Not covered: a new quad mask variant.
+
+## 2026-12-24 C3OPEN: ERROR of the regions after a change of size: the title's persistent tables
+- `play` 128, c3dlss3 256, c3reg4 1,024 of "an ask answered by a window ...", all from the heap pass; c3reg4 names three slots.
+- They lie in the title's 124 persistent tables, which keep views of buffers it has released; the pass took them for views picked by index.
+- The pass leaves the tables out (a draw that binds one readies it itself); every 5 s a census says how many such views stand there.
+- c3open11, three changes of the picture's size: 8 released, 4 over a buffer the GPU owns, 11.9 million entries left out, ERROR 0,
+  the pictures those of c3bvmain1. Replaces C3REGIONS round 3 (never merged). [card-memory.md](../topics/card-memory.md)
+
+## 2026-12-24 C3OPEN: a console of larp's own in front held every present and caught the mouse
+- C3FRONT2 left open why a change of focus holds presents for ~310 ms. Not any window: one that Windows counts as larp's own, a classic
+  console larp is the first program of (a double click on larp.exe, or Run.ps1; from GTA6_Larp.bat it is cmd's).
+- c3open2: 27 long frames in 3 rounds of 4 s, the mouse held in the console in 232 of 232 samples; other windows in front: none.
+- Now the game runs in a process of its own beside such a console, and "is the game's window in front" has one answer (`game_window`).
+- c3open3, the same script: 0 and 0 of 226. By switching, `LARP_CONSOLE_APART=0` in the same program (c3open10): 48 long frames of
+  302 to 611 ms, all there, and still the mouse free (0 of 233). [workflow.md](../topics/workflow.md) "The console's window apart"
+- Not built: a timer of Present and `LARP_PRESENT_TEARING`, written before the trigger was known.
+
+## 2026-12-24 C3OPEN: Freeze time gives way to the story
+- `play` (2026-12-23): the hold put the clock back 119 times in 12 minutes, scenes made for the evening stood in the noon sun; it also held
+  the title's 12:00 for the saved 13:48.
+- A move of 3 minutes or more in one look is the game's: the hold stands aside and is back after 20 quiet looks (10-13 s).
+- c3open7 (test steps): 18:00 in a mission and 16:00 stayed, back after 40 and 12 s, put back 0. c3open9: 13:48 held from the restore on.
+- Not seen yet: a real scene. Any other far set of the game's now shows for 10-13 s. [trainer.md](../topics/trainer.md)
+
+## 2026-12-24 C3OPEN: XeSS's swap chain made behind the loading picture
+- c3xell2, c3xell3, c3playcheck2, c3front4: made 2 to 3.5 s into the shown world, a long frame of 674 to 773 ms at each start.
+- Making it was tied to the steady gate, which only the generating needs. Now the title's FidelityFX context names what it takes.
+- c3open3: made 43 s before the world, no long frame at its start, generation on once steady, missed 0, refused 0.
+
+## 2026-12-24 C3OPEN: "2 dropped indirect draws" were the play's own switch
+- The start file leaves two programs out (depth of field off); every such call was counted and warned of as dropped.
+- c3open1-2 with the switch by turns: 2 a frame with it, 0 without; both programs named. Now "left out as asked", one INFO each, no WARN;
+  dropped 0 (c3open3). A pipeline missing for any other reason is a drop with its warning as before. [pipelines.md](../topics/pipelines.md)
+
+## 2026-12-24 C3XELL: XeLL's refused sleeps after a death
+- The user: "Fix them" (`play`, 2026-12-23: 34 "Sleep() called for frame: N but expected frame: M", 3 presents without a generated frame).
+- Our frame counter also numbers presents no game tick made and jumps 6 ahead after one out of order; XeLL and XeSS-FG want the next number.
+- First guess, wrong: the pause menu (c3xell1, six openings: none). The controls' "STATE menu" only says the player has lost the pad.
+- Reproduced at will: Jason killed by a scripted explosion (`VICTORY_PROBE_DO`, new). c3xell2, before the fix: 64 refused sleeps in 2.3 s of
+  black screen as he comes back, 2 presents missed. c3xell3, the same script with the fix: 0 and 0, 148 presents of no tick.
+- The fix: the ticks' frames have numbers of their own for both libraries ([xess-frame-generation.md](../topics/xess-frame-generation.md) "Numbers").
+- The card test found a second gap, a tick that builds no frame; the frame after it now starts anew. It fails on the counter's numbers.
+- Not reproduced: the short bursts of `play` at 02:54:47 and of c3front3 (0.1 s each, no death seen); the same messages, the same numbers.
+
+## 2026-12-23 C3FRONT2: the start-up helper asks for the game's window, not the terminal's
+- The user: "Fix the freezes" (c3playcheck, below). `to_front` took the process's first visible window. Of a program started from
+  Windows Terminal that may be the terminal's `PseudoConsoleWindow`: asked, it hands the front to the terminal, ~0.11 s of calls a try.
+- In the kept logs that name the windows: never in front 2 of 272 (c3lamp1, c3playcheck), both with the console's first. Found in
+  front at try 1 it ended the tries with the game behind (c3lmb33: `front_pct` 0 in 14 of 18 segments).
+- Reproduced at will (the terminal raised over the game's window once as it shows): c3front3, the build before: the game in front
+  0 of 69 s, 21 long frames in 37 s, 23 fps. The fix, same setup, c3front4: there at try 1, before the script had to raise anything, 88 of 90 s in front, one long frame while loading, 31 fps.
+- `title_window` had the same trap closed on 2026-12-09 (a524bd9); the helper now asks it. Test: fails on the old lookup.
+- Not shown: why a change of focus holds a present for ~310 ms with XeSS on (c3lamp1, without it, had 5 long frames in all): C3OPEN,
+  a console of larp's own in front.
+
+## 2026-12-23 The play build after C3LAMP and C3D5: freezes of our own window helper
+- c3playcheck (780c4f6, the user's settings, DLSS 5 on, lamps at Ultra): 37 long frames, ~310 ms each, every 1.17 s, all title threads idle.
+- Not the pictures taken (no fixed distance in time), not pipelines (none made). They stop when `larp_hle::bench::to_front` gives up.
+- Pinned by the switch: the same run with `-NoFront` (c3playcheck2) has 2, both while loading. Older than this merge; fixed by C3FRONT2.
+- The start file and the scripts now take the replacements from `target\shader-replace`, as the play build compiled them.
+
+## 2026-12-23 C3D5: DLSS 5 moved behind the title's tone mapping
+- The user: "fix dlss5 neural stuff. it is not working pretty much". [core3-additions.md](../topics/core3-additions.md) "DLSS 5".
+- It ran every frame and failed never; it was shown the wrong picture: mean level 0.47-0.53 where the screen showed 0.13-0.16
+  (c3d5a), behind an exposure we metered (53-85 on a still view) and an ACES curve that stood for the title's.
+- First thought, disproved by recording the composite pass (c3d5b): one fixed curve and exposure of the title's. It exposes by place.
+- Now on the composite pass's result, before the interface; the meter, its settling and the curve are gone. c3d5c: 0.124 of 0.126.
+- Not a fault: jitter (the runtime reads no such parameter), the presets (only A and B exist), the motion vectors' scale (no smear, c3d5d).
+- A review before the merge: with the generation off and its generator XeSS or FSR, every present let go the depth and vector copies
+  DLSS 5 takes, so each frame made two textures anew. They stay while it takes them (`takes_inputs`, tested).
+
+## 2026-12-23 C3LAMP: the lamps' shadows above Low fixed, every level offered
+- The user: "debug and fix the local shadows. make them work on higher than low". [lamp-shadows.md](../topics/lamp-shadows.md).
+- The shadow atlas's byte held history over a root of the visibility and the lighting reads it as byte / 255: squares. Ours has the
+  visibility on top; with it one ballot for a list's place, the denoisers' mean, eb9a by whole waves. Sources named in the topic.
+- The shadow's outline on the tile grid (25 % by chance): Medium 56/43 % before (c3shad5), 28/29 % (c3lamp3); Ultra 27/29 % (c3lamp7).
+- `Run.ps1` and `Play.ps1` pointed at the author's compiled replacements of 2026-12-06: a replacement changed since then did not run from them.
+- Wrong turns: the leftover grain is not the motion flag, not the noise table, and mostly the title's own (simulated).
+
+## 2026-12-23 C3SHAD: the user's play of the night: shadows, hair, light, freeze
+- The user: broken shadows indoors and in a cutscene, Jason without hair, very bright outdoors, a crash at the end.
+- Shadows: `rt_local_shadows` above Low, pinned both ways and held at Low (c3shad4-6, c3shad11; [lmb-ports.md](../topics/lmb-ports.md)).
+- The crash: the recorder's deadlock of C3FREEZE, met again in c3shad1 with the play exe; its fix merged, flown in c3shad11 and c3shad12.
+- Hair: no fault. The save wears style cce8414e, a shaved head (c3shad12); e2e1e38b draws whole with the same settings (c3shad9).
+- Light: the trainer's Freeze time put the clock back to 12:00 119 times while the story ran: about 60 times a clock that ran on, else hours
+  the game had set (07:00 to 22:00). Not changed; it now says which. The save from before the scene is gone, so it was not replayed.
+- A line in `pipeline.rs` threw the index of finished pipelines away (c3shad10 never left the menu): such helpers go to `make.rs`.
+- Open: two indirect executions dropped in most frames of that play; in none of the flights. The warning names programs and reason now.
+
+## 2026-12-22 C3V9: vodka 0.9's speedups flown, seven of eight on by default
+- Launches allowed again. A review of the diff by area with a second reader for each finding (12, none high) came first: `warm` kept its
+  blocks when memory ran short and charged the windows without it for giving them back; fixed before the measuring run.
+- c3v9pgo (the profile), c3v9a, c3v9b: -1.09 +- 1.03 and -1.00 +- 2.38 ms a frame, p99 72 -> 66 and 71 -> 66. `surplus` had nothing to do: off.
+- The comparison of picture meters by place first said +30 of brightness: its place grid ended at 45 s of a 48 s pass. Check that a fit's
+  places cover every window before believing it.
+- `the_census_counts_a_busy_thread` measured the clock, not the thread: by slices now, so it holds beside other work.
+
+## 2026-12-22 C3V9: vodka 0.9's speedups, written and tested, not flown
+- The user: work on vodka 0.9's speedups, look for recent updates too, no game launches (they play); builds are fine.
+- v0.8.1 to v0.9.0 (e71f45a) read whole; bandaid has nothing new. In: eight cuts (`v9`, off by default) and six changes without
+  one ([v9-ports.md](../topics/v9-ports.md)). No shader or pipeline changes.
+- Found on the way: `-Fast` never used its profile. Its crates' ids differ from the collecting build's, which had `--target`
+  (`pgo_ids.py`: eleven crates, none known; now nine, larp.exe 46.6 -> 40.0 MB). Fixed in `Build.ps1`; the gain is not measured.
+- Tests on the processor, at idle priority: the graphics layer's with the cuts off (the 138 near the changes) and on (430: all but what
+  opens a window or wants the card), the storage's and the app's. `the_census_counts_a_busy_thread` fails beside others at
+  that priority (17 of 50 ms counted), not alone.
+
+## 2026-12-22 C3RELEASE: the third release, v2026.12.22
+- The user, 2026-12-22: "merge to main and push origins and make a release build on github". Source 3135689 (main 1a568ce).
+- `Package.ps1` builds with `-Fast` now and adds the first-person mod's credits and fp-drivecam's licence; 71 MB with XeSS.
+- Run c3release3 (the zip in a fresh folder, no settings.ini, add-ons answered no) was closed after half a minute because the user
+  wanted no game then: replacements usable=85 and 76, `fpv: installed parts=10 of=10`, DLSS and XeSS available, no warning or
+  error; the world not reached. The user chose to publish without the full start; the release's notes say it.
+
 ## 2026-12-22 C3BV: the best DLSS setting at 3440x1440
 - The user: a lower render is fine, enlarged to 3440x1440 with good quality; find the best DLSS settings.
 - Now Quality (2288x960) with model M by default on 20 GB cards; before, native with K ([lmb-ports.md](../topics/lmb-ports.md)
@@ -37,6 +160,15 @@ Newest first. One entry per item. Grep before trying something.
 - Not taken from that repository: 15 % of the rooms lit and extra lamps (invented: our room data equals the title's, about
   half lit at 23:13), the occlusion test switched off (not shown to be wrong here), waiting for the window pipelines (ours are).
 - Open: what it changes in the final picture and in frame time is not measured.
+## 2026-12-22 C3FREEZE: the freeze in the first world frame (nightwin1): sorted items starved the earliest one
+- All 8 recording threads waited for command memory in items whose turn it was not (title+0x4a19), the render thread for
+  the item whose turn it was (title+0x43c3d5d): no thread had begun it. Of `order` and `group` together (first=4, grouped=13).
+- Fix: the last thread free takes the earliest item not begun (`must_begin`; dropit-ports.md "From LarpCeption"). Test
+  `no_order_keeps_the_earliest_item_from_its_memory`: random orders stand still without it, none with it.
+- Run c3freeze1 (suburbs-south, 4 passes, `group+direct` by turns): no freeze; `earliest_kept` 1,750 of 234,575 items taken
+  (1.39 % with `group`, 0.10 % without), `most_later` 7 of 8, every check ok. One frame of 1,989 ms at the world's start (WARN).
+- No gain of `group+direct` in it: +0.20 +-1.26 ms (c3lmb20: -9.88, before `table`). The side without them has got better:
+  the recording's tail 4.1 ms, 18.4 then; with them 4.1, 7.1 then. Whether the rule costs anything was not measured by turns.
 
 ## 2026-12-21 C3LMB: larp-more-better's ports, the benchmark's world, the render's size
 - The user, 2026-12-21: import larp-more-better's frame and picture fixes, each one an improvement; quality popped in along

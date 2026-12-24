@@ -29,6 +29,10 @@
 //! batch ([`take`], `larp_hle::itemorder::pop`), never across the null that
 //! ends a thread's batch. From LarpCeption's `lpt_worker_lock_and_pick`
 //! (GPL-3.0-or-later). A thread comes back here only once its item is done.
+//!
+//! CGBJ C3FREEZE: with either cut, the last thread free takes the earliest
+//! item there ([`larp_hle::itemorder::earliest_first`]): the items share
+//! command memory that only the earliest one's submission gives back.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -51,6 +55,8 @@ const RING_COUNT: usize = 0x9C3_BE50;
 const RING_LEN: usize = 128;
 /// The segments of command memory the items share that none has.
 const SPARE: usize = 0x9C3_D7EC;
+/// How many recording threads the title made.
+const RECORDERS: usize = 0x9C3_D660;
 /// Past this many items the batch is left as it is.
 const MOST: usize = 120;
 /// The phase list's count of what it still holds.
@@ -189,16 +195,79 @@ unsafe fn sort(base: usize) {
 }
 
 /// In place of a recording thread's `lock(ring)` before it takes the next
-/// item (its count of them is taken already): the lock; with the cut, the
-/// item it should take moved to the front.
+/// item (its count of them is taken already): the lock; the item it should
+/// take moved to the front: the earliest where no other thread is left for
+/// it, else with the cut the one that can run.
 extern "system" fn take(lock: usize) -> usize {
     itemorder::back();
     let result = title(LOCK)(lock);
-    if cut(CUT_READY) {
-        // SAFETY: the ring's lock is held.
-        unsafe { pick(BASE.load(Ordering::Relaxed), THREADS.load(Ordering::Relaxed)) };
-    }
+    let (base, threads) = (BASE.load(Ordering::Relaxed), THREADS.load(Ordering::Relaxed));
+    // SAFETY: the ring's lock is held.
+    unsafe { take_locked(base, threads) };
     result
+}
+
+/// What [`take`] does under the lock.
+///
+/// # Safety
+/// `base` is the title's image; its ring's lock is held.
+unsafe fn take_locked(base: usize, threads: usize) {
+    // SAFETY: the title's count, written before its first thread runs.
+    let made = unsafe { ((base + RECORDERS) as *const u32).read_volatile() } as usize;
+    let threads = threads.min(made);
+    let mut places = [0; RING_LEN];
+    // SAFETY: the ring's lock is held.
+    let n = unsafe { left_of_batch(base, &mut places) };
+    let (must, changed) = itemorder::earliest_first(&mut places[..n], threads);
+    if must {
+        // SAFETY: as above; places of items on the ring.
+        unsafe { put_back(base, &places[..changed]) };
+    } else if cut(CUT_READY) {
+        // SAFETY: as above.
+        unsafe { pick(base, threads) };
+        // SAFETY: as above.
+        unsafe { left_of_batch(base, &mut places) };
+    }
+    itemorder::takes(&places[..n], threads);
+}
+
+/// The items on the ring up to the null that ends a thread's batch, in its
+/// order; returns how many.
+///
+/// # Safety
+/// `base` is the title's image; its ring's lock is held.
+unsafe fn left_of_batch(base: usize, places: &mut [usize; RING_LEN]) -> usize {
+    let ring = (base + RING) as *const usize;
+    // SAFETY: the ring's place last read and its count, under its lock.
+    let (read, count) = unsafe {
+        let at = |rva: usize| ((base + rva) as *const u32).read_volatile() as usize;
+        (at(RING_READ), at(RING_COUNT))
+    };
+    if read >= RING_LEN || count > RING_LEN {
+        return 0;
+    }
+    for (n, place) in places[..count].iter_mut().enumerate() {
+        // SAFETY: a place of the ring's.
+        *place = unsafe { ring.add((read + 1 + n) % RING_LEN).read() };
+        if *place == 0 {
+            return n;
+        }
+    }
+    count
+}
+
+/// Writes the ring's first places anew.
+///
+/// # Safety
+/// As [`left_of_batch`], which gave these items.
+unsafe fn put_back(base: usize, places: &[usize]) {
+    let ring = (base + RING) as *mut usize;
+    // SAFETY: as there.
+    let read = unsafe { ((base + RING_READ) as *const u32).read_volatile() } as usize;
+    for (n, &item) in places.iter().enumerate() {
+        // SAFETY: a place of the ring's, under its lock.
+        unsafe { ring.add((read + 1 + n) % RING_LEN).write(item) };
+    }
 }
 
 /// What is left of the batch on the ring, the one to take next at its front.
@@ -261,16 +330,18 @@ pub(super) fn install(s: &Subrender, base: usize, threads: usize) {
     }
     BASE.store(base, Ordering::Relaxed);
     THREADS.store(threads, Ordering::Relaxed);
-    if cut_asked(CUT_READY) {
-        // SAFETY: a call compared above, replaced by a function of its own
-        // signature, before the title runs.
-        if let Err(e) = unsafe { larp_loader::call_site(base + TAKE_AT, &TAKE_OLD, take as *const () as usize) } {
-            tracing::warn!("recording items that can run first (the cut `ready`): {e}; the title's order stays");
-        } else {
-            itemorder::pop_placed();
-            tracing::info!("recording items that can run first (the cut `ready`): its {threads} threads' lock at title+{TAKE_AT:#x} is ours");
-        }
+    // SAFETY: a call compared above, replaced by a function of its own
+    // signature, before the title runs.
+    if let Err(e) = unsafe { larp_loader::call_site(base + TAKE_AT, &TAKE_OLD, take as *const () as usize) } {
+        // (Without it no other order is safe: the earliest item could be left with no thread.)
+        tracing::warn!("recording items in order (the cuts `order`, `ready`): {e}; the title's order stays");
+        return;
     }
+    itemorder::earliest_placed();
+    if cut_asked(CUT_READY) {
+        itemorder::pop_placed();
+    }
+    tracing::info!("recording items in order: the lock its {threads} threads take an item under, at title+{TAKE_AT:#x}, is ours");
     // (The weights are kept for either cut.)
     itemorder::placed();
     if !cut_asked(CUT_ORDER) {

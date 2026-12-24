@@ -73,7 +73,7 @@ pub enum Target {
     /// `width_at`, the height at `height_at`. Its choices' values are
     /// [`size`]'s.
     OutputSize { width_at: usize, height_at: usize },
-    /// CGBJ C3DLSS5: DLSS 5 on DLSS's picture (`larp_gpu::dlss5`): on, and
+    /// CGBJ C3DLSS5: DLSS 5 on the finished picture (`larp_gpu::dlss5`): on, and
     /// its controls.
     Dlss5(Dlss5Knob),
     /// CGBJ C3DISPLAY: the output's size the title is given at its start
@@ -250,9 +250,12 @@ impl Setting {
     pub const fn at_launch(&self) -> bool {
         // CGBJ C3DISPLAY: the display size is in the file and the menu (Apply and restart);
         // CGBJ C3HDR: so is HDR; CGBJ C3CONSOLE: and the console.
-        // CGBJ C3NORT: and ray tracing.
+        // CGBJ C3NORT: and ray tracing. CGBJ C3LAMP: and a field of the title's (`rt_local_shadows`).
         matches!(self.when, When::Start(_))
-            && !matches!(self.target, Target::Display | Target::Hdr | Target::Console | Target::RayTracing)
+            && !matches!(
+                self.target,
+                Target::Display | Target::Hdr | Target::Console | Target::RayTracing | Target::Field { .. }
+            )
     }
 }
 
@@ -478,7 +481,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "dlss5",
         page: Page::Picture,
         label: "DLSS 5 (neural rendering)",
-        about: "NVIDIA's neural rendering on DLSS's picture: lighting and materials made again by NVIDIA's model. RTX 50 cards, DLSS as the upscaler, its runtime in LARP_DLSS5_PATH. Costs card time.",
+        about: "NVIDIA's neural rendering on the finished picture, before the interface: lighting and materials made again by NVIDIA's model. RTX 50 cards, DLSS as the upscaler, its runtime in LARP_DLSS5_PATH. Costs card time.",
         target: Target::Dlss5(Dlss5Knob::On),
         choices: SWITCH,
         when: When::Now,
@@ -732,7 +735,7 @@ pub const SETTINGS: &[Setting] = &[
     untested("ped_prop_max_texture_quality", "People props texture limit", "Highest texture quality of people's props.", 0x580, Kind::I32, QUALITY, When::Now),
     untested("pom_quality", "Parallax occlusion quality", "Quality of parallax occlusion mapping.", 0x584, Kind::I32, QUALITY, When::Now),
     untested("rt_directional_shadows", "Ray-traced sun shadows", "Ray-traced shadows of the sun.", 0x588, Kind::I32, QUALITY, When::Now),
-    untested("rt_local_shadows", "Ray-traced local shadows", "Ray-traced shadows of local lights.", 0x58c, Kind::I32, QUALITY, When::Now),
+    untested("rt_local_shadows", "Ray-traced local shadows", "Ray-traced shadows of local lights (lamps). Low is the title's own; above it more lamps get them, at some cost.", 0x58c, Kind::I32, QUALITY, When::Start("the title sets up its lamps' ray-traced shadows once, at its start: Apply and restart")),
     untested("rt_lod_light_shadows", "Ray-traced distant lights", "Ray-traced shadows of distant lights.", 0x590, Kind::Bool, SWITCH, When::Now),
     untested("rt_dynamic_shadows", "Ray-traced moving shadows", "Ray-traced shadows of moving objects.", 0x591, Kind::Bool, SWITCH, When::Now),
     untested("shadow_alpha_shadow_quality", "See-through shadow quality", "Quality of shadows of see-through surfaces.", 0x59c, Kind::I32, QUALITY, When::Now),
@@ -766,3 +769,18 @@ pub const SETTINGS: &[Setting] = &[
     untested("timecycle_quality", "Time-of-day quality", "Quality of the time-of-day effects.", 0x61c, Kind::I32, QUALITY, When::Now),
     untested("manual_mip_bias", "Texture level bias", "Texture level bias added by hand (below 0 sharper, above 0 blurrier).", 0x620, Kind::F32, &[c("-2", -2.0), c("-1", -1.0), c("-0.5", -0.5), c("0", 0.0), c("0.5", 0.5), c("1", 1.0)], When::Now),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// CGBJ C3LAMP: the lamps' ray-traced shadows are offered at every level of the title's, for the next start (three
+    /// bytes the title sets once from the option at its start; docs/topics/lamp-shadows.md "The option").
+    #[test]
+    fn the_lamps_shadows_are_offered_at_every_level() {
+        let s = SETTINGS.iter().find(|s| s.key == "rt_local_shadows").unwrap();
+        assert_eq!(s.choices, QUALITY);
+        assert!(matches!(s.when, When::Start(_)));
+        assert!(!s.at_launch(), "in the file and the menu");
+    }
+}

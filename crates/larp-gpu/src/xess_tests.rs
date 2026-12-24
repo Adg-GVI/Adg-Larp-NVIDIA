@@ -208,58 +208,111 @@ impl Rig {
     /// number, `u` off without one, `r` as `R` but its number given before it is
     /// switched on; each present's status.
     fn order(&mut self, chain: &IDXGISwapChain3, order: &[u8]) -> Vec<Status> {
-        let count = order.len();
-        // Never a number again: XeLL's context lives as long as the process.
-        static NUMBERS: AtomicU64 = AtomicU64::new(1);
-        let first = NUMBERS.fetch_add(count as u64, Relaxed);
-        let mut identity = [[0.0f32; 4]; 4];
-        (0..4).for_each(|i| identity[i][i] = 1.0);
-        (0..count)
-            .map(|n| {
-                let frame = first + n as u64;
+        // Never a frame again: XeLL's context lives as long as the process.
+        static FRAMES: AtomicU64 = AtomicU64::new(1 << 40);
+        let first = FRAMES.fetch_add(order.len() as u64, Relaxed);
+        (first..)
+            .zip(order)
+            .enumerate()
+            .map(|(n, (frame, &how))| {
                 assert!(sleep(frame), "XeLL's sleep");
                 assert!(marker(0, frame) && marker(1, frame) && marker(2, frame), "XeLL's markers");
-                self.draw(chain, n);
-                let on = matches!(order[n], b'N' | b'R' | b'r');
-                if order[n] == b'r' {
-                    present_id(frame).expect("a present id");
-                }
-                assert!(enable(on));
-                let half = [W as u32 / 2, H as u32 / 2];
-                if on {
-                    tag(
-                        frame,
-                        &self.card.list,
-                        Tag { texture: &self.depth, state: REST, size: half },
-                        Tag { texture: &self.vectors, state: REST, size: half },
-                        self.hudless.then_some(Tag { texture: &self.picture, state: REST, size: [W as u32, H as u32] }),
-                    )
-                    .expect("tagged");
-                }
-                self.card.run();
-                let given = Constants {
-                    view: identity,
-                    projection: identity,
-                    jitter: [0.0; 2],
-                    vectors_scale: [1.0; 2],
-                    reset: u32::from(order[n] != b'N'),
-                    frame_ms: 16.0,
-                };
-                if on {
-                    constants(frame, &given).expect("constants");
-                }
-                if !matches!(order[n], b'u' | b'r') {
-                    present_id(frame).expect("a present id");
-                }
+                self.picture(chain, n, how, id(frame).expect("the number of a frame slept for"));
                 assert!(marker(3, frame) && marker(4, frame));
-                // SAFETY: the proxy, whose buffer's list has run.
-                unsafe { chain.Present(0, DXGI_PRESENT_ALLOW_TEARING) }.ok().expect("presented");
+                let status = self.show(chain);
                 assert!(marker(5, frame));
-                pump();
-                std::thread::sleep(self.pause);
-                status().expect("a status")
+                status
             })
             .collect()
+    }
+
+    /// The scene of frame `n`, given as [`Rig::order`] says, run and ready to
+    /// present.
+    fn picture(&mut self, chain: &IDXGISwapChain3, n: usize, how: u8, id: u32) {
+        let mut identity = [[0.0f32; 4]; 4];
+        (0..4).for_each(|i| identity[i][i] = 1.0);
+        self.draw(chain, n);
+        let on = matches!(how, b'N' | b'R' | b'r');
+        if how == b'r' {
+            present_id(id).expect("a present id");
+        }
+        assert!(enable(on));
+        let half = [W as u32 / 2, H as u32 / 2];
+        if on {
+            tag(
+                id,
+                &self.card.list,
+                Tag { texture: &self.depth, state: REST, size: half },
+                Tag { texture: &self.vectors, state: REST, size: half },
+                self.hudless.then_some(Tag { texture: &self.picture, state: REST, size: [W as u32, H as u32] }),
+            )
+            .expect("tagged");
+        }
+        self.card.run();
+        let given = Constants {
+            view: identity,
+            projection: identity,
+            jitter: [0.0; 2],
+            vectors_scale: [1.0; 2],
+            reset: u32::from(how != b'N'),
+            frame_ms: 16.0,
+        };
+        if on {
+            constants(id, &given).expect("constants");
+        }
+        if !matches!(how, b'u' | b'r') {
+            present_id(id).expect("a present id");
+        }
+    }
+
+    fn show(&self, chain: &IDXGISwapChain3) -> Status {
+        // SAFETY: the proxy, whose buffer's list has run.
+        unsafe { chain.Present(0, DXGI_PRESENT_ALLOW_TEARING) }.ok().expect("presented");
+        pump();
+        std::thread::sleep(self.pause);
+        status().expect("a status")
+    }
+
+    /// The game's threads as `crate::reflex` hears them: `T` a tick with its
+    /// frame built, `t` one that builds none, `P` the render thread begins a
+    /// frame (the tick's, or with none built one of its own), `S` the submit
+    /// thread runs and presents it, `O` it shows a record again, which it did
+    /// not begin. As the game does (`crate::dlssfg` `xess_frame`), a present is
+    /// generated to where it has a number, anew after one that has none; each
+    /// present's step, whether so, and status.
+    fn threads(&mut self, chain: &IDXGISwapChain3, steps: &str) -> Vec<(u8, u8, Status)> {
+        use crate::reflex as game;
+        let mut anew = true;
+        let mut shown = Vec::new();
+        for step in steps.bytes() {
+            match step {
+                b'T' | b't' => {
+                    game::tick_begin();
+                    if step == b'T' {
+                        game::frame_built();
+                    }
+                    game::tick_end();
+                }
+                b'P' => game::frame_posted(0),
+                _ => {
+                    if step == b'S' {
+                        game::submit_begin();
+                    }
+                    let frame = game::present_begin();
+                    let how = match id(frame) {
+                        None => b'u',
+                        Some(id) if !follows(id) || anew => b'R',
+                        Some(_) => b'N',
+                    };
+                    anew = how == b'u';
+                    self.picture(chain, shown.len(), how, id(frame).unwrap_or(0));
+                    let status = self.show(chain);
+                    game::present_end(frame);
+                    shown.push((step, how, status));
+                }
+            }
+        }
+        shown
     }
 
     fn make(&self) -> (Chain, IDXGISwapChain3) {
@@ -413,7 +466,7 @@ fn xess_generates_again_after_frames_without() {
     // A new swap chain's first frames, as the game gives them.
     for (hudless, pause) in [(false, 12), (true, 12), (false, 0), (true, 0), (true, 50)] {
         (rig.hudless, rig.pause) = (hudless, Duration::from_millis(pause));
-        let (chain, proxy) = rig.make();
+        let (_chain, proxy) = rig.make();
         count(1).expect("one generated");
         let shown = rig.order(&proxy, b"uuuRNNNNNN");
         let said: Vec<_> = shown.iter().map(|s| (s.presented, s.result)).collect();
@@ -464,4 +517,99 @@ fn a_generated_frame_lies_half_way() {
     drop(chain);
     assert!(by.abs_diff(half) <= 1, "at {by} px, half way is {half}");
     assert!(off < 6.0, "{off:.2} levels off");
+}
+
+/// CGBJ C3XELL: XeLL takes every call of the game's frames, whatever is
+/// presented between them: a record shown again with a tick's frame in flight,
+/// frames of the render thread's own, and ticks that build none (c3xell2, the
+/// numbers of `crate::reflex` given to it: 64 sleeps refused while the game came
+/// back from a death).
+#[test]
+fn xell_takes_every_tick_whatever_is_presented_between() {
+    let _one = held(&ONE);
+    let _numbers = held(&crate::reflex::NUMBERING);
+    libraries();
+    let mut rig = Rig::new();
+    let (chain, proxy) = rig.make();
+    count(1).expect("one generated");
+    let steady = "TPS".repeat(12);
+    let say = |shown: &[(u8, u8, Status)]| {
+        let said: Vec<_> = shown.iter().map(|(step, how, s)| format!("{}{} {} {}", *step as char, *how as char, s.presented, s.result)).collect();
+        said.join(", ")
+    };
+    take_counts();
+    let mut ticks = 0;
+    for between in ["", "TPOS", "TPSPS", "TPOSPS", "TPSO", "TPSTPSTPSt"] {
+        let steps = between.repeat(10) + &steady;
+        let shown = rig.threads(&proxy, &steps);
+        ticks += steps.bytes().filter(|s| matches!(s, b'T' | b't')).count() as u64;
+        println!("{between}: {}", say(&shown));
+        let wrong = shown.iter().filter(|(_, how, s)| *how == b'N' && s.presented != 2).count();
+        assert_eq!(wrong, 0, "{between}: frames told on without a generated one");
+        let last = &shown[shown.len() - 11..];
+        assert!(last.iter().all(|(_, how, s)| *how == b'N' && s.presented == 2), "{between}: steady again after it");
+    }
+    let (sleeps, refused) = take_counts();
+    println!("{sleeps} sleeps for {ticks} ticks, {refused} calls refused");
+    rig.card.run();
+    drop(proxy);
+    drop(chain);
+    assert_eq!((sleeps, refused), (ticks, 0));
+}
+
+/// CGBJ C3OPEN: the swap chain is XeSS-FG's from the title's FidelityFX context
+/// on, before any frame has had inputs and while the frames are not steady:
+/// what is presented until then is shown one each, and the frames after it two,
+/// on the same swap chain (it was made once they were steady, 2 to 3.5 s into
+/// the shown world: this test then finds no flags to make it with).
+#[test]
+fn xess_has_its_swap_chain_before_the_first_inputs() {
+    let _one = held(&ONE);
+    let _numbers = held(&crate::reflex::NUMBERING);
+    let _gate = held(&crate::fgsettle::GATE);
+    libraries();
+    let mut rig = Rig::new();
+    let device = rig.card.device.clone();
+    assert!(!crate::fgsettle::open(), "LARP_FG_SETTLE=0 leaves the gate open: unset it for this test");
+    crate::dlssfg::inputs_named(true, false, false);
+    let begun = std::time::Instant::now();
+    let asked = loop {
+        if let Some(flags) = crate::dlssfg::xess_flags(&device).expect("pipelines") {
+            break flags;
+        }
+        assert!(begun.elapsed() < Duration::from_secs(60), "no swap chain asked for");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let (chain, proxy) = rig.make();
+    assert_eq!(asked, chain.flags);
+    count(1).expect("one generated");
+    take_counts();
+    // The loading screens: ticks that build no frame, and frames of the render
+    // thread's own; then the world's first frames, which this test holds itself
+    // (`o`: off, with their numbers) as `crate::dlssfg` `xess_frame` does while
+    // the gate is shut. (That check of it is not run here.)
+    let loading = rig.threads(&proxy, &"tPS".repeat(20));
+    let waiting = rig.order(&proxy, b"oooooooooo");
+    // (The host makes it again where other flags are asked for.)
+    let kept = crate::dlssfg::xess_flags(&device);
+    let begun = std::time::Instant::now();
+    while !crate::fgsettle::open() {
+        assert!(begun.elapsed() < Duration::from_secs(60), "the gate stays shut");
+        crate::fgsettle::presented(true);
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    let steady = rig.order(&proxy, b"RNNNNNNNNN");
+    let kept_on = crate::dlssfg::xess_flags(&device);
+    let (sleeps, refused) = take_counts();
+    println!("loading {loading:?}\nwaiting {waiting:?}\nsteady {steady:?}\n{sleeps} sleeps, {refused} calls refused");
+    crate::fgsettle::close("the test's end");
+    let flags = chain.flags;
+    rig.card.run();
+    drop(proxy);
+    drop(chain);
+    assert!(loading.iter().all(|(_, how, s)| *how == b'u' && s.presented == 1), "{loading:?}");
+    assert!(waiting.iter().all(|s| s.presented == 1), "{waiting:?}");
+    assert!(steady[1..].iter().all(|s| s.presented == 2 && s.result == 0), "{steady:?}");
+    assert_eq!((kept, kept_on), (Ok(Some(flags)), Ok(Some(flags))));
+    assert_eq!((sleeps, refused), (40, 0));
 }

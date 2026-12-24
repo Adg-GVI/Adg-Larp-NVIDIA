@@ -639,7 +639,7 @@ mod tests {
         let frames: Vec<_> = (0..64).map(|_| stereo_frame(&mut rng, &decoder)).collect();
         for n in [512, 128] {
             let input: Vec<f32> = (0..n).map(|_| rng.next() as i32 as f32 / 1e5).collect();
-            let mut time = |f: fn(&[f32], &mut [f32], f32)| {
+            let time = |f: fn(&[f32], &mut [f32], f32)| {
                 let mut out = vec![0f32; n];
                 let mut best = f64::MAX;
                 for _ in 0..200 {

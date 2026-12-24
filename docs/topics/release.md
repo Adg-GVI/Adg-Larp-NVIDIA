@@ -64,11 +64,15 @@ program carries no personal path.
   v2026.12.08 on dabeb2e (sign-in: `gh auth login` as Adg-GVI, done by the user).
 - **Pushing:** git's own saved sign-in is another account (403); push with gh's:
   `git -c credential.helper= -c "credential.helper=!gh auth git-credential" push github <commit>:refs/heads/main`.
-  Pushed since: e9cc23a, d8215c3 (2026-12-10), 3503cec (2026-12-15), 5d408df (main 2f2279f).
+  Pushed since: e9cc23a, d8215c3 (2026-12-10), 3503cec (2026-12-15), 5d408df (main 2f2279f), 3135689 (main 1a568ce).
 - **The second release, v2026.12.17 on 5d408df:** the zip unpacked, played with no arguments (run
   c3release2), then published; SHA-256 63dfd0d6...86f5. A new larp.exe knows none of the stored
   pipelines (`known=0`), so its first start checks them all: 3 min 8 s at the menu, none compiled.
   v2026.12.08's larp.exe names the builder's Windows account in its libraries' paths; this one does not.
+- **The third release, v2026.12.22 on 3135689:** first person, DLSS Quality with model M, bandaid's, vodka's and
+  larp-more-better's frame time, XeSS, the exe built with `-Fast` (needs AVX2, as the title). SHA-256 067009f0...34ae. Published without a
+  full start: run c3release3 was closed at the menu after half a minute, as the user asked (no warning or error until then), and the
+  notes say so. Open: the zip's start to the end of a benchmark flight, and how long an update's first start takes (`known=0`).
 
 ## Tests
 

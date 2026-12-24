@@ -84,7 +84,8 @@ functions (`--exe` names `larp+0x..` from the build's PDB).
   `card_idle` nothing of ours queued (the card clock), `card_busy = frame_ms × (1 − idle / span)`,
   `card_behind` idle while we prepared, `card_stood` we waited for the card, `card_title` = idle −
   behind. `rec_span_share` = `rec_active` / frame.
-- **Pipelines** (`pipeline::sixty_counts`): `pso_title`, `pso_loaded`, `pso_made`, `pso_here`, `pso_ms`.
+- **Pipelines** (`pipeline::sixty_counts`): `pso_title`, `pso_loaded`, `pso_made`, `pso_here`, `pso_ms`;
+  those made ahead by workers are in loaded, made and ms (`docs/topics/pipelines.md` "One of each other set, ahead").
 - **Sampler** (`=2`): render, recording, submit, update, D3D12 background and job workers (`hot_jobs`
   12 functions); each sample's cycles go to the module its instruction pointer is in, `split_*` = title / larp /
   system DLLs / `D3D12Core`+`d3d12`+`dxgi` / NVIDIA's driver `nvwgf2umx` / NVIDIA's compiler

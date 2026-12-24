@@ -135,13 +135,14 @@ suburbs-north, suburbs-south, 4 passes, `passes:768,none,none,768`):
 - C3TAKES: `host::buffer_copy*`, `make`, `buffer_srv` and `buffer_uav` pass their caller down
   (track-caller), so an ask's `by` is the layer's line that asked: `stage.rs` a staged view made
   (it asks again after `make`, which overwrites make's record), `host.rs` 2092/3617 lines a
-  heap's slot made, `draw.rs` `heap_pass` a list's pick of a heap's views, and in diagnostics
-  builds also `draw.rs` checks and log text (`resolved_check`, `bytes_of`, `where_text`,
-  placements), which ask too. One record a range keeps the last asker and the other before it
-  ("before it by"). Let-gos are numbered (`released=` "... as #N"); an ask says the let-go
-  before it that held all of it ("after the let-go #N of ...") or how many came before it. An
-  ask reaches a window only when no live buffer holds it, so "after the let-go" says the ask read
-  a buffer already gone, not when in the frame; the asker is the evidence.
+  heap's slot made, `draw.rs` `heap_pass` the look at the views shaders pick by index (it adds
+  `slot=`, the title's view-heap slot, as the ERROR does), and in diagnostics builds also
+  `draw.rs` checks and log text (`resolved_check`, `bytes_of`, `where_text`, placements). One
+  record a range keeps the last asker and the other before it ("before it by"). Let-gos are
+  numbered (`released=` "... as #N"); an ask says the let-go before it that held all of it
+  ("after the let-go #N of ...") or how many came before it. An ask reaches a window
+  only when no live buffer holds it, so "after the let-go" says the ask read a buffer already gone,
+  not when in the frame; the asker is the evidence.
 - c3ready1's 7 WARNs (292-475 s) each asked exactly a buffer let go that frame (asker unknown:
   `host.rs` itself), then the title's blend-set builder (`FUN_1427bf6c0` > `FUN_1410d5320` >
   `FUN_140ad09d0`) took a buffer there 0-6 frames on. The title reuses the memory in the frame of
@@ -168,6 +169,37 @@ suburbs-north, suburbs-south, 4 passes, `passes:768,none,none,768`):
   116 s: ERROR "title memory read inside a buffer the GPU owns", 0x15c7ea140+89644 over seven
   taken buffers of the window 0x15c400000. So from a take on, the window's bytes there stay as
   its lists read them.
+
+## Views of released buffers in the persistent tables
+
+- **The tables.** The title's 124 persistent tables (62 passes, two copies each) lie right behind its
+  view pool, in a region that holds nothing else (0x145CABE50, 0x14156C1C0): slots 327,680..341,783 of
+  the view heap (c3d5a: the heap at 0xc940000, the tables at 0xd340000..0xd3ae2e0). A pass fills its
+  table (`CopyDescriptorsSimple`) and binds it by address (0x140102830, 0x1404D5880). No index names an
+  entry (inferred): the title's index is the number of a view's own pool slot (0x144DA1480).
+- **The fault (C3OPEN).** At a buffer's release the title clears the buffer's own pool slot
+  (0x144FAFE10), not the tables' copies of its view: they stay until the pass fills the table again, on
+  the console without harm. The heap pass (`State::heap_pass`) took these entries for views that shaders
+  pick by index. No buffer held the range any more, so its ask got a window of title memory, and once
+  the GPU owned a new buffer there, every ask was the ERROR `window_over_taken` (measured: the play nth
+  128, c3dlss3 256, c3reg4 1024; c3reg4 names slots 330028, 330228 and 341620, all of them in the tables).
+- **What the pass does.** It leaves the tables' slots out (`tablefill::persistent_slots`, the range taken
+  once a pass), as do its catch-ups and the diagnostics sweep, and their writes alone wake no catch-up
+  (`crate::passahead`). A draw that binds a table readies what it reads of it itself
+  (`State::list_entry`), under no title slot number.
+- **The lines.** INFO "buffer views picked by index: entries of the title's persistent tables left out"
+  at the first pass and at each doubling (`slots=`, `lowest=`, `highest=`, `tables=`, `total=`). Every
+  5 s, off the title's threads (`threadset::each_step`), INFO "persistent tables: entries that hold views
+  of placed buffers, ..." (`tablefill::stale`): `released=` those of a buffer let go, `over_taken=` those
+  that meet a buffer the GPU owns (each would have been the ERROR), up to 4 `named=` by slot, `left_out=`
+  the total, `us=` its time. `released` above 0 says the run had the fault's condition.
+- **Seen (c3open11):** suburbs-south with three changes of the picture's size: up to 8 entries released, up to 4 over a
+  buffer the GPU owns (330028 and 330228 among them, as in c3reg4), 11.9 million left out, no ERROR and no WARN of the
+  regions; its pictures are those of c3bvmain1.
+- **What to read.** The ERROR and the WARN (`taken_over_window`) name `slot=` where the pass asked. A
+  slot outside `tables=` is another case, which this does not cover: the per-slot check of C3REGIONS
+  round 3 (674fd04, 87b1e80, d7cd839; never merged) works wherever the slot lies. Not known: whether the
+  asks for 524,288 bytes at 0x175a00000 (c3dlss3) and 0x177820000 (c3lmb34) were of table entries.
 
 ## Thread priorities
 

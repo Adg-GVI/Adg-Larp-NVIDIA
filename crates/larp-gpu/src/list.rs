@@ -2589,6 +2589,7 @@ fn execute_indirect_now(
     let address = crate::resource::buffer_bytes(arguments).map(|(p, _)| p as u64 + offset);
     let counter = crate::resource::buffer_bytes(count).map(|(p, _)| p as u64 + count_offset);
     let mut ran = false;
+    let mut pipeline: This = std::ptr::null_mut();
     if let ([[kind, ..]], Some(address)) = (args, address)
         && (count.is_null() || counter.is_some())
     {
@@ -2597,6 +2598,7 @@ fn execute_indirect_now(
         let kind = if *kind == DISPATCH_SINGLE { DISPATCH } else { *kind };
         with_state(this, |list, s| {
             ran = s.execute_indirect(list, (kind, stride, max), address, counter);
+            pipeline = s.pipeline as This;
             if kind != DISPATCH {
                 s.queried(list, ran);
             }
@@ -2612,20 +2614,40 @@ fn execute_indirect_now(
     if ran {
         return;
     }
+    // CGBJ C3OPEN: what `LARP_SKIP_PIPELINES` asks to leave out is no drop: a drop is a fault to look for.
+    if crate::pipeline::host::HostPipeline::skipped_as_asked(pipeline) {
+        note_skipped(pipeline);
+        return;
+    }
     INDIRECT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    static SEEN: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+    // CGBJ C3SHAD: once per signature and pipeline, with the programs and the reason: a warning that named neither said
+    // "dropped" of two calls a frame for a whole play, and nobody could tell which.
+    static SEEN: std::sync::Mutex<Vec<(usize, usize)>> = std::sync::Mutex::new(Vec::new());
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    if !seen.contains(&(signature as usize)) {
-        seen.push(signature as usize);
+    let key = (signature as usize, pipeline as usize);
+    if !seen.contains(&key) && seen.len() < 256 {
+        seen.push(key);
+        let (programs, why) = crate::pipeline::host::HostPipeline::left_out(pipeline);
         tracing::warn!(
+            programs,
+            why = why.unwrap_or_else(|| INDIRECT_WHY.get().into()),
             stride,
             ?args,
             max,
             address = ?address.map(|a| format!("{a:#x}")),
             counted = !count.is_null(),
-            "indirect execution: dropped (said once per signature)"
+            "indirect execution: dropped (said once per signature and pipeline)"
         );
     }
+}
+
+thread_local! {
+    /// CGBJ C3SHAD: why this thread's last indirect execution did not run ([`crate::draw`]'s own reasons).
+    static INDIRECT_WHY: std::cell::Cell<&'static str> = const { std::cell::Cell::new("not said") };
+}
+
+pub(crate) fn note_indirect_why(why: &'static str) {
+    INDIRECT_WHY.set(why);
 }
 
 /// Indirect executions dropped since the last call.
@@ -2633,6 +2655,21 @@ pub(crate) fn take_indirect() -> u64 {
     INDIRECT.swap(0, std::sync::atomic::Ordering::Relaxed)
 }
 static INDIRECT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// CGBJ C3OPEN: a draw, dispatch or indirect execution of `pipeline` was left out as `LARP_SKIP_PIPELINES` asks: counted
+/// apart from the drops ([`take_indirect`], [`crate::draw::take_dropped`]), its programs said once
+/// (docs/topics/pipelines.md "Programs left out").
+pub(crate) fn note_skipped(pipeline: This) {
+    SKIPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    crate::pipeline::host::HostPipeline::say_left_out(pipeline);
+}
+
+/// Calls left out as asked since the last call ([`note_skipped`]).
+pub(crate) fn take_skipped() -> u64 {
+    SKIPPED.swap(0, std::sync::atomic::Ordering::Relaxed)
+}
+static SKIPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn count_dispatch() {
     DISPATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }

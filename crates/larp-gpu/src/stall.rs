@@ -395,20 +395,28 @@ struct LongFrame {
     frame: u64,
     /// Said for this frame: the pipeline counts when it began.
     said: bool,
-    at_begin: [u64; 5],
+    at_begin: [u64; 7],
     times: u64,
     /// Long frames said with no pipeline creation running.
     stacks_said: u64,
 }
 
+/// [`crate::pipeline::sixty_counts`], then those of them made ahead of any draw, for which no frame
+/// waits, and their microseconds (CGBJ C3OPEN).
+fn pipeline_counts() -> [u64; 7] {
+    let [created, loaded, made, here, us] = crate::pipeline::sixty_counts();
+    let [ahead, ahead_us] = crate::pipeline::host::HostPipeline::made_ahead();
+    [created, loaded, made, here, us, ahead, ahead_us]
+}
+
 impl LongFrame {
     fn new(frame: u64) -> LongFrame {
-        LongFrame { frame, said: false, at_begin: crate::pipeline::sixty_counts(), times: 0, stacks_said: 0 }
+        LongFrame { frame, said: false, at_begin: pipeline_counts(), times: 0, stacks_said: 0 }
     }
 
     /// A frame begins.
     fn begin(&mut self, frame: u64) {
-        (self.frame, self.said, self.at_begin) = (frame, false, crate::pipeline::sixty_counts());
+        (self.frame, self.said, self.at_begin) = (frame, false, pipeline_counts());
     }
 
     /// The frame has lasted `waited`: said once it passes the bound.
@@ -421,7 +429,8 @@ impl LongFrame {
         self.times += 1;
         let draws = FRAME_DRAWS.load(Relaxed);
         let running = crate::pipeline::removal_note();
-        let creating = !running.ends_with("no creation running");
+        // CGBJ C3OPEN: (one made ahead of any draw holds no frame, and is not in this count.)
+        let creating = !running.ends_with("no creation running") && crate::pipeline::host_counts()[2] > 0;
         let why = format!(
             "long frame {}: no frame begun for {ms} ms in the world (frame {frame}, the one before drew {draws}); {running}",
             self.times
@@ -453,7 +462,7 @@ impl LongFrame {
             return;
         }
         self.said = false;
-        let now = crate::pipeline::sixty_counts();
+        let now = pipeline_counts();
         let d: Vec<u64> = now.iter().zip(self.at_begin).map(|(a, b)| a.saturating_sub(b)).collect();
         tracing::warn!(
             times = self.times,
@@ -463,6 +472,8 @@ impl LongFrame {
             pipelines_made = d[2],
             by_title_threads = d[3],
             pipelines_ms = d[4] / 1000,
+            of_them_ahead = d[5],
+            ahead_ms = d[6] / 1000,
             "long frame: a world frame took over {} ms (to the stall watch's tenth of a second); the host pipelines \
              created meanwhile",
             long_ms()
@@ -471,10 +482,11 @@ impl LongFrame {
 }
 
 /// CGBJ C3ERRORS: host pipelines made so far (compiled and loaded), and of
-/// them on title threads.
+/// them on title threads. Without those made ahead of any draw (CGBJ C3OPEN).
 fn pipelines_made() -> (u64, u64) {
     let [made, loaded, _, _] = crate::pipeline::host_counts();
-    (made + loaded, crate::pipeline::stall_counts().0)
+    let [ahead, _] = crate::pipeline::host::HostPipeline::made_ahead();
+    ((made + loaded).saturating_sub(ahead), crate::pipeline::stall_counts().0)
 }
 
 /// What gives every thread's stack, a line each (`larp_loader::stack_lines`,

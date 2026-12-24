@@ -194,8 +194,34 @@ extern "system" fn written_back(address: usize, len: usize) -> u64 {
                 MARKS.job_wrote(i, base, address + len);
             }
         }
+        // CGBJ C3V9 (cut `clwb`): all the function does is write the range's cache lines back (title+0x4e4b670:
+        // `lea rax, [rdx+rcx-1]`, then `clwb` line by line). The bytes are announced, and this PC's card and
+        // processor see one memory: what is left of it is what it returns.
+        if larp_hle::sixty::cut(larp_hle::sixty::CUT_CLWB) {
+            larp_hle::v09::add(larp_hle::v09::N::Clwb, 1);
+            larp_hle::v09::add(larp_hle::v09::N::ClwbBytes, len as u64);
+            return writeback_result(address, len);
+        }
     }
     original(address, len)
+}
+
+/// What `xmem_cache_writeback_range(address, len)` returns: its first instruction, `lea rax, [rdx+rcx-1]`.
+fn writeback_result(address: usize, len: usize) -> u64 {
+    address.wrapping_add(len).wrapping_sub(1) as u64
+}
+
+#[cfg(test)]
+mod c3v9_tests {
+    #[test]
+    fn c3v9_the_writeback_returns_what_its_first_instruction_makes() {
+        use super::writeback_result;
+        assert_eq!(writeback_result(0x1000, 0x40), 0x103F);
+        assert_eq!(writeback_result(0x1000, 1), 0x1000);
+        assert_eq!(writeback_result(0x1000, 0), 0xFFF);
+        assert_eq!(writeback_result(0, 0), u64::MAX);
+        assert_eq!(writeback_result(usize::MAX, 2), 0);
+    }
 }
 
 /// In place of `frameheap_flip()`: before the function, the bottom-up

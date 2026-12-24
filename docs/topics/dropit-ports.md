@@ -10,7 +10,7 @@ How sure a line is: **both** = its code and ours were read; **notes** = its modu
 were read, and ours was searched for the same thing; **list** = only its switch list or change log.
 "Theirs" figures were measured by them on other PCs and scenes: a reason to try, not a forecast.
 
-## Where our frame goes (what the order below rests on)
+## Where our frame goes
 
 c3beat1 (2026-12-07, `suburbs-south`, ray tracing on), the passes with our default cuts
 (`...+long+pace`), means or medians a frame:
@@ -80,7 +80,16 @@ Read in github.com/larpalpatin/LarpCeption at a521335, GPL-3.0-or-later.
 - **Command memory:** of the title's 216 pages of 128 KiB items share 46 past what each has by its place
   (384 pages now, [bv-ports.md](bv-ports.md) "The frame ring"); one waits at title+0x4d9f49c when they are
   gone and gives its own back only once every earlier item is submitted (`FUN_1400049b0`, `FUN_1407d1550`).
-  So nothing goes ahead with under 4 left (`least_spare=`, `short=`).
+  So `ready` sends nothing ahead with under 4 left (`least_spare=`, `short=`).
+- **The earliest item always has a thread** (C3FREEZE, `itemorder.rs` `must_begin`; with `order` or `ready`): a
+  thread that comes for an item while all others are in items later than the earliest one not begun takes that one.
+  The render thread submits in the phase list's order (`FUN_1443c38a0`): it marks an item as the one whose turn it is
+  (bit 25 of the item's word at +0x28) and waits for its end; the callback of a submission (`FUN_1450bb3f0`) gives
+  back its segments. In the title's own order that item is always begun; sorted, all threads could stand in later
+  ones for its memory. nightwin1 froze so in its first world frame: all eight threads at title+0x4a19 (the wait of an
+  item whose turn it is not), the render thread at title+0x43c3d5d. A check of the memory left at the sort cannot
+  prevent it, as the items take their segments while they record. Line `c3dropit earliest:`: `earliest_kept` times it
+  went before the ring's next, `most_later` threads in later items (always under `threads`; c3freeze1: 1,750 of 234,575 items, 7 of 8).
 - **`level`:** with `jobs`, the title's job workers run at normal, not below it; the title's own is 2.
 - **Measured** (c3ready1: suburbs-south, 7 passes, the state changed every 5 s, passes 2-7 judged, window
   in front throughout; `runlog.py windows`): against the default set, `level` -1.75 ms a frame (+-0.96),
@@ -133,9 +142,9 @@ Rules that follow:
   the barriers a chain holds, so a pass's wait is booked to the next zone.
 - **`pass` with `side`:** the pass's thread runs at normal, and a submission waits for a pass that has
   begun. Compare `stood_ms` and `stood_max` with and without `side`.
-- **C3REGIONS' fix in the heap pass** (a view of a buffer let go gets no copy) reads a frame number:
-  in `State::heap_pass` the parameter `frame` is a pass's number here, so `SlotSeen::written` takes
-  `crate::frame::current()`, read once before the look.
+- **In `State::heap_pass` the parameter `frame` is a pass's number** with cut `pass`, not a frame's. The
+  pass and its catch-ups leave the persistent tables' entries out, and their writes wake no catch-up
+  ([card-memory.md](card-memory.md) "Views of released buffers in the persistent tables").
 - **Never send work through `quiet()`:** it would run before the title's barrier.
 - **The texture store's identity** is `larp-formats` `bcpack::IDENTITY`: change it with
   the decoded bytes, or the store keeps the old ones (a test guards it).
@@ -267,15 +276,7 @@ meters, D3D12 validation on the card first.
 - **Lost the card or the memory:** `LARP_SHIFT_CLAMP`, `LARP_CLAMP_RANGE` (device removed);
   `LARP_FIRST_DRAW` (+3.7 GB); `LARP_CVV` (slower).
 
-## Order of work
-
-1. **The heap pass (1), 4 and the thread set (6)** in one round, each behind its own cut
-   (`sixty::cut`) for in-run A/B passes: 1 shows in `heap_pass`, 4 in `rec_active`, 6 in `hitch50`
-   and `rec_off`.
-2. **2**, judged by `mirror_made` and `hitch50`.
-3. **3**, judged by `sub` `feed`. It changes who writes the fed heap: its own round.
-4. The second table's "both" rows together: small, the same bytes, no switch depends on another.
-5. The third table, then the fourth.
+## Authors
 
 Authors to credit, from its CREDITS.md and module notes: dsvk/bandaid (1, mesh warm), LarpCeption by
 larpalpatin (4, 5, join wake), cnf-extras (2, buffer and heap ahead), Nipeno (3), the Atlas package

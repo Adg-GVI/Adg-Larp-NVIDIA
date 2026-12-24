@@ -10,6 +10,8 @@ static HEAP: heap::Heap = heap::Heap;
 
 mod agility;
 mod census;
+// CGBJ C3OPEN: the game apart from its console's window.
+mod console;
 mod copyback;
 mod gtaplus; // CGBJ C3OWNED
 mod hair; // CGBJ C3LMB
@@ -171,12 +173,12 @@ enum Console {
 }
 
 /// The collecting build of a profile-guided one (`probes/Build.ps1
-/// -Collect`: feature `pgo` with `-Cprofile-generate`; docs/topics/lmb-ports.md
+/// -Collect`: `--cfg larp_pgo` with `-Cprofile-generate`; docs/topics/lmb-ports.md
 /// "Built from a profile"). The title's end is a `TerminateProcess`, which
 /// skips LLVM's write at exit, so the counters are written every 20 s, each
 /// write over the last (as the cores before did; larp-more-better writes
 /// them at the title's end).
-#[cfg(feature = "pgo")]
+#[cfg(larp_pgo)]
 fn profile_writes() {
     unsafe extern "C" {
         fn __llvm_profile_write_file() -> i32;
@@ -195,15 +197,23 @@ fn profile_writes() {
 
 fn main() -> Result<()> {
     larp_core::logging::init();
-    #[cfg(feature = "pgo")]
+    #[cfg(larp_pgo)]
     profile_writes();
     larp_tracy::thread_name("larp-main");
     larp_tracy::wait_for_profiler();
     // (ours, C3RELEASE) A double click: the play, with the folders of `larp-folders.ini`.
     if std::env::args_os().len() == 1 {
+        if let Some(code) = console::apart() {
+            std::process::exit(code);
+        }
         return keep_window(play::run());
     }
     let cli = Cli::parse();
+    if matches!(&cli.command, Command::Run { execute: true, .. } | Command::Setup)
+        && let Some(code) = console::apart()
+    {
+        std::process::exit(code);
+    }
     match cli.command {
         Command::Inspect {
             file,

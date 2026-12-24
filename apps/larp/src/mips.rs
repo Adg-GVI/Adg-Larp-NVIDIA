@@ -482,9 +482,12 @@ enum Warn {
     /// The colour ramp's texture is no loaded handle's, or has no plain
     /// image (a resource object).
     RampTexture,
+    /// A texture released with description flag 0x40 while it still names
+    /// memory: the title's breakpoint at 0x144FB0508.
+    ReleaseFlag40,
 }
 
-static WARNED: [AtomicBool; 11] = [const { AtomicBool::new(false) }; 11];
+static WARNED: [AtomicBool; 12] = [const { AtomicBool::new(false) }; 12];
 
 fn warn(kind: Warn, what: impl FnOnce() -> String) {
     if !WARNED[kind as usize].swap(true, Ordering::Relaxed) {
@@ -1760,7 +1763,15 @@ extern "system" fn release(texture: u64) -> u64 {
         let memory = get::<u64>(tex + 0x18);
         // 0x144FB0465
         if get::<u8>(tex + 0x44) & 0x40 != 0 && memory != 0 {
-            unreached(0x1_44FB_0508, "tex_release of a texture with description flag 0x40 and memory");
+            // CGBJ C3V9 (vodka 0.9, #4312, GPL-3.0-or-later): `int3; jmp 0x144FB0479`, an assertion of the title's
+            // after which it goes on with the release; the process stopped here before. A mod's picture given back
+            // reaches it.
+            warn(Warn::ReleaseFlag40, || {
+                format!(
+                    "a texture with description flag 0x40 is released while it names memory {memory:#x} (the title's \
+                     assertion at 0x144fb0508); released as the title goes on after it"
+                )
+            });
         }
         // 0x144FB0479: the parts {+0 the object, +8 the owned memory's
         // address, +0x10 dword +0x14, +0x14 mem & 3, +0x15 mem & 0x40}.

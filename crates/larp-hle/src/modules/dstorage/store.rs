@@ -57,7 +57,40 @@ const RECORD_MAGIC: u32 = u32::from_le_bytes(*b"LDSR");
 const RECORD_HEAD: usize = 4 + 4 + KEY;
 /// Decoded bytes waiting for the writer.
 const QUEUE_BYTES: u64 = 256 << 20;
-const DEFAULT_CAP_GB: u64 = 256;
+/// CGBJ C3V9 (after vodka 0.9's 53c629f): 256 before, with no look at the disk; two months of play here made 8.
+const DEFAULT_CAP_GB: u64 = 32;
+/// The disk keeps this much free whatever the cap, looked at once every [`LOOK_BYTES`] written.
+const KEEP_FREE: u64 = 20 << 30;
+const LOOK_BYTES: u64 = 64 << 20;
+
+/// Bytes free to us on the disk of `dir`.
+fn free_bytes(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0u64;
+    // SAFETY: a path that ends in 0, and one of the three figures asked for.
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) };
+    (ok != 0).then_some(free)
+}
+
+/// Whether the disk has room for more, by the last look at it: at most [`LOOK_BYTES`] of writes ago.
+struct Room {
+    written: u64,
+    free: bool,
+}
+
+impl Room {
+    fn for_bytes(&mut self, bytes: u64, look: impl FnOnce() -> Option<u64>) -> bool {
+        self.written = self.written.saturating_add(bytes);
+        if self.written >= LOOK_BYTES {
+            self.written = 0;
+            // (A disk that does not say is written to: a write that fails ends the storing.)
+            self.free = look().is_none_or(|free| free > KEEP_FREE);
+        }
+        self.free
+    }
+}
 
 const FILE_SHARE_READ: u32 = 1;
 const FILE_SHARE_WRITE: u32 = 2;
@@ -308,6 +341,8 @@ fn load(store: &Store, dir: &Path) -> std::io::Result<Files> {
 /// The writer: appends each queued entry not already stored, data record
 /// first, then its index record, then makes it visible.
 fn write(store: &Store, mut files: Files) {
+    let dir = store.data.parent().unwrap_or(Path::new(".")).to_owned();
+    let mut room = Room { written: LOOK_BYTES, free: true };
     loop {
         let entry = {
             let mut queue = store.queue.lock().unwrap_or_else(|e| e.into_inner());
@@ -330,11 +365,14 @@ fn write(store: &Store, mut files: Files) {
             len: bytes.len() as u32,
             crc: zlib_rs::crc32::crc32(0, bytes),
         };
-        if files.data_end + loc.record_len() > store.cap {
+        let free = room.for_bytes(loc.record_len(), || free_bytes(&dir));
+        if files.data_end + loc.record_len() > store.cap || !free {
             if !FULL.swap(true, Relaxed) {
-                tracing::debug!(
+                tracing::info!(
                     cap_gb = store.cap >> 30,
-                    "dstorage store: full (LARP_DSTORAGE_CACHE_GB); nothing more is stored"
+                    mb = files.data_end >> 20,
+                    disk_has_room = free,
+                    "dstorage store: full (LARP_DSTORAGE_CACHE_GB, or under 20 GB free on its disk); no more is stored"
                 );
             }
             OVER_CAP.fetch_add(1, Relaxed);

@@ -1,4 +1,4 @@
-# Status (edited in place by the orchestrating session; last 2026-12-11)
+# Status (edited in place by the orchestrating session; last 2026-12-24)
 
 What is true now. History of how it got here: `docs/history/`. Runs: [runs.md](runs.md).
 Decisions in force: [decisions.md](decisions.md). Agents put status text in their reports; the
@@ -8,8 +8,7 @@ orchestrating session folds it in here. Figures name their run; anything else is
 
 - The only system since the cleanup of 2026-12-06 (cores 1-2 in git history only); every cache,
   data, log and build under `E:\CGBJ` ([workflow.md](topics/workflow.md) "Where things live").
-  Upstream branch `larp-upstream`. Its device losses (larpplay1, larpplay2) ended with
-  the author's NVIDIA shader heap profile (matched by file name: every `larp.exe` has it):
+  Upstream branch `larp-upstream`. Its device losses (larpplay1, larpplay2) ended with the author's NVIDIA shader heap profile (matched by file name: every `larp.exe` has it):
   larpplay3 17 min, no loss; the title's frames 23 fps median (present median 43.1 ms), frame
   generation 2x through Streamline.
 - **The real-world bench runs on core 3** (runs c3bench1-7 in runs.md; widescreen, traffic,
@@ -17,8 +16,7 @@ orchestrating session folds it in here. Figures name their run; anything else is
 - **Round 1 of the C3 lines is merged into main (2026-12-06), built and tested; in the bench runs
   so far** ([core3-additions.md](topics/core3-additions.md)): clock, game time ceiling, widescreen
   4296x1800, meters; the bench (real world, F10 Benchmark page, Run-Bench `-Core 3`); larpplay3's errors
-  fixed from causes; DLSS 5 through NGX DLSSNR (off by default; in the game since dlss5fix2) and frame generation after
-  steady frames; C3PORT's switches and `LARP_SIXTY` (off). Topics core3*.md.
+  fixed from causes; DLSS 5 through NGX DLSSNR (off by default; in the game since dlss5fix2), frame generation after steady frames; C3PORT, `LARP_SIXTY` (off). Topics core3*.md.
 - The frame is a chain at the recording's pace, the processor full. On: cut `jobs` (c3bench15 -3.35 ms),
   C3RUNS, `long+pace` (c3beat2 -5.6..-6.7 ms a phase), C3DROPIT's ports (c3dropit4 54.0 -> 46.0 ms,
   no frame generation), job workers at normal (`level`, c3ready1 -1.75 ms); `defer`, `ready` off; crash
@@ -29,12 +27,15 @@ orchestrating session folds it in here. Figures name their run; anything else is
   camera; lod_scale 2; the fast build from a profile. Against main (c3lmb37): the same
   frame (17.9 and 17.5 fps moving, lows within each other), detail 46-72 % up, nothing turning sharp along the way; at main's
   settings 22.5 fps. Open: the frame (16,300 draws a frame with lod 2), blocky sun shadows of thin poles near the camera (at both
-  sizes), the 2 s after a camera jump, ERROR regions after a size change while playing, WARN windowwatch.
-- **C3BV (2026-12-22, [bv-ports.md](topics/bv-ports.md)), on main:** bandaid's and vodka's frame time; -3.1 to -4.2 ms
-  of 52.5, p99 85-91 -> 75-81 (c3bv5, c3bv7); merged, c3bvmain1 is clean.
-- Mod menu: Z-ROX plus5 (their free camera, Key bindings; ours the money rows, the benchmark, the
-  Xbox button); hotkeys off but F4, its clash check names our F10 keys (page v6); the F3 panel goes
-  beside it (v5). F10 Benchmark: parts or all, any number of runs. Tests only.
+  sizes), the 2 s after a camera jump, the title's reset of 2 to 3.6 s at a changed size, WARN windowwatch (at the start).
+- **C3BV (2026-12-22, [bv-ports.md](topics/bv-ports.md)), on main:** bandaid's and vodka's frame time; -3.1 to -4.2 ms of 52.5, p99
+  85-91 -> 75-81 (c3bv5, c3bv7), c3bvmain1 clean. Released: v2026.12.22 (its zip not yet started to the world). **C3V9
+  ([v9-ports.md](topics/v9-ports.md)), on main:** vodka 0.9's, about -1 ms of 45 and fewer long frames (c3v9a, c3v9b); the play build has its profile again. Not released.
+- Mod menu: Z-ROX plus5 (their free camera, Key bindings; ours the money rows, the benchmark, the Xbox button); hotkeys off but F4, its clash
+  check names our F10 keys (page v6); the F3 panel goes beside it (v5). F10 Benchmark: parts or all, any number of runs. Tests only.
+- **C3SHAD (2026-12-23), on main, in the play build:** the play's freeze fixed (C3FREEZE), lamp shadows held at Low (c3shad11, 12); **C3LAMP and C3D5 too (780c4f6):** they work at every level ([lamp-shadows.md](topics/lamp-shadows.md)), DLSS 5 behind the tone mapping (c3playcheck2). The start-up helper no longer freezes runs from a terminal (C3FRONT2, c3front4). XeLL's refused frames after a death are gone (C3XELL). Not released.
+- **C3OPEN (2026-12-24, [history](history/core3.md)), on main, in the play build; not released:** no dropped draws, no freezes or caught mouse by a console of larp's own, no long frame of XeSS's at the
+  start (c3open3), Freeze time gives way to the story (c3open7, 9; a real scene not seen yet), no ERROR regions (c3open11), no first draw of new programs over 100 ms once the pass has made them (c3open8: 0 of 168, before 320 of 691). Open: the title's own 0.5 and 0.8 s frames at a respawn (c3open4), the world's first frame (0.3-1.8 s in c3open8, 9, c3release4).
 - The hang (c3bench5): a title lookup with no exit (C3HANG guard in; it caught the lookup 16 times in run c3lmb14, which went on). Open: pixel watch; frame recorder.
 - **Input (C3TRUEKEYS, 2026-12-10, [controls.md](topics/controls.md)):** truekeys' native keys and mouse, its
   keybinds, F10 > Keys (truekeys3-6); driving, shooting and a real pad not seen in a run.

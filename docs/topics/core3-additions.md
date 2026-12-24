@@ -188,8 +188,8 @@ WARN/ERROR kinds of larpplay3 (play-20261206-033728), c3bench2/3/5: cause, handl
 ## DLSS 5 (C3DLSS5)
 
 DLSS 5 is NVIDIA's 3D-guided neural rendering for RTX 50 cards; NVIDIA's own name for the
-feature is DLSSNR. Core 3 runs it through NGX on DLSS's upscaled picture, off by default
-(`crates/larp-gpu/src/dlss5.rs`).
+feature is DLSSNR. Core 3 runs it through NGX on the finished picture, behind the title's tone
+mapping and before its interface, off by default (`crates/larp-gpu/src/dlss5.rs`).
 
 ### Where it comes from (sources checked 2026-12-06)
 
@@ -212,6 +212,7 @@ feature is DLSSNR. Core 3 runs it through NGX on DLSS's upscaled picture, off by
     and `.MinDriverVersionMinor`, `.FeatureInitResult`.
   - Creation parameters: `DLSSNR.Width` and `.Height` (the output size), and
     `DLSSNR.Hint.Render.Preset` (Default, or A-G; RTX Remix uses B, "the lightweight network").
+    In 310.9.16 only A differs (5.5 ms against B's 3.0 at 3440x1440); all others give B's result.
   - Evaluation inputs: `Color` and `Output` (RTX Remix uses RGBA16F at the output size), `MVec`
     and `Depth` (render size), and `ControlMask` (RGBA8: R intensity, G tone, B structure). Each
     takes a sub-rectangle.
@@ -227,9 +228,6 @@ feature is DLSSNR. Core 3 runs it through NGX on DLSS's upscaled picture, off by
   - The model works on SDR values. RTX Remix tone-maps the picture before the model and inverts
     the tone map after it. It keeps the original HDR colour in the curve's shoulder (0.75-0.99)
     and calls this highlight recovery.
-- **Cost (reported, not ours):** about 8 ms a frame on an RTX 5090 at 4K. That is NBA 2K27's
-  figure, and Hogwarts Legacy's 121 to 63 fps (Club386, as summarised; DLSS Performance, no
-  frame generation). Our own measurement is the card test below.
 
 ### How core 3 runs it
 
@@ -238,23 +236,24 @@ feature is DLSSNR. Core 3 runs it through NGX on DLSS's upscaled picture, off by
   count. `streamline.rs` `ngx_folders` gives it `LARP_DLSS_PATH` and `LARP_DLSS5_PATH` beside its
   own (`dlss.rs` where there is no Streamline); without them NGX answers "not available". The log
   says which ("DLSS 5: available ..."); asked for and not available is one WARN.
-- **Where it runs:** behind DLSS's evaluation in the title's list (`dlss.rs` `dispatch`, before
-  the sharpening). It runs only under DLSS; FSR and the title's own upscaler get none. It runs
-  at the output size, with the depth and motion vectors DLSS took, in every DLSS mode.
-- **The passes** (shaders in `dlss5.rs`), with FFX_HDR:
-  - `meter` and `settle`: the picture's exposure. The title hands none over, so ours brings the
-    mean of the logarithms of the luminance to mid grey (0.18).
-  - `encode`: the ACES curve and the sRGB encoding (the model takes display values), as RTX
-    Remix does, and an all-ones control mask.
-  - NGX evaluates DLSSNR into a texture of ours.
-  - `decode`: undoes the curve into the title's output and keeps the title's own colour in the
-    curve's shoulder, as RTX Remix does. A pixel the model leaves alone comes back as it was.
+- **Where it runs:** behind the draw of the title's composite pass (`PS_Composite` and its 11
+  variants, known by their hashes: `TONE_MAPS`), once a frame, where its one target has DLSS's
+  output size. The model works on what a display shows; that pass is what makes it (exposure,
+  bloom, local tone mapping by place, looks, curve), into R10G10B10A2. No fixed curve before it
+  can stand for it (c3d5b, the pass recorded). Later is too late: the title draws its interface
+  over the same picture. Only under DLSS; FSR and the title's own upscaler get none.
+- **What it takes:** the depth and motion vectors DLSS took, copied where DLSS ran (`given`; the
+  copies frame generation makes), and the title's reset.
+- **The passes** (shaders in `dlss5.rs`): `encode` copies the picture for the model and writes an
+  all-ones control mask; NGX evaluates DLSSNR into a texture of ours; `decode` writes the
+  picture's format and it is copied over the picture. HDR10 pictures go through a display curve
+  and back (card test only). 600 DLSS pictures without a composite pass behind them are one WARN.
 - **Measured:** `decode` sums how far the shown picture moved: the menu's line and the log line
-  "DLSS 5: what it did to the picture" (`change_percent`).
+  "DLSS 5: what it did to the picture" (`change_percent`; `level` is the mean of what the model saw).
 - **The feature:** made on the list for the output size, preset B. Its map comes from NGX's
-  capability parameters, as NVIDIA's helper asks. A refused creation is not retried for that
-  size; 30 failed evaluations in a row give it up for the run. History is reset where the title
-  resets it, and after any frame it did not run.
+  capability parameters, as NVIDIA's helper asks (`LARP_DLSS5_PRESET=1`: network A). A refused
+  creation is not retried for that size; 30 failed evaluations in a row give it up for the run.
+  History is reset where the title resets it, and after any frame it did not run.
 - **Settings** (the file and the F10 menu, page Picture): `dlss5` off/on (`LARP_DLSS5`),
   `dlss5_intensity`, `dlss5_structure`, `dlss5_tone` (0-1 in tenths), `dlss5_model` (A, B, C)
   and `dlss5_characters` (off, or 0-1; off is no auto mask). The variables are
@@ -262,23 +261,25 @@ feature is DLSSNR. Core 3 runs it through NGX on DLSS's upscaled picture, off by
   says whether it runs or why not.
 - **Log:**
   - always: "DLSS 5: textures made", "DLSS 5: feature made", "DLSS 5: first evaluation
-    recorded", and "DLSS 5: given up" with the reason;
-  - in diagnostics builds, the report line "DLSS 5 ... per frame";
-  - the panel's VRAM pool "DLSS 5".
-- **In the game** (2026-12-10, defaults, native render): the shown picture moves by 1.35-2.22 %
-  of full scale at 4096x1712 to 4296x1800 (dlss5fix2) and by 1.74-2.20 % at 3440x1440 (dlss5fix3);
-  no NaN. At intensity 0 the card test reads 0.02 %.
-- **Open:** the same moment with and without it side by side; whether DLSSNR wants another
-  motion-vector scale than DLSS's `MV.Scale` (RTX Remix passes render pixels).
+    recorded", and "DLSS 5: given up" with the reason; the panel's VRAM pool "DLSS 5";
+  - in diagnostics builds, the report line "DLSS 5 ... per frame".
+- **In the game** (C3D5, 2026-12-23, 3440x1440 at DLSS Quality, model C). Until then it ran on
+  DLSS's linear picture behind a curve of ours: the model saw a mean level of 0.47-0.53 where the
+  screen showed 0.13-0.16 (c3d5a). Now it sees 0.124 of a shown 0.126 (c3d5c, Jason's kitchen at
+  midnight), once every frame, none failed; by day it moves the picture by 1.4-1.5 % (c3d5d).
+  Seen on and off by turns: people gain relief and shading, surfaces and roads hardly change, no
+  smear in motion. It costs the card 3.3 ms, the frame 0.9 +- 1.5 ms (the processor is the limit).
+- **On and off by turns:** `dlss5 = on` in the run's settings and `LARP_SET_TURNS=dlss5=off` with
+  `LARP_LMB_EVERY=<s>` (a still view) or `Run-Bench -Windows -Cuts 'now,now+-lmb'`.
 
 ### Card test
 
 `dlss5::tests::dlss5_answers_and_runs_on_the_card` (`--ignored`, `--test-threads 1`, with
-`LARP_DLSS_PATH` and `LARP_DLSS5_PATH`): NGX answers, the feature is made at 3840x2160 from
-1920x1080 inputs and runs with our passes on a test picture, the picture read back is finite
-and changed, at intensity 0 it stays as it was, and the card's times are printed. With
-`LARP_STREAMLINE_DIR` too it runs as the game does, Streamline up first. Result (RTX 5090,
-2026-12-10): available; the model 4.74 ms at 3840x2160 (preset B), 5.03 ms with our passes.
+`LARP_DLSS_PATH` and `LARP_DLSS5_PATH`): NGX answers, the feature is made at 3440x1440 from
+2288x960 inputs and runs with our passes on a test picture in R10G10B10A2. The model sees the
+picture's own level; at intensity 0 the picture comes back as it was, also as HDR10; at 1 it
+moves. With `LARP_STREAMLINE_DIR` too it runs as the game does, Streamline up first. Result (RTX
+5090, 2026-12-23): the model 3.0 ms (preset B), 3.2 ms with our passes; 109 MB on the card.
 
 ## Frame generation waits for steady frames (`fgsettle.rs`, from the C3LESSONS audit)
 

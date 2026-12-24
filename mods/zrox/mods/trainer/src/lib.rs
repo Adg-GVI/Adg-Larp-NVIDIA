@@ -251,6 +251,7 @@ fn register(m: &mut Mod) {
     let tested = trainer.clone();
     m.on_start(move |g| {
         testhook::start(g, tested.clone());
+        testhook::start_timed(g, tested.clone());
         Ok(())
     });
     // Remembers how Jason, Lucia and Mandy look whenever one is around (or is the player), so a
@@ -310,13 +311,16 @@ fn register(m: &mut Mod) {
         safety::install(g);
         // The typed values first: the saved settings switch Fast run and More power on with them.
         numbers::restore(g);
-        // CGBJ: a benchmark run from the start (VICTORY_BENCH set at launch) takes the world as the
+        // CGBJ: a benchmark run from the start (VICTORY_BENCH set at launch) or a run of fixed views
+        // (C3SHAD: VICTORY_PROBE_VIEW, C3XELL: VICTORY_PROBE_DO; a saved "Freeze time" held it at noon) takes the world as the
         // benchmark sets it: none of the menu's saved settings or switches (clock, weather, traffic,
         // slow motion ...) are put back, so runs stay comparable. A benchmark asked for later (F10)
         // runs with what the player has switched on.
-        let benching = zrox::host::env_var("VICTORY_BENCH").is_some_and(|t| !t.trim().is_empty());
+        // (C3OPEN: VICTORY_PROBE_RESTORE=1 puts them back in a scripted run too, to test the restore: still
+        // nothing is written.)
+        let benching = zrox::host::scripted() && zrox::host::env_var("VICTORY_PROBE_RESTORE").is_none_or(|v| v.trim() != "1");
         if benching {
-            zrox::log!("saved settings: not restored (a benchmark run: VICTORY_BENCH)");
+            zrox::log!("saved settings: not restored, nor the store written (a scripted run: VICTORY_BENCH, VICTORY_PROBE_VIEW or VICTORY_PROBE_DO)");
         }
         let restored = if benching { Ok(()) } else { starting_trainer.borrow_mut().restore_preferences(g) };
         if let Err(e) = restored {
@@ -1966,7 +1970,14 @@ impl TrainerMenu {
                 None if gamedate::is_date_row(r) => gamedate::row(g, r),
                 None => {
                     let (h, m) = g.clock();
-                    row_of(r, g.is_clock_frozen()).description(alloc::format!("Stops the clock. Now {h}:{m:02}."))
+                    match freeze::held() {
+                        // CGBJ C3OPEN: the switch stays on while the hold stands aside. (One sentence from "Now" on:
+                        // the settings window leaves those out, settings_menu.rs `neutral`.)
+                        Some((hour, minute)) if freeze::aside() => row_of(r, true).description(alloc::format!(
+                            "Stops the clock. Now {h}:{m:02}: the game has set its own time, {hour}:{minute:02} comes back after it."
+                        )),
+                        held => row_of(r, held.is_some() || g.is_clock_frozen()).description(alloc::format!("Stops the clock. Now {h}:{m:02}.")),
+                    }
                 }
             }),
             MISSIONS => build(g, |r: MissionRow| match r {

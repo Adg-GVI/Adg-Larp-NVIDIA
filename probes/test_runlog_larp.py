@@ -15,6 +15,8 @@ import runlog  # noqa: E402
 FRAME = ("{t}  INFO larp_gpu::host: {fps} fps, {ms} ms/frame (0.1 ms preparing: copies 0.0 ms 0.0 MB; 0.2 ms on the GPU; "
          "0.0 ms copying back 0.0 MB), {draws} draws/frame; dropped per frame: 0 without a host pipeline ({making} being made), "
          "12 indirect executions")
+# (C3OPEN) What the frame line ends with since the calls left out as asked are counted apart from the drops.
+LEFT_OUT = ", {n} more left out as asked (LARP_SKIP_PIPELINES)"
 PRESENTS = ("{t}  INFO larp_gpu::host: times between presents over 248 frames: shortest 7.1 ms, median 16.7, 95th percentile 25.4, "
             "99th 177.9, longest 576.6; change from one to the next: median 1.1 ms, 95th percentile 27.6, largest 523.9")
 
@@ -74,6 +76,19 @@ class LarpLog(unittest.TestCase):
         self.assertEqual((pres[0]["pr_n"], pres[0]["pr_med"], pres[0]["pr_p99"], pres[0]["pr_chg_max"]), (248, 16.7, 177.9, 523.9))
         # The world: 5 s after the first window drawing 1,000 or more a frame (20 s from 01:00:05).
         self.assertEqual(run.world_start(None), 20)
+
+    def test_calls_left_out_as_asked_are_read_and_older_lines_still_are(self):
+        frame = {"fps": "22.0", "ms": "43.0", "draws": 5000, "making": 0}
+        path = log([FRAME.format(t=stamp(5), **frame), FRAME.format(t=stamp(10), **frame) + LEFT_OUT.format(n=0),
+                    FRAME.format(t=stamp(15), **frame) + LEFT_OUT.format(n=2)])
+        try:
+            larp = [d for _t, n, d in runlog.Run(path).records if n == "larp"]
+            series = runlog.series(path, 0)
+        finally:
+            os.remove(path)
+        self.assertEqual([d.get("left_out") for d in larp], [None, 0, 2], "an older line has no figure, which is not 0")
+        self.assertEqual([d["indirect"] for d in larp], [12, 12, 12])
+        self.assertRegex(series, r" indirect +left_out")
 
     def test_summary_lists_every_error_raw_and_warn_kind_and_the_removal(self):
         s = runlog.summary(self.path)

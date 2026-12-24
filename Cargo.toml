@@ -54,6 +54,8 @@ opus-pure = "0.2.4"
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 unused_must_use = "deny"
+# The collecting build of a profile-guided one (`probes/Build.ps1 -Collect`): the counters are written while the game runs.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(larp_pgo)"] }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

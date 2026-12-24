@@ -109,7 +109,7 @@ pad while the keyboard is in use, the key of the title's accept action (`binding
 
 ## Hotkeys, benchmark input block, auto-start, focus (main tree; C3BENCH brings the block)
 
-- Every `GetAsyncKeyState` key acts only with one of our windows in front (gameinput `focused()`);
+- Every `GetAsyncKeyState` key acts only with the game's window in front ("The game's window" below);
   pads are read whatever is in front, except while a benchmark blocks.
 - Benchmark block (`benchrun::blocking()`): `Hub::poll` sets every host pad to rest but connected,
   takes every key and the keys' pad away (`blank`); the mouse is never held. Esc held 2 s with our
@@ -117,6 +117,32 @@ pad while the keyboard is in use, the key of the title's accept action (`binding
   `a_benchmark_keeps_every_input_from_the_game`, `esc_held_two_seconds_asks_once`)
 - Auto-start (`VICTORY_AUTOSTART=1`): A pulses as from the stand-in pad and pad 0 until play;
   focus kept off the title's window while it runs (lifecycle.rs). Runs benchab1-6.
+
+## The game's window (`crates/larp-loader/src/game_window.rs`, C3OPEN)
+
+- "Is the game's window in front" has one answer, `game_window::front`: the window in front is this
+  process's and has one of two marks (window properties). `larp.wndproc` is on every window the title
+  makes, for its whole life (`larp-hle` `lifecycle.rs`); `larp.fallback` is on larp's own window where
+  the title made none (`larp-gpu` `host.rs` `make_window`). The second has a name of its own because
+  `title_window` takes the first window with `larp.wndproc`, and a window the title makes later must
+  win over larp's.
+- The process alone does not tell: Windows counts a console's window as the first process's of that
+  console. larp is that process after a double click on `larp.exe` or a start by `probes\Run.ps1`, not
+  from `GTA6_Larp.bat` (that console is cmd's). A classic console (`ConsoleWindowClass`) has a client area
+  the cursor could be held in; Windows Terminal's `PseudoConsoleWindow` is 0x0.
+- What goes by it: the keys and the hold on the mouse (asked once a poll, `vinput/gameinput.rs`
+  `Host::keys`), the raw mouse, the wheel and the mouse's buttons (`larp-controls` `os::our_window`), the
+  Keys page (`glue.rs`), the first-person menu's pointer (`larp-fpv`), larp's own input, and the trainer,
+  which looks for the two names itself (`zrox-rt` `win32.rs` `focused_window`: a freestanding image).
+- A window with no client area (minimised) is no hold: `mouse::hold` lets the cursor go.
+- Lines: `controls: the mouse is held in this window` (`hwnd`, `class`, `client`), once each time the window
+  is another than the last held one: `class=sgaWindowClass`, the title's. `input: a window of larp's that is
+  not the game's is in front` (`class`, `spell`) and at its end `... is no longer in front` (`spell`, `ms`,
+  `polls`): the first 20 spells, then each hundredth.
+- Seen by switching (classic console, the front changed by a script): before, the cursor was held in the console in 232 of
+  232 samples (c3open2); now in 0 of 233, with the console beside the game or not (c3open10, c3open3).
+  (tests `bench::tests::only_a_window_the_title_made_is_the_game_s`,
+  `another_window_of_larp_s_in_front_is_counted_by_spells`)
 
 ## PlayStation pads (`gameinput/sony.rs`)
 

@@ -29,6 +29,7 @@ mod apart; // CGBJ C3BV
 mod submitzones;
 // CGBJ C3SIXTY: the frame's time by thread, wait and card (`LARP_SIXTY`).
 pub mod sixty;
+pub mod v09; // CGBJ C3V9
 pub mod framewaits;
 #[cfg(feature = "aftermath")]
 mod aftermath;
@@ -182,7 +183,8 @@ mod wckeep; // CGBJ C3DROPIT
 #[cfg(feature = "diagnostics")]
 mod writers;
 
-pub use host::{alt_enter, ask_window_mode, on_every_report, on_failure, on_frame_thread, on_report, on_window_input, window_input};
+pub use host::{alt_enter, ask_window_mode, on_every_report, on_failure, on_frame_thread, on_report, on_window_input, title_window, window_input};
+pub use windowwatch::over_ours; // CGBJ C3FRONT2
 pub use hostmem::title_wc_heap;
 /// CGBJ C3LMB: the machine's memory in bytes.
 pub fn ram_total() -> Option<u64> {

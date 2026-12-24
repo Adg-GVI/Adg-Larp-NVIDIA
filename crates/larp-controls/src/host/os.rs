@@ -7,11 +7,11 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use windows_sys::Win32::Foundation::{POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
+use windows_sys::Win32::System::Threading::GetCurrentProcess;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CURSOR_SHOWING, CURSORINFO, ClipCursor, GetClientRect, GetClipCursor, GetCursorInfo, GetCursorPos, GetForegroundWindow,
-    GetWindowThreadProcessId, IDC_ARROW, LoadCursorW, SetCursor, SetCursorPos, ShowCursor,
+    CURSOR_SHOWING, CURSORINFO, ClipCursor, GetClientRect, GetClipCursor, GetCursorInfo, GetCursorPos, IDC_ARROW, LoadCursorW, SetCursor,
+    SetCursorPos, ShowCursor,
 };
 
 pub type Hwnd = *mut c_void;
@@ -23,15 +23,9 @@ pub fn set_held(held: bool) {
     HELD.store(held, Ordering::Relaxed);
 }
 
-/// The window in front, if it is ours.
+/// The window in front, if it is the game's (docs/topics/controls.md "The game's window").
 pub fn our_window() -> Option<Hwnd> {
-    // SAFETY: plain queries; a null window gives process 0.
-    unsafe {
-        let hwnd = GetForegroundWindow();
-        let mut owner = 0u32;
-        GetWindowThreadProcessId(hwnd, &mut owner);
-        (!hwnd.is_null() && owner == GetCurrentProcessId()).then_some(hwnd)
-    }
+    larp_loader::game_window::in_front()
 }
 
 /// [`our_window`], while the title may have the input: nothing else of ours holds it.

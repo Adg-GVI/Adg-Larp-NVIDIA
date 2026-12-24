@@ -355,6 +355,7 @@ pub(crate) fn on() -> bool {
 /// first thing it makes again: what is asked is taken from here on.
 pub fn resetting() {
     crate::slotfree::frame_reset();
+    crate::windowwatch::frame_reset(); // CGBJ C3OPEN
     let asked = asked_for();
     let was = TAKEN.swap(asked, Relaxed);
     if was != asked {
@@ -1150,6 +1151,12 @@ pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8
         max_upscale = format_args!("{}x{}", ctx.max_upscale[0], ctx.max_upscale[1]),
         "upscaler: the title made its FidelityFX context"
     );
+    // CGBJ C3OPEN: XeSS frame generation's swap chain is made for these, behind the loading picture.
+    crate::dlssfg::inputs_named(
+        ctx.flags & FFX_DEPTH_INVERTED != 0,
+        ctx.flags & FFX_MV_JITTERED != 0,
+        ctx.flags & FFX_DISPLAY_RESOLUTION_MV != 0,
+    );
     // SAFETY: the title's slot for the context.
     unsafe { context.write(Box::into_raw(Box::new(ctx)).cast()) };
     code
@@ -1640,23 +1647,19 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             EVALUATED.fetch_add(1, Relaxed);
             RESETS.fetch_add(u64::from(reset), Relaxed);
             code = FFX_OK;
-            // CGBJ C3DLSS5: DLSS 5 on DLSS's picture, where it is asked for.
-            crate::dlss5::record(
+            // CGBJ C3DLSS5: DLSS 5, behind the title's tone mapping, takes these.
+            crate::dlss5::given(
                 list,
-                state,
                 &crate::dlss5::Taken {
-                    picture: out,
                     depth,
                     vectors,
-                    exposure,
                     inputs: if ctx.flags & FFX_DISPLAY_RESOLUTION_MV != 0 { upscale } else { render },
+                    output: upscale,
                     vectors_scale: [
                         if scale[0] == 0.0 { 1.0 } else { scale[0] },
                         if scale[1] == 0.0 { 1.0 } else { scale[1] },
                     ],
-                    pre_exposure,
                     reset,
-                    hdr: ctx.flags & FFX_HDR != 0,
                     depth_inverted: ctx.flags & FFX_DEPTH_INVERTED != 0,
                 },
             );

@@ -21,6 +21,7 @@
 //! On a card that is not Intel's it generates one frame to each (2x): what the
 //! library says ([`most`]) is what is offered.
 
+use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
@@ -435,9 +436,6 @@ pub(crate) fn cool() {
 
 /// The swap chain is XeSS-FG's now ([`Chain`]): latency calls go to XeLL.
 static LIVE: AtomicBool = AtomicBool::new(false);
-/// The last frame number given out before that: frames up to it were begun
-/// with Reflex, and XeLL is told nothing of them.
-static FIRST: AtomicU64 = AtomicU64::new(0);
 /// The live context, for the calls of the present thread.
 static CONTEXT: Mutex<Option<Context>> = Mutex::new(None);
 /// Whether frames are generated now, as last told ([`enable`]); and the count
@@ -456,9 +454,38 @@ pub(crate) fn live_flags() -> Option<u32> {
     live().then(|| LIVE_FLAGS.load(Relaxed))
 }
 
-/// XeLL has seen `frame` from its beginning.
-pub(crate) fn seen(frame: u64) -> bool {
-    frame > FIRST.load(Relaxed)
+/// CGBJ C3XELL (docs/topics/xess-frame-generation.md "Numbers"): the frames'
+/// numbers for XeLL and XeSS-FG, which want each one above the last: XeLL
+/// refuses a sleep with another ("Sleep() called for frame: 36821 but expected
+/// frame: 36815"), and XeSS-FG generates nothing to its present. `crate::reflex`'s
+/// numbers leave gaps: a present of no game tick takes one too (the render
+/// thread's own drawing, as on the loading screens), and a
+/// present out of order moves the counter on. So a tick's frame is given the
+/// next number here, at XeLL's sleep before it.
+struct Ids {
+    last: u32,
+    /// The latest frames slept for, oldest first, each with its number.
+    slept: VecDeque<(u64, u32)>,
+}
+static IDS: Mutex<Ids> = Mutex::new(Ids { last: 0, slept: VecDeque::new() });
+
+/// More than the frames between a tick's sleep and its present's end
+/// (`crate::reflex` `IN_FLIGHT`).
+const SLEPT_KEPT: usize = 16;
+
+/// XeLL's number of `frame`, of a tick it slept before. None for one begun
+/// with Reflex, and for a present of no tick: both libraries are told nothing
+/// of those.
+pub(crate) fn id(frame: u64) -> Option<u32> {
+    held(&IDS).slept.iter().rev().find(|(of, _)| *of == frame).map(|&(_, id)| id)
+}
+
+/// Whether the frame presented with this number is the next after the last one
+/// asked for. A tick that builds no frame leaves a gap, over which XeSS-FG
+/// generates nothing ("too few frames") unless it is told to start anew.
+pub(crate) fn follows(id: u32) -> bool {
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    LAST.swap(id, Relaxed).wrapping_add(1) == id
 }
 
 /// XeSS-FG's swap chain of the host's window. The caller lets go of the proxy
@@ -532,7 +559,6 @@ impl Chain {
         ENABLED.store(false, Relaxed);
         COUNT.store(0, Relaxed);
         *held(&CONTEXT) = Some(context);
-        FIRST.store(crate::reflex::last_number(), Relaxed);
         LIVE_FLAGS.store(flags, Relaxed);
         LIVE.store(true, Relaxed);
         crate::reflex::hand_over();
@@ -617,7 +643,7 @@ pub(crate) struct Tag<'a> {
 /// Gives the frame's textures: copied on `list`, an open list that runs on the
 /// queue before the frame's Present.
 pub(crate) fn tag(
-    frame: u64,
+    id: u32,
     list: &ID3D12GraphicsCommandList,
     depth: Tag,
     vectors: Tag,
@@ -635,22 +661,22 @@ pub(crate) fn tag(
         };
         // SAFETY: the live context, an open list and a live texture.
         call("xefgSwapChainD3D12TagFrameResource", |api, c| unsafe {
-            (api.fg_tag)(c, list.as_raw(), frame as u32, &data)
+            (api.fg_tag)(c, list.as_raw(), id, &data)
         })?;
     }
     Ok(())
 }
 
 /// The frame's camera and scales.
-pub(crate) fn constants(frame: u64, constants: &Constants) -> Result<(), String> {
+pub(crate) fn constants(id: u32, constants: &Constants) -> Result<(), String> {
     // SAFETY: the live context and a structure alive for the call.
-    call("xefgSwapChainTagFrameConstants", |api, c| unsafe { (api.fg_constants)(c, frame as u32, constants) })
+    call("xefgSwapChainTagFrameConstants", |api, c| unsafe { (api.fg_constants)(c, id, constants) })
 }
 
-/// The next Present is `frame`'s.
-pub(crate) fn present_id(frame: u64) -> Result<(), String> {
+/// The next Present is that of the frame with this number ([`id`]).
+pub(crate) fn present_id(id: u32) -> Result<(), String> {
     // SAFETY: the live context.
-    call("xefgSwapChainSetPresentId", |api, c| unsafe { (api.fg_present_id)(c, frame as u32) })
+    call("xefgSwapChainSetPresentId", |api, c| unsafe { (api.fg_present_id)(c, id) })
 }
 
 /// What the last Present did.
@@ -665,29 +691,53 @@ pub(crate) fn status() -> Option<Status> {
     (result >= 0).then_some(status)
 }
 
-/// XeLL's sleep before the simulation of `frame` (its first call for it).
+/// XeLL's calls since the last line: sleeps before a game tick, and calls of
+/// any kind it refused.
+static SLEEPS: AtomicU64 = AtomicU64::new(0);
+static REFUSED: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn take_counts() -> (u64, u64) {
+    (SLEEPS.swap(0, Relaxed), REFUSED.swap(0, Relaxed))
+}
+
+/// XeLL's sleep before the simulation of `frame` (its first call for it),
+/// which gives the frame its number ([`id`]). One thread sleeps, the title's
+/// update thread.
 pub(crate) fn sleep(frame: u64) -> bool {
     let (Ok(api), Some(Ok(latency))) = (api(), LATENCY.get()) else { return false };
+    let id = {
+        let mut ids = held(&IDS);
+        ids.last += 1;
+        ids.last
+    };
+    SLEEPS.fetch_add(1, Relaxed);
     // SAFETY: XeLL's context, which lives as long as the process.
-    taken("xellSleep", unsafe { (api.ll_sleep)(*latency as Handle, frame as u32) })
+    let slept = taken("xellSleep", unsafe { (api.ll_sleep)(*latency as Handle, id) });
+    if slept {
+        let mut ids = held(&IDS);
+        if ids.slept.len() == SLEPT_KEPT {
+            ids.slept.pop_front();
+        }
+        ids.slept.push_back((frame, id));
+    }
+    slept
 }
 
 /// A latency marker (`xell_latency_marker_type_t`: 0 simulation start .. 5
-/// present end, Reflex's numbers) for `frame`. One XeLL did not see begin is
-/// left out.
+/// present end, Reflex's numbers) for `frame`. One XeLL did not sleep before
+/// is left out ([`id`]).
 pub(crate) fn marker(kind: u32, frame: u64) -> bool {
-    if !seen(frame) {
-        return true;
-    }
+    let Some(id) = id(frame) else { return true };
     let (Ok(api), Some(Ok(latency))) = (api(), LATENCY.get()) else { return false };
     // SAFETY: as [`sleep`].
-    taken("xellAddMarkerData", unsafe { (api.ll_marker)(*latency as Handle, frame as u32, kind) })
+    taken("xellAddMarkerData", unsafe { (api.ll_marker)(*latency as Handle, id, kind) })
 }
 
 /// Whether XeLL took a call; each kind of refusal is said once (all are
-/// counted in `crate::reflex`'s line).
+/// counted: [`take_counts`]).
 fn taken(call: &'static str, result: i32) -> bool {
     if result < 0 {
+        REFUSED.fetch_add(1, Relaxed);
         static SAID: Mutex<Vec<(&'static str, i32)>> = Mutex::new(Vec::new());
         let mut said = held(&SAID);
         if !said.contains(&(call, result)) {

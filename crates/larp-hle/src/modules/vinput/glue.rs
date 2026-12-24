@@ -110,15 +110,11 @@ pub(crate) mod menu {
         taken
     }
 
-    /// The mouse's buttons down, as virtual keys (for binding one), with a
-    /// window of ours in front only (a click elsewhere binds nothing).
+    /// The mouse's buttons down, as virtual keys (for binding one), with the
+    /// game's window in front only (a click elsewhere binds nothing).
     fn mouse_buttons() -> Vec<u8> {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
-        let mut process = 0;
-        // SAFETY: plain queries; a null window gives process 0.
-        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut process) };
-        if process != std::process::id() {
+        if larp_loader::game_window::in_front().is_none() {
             return Vec::new();
         }
         [0x01u8, 0x02, 0x04, 0x05, 0x06]

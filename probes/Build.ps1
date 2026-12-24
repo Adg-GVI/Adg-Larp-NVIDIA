@@ -16,7 +16,10 @@
 # -Fast (C3LMB): the release exe with link-time optimisation over everything, one codegen unit and the instructions
 # of x86-64-v3 (AVX2, which the title itself needs): slower to build, for the play build and for judging frames. With
 # E:\CGBJ-deps\pgo\larp.profdata there, laid out by what that run went through (docs/topics/lmb-ports.md "Built from a
-# profile"; functions changed since are built as without it).
+# profile"; functions changed since are built as without it). Both kinds are built with --target and the same features: a
+# crate's id holds them, and the profile knows a function by its crate's id (C3V9: until 2026-12-22 -Fast had no --target
+# and got nothing of the profile, without a word). pgo_ids.py says after each such build which crates the profile knows.
+# The exe goes to <TargetDir>\release as ever.
 # -Collect: the build that gathers such a profile, slow to run, into <TargetDir>\x86_64-pc-windows-msvc\release. Fly it, then
 # probes\Build.ps1 -Merge makes the profile of what it wrote.
 # -ProfileData: another file than that for -Merge and -Fast, for a line whose code is not main's yet.
@@ -66,18 +69,34 @@ try {
     $env:CARGO_PROFILE_RELEASE_LTO = 'fat'
     $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
     $guided = if ($Collect) { "-C profile-generate=$raw" } elseif (Test-Path $profdata) { "-C profile-use=$profdata" }
+    # (--cfg larp_pgo and not a feature: a feature would change the crate's id.)
+    if ($Collect) { $guided += ' --cfg larp_pgo' }
     $env:RUSTFLAGS = ($env:RUSTFLAGS, '-C target-cpu=x86-64-v3', $guided | Where-Object { $_ }) -join ' '
   }
+  $triple = 'x86_64-pc-windows-msvc'
   $sw = [Diagnostics.Stopwatch]::StartNew()
   # @(...) keeps one argument an array: a lone string would splat character by character.
   $kind = @(if ($Diag) { '--profile', 'diag', '--features', 'diagnostics' }
             elseif ($Capture) { '--profile', 'capture', '--features', 'capture' }
             # (With --target the flags stay off the build scripts, which would write profiles of their own.)
-            elseif ($Collect) { '--release', '--features', 'pgo', '--target', 'x86_64-pc-windows-msvc' }
+            elseif ($Collect -or $Fast) { '--release', '--target', $triple }
             else { '--release' })
   & cargo build @kind -p larp --target-dir $TargetDir 2>&1 |
     Select-String -Pattern '^error|Finished|could not compile|without the Z-ROX mod menu|the trainer''s build' | Select-Object -Last 12
   $code = $LASTEXITCODE
+  if ($Fast -and -not $Diag -and -not $Capture -and $code -eq 0) {
+    # Where the play build, the benchmark and the package look for it.
+    New-Item -ItemType Directory -Force "$TargetDir\release" | Out-Null
+    # (A plain build's exe there is a hard link to cargo's own in deps: written over, cargo would take ours for it.)
+    try {
+      Remove-Item "$TargetDir\release\larp.exe", "$TargetDir\release\larp.pdb" -ErrorAction SilentlyContinue
+      Copy-Item "$TargetDir\$triple\release\larp.exe", "$TargetDir\$triple\release\larp.pdb" "$TargetDir\release" -ErrorAction Stop
+    } catch { Write-Host "not copied to $TargetDir\release: $_"; $code = 4 }
+    if (Test-Path $profdata) {
+      & python (Join-Path $PSScriptRoot 'pgo_ids.py') $profdata "$TargetDir\$triple\release"
+      if ($LASTEXITCODE -ne 0) { Write-Host "THE PROFILE DOES NOT KNOW ALL OF THIS BUILD: collect again (-Collect, a flight, -Merge)" }
+    }
+  }
   $head = (git -C $repo log --oneline -1 | Out-String).Trim()
   Write-Host ("build exit {0} in {1:N0} s at {2}" -f $code, $sw.Elapsed.TotalSeconds, $head.Substring(0, [Math]::Min(8, $head.Length)))
 } finally {

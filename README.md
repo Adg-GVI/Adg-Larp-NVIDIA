@@ -65,9 +65,15 @@ named on each line.
 - F10 picture settings: display resolution, window mode (borderless by default), native render
   (DLAA), render resolution.
 - HDR10 output (off by default).
+- The lamps' ray-traced shadows work at every level (F10 > Untested > Ray-traced local shadows, with Apply and restart; Low, the game's
+  own, is the default). Above Low they came in squares; Medium and Ultra are checked in the game
+  ([lamp-shadows.md](docs/topics/lamp-shadows.md)).
 - Console profile: Series X (default) or Series S. Each console's back-buffer budget is sized to
   the output.
-- DLSS 5 through NGX (card tested). Frame generation switches on only once frames are steady.
+- DLSS 5 through NGX (off by default; needs an RTX 50 card, DLSS as the upscaler and NVIDIA's runtime, which you add). It works on the
+  finished, tone-mapped picture before the game's interface, for 3.3 ms of the card's time at 3440x1440 on an RTX 5090. With HDR10 it
+  is tested on the card only, not in the game.
+- Frame generation switches on only once frames are steady.
 - Frame generation by DLSS, FSR or Intel XeSS (F10 > Picture > Frame generator; XeSS makes 2x on
   cards not Intel's).
 - The picture is held to the card's even beat on a present queue of its own: frames change on
@@ -103,6 +109,12 @@ named on each line.
 - Later starts wait at the menu only for what still has to be compiled. Stored pipelines load behind
   the loading screen; the bar says "Loading" instead of "Compiling".
 - After an update of the graphics driver the menu compiles them again, instead of play stuttering.
+- NVIDIA's driver keeps code of its own for each set of shaders, by the exe's folder, and a set it has none of could hold the picture at
+  its first use. In play larp now makes one pipeline of each such set ahead, two at a time: about a minute at a later start, about an
+  hour once after larp.exe came into a new folder with an old cache (25.3 ms a frame instead of 24.4 meanwhile). In a test start that
+  loaded none of the pipelines earlier play had used, 320 of 691 first uses waited over 0.1 s, the longest 3.4 s; with most sets made
+  (8,284 of 9,406) none of 168 did. It stops with under 25 GB free on the cache's or the driver's disk.
+  `LARP_PIPELINES_AHEAD=0` leaves it out; `=12`, standing at the menu, does a new folder in about 5 minutes.
 - Stored pipelines keep their texture samplers from start to start. Before, some starts loaded them with
   others, which broke the sun's shadows. The first start with this change compiles about 4,000 of them
   once more (10 minutes on the PC it was measured on).
@@ -111,26 +123,34 @@ named on each line.
 - From two sibling forks of larp, [bandaid](https://github.com/dasidk/bandaid) and [vodka](https://github.com/skuza-oss/vodka)
   (GPL-3.0-or-later), and our own: 17 changes that leave the picture as it is. Measured in one spot of the city on the PC
   above, 4.2 +- 1.3 ms less of 52.5 ms a frame.
+- Seven speedups of vodka 0.9 on top, on by default ([v9-ports.md](docs/topics/v9-ports.md)): in the same spot 1.1 +- 1.0 ms less of
+  46.3 ms a frame, and the 99th percentile 66 ms instead of 72. A second run, with downtown too: 1.0 +- 2.4 ms less, 66 ms instead of 71.
 
 **Smoothness and stability** ([core3-sixty.md](docs/topics/core3-sixty.md), [card-memory.md](docs/topics/card-memory.md))
 - Game time: a frame over 66.7 ms no longer slows the world.
 - The frame toward 60 fps:
   - long recording items deferred, and copy-queue runs sorted;
-  - the title's job workers kept below its recording threads;
+  - the title's job workers no longer above its recording threads;
   - the XMA decoder visits only enabled contexts.
 - Card memory:
   - kept mip textures capped at 768 MiB;
   - the alias pool shared on every card;
-  - retired objects dropped on a thread that never blocks the frame (VRAM about 9-10 GB, was
-    11-17).
+  - retired objects dropped on a thread that never blocks the frame (VRAM about 10-13 GB on a 32 GB
+    card).
 - Hitches and hangs:
   - pipeline misses load their siblings, and drawn pipelines are kept;
   - the title's entity-map lookup no longer spins until its watchdog;
-  - the trainer's memory checks no longer cause a hitch every 1.5 s.
+  - the trainer's memory checks no longer cause a hitch every 1.5 s;
+  - a freeze for good, at the world's start or in play, is fixed: the game's recording threads could all wait for work none had begun;
+  - larp's own console window no longer holds frames for 0.3-0.6 s or catches the mouse: where Windows counts it as larp's (a double click
+    on Windows 10) the game runs in a process of its own beside it, and a start from a terminal no longer hands the front back to it;
+  - with XeSS, making its swap chain no longer costs a long frame (about 0.7 s) as the world starts: it is made behind the loading picture.
 - Errors fixed from their causes (runs read for every WARN and ERROR):
   - presents wait for the title's CPU gate;
   - frame generation is kept fed;
-  - buffers taken under a window of title memory are judged correctly.
+  - buffers taken under a window of title memory are judged correctly;
+  - a change of the picture's size in play leaves no more buffer errors;
+  - with XeSS, Intel's XeLL no longer refuses frames after a death.
 - Lessons of cores 1-2 ported behind switches, with counters: mesh records through the clamp,
   XOR texture layouts, tile-mapping journals.
 
@@ -139,7 +159,8 @@ named on each line.
 - On a card with 20 GB or more DLSS renders two thirds of each side by default (`upscaler_mode = default`; Quality, model M), the
   textures at the level the game asks for at that size, read 16 times along slanted surfaces. Elsewhere it stays at half. Model M
   keeps the road's grain while the camera moves, where K, NVIDIA's default for Quality and DLAA, smears it.
-- `probes\Build.ps1 -Fast` builds the exe laid out by a profile of a real flight (`-Collect`, then `-Merge`).
+- `probes\Build.ps1 -Fast` builds the exe laid out by a profile of a real flight (`-Collect`, then `-Merge`). It ends by
+  saying which of our crates the profile knows: after a new dependency or feature one may need a new flight.
 - The game's limits for its streamed textures were the console's. They now follow the card and the PC's memory: up to 16 GB,
   with at least 4 GB of the card left free, and down again by itself when the card fills.
 - Textures in use are no longer thrown out while there is room, and the samplers take the game's own sharper level bias.
@@ -171,7 +192,9 @@ named on each line.
   - Set cash / Clear cash;
   - Never wanted only clears stars, so mission prompts stay;
   - the saves follow "Play as";
-  - Teleport > Benchmark spots.
+  - Teleport > Benchmark spots;
+  - Freeze time gives way when the game sets an hour of its own (a scene, a mission) and is back 10-13 s after it; from the start it
+    holds the hour you saved. Tried with set hours, not yet with a real scene.
 
 **The benchmark** ([benchmark.md](docs/topics/benchmark.md), [benchmark-flight.md](docs/topics/benchmark-flight.md), [benchmark-world.md](docs/topics/benchmark-world.md))
 - Built in (`mods/benchmark`): it needs no mod menu.
@@ -214,7 +237,7 @@ You need:
 - an NVIDIA GeForce RTX card with a current driver;
 - the [Visual C++ 2015-2022 Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe),
   which most PCs already have;
-- about 15 GB free for the cache;
+- about 20 GB free for the cache, better 30: with under 25 GB free larp makes no pipelines ahead in play;
 - your own copy of the game (`game_scarlett_master.exe` 1.0.2.1 and its folder).
 
 1. Unpack `Adg-Larp-NVIDIA-<date>-<commit>.zip` into a folder you may write to (not under
@@ -222,7 +245,7 @@ You need:
 2. Double-click `larp.exe`. At the first start a folder picker asks, in turn, for:
    - the game folder (the one holding `game_scarlett_master.exe`);
    - the data folder (saves and settings: keep it, back it up);
-   - the cache folder (compiled pipelines, shaders and game data, about 13 GB once filled).
+   - the cache folder (compiled pipelines, shaders and game data, about 17 GB after weeks of play).
 
    Cancel keeps the folder shown. The choice is saved in `larp-folders.ini` beside the exe;
    `larp.exe setup` asks again.
@@ -233,7 +256,9 @@ You need:
    fewer threads. It is one wait: nothing was left to compile in the play after it. Later starts do
    not wait there unless something new has to be compiled. The second start, or the first with a new
    larp.exe, can take a minute or two longer than the others.
-   Keep the exe's name and folder: NVIDIA's driver keeps its own shader cache by the program's path.
+   Keep the exe's name and folder, and unpack an update over the old files: NVIDIA's driver keeps its own shader cache by the
+   program's path. An update put in a new folder stands 3 to 4 minutes at the menu at its first start, and things seen for the first
+   time can stutter during about the first hour of play.
 
 In game:
 - F10: settings (ray tracing on or off among them), the benchmark and the keys;
@@ -295,6 +320,8 @@ tracing off) into `target\shader-replace-nort`, and builds the Z-ROX trainer int
 - **[bandaid](https://github.com/dasidk/bandaid)** by dasidk, **[vodka](https://github.com/skuza-oss/vodka)** by skuza-oss and
   **[larp-more-better](https://git.gtahub.st/larp-more-better/larp-more-better)**, with their contributors (GPL-3.0-or-later):
   sibling forks of larp whose frame time and picture work was ported here; each port names its source in the code.
+- The lamps' ray-traced shadows above Low: found by eipastel ([larpcity/larp PR #3096](https://github.com/larpcity/larp/pull/3096)) and
+  zeldapkmn (larp-RT), both GPL-3.0 ([lamp-shadows.md](docs/topics/lamp-shadows.md)).
 - **[XCL](https://github.com/ivall/xcl)** by ivall and its contributors (GPL-2.0-only) was read
   for how the same title behaves under another layer. No code of it is here.
 - **Z-ROX** (GPL-3.0-or-later): the trainer, its runtime and its menu (`mods/zrox/`, its own

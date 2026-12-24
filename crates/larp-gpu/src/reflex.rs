@@ -296,11 +296,6 @@ pub(crate) fn take_back() {
     }
 }
 
-/// CGBJ C3XEFG: the last frame number given out.
-pub(crate) fn last_number() -> u64 {
-    LAST.load(Relaxed)
-}
-
 /// NVAPI's one export, which takes a function's number and returns the
 /// function or null.
 pub(crate) type Query = unsafe extern "C" fn(u32) -> *mut c_void;
@@ -522,7 +517,15 @@ pub(crate) fn present_begin() -> u64 {
     let (submitted, ticked) = submitting().current.take().unwrap_or_else(|| (number(), false));
     if ticked { &OF_A_TICK } else { &OF_THEIR_OWN }.fetch_add(1, Relaxed);
     mark(api, submitted, Kind::SubmitEnd);
-    let frame = after_the_last(submitted);
+    let frame = match api {
+        // CGBJ C3XELL: its numbers are its own (`crate::xess::id`), in the
+        // ticks' order: one put in this frame's place would have none there.
+        Backend::Xell => {
+            PRESENTED.fetch_max(submitted, Relaxed);
+            submitted
+        }
+        _ => after_the_last(submitted),
+    };
     mark(api, frame, Kind::PresentStart);
     PRESENTING.store(frame, Relaxed);
     frame
@@ -626,6 +629,10 @@ pub(crate) fn line() {
     );
 }
 
+/// Tests that take numbers, one at a time: the counters are the process's.
+#[cfg(test)]
+pub(crate) static NUMBERING: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     /// CGBJ C3ERRORS: a present's number never goes back: a lower or equal
@@ -633,6 +640,7 @@ mod tests {
     /// otherwise: "Out of order frame").
     #[test]
     fn a_present_number_never_goes_back() {
+        let _one = super::NUMBERING.lock().unwrap_or_else(super::PoisonError::into_inner);
         let first = super::after_the_last(super::number() + 10);
         let renumbered = super::RENUMBERED.load(super::Relaxed);
         let lower = super::after_the_last(first - 3);

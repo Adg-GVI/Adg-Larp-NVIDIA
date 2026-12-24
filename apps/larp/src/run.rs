@@ -222,6 +222,7 @@ pub fn run(
     // CGBJ C3BV: more pages for the per-frame ring, the mix buffers zeroed in the caches (docs/topics/bv-ports.md).
     larp_hle::bvpatch::frame_ring(&hash, image.base());
     larp_hle::bvpatch::audio_zero(&hash, image.base());
+    larp_hle::bvpatch::frame_batches(&hash, image.base()); // CGBJ C3V9
     // SAFETY: the mapped title image; no title code runs yet.
     unsafe { larp_hle::water_order::install(&hash, image.base(), image.info().size_of_image as usize) };
     crate::gtaplus::install(&hash, image.base()); // CGBJ C3OWNED

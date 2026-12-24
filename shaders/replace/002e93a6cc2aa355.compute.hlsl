@@ -22,6 +22,8 @@
 //   fields, owner match and stride) and a heap slot past
 // the title's area, which is not traced.
 // The walk's scratch registers that reach code after X keep their root-skip values (at the walk).
+// CGBJ C3LAMP: the atlas's byte is written and read through lamp_atlas.hlsli (the visibility above, the history below and
+// inverted), as every program of the path does; docs/topics/lamp-shadows.md "The atlas's byte".
 static uint _4179;
 static bool _18858;
 
@@ -46,6 +48,7 @@ struct SPIRV_Cross_Input
 
 groupshared uint _79[640];
 
+#include "lamp_atlas.hlsli"
 #include "trace_shadow_rays.hlsli"
 
 uint spvPackHalf2x16(float2 value)
@@ -3790,11 +3793,9 @@ void comp_main()
                         uint _15947 = _15945 ? (1u + _15929) : _15929;
                         uint _15951 = (_15906 <= (_15945 ? (_15944 - _15906) : _15944)) ? (1u + _15947) : _15947;
                         uint _15961 = asuint(heap_tex2d(min(asuint(asfloat(_54.Load<uint>((min((((_108 + 224u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 999999u)).Load(int3(uint2((((_15719 ^ 4u) + 4u) * (_15907 - (_15951 * _15906))) + (7u & _15803), (_15951 << 3u) + _15843), 0u)).x);
-                        float _15966 = float((63u & _15961) & 255u);
-                        precise float _15967 = 0.01587301678955554962158203125f * _15966;
-                        float _15970 = (_15966 == 0.0f) ? 0.0f : _15967;
-                        precise float _15974 = _15970 * _15970;
-                        _18930 = asuint(float(((_15961 >> 6u) & 3u) & 255u));
+                        float _15970 = lamp_atlas_visibility(_15961);
+                        precise float _15974 = _15970;
+                        _18930 = asuint(float(lamp_atlas_history(_15961)));
                         _18931 = asuint((_15970 == 0.0f) ? 0.0f : _15974);
                     }
                     else
@@ -4077,12 +4078,10 @@ void comp_main()
                         uint _16695 = _16693 ? (1u + _16677) : _16677;
                         uint _16699 = (_16654 <= (_16693 ? (_16692 - _16654) : _16692)) ? (1u + _16695) : _16695;
                         uint _16709 = asuint(heap_tex2d(min(asuint(asfloat(_54.Load<uint>((min((((_108 + 224u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 999999u)).Load(int3(uint2((((_16470 ^ 4u) + 4u) * (_16655 - (_16699 * _16654))) + (7u & _16558), (_16699 << 3u) + _16597), 0u)).x);
-                        float _16714 = float((63u & _16709) & 255u);
-                        precise float _16715 = 0.01587301678955554962158203125f * _16714;
-                        float _16717 = (_16714 == 0.0f) ? 0.0f : _16715;
-                        precise float _16721 = _16717 * _16717;
+                        float _16717 = lamp_atlas_visibility(_16709);
+                        precise float _16721 = _16717;
                         _18928 = asuint((_16717 == 0.0f) ? 0.0f : _16721);
-                        _18929 = asuint(float(((_16709 >> 6u) & 3u) & 255u));
+                        _18929 = asuint(float(lamp_atlas_history(_16709)));
                     }
                     else
                     {
@@ -4368,7 +4367,7 @@ void comp_main()
                     }
                     _17705 = _18925;
                 }
-                uint4 _17706 = WaveActiveBallot(_17684);
+                uint4 _17706 = _17685; // (the ballot the reservation above was made by)
                 uint _17707 = _17706.x;
                 uint _17709 = WaveReadLaneAt(_17705, firstbitlow(_17707));
                 uint _17718 = _17709 + countbits(_17707 & ((WaveGetLaneIndex() >= 32u) ? 4294967295u : ((1u << (WaveGetLaneIndex() & 31u)) - 1u)));
@@ -4415,11 +4414,12 @@ void comp_main()
                             }
                             _17768 = _18924;
                         }
-                        uint4 _17769 = WaveActiveBallot(_17749);
+                        // (The slot is counted from _17750, the ballot the reservation was made by, not from a second one: dxc
+                        // moves an equal ballot into both arms of the branch above, where the reserving lane sees itself alone.)
                         if (!_17723)
                         {
                             uint _17780 = min(asuint(asfloat(_54.Load<uint>((min((((_108 + 416u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 999999u);
-                            uint _17796 = min(((WaveReadLaneFirst(_17768) + countbits(_17769.x & ((WaveGetLaneIndex() >= 32u) ? 4294967295u : ((1u << (WaveGetLaneIndex() & 31u)) - 1u)))) * 12u), 2147483584u) >> 2u;
+                            uint _17796 = min(((WaveReadLaneFirst(_17768) + countbits(_17750.x & ((WaveGetLaneIndex() >= 32u) ? 4294967295u : ((1u << (WaveGetLaneIndex() & 31u)) - 1u)))) * 12u), 2147483584u) >> 2u;
                             heap_uav_raw(_17780).Store<uint>(shifted(_17780, _17796 * 4 + 0), (_17672 | _17671) | _17665);
                             heap_uav_raw(_17780).Store<uint>(shifted(_17780, (_17796 + 1u) * 4 + 0), _17666);
                             heap_uav_raw(_17780).Store<uint>(shifted(_17780, (_17796 + 2u) * 4 + 0), 0u);
@@ -4461,7 +4461,7 @@ void comp_main()
             uint _17948 = (_17912 <= WaveReadLaneFirst(_17940 ? (_17939 - _17912) : _17939)) ? (_17942 + 1u) : _17942;
             uint _17951 = (_17948 << 3u) + _196;
             uint _17954 = (((4u & (~(_134 << 2u))) + 4u) * (_17895 - (_17948 * _17912))) + _347;
-            float _17955 = asfloat((((3u < _17890) ? 3u : _17890) << 6u) | uint(mad(63.0f, sqrt((_17872 == 0.0f) ? 0.0f : _17880), 0.5f)));
+            float _17955 = asfloat(lamp_atlas_byte((_17872 == 0.0f) ? 0.0f : _17880, _17890));
             heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_17877 >> 2u) * 4 + 0))), 999999u))[uint2(_17954, _17951)] = _17955.xxxx;
             heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_17887 >> 2u) * 4 + 0))), 999999u))[uint2(_17954, _17951)] = _17955.xxxx;
         }
@@ -4483,7 +4483,7 @@ void comp_main()
             uint _18037 = (_18000 <= WaveReadLaneFirst(_18029 ? (_18028 - _18000) : _18028)) ? (_18031 + 1u) : _18031;
             uint _18040 = (_18037 << 3u) + _196;
             uint _18043 = (((4u & (~(_134 << 2u))) + 4u) * (_17895 - (_18037 * _18000))) + (1u | _347);
-            float _18044 = asfloat((((3u < _17983) ? 3u : _17983) << 6u) | uint(mad(63.0f, sqrt((_17976 == 0.0f) ? 0.0f : _17978), 0.5f)));
+            float _18044 = asfloat(lamp_atlas_byte((_17976 == 0.0f) ? 0.0f : _17978, _17983));
             heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_17877 >> 2u) * 4 + 0))), 999999u))[uint2(_18043, _18040)] = _18044.xxxx;
             heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_17887 >> 2u) * 4 + 0))), 999999u))[uint2(_18043, _18040)] = _18044.xxxx;
         }

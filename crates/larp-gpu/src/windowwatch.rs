@@ -10,10 +10,11 @@
 //!   and the process's visible top-level windows then.
 //! - A thread of ours (`larp-window-watch`, below normal priority: never raised) sends the window
 //!   `WM_NULL` every 2 s with a 1 s timeout (`SMTO_ABORTIFHUNG | SMTO_BLOCK`): the first that is
-//!   not answered says how long the window has not answered, `IsHungAppWindow`, and the thread's
+//!   not answered says how long the window has not answered it, `IsHungAppWindow`, and the thread's
 //!   stack (`crate::sixty::stack_text`: stopped only to read its registers and copy its stack,
-//!   unwound from the copy); the first answer after says how long it was out. Episodes past
-//!   [`SAID_MOST`] are counted only. Every 30 s ([`line`]) the counts since the start.
+//!   unwound from the copy); from then it is asked every 0.1 s, and the first answer says how long
+//!   it was out, counted from that first ask (CGBJ C3OPEN). Episodes past [`SAID_MOST`] are counted
+//!   only. Every 30 s ([`line`]) the counts since the start.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -28,6 +29,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 /// How often the window is asked, and how long an ask waits.
 const EVERY: Duration = Duration::from_secs(2);
 const WAIT_MS: u32 = 1000;
+/// CGBJ C3OPEN: how soon it is asked again while it does not answer: an episode ends when it does.
+const AGAIN: Duration = Duration::from_millis(100);
 /// `SMTO_BLOCK | SMTO_ABORTIFHUNG`.
 const FLAGS: SEND_MESSAGE_TIMEOUT_FLAGS = SEND_MESSAGE_TIMEOUT_FLAGS(1 | 2);
 /// Episodes said with their lines; later ones are counted only.
@@ -45,8 +48,27 @@ const UNANSWERED: usize = 1;
 const EPISODES: usize = 2;
 const OUT_MS: usize = 3;
 const LONGEST_MS: usize = 4;
-/// When the current episode's window last answered (none: it answers).
+/// When the current episode's first unanswered ask was sent (none: the window answers).
 static OUT_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// CGBJ C3OPEN: the frame (`crate::frame::current`) the title's last frame reset began in, or [`NO_RESET`].
+static RESET_IN: AtomicU64 = AtomicU64::new(NO_RESET);
+const NO_RESET: u64 = u64::MAX;
+/// What an episode's WARN adds while the title's frame reset is on ([`reset_on`]).
+const IN_RESET: &str = "; during the title's frame reset, asked for by a changed setting";
+
+/// The title's frame reset begins (`crate::dlss::resetting`), on the title's Render thread, which owns the window and
+/// handles no message until the reset is through. Only a request a changed setting raised starts one (FUN_142473560
+/// runs the reset's callbacks where `g_frame_reset_request` is set, and clears it).
+pub(crate) fn frame_reset() {
+    RESET_IN.store(crate::frame::current(), Relaxed);
+}
+
+/// Whether the reset begun in frame `begun` is on in frame `now`: in that frame and the next, which is long as well (the
+/// user's play: 1809 ms, then 404 ms). No longer, or a later silence would be put down to it.
+fn reset_on(begun: u64, now: u64) -> bool {
+    begun != NO_RESET && now < begun + 2
+}
 
 /// A top-level window: its handle, its thread, its class, whether it is visible.
 struct Window {
@@ -120,12 +142,12 @@ pub(crate) fn shown(hwnd: HWND, ours: bool) {
     }
 }
 
-/// The first line of an episode: how long the window has not answered and what its thread is.
+/// The first line of an episode: how long the window has not answered the ask and what its thread is.
 fn out_text(seconds: f64, thread: u32, creator: u32, hung: bool, stack: Option<&str>) -> String {
     let whose = if thread == creator { "the thread that made the swap chain" } else { "not the thread that made the swap chain" };
     let stack = stack.map_or_else(|| "not read".to_owned(), str::to_owned);
     format!(
-        "window: its thread has not answered for {seconds:.1} s (thread {thread}, {whose} ({creator}); IsHungAppWindow \
+        "window: its thread has not answered an ask for {seconds:.1} s (thread {thread}, {whose} ({creator}); IsHungAppWindow \
          {hung}; its stack: {stack})"
     )
 }
@@ -135,56 +157,70 @@ fn back_text(seconds: f64, thread: u32) -> String {
     format!("window: its thread answers again after {seconds:.1} s without an answer (thread {thread})")
 }
 
-/// The watch: every [`EVERY`], `WM_NULL` to the shown window.
+/// `WM_NULL` to `hwnd`: when it was sent, and whether it was answered within [`WAIT_MS`].
+fn ask(hwnd: HWND) -> (Instant, bool) {
+    let asked_at = Instant::now();
+    let mut result = 0usize;
+    // SAFETY: a message to a window of this process (a stale handle fails); `result` is ours.
+    let answered = unsafe { SendMessageTimeoutW(hwnd, WM_NULL, WPARAM(0), LPARAM(0), FLAGS, WAIT_MS, Some(&mut result)) }.0 != 0;
+    (asked_at, answered)
+}
+
+/// CGBJ C3OPEN: takes an ask, sent at `asked_at` and over at `now`, into the episode under way (`out`: when its first
+/// unanswered ask was sent; an answer ends it). How long the window had not answered by `now`; `None`: it was not out. Counted
+/// from that ask, not from the last answer, which lies up to [`EVERY`] before it: a thread silent for just over 1 s read
+/// "3.0 s", and no episode less than 5.0 s.
+fn out_for(out: &mut Option<Instant>, asked_at: Instant, now: Instant, answered: bool) -> Option<Duration> {
+    let since = if answered { out.take() } else { Some(*out.get_or_insert(asked_at)) };
+    since.map(|since| now.duration_since(since))
+}
+
+/// The watch: every [`EVERY`], `WM_NULL` to the shown window (every [`AGAIN`] while it does not answer).
 fn watch() {
     use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
     // SAFETY: our own thread, lowered (never raised).
     let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
-    let mut answered_at = Instant::now();
     // CGBJ C3NORT errors77-check: whether the episode under way is the title's park, and whether
     // Windows' hung verdict in it was said; our parent read here, not first on the present thread.
     let (mut parked, mut hung_said) = (false, false);
     let _ = parent_process();
+    // Whether an episode is under way.
+    let mut was_out = false;
     loop {
-        std::thread::sleep(EVERY);
+        std::thread::sleep(if was_out { AGAIN } else { EVERY });
         let Some(hwnd) = crate::host::shown_window() else { continue };
-        let mut result = 0usize;
-        // SAFETY: a message to a window of this process (a stale handle fails); `result` is ours.
-        let answered = unsafe { SendMessageTimeoutW(hwnd, WM_NULL, WPARAM(0), LPARAM(0), FLAGS, WAIT_MS, Some(&mut result)) }.0 != 0;
-        let now = Instant::now();
+        let (asked_at, answered) = ask(hwnd);
         COUNTS[ASKS].fetch_add(1, Relaxed);
-        let mut out = OUT_SINCE.lock().unwrap_or_else(|e| e.into_inner());
+        let silent = out_for(&mut OUT_SINCE.lock().unwrap_or_else(|e| e.into_inner()), asked_at, Instant::now(), answered);
+        let begins = !was_out;
+        was_out = !answered;
         if answered {
-            if let Some(since) = out.take() {
-                let ms = now.duration_since(since).as_millis() as u64;
+            if let Some(silent) = silent {
+                let ms = silent.as_millis() as u64;
                 COUNTS[OUT_MS].fetch_add(ms, Relaxed);
                 COUNTS[LONGEST_MS].fetch_max(ms, Relaxed);
                 if COUNTS[EPISODES].load(Relaxed) <= SAID_MOST {
                     tracing::info!("{}", back_text(ms as f64 / 1000.0, describe(hwnd).0));
                 }
             }
-            answered_at = now;
             continue;
         }
         COUNTS[UNANSWERED].fetch_add(1, Relaxed);
-        if out.is_some() {
-            drop(out);
+        let seconds = silent.unwrap_or_default().as_secs_f64();
+        if !begins {
             // CGBJ C3NORT errors77-check: a park that lasts until Windows counts the window hung (no
             // message for 5 s: its "Not Responding" ghost) is a fault the user sees: a WARN, once.
             // SAFETY: a plain query of a window of this process.
             if parked && !hung_said && unsafe { IsHungAppWindow(hwnd) }.as_bool() {
                 hung_said = true;
                 tracing::warn!(
-                    "window: Windows counts it hung (IsHungAppWindow) in the title's park of its window thread, {:.1} s \
-                     without an answer",
-                    now.duration_since(answered_at).as_secs_f64()
+                    "window: Windows counts it hung (IsHungAppWindow) in the title's park of its window thread, {seconds:.1} s \
+                     without an answer"
                 );
             }
             continue;
         }
         (parked, hung_said) = (false, false);
-        *out = Some(answered_at);
-        drop(out);
         let episode = COUNTS[EPISODES].fetch_add(1, Relaxed) + 1;
         if episode > SAID_MOST {
             continue;
@@ -193,14 +229,17 @@ fn watch() {
         // SAFETY: a plain query of a window of this process.
         let hung = unsafe { IsHungAppWindow(hwnd) }.as_bool();
         let stack = (thread != 0).then(|| crate::sixty::stack_text(thread, FRAMES)).flatten();
-        let text = out_text(now.duration_since(answered_at).as_secs_f64(), thread, CREATOR.load(Relaxed), hung, stack.as_deref());
+        let text = out_text(seconds, thread, CREATOR.load(Relaxed), hung, stack.as_deref());
         // CGBJ C3NORT errors77: the title parks its window thread on purpose (see [`TITLE_PARK`]);
         // errors77-check: not where Windows already counts the window hung ([`told_as_park`]).
         (parked, hung_said) = (stack.as_deref().is_some_and(title_parked), hung);
         if told_as_park(parked, hung) {
             tracing::info!("{text}; {PARKED}");
         } else {
-            tracing::warn!("{text}");
+            // CGBJ C3OPEN: a WARN in the title's frame reset too, said as such: how the reset's 1.5-3.2 s divide, and
+            // how much of them is ours, is not known.
+            let reset = if reset_on(RESET_IN.load(Relaxed), crate::frame::current()) { IN_RESET } else { "" };
+            tracing::warn!("{text}{reset}");
         }
     }
 }
@@ -319,7 +358,8 @@ pub(crate) fn line() {
         longest_s = format_args!("{:.1}", c[LONGEST_MS] as f64 / 1000.0),
         out_now_s = format_args!("{:.1}", out_now.unwrap_or(0.0)),
         answers_now = out_now.is_none(),
-        "window watch since the start (CGBJ C3NORT): WM_NULL to the picture's window every 2 s, 1 s each"
+        "window watch since the start (CGBJ C3NORT): WM_NULL to the picture's window every 2 s, 1 s each (every 0.1 s \
+         while it does not answer)"
     );
 }
 
@@ -329,7 +369,7 @@ pub(crate) fn line() {
 /// the presents are composed by the desktop). The window's rect against its monitor's, the
 /// foreground window, and the visible, uncloaked windows above ours in z-order that overlap it
 /// (each: its process's file, class, topmost, rect), at most [`OVER_MOST`].
-pub(crate) fn over_ours() -> String {
+pub fn over_ours() -> String {
     match crate::host::shown_window() {
         Some(ours) => over(ours),
         None => "no picture window yet".to_owned(),
@@ -643,7 +683,7 @@ mod tests {
         let t = out_text(4.04, 7, 7, true, Some("title+0x1234 <- win32u+0x10"));
         assert_eq!(
             t,
-            "window: its thread has not answered for 4.0 s (thread 7, the thread that made the swap chain (7); \
+            "window: its thread has not answered an ask for 4.0 s (thread 7, the thread that made the swap chain (7); \
              IsHungAppWindow true; its stack: title+0x1234 <- win32u+0x10)"
         );
         let t = out_text(2.0, 7, 9, false, None);
@@ -651,15 +691,39 @@ mod tests {
         assert_eq!(back_text(12.25, 7), "window: its thread answers again after 12.2 s without an answer (thread 7)");
     }
 
+    /// CGBJ C3OPEN: an episode's seconds count from its first unanswered ask, not from the last answer before it.
+    #[test]
+    fn an_episode_counts_from_its_unanswered_ask() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let ms = |d: Option<Duration>| d.map(|d| d.as_millis());
+        let mut out = None;
+        // Answered at 0 s; silent when asked at 2 s, for 1.8 s: 1.0 s at the first line, 1.8 s at its end.
+        assert_eq!(ms(out_for(&mut out, at(0), at(1), true)), None);
+        assert_eq!(ms(out_for(&mut out, at(2_000), at(3_000), false)), Some(1_000));
+        assert_eq!(ms(out_for(&mut out, at(3_100), at(3_800), true)), Some(1_800));
+        assert_eq!(ms(out_for(&mut out, at(5_800), at(5_801), true)), None, "the episode is over");
+    }
+
+    /// CGBJ C3OPEN: the title's frame reset is on in its frame and the next, not before one and not after.
+    #[test]
+    fn a_frame_reset_is_on_for_two_frames() {
+        assert!(!reset_on(NO_RESET, 0) && !reset_on(NO_RESET, 21_270));
+        assert_eq!([21_270, 21_271, 21_272].map(|now| reset_on(21_270, now)), [true, true, false]);
+    }
+
     /// A window of the test's own, pumped by a thread of its own, is named with its thread and
-    /// class, among the process's visible windows, and answers `WM_NULL`.
+    /// class, among the process's visible windows, and answers `WM_NULL`; CGBJ C3OPEN: silent for
+    /// 1.8 s, it is out for that long.
     #[test]
     fn a_pumped_window_is_named_and_answers() {
         use windows::Win32::UI::WindowsAndMessaging::{
             CW_USEDEFAULT, CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, MSG, PostQuitMessage,
             WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
         };
+        const SILENT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
         let (tx, rx) = std::sync::mpsc::channel();
+        let (silent_tx, silent_rx) = std::sync::mpsc::channel();
         let pump = std::thread::spawn(move || {
             // SAFETY: a window of the system's static class on this thread, pumped here until it quits.
             unsafe {
@@ -681,6 +745,10 @@ mod tests {
                 tx.send((hwnd.0 as usize, windows::Win32::System::Threading::GetCurrentThreadId())).unwrap();
                 let mut msg = MSG::default();
                 while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    if msg.message == SILENT {
+                        silent_tx.send(()).unwrap();
+                        std::thread::sleep(Duration::from_millis(1_800));
+                    }
                     if msg.message == windows::Win32::UI::WindowsAndMessaging::WM_APP {
                         let _ = DestroyWindow(hwnd);
                         PostQuitMessage(0);
@@ -694,11 +762,21 @@ mod tests {
         assert_eq!(found, thread);
         assert_eq!(class.to_ascii_lowercase(), "static");
         assert!(visible_windows().iter().any(|w| w.hwnd == hwnd && w.thread == thread));
-        let mut result = 0usize;
-        // SAFETY: a message to the test's own window.
-        let answered =
-            unsafe { SendMessageTimeoutW(HWND(hwnd as *mut _), WM_NULL, WPARAM(0), LPARAM(0), FLAGS, WAIT_MS, Some(&mut result)) };
-        assert_ne!(answered.0, 0, "the pumped window answers");
+        assert!(ask(HWND(hwnd as *mut _)).1, "the pumped window answers");
+        // SAFETY: a message to the test's own thread.
+        unsafe { windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW(thread, SILENT, WPARAM(0), LPARAM(0)) }
+            .expect("posted");
+        silent_rx.recv().unwrap();
+        let mut out = None;
+        let silent = loop {
+            let (asked_at, answered) = ask(HWND(hwnd as *mut _));
+            let silent = out_for(&mut out, asked_at, Instant::now(), answered);
+            if answered {
+                break silent;
+            }
+            std::thread::sleep(AGAIN);
+        };
+        assert!(silent.is_some_and(|d| (1.6..2.4).contains(&d.as_secs_f64())), "{silent:?}");
         // SAFETY: a message to the test's own thread's window.
         unsafe {
             windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW(

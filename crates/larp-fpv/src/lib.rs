@@ -87,24 +87,21 @@ pub(crate) mod platform_input {
     use windows_sys::Win32::Foundation::{POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos};
 
     pub fn set_overlay_focus(_open: bool) {}
     pub fn set_aim_mode(_aiming: bool) {}
     pub fn keep_overlay_blocked() {}
 
-    /// The cursor in the picture, the left button, the wheel; `None` while another program is in
-    /// front.
+    /// The cursor in the picture, the left button, the wheel; `None` while the game's window is not
+    /// in front (docs/topics/controls.md "The game's window").
     pub fn pointer_state(width: f32, height: f32) -> Option<(f32, f32, bool, i32)> {
         let mut p = POINT { x: 0, y: 0 };
         let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        let window = larp_loader::game_window::in_front()?;
         // SAFETY: plain queries into our own structures.
         unsafe {
-            let window = GetForegroundWindow();
-            let mut process = 0;
-            GetWindowThreadProcessId(window, &mut process);
-            if process != std::process::id()
-                || GetCursorPos(&mut p) == 0
+            if GetCursorPos(&mut p) == 0
                 || ScreenToClient(window, &mut p) == 0
                 || GetClientRect(window, &mut r) == 0
                 || r.right <= 1

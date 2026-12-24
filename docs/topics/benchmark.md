@@ -174,8 +174,8 @@ present). runlog: `present_ms`, `under_floor_pct`, `at_floor_pct`, `front_pct`, 
 The user saw it in the runs' window (2026-12-05: the start video and loading screens under 30
 fps), and check4's loading windows sat at it (26 fps, `at_floor_pct` 60-70, `front_pct` 0;
 benchab5's ran at 100-130). The test: `VICTORY_WINDOW_FRONT=1` (unattended runs) brings the
-window to the front once; if the floor is the background's, `front_pct` goes to ~100 and
-`at_floor_pct` in the loading windows to ~0.
+window to the front once; if the floor is the background's, `front_pct` goes to ~100. It asks for
+the game's own window ([workflow.md](workflow.md) "The window watch").
 
 ## Real and clean
 
@@ -221,9 +221,9 @@ tools; its input and F10 page: [core3-additions.md](core3-additions.md) "Benchma
 - **From the game:** F10, page Benchmark: All, or the spots and phases picked and the passes (the
   plan text the flight reads), *Deterministic world* (`clean`, benchmark-world.md), a small panel with the
   run's, each spot's and each phase's frame rate and the CSV at the end. Any number of runs a session, one after another: each request has its own number
-  (`VICTORY_BENCH_RUN`), its own files and its own result; the flight waits for the next number
-  after each run. With the mod menu linked too, a run asked for later in a session flies with its switches as
-  they are (a run asked for at start restores none), so compare runs of one kind. No shots
+  (`VICTORY_BENCH_RUN`), its own files and its own result; the flight waits for the next number after
+  each run, and larp clears `VICTORY_BENCH` at its end. With the mod menu linked too, a run asked for later in a session
+  flies with its switches as they are (a run asked for at start restores none), so compare runs of one kind. No shots
   (Run-Bench `-Shots` takes them).
   - **Not before the game's first-time setup** (`larp-hle` `bench.rs` `setup_done`): the menu refuses until
     a story save (`SARC<slot>`) and the settings profile are on disk (`xgamesave::played`), or play has begun

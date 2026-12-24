@@ -27,7 +27,7 @@
   python probes\\runlog.py windows <tag> [lead]        a bench whose cuts change every 5 s (Run-Bench -Cuts -Windows):
                                                        the states compared at the same places, with their error (C3READY)
   python probes\\runlog.py tail <tag> [--after S]        the longest frames: what they have above the median frame (C3LMB)
-  python probes\\runlog.py dropit <tag> [name]         the ports' lines (`c3dropit <name>:`, `c3bv <name>:`), medians per bench pass
+  python probes\\runlog.py dropit <tag> [name]         the ports' lines (`c3dropit <name>:`, `c3bv <name>:`, `c3v9 <name>:`), medians per bench pass
   python probes\\runlog.py sixty-passes <tag>           a bench with one cuts state a pass (Run-Bench -Cuts):
                                                        per-segment deltas against pass 1's state, noise floor
   python probes\\runlog.py pacing <tag>                 a bench's present intervals per pass and phase: median,
@@ -60,11 +60,13 @@ LOGS = os.path.join(os.path.dirname(HERE), "Logs")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 STAMP = re.compile(r"^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?Z\s+(\w+)\s+(\S+?):?\s(.*)$")
 NUM = r"([\d.]+)"
-# (C3BENCH) Core 3's frame line and presents line (larp-gpu host.rs, every 5 s).
+# (C3BENCH) Core 3's frame line and presents line (larp-gpu host.rs, every 5 s). (C3OPEN: the calls left out as
+# LARP_SKIP_PIPELINES asks, apart from the drops: optional, older lines have no such figure.)
 LARP_FRAME = re.compile(
     NUM + r" fps, " + NUM + r" ms/frame \(" + NUM + r" ms preparing: copies " + NUM + r" ms " + NUM + r" MB; " + NUM
     + r" ms on the GPU; " + NUM + r" ms copying back " + NUM + r" MB\), " + NUM + r" draws/frame; dropped per frame: " + NUM
-    + r" without a host pipeline \((\d+) being made\), " + NUM + r" indirect executions")
+    + r" without a host pipeline \((\d+) being made\), " + NUM + r" indirect executions"
+    + r"(?:, " + NUM + r" more left out as asked)?")
 LARP_PRESENTS = re.compile(
     r"over (\d+) frames: shortest " + NUM + r" ms, median " + NUM + r", 95th percentile " + NUM + r", 99th " + NUM
     + r", longest " + NUM + r"; change from one to the next: median " + NUM + r" ms, 95th percentile " + NUM + r", largest " + NUM)
@@ -460,7 +462,7 @@ METRICS = [
     # (C3BENCH: core 3's (larp's) lines, every 5 s: the frame line (larp-gpu host.rs) and the times
     # between the swap chain's presents (frame generation's included).)
     ("larp", " ms/frame (", LARP_FRAME, ["fps", "frame_ms", "prep_ms", "copy_ms", "copy_mb", "gpu_ms", "back_ms", "back_mb",
-                                         "draws", "dropped", "being_made", "indirect"]),
+                                         "draws", "dropped", "being_made", "indirect", "left_out"]),
     ("presents", "times between presents over ", LARP_PRESENTS, ["pr_n", "pr_min", "pr_med", "pr_p95", "pr_p99", "pr_max",
                                                                  "pr_chg_med", "pr_chg_p95", "pr_chg_max"]),
 ]
@@ -2105,7 +2107,7 @@ def series(tag: str, after: int | None = None) -> str:
     w, recs = run.world(after)
     cols = ["fps", "frame_med", "frame_mean", "p95", "p99", "longest", "over33",
             # (C3BENCH) core 3's frame line and the swap chain's presents
-            "frame_ms", "prep_ms", "gpu_ms", "draws", "dropped", "being_made", "pr_med", "pr_p95", "pr_p99", "pr_max", "pr_chg_med",
+            "frame_ms", "prep_ms", "gpu_ms", "draws", "dropped", "being_made", "indirect", "left_out", "pr_med", "pr_p95", "pr_p99", "pr_max", "pr_chg_med",
             # (C2PACE) the even pacer: on, target, held a picture; the pictures' and the title's presents' flips and changes
             "pace_on", "pace_target_ms", "pace_pic_hold_ms", "pic_flips_pct", "pic_change_ms", "out_flips_pct", "out_change_ms", "in_change_ms",
             # (C2PACE round 3) the host's Present a frame, the 30 fps floor, our window in front, independent flip
@@ -3522,7 +3524,7 @@ def dropit(tag: str, only: str | None = None) -> str:
         if m:
             passes.append((t, int(m.group(1)), m.group(2)))
             continue
-        m = re.search(r"c3(?:dropit |bv )?([a-z]+): (.*)", msg)
+        m = re.search(r"c3(?:dropit |bv |v9 )?([a-z]+): (.*)", msg)
         if not m or (only and m.group(1) != only):
             continue
         name, rest = m.group(1), m.group(2)

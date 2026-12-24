@@ -75,68 +75,65 @@ fn no_crash_dialog() {
     tracing::info!(wer_set_flags = wer, "crash dialog: off (VICTORY_NO_CRASH_DIALOG=1)");
 }
 
-/// Our first visible top-level window brought to the front: a process started from behind may not
-/// take the foreground itself, so this thread's input is joined to the foreground thread's for the
-/// call. Tried once a second for up to two minutes (the window shows after the pipeline load
-/// starts), until it is in front; once per run (core 2's `lifecycle.rs` to_front).
+/// The game's window brought to the front: tried once a second for up to two minutes (the window
+/// shows after the pipeline load starts), until it is in front; once per run (core 2's
+/// `lifecycle.rs` to_front).
 fn to_front() {
     std::thread::Builder::new()
         .name("window front".into())
         .spawn(|| {
-            use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
-            use windows_sys::Win32::UI::WindowsAndMessaging as wm;
-            for tries in 1..=120 {
+            let mut tries = 0u32;
+            for seconds in 1..=120 {
                 std::thread::sleep(Duration::from_secs(1));
-                let Some(hwnd) = our_window() else { continue };
-                // SAFETY: a window of this process (a stale handle just fails); the threads'
-                // input is joined only for the call.
-                let front = unsafe {
-                    let fg = wm::GetForegroundWindow();
-                    if fg == hwnd {
-                        true
-                    } else {
-                        let fg_thread = if fg.is_null() { 0 } else { wm::GetWindowThreadProcessId(fg, std::ptr::null_mut()) };
-                        let me = GetCurrentThreadId();
-                        let joined = fg_thread != 0 && fg_thread != me && AttachThreadInput(me, fg_thread, 1) != 0;
-                        wm::BringWindowToTop(hwnd);
-                        wm::SetForegroundWindow(hwnd);
-                        if joined {
-                            AttachThreadInput(me, fg_thread, 0);
-                        }
-                        wm::GetForegroundWindow() == hwnd
-                    }
-                };
+                let Some((hwnd, front)) = front_try() else { continue };
+                tries += 1;
                 if front {
-                    tracing::info!(tries, "window: in front (VICTORY_WINDOW_FRONT=0 leaves it)");
+                    tracing::info!(
+                        tries,
+                        seconds,
+                        hwnd = format_args!("{:#x}", hwnd as usize),
+                        "window: in front (VICTORY_WINDOW_FRONT=0 leaves it)"
+                    );
                     return;
                 }
             }
-            tracing::warn!("window: not in front after 120 tries");
+            // With no try the game showed no window in that time.
+            tracing::warn!(tries, windows = %larp_gpu::over_ours(), "window: not in front after two minutes");
         })
         .map_err(|e| tracing::warn!("window: the front thread did not start: {e}"))
         .ok();
 }
 
-/// A visible top-level window of this process.
-fn our_window() -> Option<windows_sys::Win32::Foundation::HWND> {
-    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+/// One try: the window asked to the front and whether it is there after; `None` before the game
+/// shows one. A process started from behind may not take the foreground itself, so this thread's
+/// input is joined to the foreground thread's for the call.
+///
+/// CGBJ C3FRONT2: the game's window ([`larp_gpu::title_window`]), never the first visible one of the
+/// process. Windows gives a program started from a terminal the terminal's `PseudoConsoleWindow`
+/// too; asked to the front, that one hands it to the terminal, so each try took the focus from the
+/// game and none ended it (run c3playcheck: 37 frames of ~310 ms, one a try;
+/// docs/topics/workflow.md "The window watch").
+fn front_try() -> Option<(windows_sys::Win32::Foundation::HWND, bool)> {
+    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows_sys::Win32::UI::WindowsAndMessaging as wm;
-    unsafe extern "system" fn visit(hwnd: HWND, found: LPARAM) -> i32 {
-        let mut process = 0;
-        // SAFETY: a window handle from the enumeration; `found` is ours.
-        unsafe {
-            wm::GetWindowThreadProcessId(hwnd, &mut process);
-            if process == std::process::id() && wm::IsWindowVisible(hwnd) != 0 {
-                *(found as *mut usize) = hwnd as usize;
-                return 0;
+    let hwnd = larp_gpu::title_window()?.0;
+    // SAFETY: a window of this process (a stale handle just fails); the threads' input is joined
+    // only for the call.
+    let front = unsafe {
+        let fg = wm::GetForegroundWindow();
+        if fg != hwnd {
+            let fg_thread = if fg.is_null() { 0 } else { wm::GetWindowThreadProcessId(fg, std::ptr::null_mut()) };
+            let me = GetCurrentThreadId();
+            let joined = fg_thread != 0 && fg_thread != me && AttachThreadInput(me, fg_thread, 1) != 0;
+            wm::BringWindowToTop(hwnd);
+            wm::SetForegroundWindow(hwnd);
+            if joined {
+                AttachThreadInput(me, fg_thread, 0);
             }
         }
-        1
-    }
-    let mut found = 0usize;
-    // SAFETY: the callback only writes `found`, which outlives the call.
-    unsafe { wm::EnumWindows(Some(visit), &raw mut found as LPARAM) };
-    (found != 0).then_some(found as HWND)
+        wm::GetForegroundWindow() == hwnd
+    };
+    Some((hwnd, front))
 }
 
 /// The game's own first-time setup (its agreements and settings screens) is over: play began in this
@@ -742,6 +739,109 @@ mod tests {
         none.all = false;
         assert!(none.plan().is_err(), "nothing picked");
         assert_eq!(pick_rows(&Pick::new()).len(), Pick::ROWS);
+    }
+
+    /// A window class of a console's name in this program; both tests below make windows of one.
+    fn console_class(name: windows_sys::core::PCWSTR) {
+        use windows_sys::Win32::Foundation::{ERROR_CLASS_ALREADY_EXISTS, GetLastError};
+        use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+        // SAFETY: the class lives as long as the process.
+        unsafe {
+            let class = wm::WNDCLASSW { lpfnWndProc: Some(wm::DefWindowProcW), lpszClassName: name, ..std::mem::zeroed() };
+            assert!(wm::RegisterClassW(&class) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS);
+        }
+    }
+
+    /// CGBJ C3OPEN: the game's window is one the title made, or larp's own in its place; the console
+    /// larp was started in counts as this process's window too and is not (docs/topics/controls.md
+    /// "The game's window").
+    #[test]
+    fn only_a_window_the_title_made_is_the_game_s() {
+        use larp_loader::game_window::{FALLBACK_MARK, is_game_window};
+        use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+        use windows_sys::w;
+        let null = std::ptr::null_mut();
+        // Never shown: the test below looks at this process's visible windows.
+        let (ex, style) = (wm::WS_EX_TOOLWINDOW, wm::WS_POPUP);
+        // SAFETY: windows of this thread, destroyed here.
+        unsafe {
+            for class in [w!("ConsoleWindowClass"), w!("PseudoConsoleWindow")] {
+                console_class(class);
+                let console = wm::CreateWindowExW(ex, class, w!("console"), style, 40, 40, 64, 64, null, null, null, std::ptr::null());
+                assert!(!console.is_null());
+                let mut process = 0;
+                wm::GetWindowThreadProcessId(console, &mut process);
+                assert_eq!(process, std::process::id(), "it counts as ours");
+                assert!(!is_game_window(console));
+                wm::DestroyWindow(console);
+            }
+            // As the game makes it, through larp's own call.
+            let game = crate::modules::lifecycle::CreateWindowExW(
+                ex, w!("STATIC"), w!("game"), style, 40, 40, 64, 64, null, null, null, std::ptr::null(),
+            );
+            assert!(!game.is_null());
+            assert!(is_game_window(game));
+            wm::DestroyWindow(game);
+            assert!(!is_game_window(game), "gone");
+            // larp's own, by the mark `larp-gpu` gives it.
+            let own = wm::CreateWindowExW(ex, w!("STATIC"), w!("larp"), style, 40, 40, 64, 64, null, null, null, std::ptr::null());
+            assert!(!own.is_null());
+            assert!(!is_game_window(own));
+            assert_ne!(wm::SetPropW(own, FALLBACK_MARK, own), 0);
+            assert!(is_game_window(own));
+            wm::RemovePropW(own, FALLBACK_MARK);
+            wm::DestroyWindow(own);
+            assert!(!is_game_window(null));
+            assert!(!is_game_window(wm::GetShellWindow()), "another program's");
+        }
+    }
+
+    /// CGBJ C3FRONT2: with the terminal's console window of the process above the game's (run
+    /// c3playcheck), a try asks for the game's.
+    #[test]
+    fn the_front_is_asked_for_the_game_s_window_not_the_console_s() {
+        use windows_sys::Win32::Foundation::{HWND, LPARAM};
+        use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+        use windows_sys::w;
+        unsafe extern "system" fn first(hwnd: HWND, found: LPARAM) -> i32 {
+            let mut process = 0;
+            // SAFETY: a window handle from the enumeration; `found` is the test's.
+            unsafe {
+                wm::GetWindowThreadProcessId(hwnd, &mut process);
+                if process == std::process::id() && wm::IsWindowVisible(hwnd) != 0 {
+                    *(found as *mut usize) = hwnd as usize;
+                    return 0;
+                }
+            }
+            1
+        }
+        let null = std::ptr::null_mut();
+        let (ex, style) = (wm::WS_EX_TOOLWINDOW, wm::WS_POPUP | wm::WS_VISIBLE);
+        let console = w!("PseudoConsoleWindow");
+        console_class(console);
+        // SAFETY: windows of this thread, destroyed here.
+        unsafe {
+            // The game's as the game makes it, through larp's own call.
+            let game = crate::modules::lifecycle::CreateWindowExW(
+                ex, w!("STATIC"), w!("game"), style, 40, 40, 64, 64, null, null, null, std::ptr::null(),
+            );
+            assert!(!game.is_null());
+            assert!(front_try().is_some_and(|(asked, _)| asked == game));
+            let above = wm::CreateWindowExW(ex, console, w!("console"), style, 40, 40, 64, 64, null, null, null, std::ptr::null());
+            assert!(!above.is_null());
+            wm::BringWindowToTop(above);
+            let mut found = 0usize;
+            wm::EnumWindows(Some(first), &raw mut found as LPARAM);
+            let asked = front_try();
+            let in_front = wm::GetForegroundWindow();
+            wm::DestroyWindow(above);
+            wm::DestroyWindow(game);
+            assert_eq!(found, above as usize, "the console's window is the first of the process");
+            let (asked, front) = asked.expect("a try");
+            assert_eq!(asked, game, "the game's window is asked");
+            assert_ne!(in_front, above);
+            assert_eq!(front, in_front == game);
+        }
     }
 
     #[test]

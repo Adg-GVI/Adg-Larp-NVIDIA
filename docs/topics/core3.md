@@ -64,9 +64,9 @@ Where every file lives: [workflow.md](workflow.md) "Where things live".
   the device twice (play-20261206-023701, play-20261206-031331).
 - **Runtime:**
   - the Agility SDK 620's `D3D12Core.dll` in `D3D12\` beside the exe (from PIX 2611.19);
-  - `LARP_SHADER_REPLACE` (the compiled replacements; the scripts use the author's,
-    `E:\CGBJ-deps\ref-src-20261206b\target\shader-replace`, which the play cache's pipelines
-    were made with);
+  - `LARP_SHADER_REPLACE` (the compiled replacements; the scripts use their own checkout's
+    `target\shader-replace`, which the larp-gpu build writes: until C3LAMP, 2026-12-23, the
+    author's compiled set of 2026-12-06, so one changed since did not run);
   - `LARP_DLSS_PATH` and `LARP_STREAMLINE_DIR` (`E:\CGBJ-deps\streamline-v2.14.16\bin\x64`);
   - `LARP_GAME_DIR` (`E:\GTA 6`), `LARP_CACHE_DIR` (`E:\CGBJ\Cache`), `LARP_DATA_DIR`
     (`E:\CGBJ\Data`, the user's saves and settings).

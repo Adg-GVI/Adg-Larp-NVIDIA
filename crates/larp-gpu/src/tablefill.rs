@@ -25,8 +25,15 @@
 //! ([`Described`]); the lists made from a description are `crate::draw`'s
 //! (`State::table_lists`), which drops a draw that reads a table nothing
 //! described: there is no derivation from title memory to fall back on.
+//!
+//! CGBJ C3OPEN (docs/topics/card-memory.md "Views of released buffers in the
+//! persistent tables"): no index names an entry of a persistent table, so the
+//! pass over the views that shaders pick by index leaves them out
+//! ([`persistent_slots`]); what they still hold of released buffers is
+//! counted ([`stale`]).
 
 use std::cell::Cell;
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
@@ -188,6 +195,7 @@ pub fn persistent_tables(array: usize, count: usize, made: usize, layout_at: usi
     for (slot, value) in OBJECTS.iter().zip([array, count, made, layout_at, table_at]) {
         slot.store(value, Relaxed);
     }
+    crate::threadset::each_step(census);
 }
 
 /// One persistent table.
@@ -261,6 +269,125 @@ fn persistent() -> Option<&'static Persistent> {
         p.high
     );
     Some(p)
+}
+
+/// CGBJ C3OPEN (docs/topics/card-memory.md "Views of released buffers in
+/// the persistent tables"): the slots of `heap` from the first persistent
+/// table's first one to the last table's end; none before the title has
+/// made them, or if they lie in another heap. The title carves this region
+/// off behind its view pool (0x145CABE50) and allocates nothing else in it
+/// (0x14156C1C0), and an index it gives a shader is the number of a view's
+/// own pool slot (0x144DA1480): none names an entry of a table.
+pub(crate) fn persistent_slots(heap: &crate::descriptor::Heap) -> Option<Range<u32>> {
+    let p = persistent()?;
+    Some(heap.index(p.low)?..heap.index(p.high.checked_sub(32)?)? + 1)
+}
+
+/// CGBJ C3OPEN: entries of the persistent tables that `crate::draw`'s heap
+/// pass had named to it and left out, since the start.
+pub(crate) static LEFT_OUT: AtomicU64 = AtomicU64::new(0);
+
+/// CGBJ C3OPEN: a heap pass left out `slots` (in order, not empty), entries
+/// of the persistent tables at the slots `tables` ([`persistent_slots`]).
+/// Said at the first and at each doubling of their count.
+pub(crate) fn left_out(slots: &[u32], tables: &Range<u32>) {
+    let n = slots.len() as u64;
+    let before = LEFT_OUT.fetch_add(n, Relaxed);
+    let total = before + n;
+    if before == 0 || total.ilog2() > before.ilog2() {
+        tracing::info!(
+            slots = n,
+            lowest = slots.first().copied(),
+            highest = slots.last().copied(),
+            tables = format_args!("{}..{}", tables.start, tables.end),
+            total,
+            frame = crate::frame::current(),
+            "buffer views picked by index: entries of the title's persistent tables left out (no index names one; a \
+             draw that binds a table readies what it reads of it) (said at each doubling)"
+        );
+    }
+}
+
+/// CGBJ C3OPEN: what the persistent tables' entries hold ([`stale`]).
+#[derive(Default)]
+pub(crate) struct Stale {
+    /// Entries that hold a view of a placed buffer.
+    pub(crate) views: u64,
+    /// Of them, those whose bytes no registered buffer holds: views of a
+    /// buffer let go (`crate::regions::LetGone`), and views that meet a
+    /// buffer the GPU owns, which an ask for them would have read title
+    /// memory in (`crate::regions::window_over_taken`).
+    pub(crate) released: u64,
+    pub(crate) over_taken: u64,
+    /// Up to 4 of them in words.
+    pub(crate) named: Vec<String>,
+}
+
+/// CGBJ C3OPEN: a look at every entry of the persistent tables (some
+/// 14,000). None before anything asked for the tables. A placed view's
+/// record holds the view whole (of memory below 1 TB, as the title's is), so
+/// the look takes no lock the title's threads write views under; the let-gos
+/// are copied once, and the table of buffers is asked once for each range.
+pub(crate) fn stale() -> Option<Stale> {
+    let p = PERSISTENT.get()?;
+    // (The title's heap lives.)
+    let first = crate::descriptor::slot_at(p.low)?;
+    let mut found = Stale::default();
+    let mut views: Vec<(u64, u64, u32)> = Vec::new();
+    for handle in p.tables.iter().flat_map(|t| (t.start..t.end).step_by(32)) {
+        let Some((i, generation)) = crate::descriptor::view_record(handle) else { continue };
+        if crate::descriptor::placed_address(i, generation).is_none() {
+            continue;
+        }
+        let view = crate::descriptor::view_of_record(i, generation);
+        if let Some((at, len)) = view.as_ref().and_then(crate::descriptor::host::buffer_range)
+            && len > 0
+        {
+            views.push((at, at.saturating_add(len), first + ((handle - p.low) / 32) as u32));
+        }
+    }
+    found.views = views.len() as u64;
+    views.sort_unstable();
+    let gone = crate::regions::LetGone::now();
+    for same in views.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
+        let (at, end, slot) = same[0];
+        // The title describes a buffer's view with its size rounded up to
+        // 16 bytes (`crate::descriptor::host::buffer_extent`).
+        let least = end.saturating_sub(15).max(at + 1) as usize;
+        if crate::shadow::held(at, least as u64) {
+            continue;
+        }
+        let released = gone.held(at as usize, least);
+        let over_taken = crate::regions::touches_taken(at as usize, (end - at) as usize);
+        found.released += if released { same.len() as u64 } else { 0 };
+        found.over_taken += if over_taken { same.len() as u64 } else { 0 };
+        if (released || over_taken) && found.named.len() < 4 {
+            let after = crate::regions::asked_after_let_go(at as usize, least, crate::regions::let_gos())
+                .unwrap_or_else(|| "no let-go of it kept".to_owned());
+            let over = if over_taken { ", over a buffer the GPU owns" } else { "" };
+            found.named.push(format!("slot {slot}: {at:#x}+{:#x} {after}{over}", end - at));
+        }
+    }
+    Some(found)
+}
+
+/// CGBJ C3OPEN: the line of [`stale`], every 5 s on the thread of the
+/// reports (`crate::threadset`): with `released` above 0 the run had what
+/// the heap pass's leaving out ([`left_out`]) is for.
+fn census() {
+    let started = std::time::Instant::now();
+    let Some(found) = stale() else { return };
+    tracing::info!(
+        views = found.views,
+        released = found.released,
+        over_taken = found.over_taken,
+        left_out = LEFT_OUT.load(Relaxed),
+        frame = crate::frame::current(),
+        us = started.elapsed().as_micros() as u64,
+        named = %found.named.join("; "),
+        "persistent tables: entries that hold views of placed buffers, and of them those of buffers let go and those \
+         over a buffer the GPU owns (every 5 s)"
+    );
 }
 
 /// The count of writes into persistent table `i` so far.

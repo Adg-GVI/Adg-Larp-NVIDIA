@@ -183,6 +183,14 @@ frames (`mods/trainer/src/probe.rs`; the GPU side: [core2-textures.md](core2-tex
   weather); a script camera at FOV 60, no blend, moved at once to each next view. (code probe.rs)
 - `VICTORY_PROBE_CAR=<x>,<y>` (C3FPV, on its own): once play has begun the player is put on the ground
   there and in a new car, free to drive by `VICTORY_KEYS`. (code probe.rs `register_car`)
+- `VICTORY_PROBE_DO=<s>:<step>[/<s>:<step>...]` (C3XELL, on its own or with the views): the test hook's
+  steps (`mods/trainer/src/testhook.rs`) at seconds after the trainer's start, the save's load; no file
+  is read or written, and like the views it leaves the player's saved switches alone. `70:boom 0 0 5` is an
+  explosion at the player's feet, `70:vitals` says his health, `100:select 7 1` plays Lucia,
+  `40:toggle 49 4 on` is Freeze time. Two such explosions in the house, at 30 s and 70 s, killed Jason both times
+  (c3xell2, c3xell3). (test testhook::tests)
+- A scripted run (these, the views or `VICTORY_BENCH`) writes nothing in the game's folder: neither `store.txt` nor, since
+  C3OPEN, `Z-ROX settings.txt`. `VICTORY_PROBE_RESTORE=1` puts the saved switches back in one all the same, to test that.
 - `VICTORY_PROBE_WALK=<x1,y1,z1>/<x2,y2,z2>@<s>` (C3NORT round 78): the player is placed exactly at
   point 1 (z as given, the ped's root as `position()` reads it, about 1 m over his feet: indoors
   in the house he stood at z 7.0 in run freecam1; `VICTORY_PROBE_PLAYER` is then not used), and from the
@@ -215,6 +223,45 @@ frames (`mods/trainer/src/probe.rs`; the GPU side: [core2-textures.md](core2-tex
   the water lies west.
 - **Calming the waves** (none found in the title): the wave sim (FUN_142e66800) steps by a frame
   time, with no scale or script command; core 2 froze the waves (`VICTORY_CORE2_SKIP_PROGRAMS`).
+
+## Freeze time (`freeze.rs`)
+- **The hold.** While the switch is on, a look about twice a second (0.65 s apart in the user's play) puts the clock
+  back to the held hour and sets the title's stop byte again (`0x1492e0031`). The byte stops only the clock's own minute
+  step: whatever sets an hour (scenes, missions, a save's record) goes through the setter `0x141ab9b20` all the same.
+- **Which hour.** The clock's when the switch goes on, then the last one set from the menu. At a start the saved one:
+  the restore replays the switch while the clock still reads the title's 12:00, sets the saved hour and tells the hold
+  (`clock_set`), which keeps it through the save's load.
+- **It gives way to the story** (C3OPEN). A move of 3 game minutes or more in one look (more with Fast clock on:
+  `lab_world::minutes_in`) is the game's: an hour set, or a clock run fast. The hold then stands aside and writes nothing.
+  A cutscene or the mission flag (byte `0x1498f84a8`) keeps it aside, but does not send it there. After 20 looks (10 to
+  13 s) without a scene, a mission or another such move it is back at the held hour. (test freeze::tests)
+- **Put back as ever:** a clock that only runs on and a cleared stop, in a mission too, and any hour set in the first 20
+  looks after the start, a load or a change in the menu (a save's own hour comes there). A mission that sets no hour
+  plays at the held one.
+- **What it costs.** The hold cannot tell a story from any other far set (a time skip, a script's hour with no mission
+  flag): such an hour now shows for 10 to 13 s before the held one returns, where it was gone within a second, and the
+  sun jumps twice. The same between two phases of a mission, should its flag be 0 there. A flag left at 1 keeps the hold
+  aside until it clears.
+- **The stop byte.** The game looks at bit 0 alone (`0x143013890`). Our stop is 3: bit 1 marks it as ours. Standing aside
+  takes off only a stop with the mark (`Game::let_go_of_clock`), so one the story set stays. Freeze time off, Reset
+  everything and Unload write 0, whoever set it. A script that asks (command `0xe140157f368c1995`) gets the byte as it is.
+- **The benchmark** sets its own hour and writes 0 or 1 to the same byte. While `VICTORY_BENCH` is set (read at every
+  look) the hold stands aside without a write, so the benchmark finds, and puts back, the held hour and the stop. larp
+  clears the variable when a run ends or is stopped (`larp-gpu` `benchrun.rs` `note_line`); the hold is back 20 looks on.
+- *Save current settings* stores the held hour, and the switch as on, also while the hold stands aside. The menu's row
+  stays on then and says that the game has set its own time.
+- **Log:** `freeze time: on, held at HH:MM ...`; `stands aside: the game set HH:MM (moved N min in one look)` or `stands
+  aside: a benchmark has the clock`; `back at HH:MM after N s (the clock was HH:MM)`; each with `cutscene yes|no, mission
+  flag 0|1|unknown, time programs N` (the last, the entries of the map at `[0x14856e340]`, decides nothing). Once a
+  minute `held at ..., put back N time(s), stood aside N time(s), N s`. There are as many `stands aside` as `back at`
+  lines, or one more, which a later `on` or `off` line then names (`it stood aside`).
+- **Why.** In the user's play of 2026-12-23 the hold put the clock back 119 times in 12 minutes, about 60 of them a clock
+  that ran on, the others after 07:00, 09:00, 10:00, 16:00 to 19:00 or 22:00: scenes made for those hours stood in the
+  noon sun. It also held 12:00 though 13:48 was saved. Flown with the test steps below: 18:00 and 16:00 stayed until the
+  hold was back 40 and 12 s on, put back 0 (c3open7); the saved 13:48 held from the restore on (c3open9). Not yet seen in
+  a run: a real scene with the hold aside, and the mission flag's value in a play.
+- **To drive it hands-off** (on a copy of the data, without `VICTORY_CLOCK`, whose hook refuses far moves for 30 s after
+  a load): the test steps `clock <h> <m>` and `mission 0|1`, the title's own commands, by `VICTORY_PROBE_DO` (above).
 
 ## Story state (C3STORY, C3NOGUARD)
 - `VICTORY_STORY_DUMP=<folder>`: statics at 30/60 s. Saves keep the played model; story000 +0x8e9c

@@ -461,10 +461,40 @@ pub fn clock_frozen() -> bool {
     unsafe { rd::<u8>(game_addr(g::CLOCK_PAUSED_BY_SCRIPT)) & 1 != 0 }
 }
 
+/// CGBJ C3OPEN: in the clock's stop byte, the bit the game stops its clock by, and one it does not look at,
+/// which marks the stop as ours.
+const CLOCK_STOPPED: u8 = 1;
+const CLOCK_STOP_OURS: u8 = 2;
+
+/// The stop byte that stops the clock (as ours) or lets it run, whoever stopped it.
+const fn clock_stop_byte(frozen: bool) -> u8 {
+    if frozen {
+        CLOCK_STOPPED | CLOCK_STOP_OURS
+    } else {
+        0
+    }
+}
+
+/// The stop byte without our stop: one the game or the benchmark set itself stays as it is.
+const fn without_our_clock_stop(byte: u8) -> u8 {
+    if byte & CLOCK_STOP_OURS != 0 {
+        0
+    } else {
+        byte
+    }
+}
+
 /// Stops (or restarts) the game clock.
 pub fn set_clock_frozen(frozen: bool) {
     // SAFETY: pinned by a verified site; a flag byte the game reads each frame.
-    unsafe { *(game_addr(g::CLOCK_PAUSED_BY_SCRIPT) as *mut u8) = frozen as u8 };
+    unsafe { *(game_addr(g::CLOCK_PAUSED_BY_SCRIPT) as *mut u8) = clock_stop_byte(frozen) };
+}
+
+/// Takes our stop off the game clock; a stop that is not ours stays.
+pub fn clear_our_clock_stop() {
+    let at = game_addr(g::CLOCK_PAUSED_BY_SCRIPT) as *mut u8;
+    // SAFETY: as in `set_clock_frozen`.
+    unsafe { *at = without_our_clock_stop(*at) };
 }
 
 /// The weather types the game has, by name hash, in its own order.
@@ -3743,6 +3773,22 @@ pub fn set_looped_particle_evolution(handle: u32, evo_hash: u32, value: f32) {
         return;
     }
     game_fn!(g::PTFX_LOOPED_SET_EVOLUTION, fn(u32, u32, f32))(handle, evo_hash, value);
+}
+
+#[cfg(test)]
+mod clock_stop_tests {
+    use super::{clock_stop_byte, without_our_clock_stop, CLOCK_STOPPED};
+
+    #[test]
+    fn our_stop_is_told_from_the_games() {
+        // The game looks at bit 0 alone.
+        assert_eq!(clock_stop_byte(true) & CLOCK_STOPPED, CLOCK_STOPPED);
+        assert_eq!(without_our_clock_stop(clock_stop_byte(true)), 0);
+        assert_eq!(without_our_clock_stop(CLOCK_STOPPED), CLOCK_STOPPED, "the game's own stop stays");
+        assert_eq!(without_our_clock_stop(0), 0);
+        // The benchmark leaves the 1 it wrote over our 3: Freeze time off lets the clock run all the same.
+        assert_eq!(clock_stop_byte(false), 0);
+    }
 }
 
 #[cfg(test)]

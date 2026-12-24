@@ -24,9 +24,12 @@
 # once larp runs. It needs administrator rights: Windows asks once a run (the user answers).
 # `python probes\runlog.py presentmon <Tag>` cuts it by bench segment.
 #
+# -ClassicConsole (C3OPEN): larp as the only program of a classic console window (conhost), as after a double click
+# on Windows 10: that window then counts as larp's own (probes\focusflip.py puts it in front).
+#
 #   powershell -NoProfile -File probes\Run.ps1 -Tag c3x -Exe E:\CGBJ\Work\target-c3bench\release\larp.exe -Wait 600
 param([Parameter(Mandatory = $true)][string]$Tag, [Parameter(Mandatory = $true)][string]$Exe,
-      [int]$Wait = 900, [int]$Stall = 180, [string]$Extra = '', [switch]$NoFront, [switch]$Bench, [switch]$PresentMon,
+      [int]$Wait = 900, [int]$Stall = 180, [string]$Extra = '', [switch]$NoFront, [switch]$Bench, [switch]$PresentMon, [switch]$ClassicConsole,
       [string]$Game = 'E:\GTA 6',
       [string]$CacheDir = 'E:\CGBJ\Work\cache-bench',
       [string]$DataDir = 'E:\CGBJ\Work\data-bench',
@@ -81,7 +84,7 @@ if (-not (Test-Path (Join-Path $agility 'D3D12Core.dll'))) {
 $env:LARP_GAME_DIR = $Game
 $env:LARP_CACHE_DIR = $CacheDir
 $env:LARP_DATA_DIR = $DataDir
-$env:LARP_SHADER_REPLACE = 'E:\CGBJ-deps\ref-src-20261206b\target\shader-replace'
+$env:LARP_SHADER_REPLACE = Join-Path (Split-Path $PSScriptRoot) 'target\shader-replace'
 # CGBJ C3NORT: the set without ray tracing, as this checkout's build compiled it (apps/larp/build.rs).
 $env:LARP_SHADER_REPLACE_NORT = Join-Path (Split-Path $PSScriptRoot) 'target\shader-replace-nort'
 $env:LARP_DLSS_PATH = 'E:\CGBJ-deps\streamline-v2.14.16\bin\x64'
@@ -120,8 +123,14 @@ try {
   Write-Host "launch $(Get-Date -Format s), log $log"
   # stderr (the tracing log) and stdout (the start's lines: build, mod menu, settings) apart, put
   # together at the end: stdout first, as the log's head.
-  $shell = Start-Process -FilePath $Exe -ArgumentList 'run', "`"$exeGame`"", '--execute' -WorkingDirectory (Split-Path $Exe) `
-    -RedirectStandardError $log -RedirectStandardOutput "$log.out" -PassThru
+  if ($ClassicConsole) {
+    # cmd ends at once and leaves larp the console's only program; conhost lives as long as larp.
+    $line = "cmd.exe /c start `"`" /b `"$Exe`" run `"$exeGame`" --execute 1>`"$log.out`" 2>`"$log`""
+    $shell = Start-Process -FilePath conhost.exe -ArgumentList $line -WorkingDirectory (Split-Path $Exe) -WindowStyle Normal -PassThru
+  } else {
+    $shell = Start-Process -FilePath $Exe -ArgumentList 'run', "`"$exeGame`"", '--execute' -WorkingDirectory (Split-Path $Exe) `
+      -RedirectStandardError $log -RedirectStandardOutput "$log.out" -PassThru
+  }
   $size = -1; $grewAt = Get-Date; $seen = $false
   while ($true) {
     Start-Sleep 3

@@ -180,6 +180,12 @@ fn shader_slot<'a>(handle: u64) -> Option<(&'a Heap, u32)> {
     Some((heap, heap.index(handle)?))
 }
 
+/// CGBJ C3OPEN: the number of the slot at `handle` in the shader-visible
+/// heap it lies in; none if it lies in none (`crate::tablefill`'s census).
+pub(crate) fn slot_at(handle: u64) -> Option<u32> {
+    shader_slot(handle).map(|(_, index)| index)
+}
+
 /// Makes the host descriptor for what the title wrote at `handle`, if it
 /// is in a shader-visible heap.
 fn mirror(handle: u64, by: host::By) {
@@ -1302,8 +1308,12 @@ fn write_words(handle: u64, i: u32, generation: u32, carried: Option<[u32; 5]>) 
 /// keeps what it read only if no write was under way and none finished
 /// meanwhile; else it reads again. The reader pays two loads and takes no
 /// lock; writers in a stripe count with no lock either, and the stripes
-/// are a line of memory each, so writers of slots apart do not share one
-/// (slots in a row lie in stripes in a row).
+/// are a line of memory each. CGBJ C3V9 (vodka 0.9's
+/// `LARP_DESCRIPTOR_COARSE_STRIPES`): a stripe is that of a group of eight
+/// slots ([`group`]), 4,096 of them, so that a copy of a table counts once
+/// a group and a walk over it reads one line a group; by slot (64 stripes,
+/// `LARP_RECORD_GROUPS=0`) every 64th slot of all heaps shared one, and
+/// threads that wrote apart took it from each other and from the readers.
 ///
 /// The title's own stores into records are not counted: the pool's push
 /// of a freed slot (`crate::slotfree`) stores one word, the free list's
@@ -1315,15 +1325,39 @@ fn write_words(handle: u64, i: u32, generation: u32, carried: Option<[u32; 5]>) 
 /// stores it reads the record before or after, never a mix.
 #[repr(align(128))]
 struct Stripe(std::sync::atomic::AtomicU64);
-const STRIPES: usize = 64;
+const STRIPES: usize = 4096;
 static STRIPE: [Stripe; STRIPES] = [const { Stripe(std::sync::atomic::AtomicU64::new(0)) }; STRIPES];
 /// A stripe's word: the writes under way below this, the writes done in
 /// units of it.
 const STRIPE_DONE: u64 = 1 << 16;
 
-/// The stripe of the record at `handle`: by its 32-byte slot.
+/// Whether a stripe is a group's (one answer for the run: writer and
+/// reader of a slot must name the same stripe).
+#[inline]
+pub(crate) fn grouped() -> bool {
+    static GROUPED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *GROUPED.get_or_init(|| std::env::var_os("LARP_RECORD_GROUPS").is_none_or(|v| v != "0"))
+}
+
+/// The group of the record at `handle`, whose slots share a stripe: 256
+/// bytes, or its 32-byte slot.
+#[inline]
+fn group(handle: u64, grouped: bool) -> u64 {
+    handle >> if grouped { 8 } else { 5 }
+}
+
+/// Where [`STRIPE`] has the stripe of a group: mixed with the higher bits,
+/// so that like offsets in heaps apart do not meet.
+#[inline]
+fn stripe_of(group: u64, grouped: bool) -> usize {
+    if grouped { (group ^ group >> 12 ^ group >> 24) as usize % STRIPES } else { group as usize % 64 }
+}
+
+/// The stripe of the record at `handle`.
+#[inline]
 fn stripe(handle: u64) -> &'static std::sync::atomic::AtomicU64 {
-    &STRIPE[(handle >> 5) as usize % STRIPES].0
+    let grouped = grouped();
+    &STRIPE[stripe_of(group(handle, grouped), grouped)].0
 }
 
 /// A write of the record at a handle under way ([`writing`]).
@@ -1357,6 +1391,7 @@ pub(crate) fn read_record<const N: usize>(handle: u64) -> [u32; N] {
     let stripe = stripe(handle);
     #[cfg(feature = "diagnostics")]
     let mut again = false;
+    let mut spins = 0u32;
     loop {
         let before = stripe.load(Ordering::Acquire);
         if before.is_multiple_of(STRIPE_DONE) {
@@ -1375,8 +1410,30 @@ pub(crate) fn read_record<const N: usize>(handle: u64) -> [u32; N] {
         {
             again = true;
         }
-        std::hint::spin_loop();
+        spins += 1;
+        read_waits(spins);
     }
+}
+
+/// CGBJ C3V9 (vodka 0.9's `LARP_DESC_READ_YIELD`): the `spins`-th look at a stripe in vain. A write takes some tens of
+/// nanoseconds; one still under way after 64 looks belongs to a thread the processor was taken from, which the looks
+/// keep from it where they run beside it: from there on its place is offered, and past 128 looks given up for a while.
+#[cold]
+fn read_waits(spins: u32) {
+    use crate::v09::{N, add};
+    match spins {
+        1 => add(N::RecordsAgain, 1),
+        65.. if spins.is_multiple_of(16) => {
+            add(N::RecordsYielded, 1);
+            if spins <= 128 {
+                std::thread::yield_now();
+            } else {
+                std::thread::sleep(std::time::Duration::from_micros(100));
+            }
+        }
+        _ => {}
+    }
+    std::hint::spin_loop();
 }
 
 /// The first `N` words at `handle`: at a 16-byte boundary (a slot of the
@@ -1618,6 +1675,16 @@ pub(crate) fn staged_record(handle: u64) -> Option<Record> {
     (tag == VIEW_TAG && generation >> KIND_SHIFT != CONSTANT).then_some(Record { i, generation, carried: [a, b, c, d, e] })
 }
 
+/// CGBJ C3V9 (cut `once`): [`staged_record`] of the slot at `handle` from its 32 bytes `known` where the caller has
+/// read them and nothing writes them (a transient table's, by [`record_in`]), else read here.
+#[inline]
+pub(crate) fn staged_known(handle: u64, known: Option<&[u64; 4]>) -> Option<Record> {
+    match known {
+        Some(slot) => record_in(slot).filter(|r| r.generation >> KIND_SHIFT != CONSTANT),
+        None => staged_record(handle),
+    }
+}
+
 /// CGBJ C3BV: the record in the 32 bytes of a view heap's slot, read whole
 /// where nothing writes it, if it names a view: of any kind, a constant
 /// buffer view too (`stage::plain`).
@@ -1710,6 +1777,8 @@ pub(crate) extern "system" fn create_placed_srv(
             }
             return;
         }
+        // (Counts for the diagnostics' report only, behind two locks: C3V9, after vodka.)
+        #[cfg(feature = "diagnostics")]
         crate::texevents::left(&view);
         placed_record(handle, view);
     }
@@ -1828,16 +1897,7 @@ pub(crate) extern "system" fn copy_simple(_: This, count: u32, dst: u64, src: u6
     let step = u64::from(increment(kind).unwrap_or(0));
     let len = u64::from(count) * step;
     if dst != 0 && src != 0 {
-        // Slot by slot, each write counted in its stripe ([`writing`]); from
-        // the last slot back where the destination overlaps the source past
-        // its start, as a copy of the whole range would.
-        let back = dst > src && dst < src + len;
-        for k in 0..u64::from(count) {
-            let at = (if back { u64::from(count) - 1 - k } else { k }) * step;
-            let _writing = writing(dst + at);
-            // SAFETY: both ranges are descriptor slots the title owns.
-            unsafe { std::ptr::copy((src + at) as *const u8, (dst + at) as *mut u8, step as usize) };
-        }
+        copy_groups(src, dst, u64::from(count), step);
         for i in 0..u64::from(count) {
             mirror(dst + i * step, host::By::Write);
         }
@@ -1845,6 +1905,27 @@ pub(crate) extern "system" fn copy_simple(_: This, count: u32, dst: u64, src: u6
         if kind == VIEWS_KIND {
             crate::tablefill::written(dst, len);
         }
+    }
+}
+
+/// Copies `count` slots of `step` bytes, each write counted in its stripe
+/// ([`writing`]; a group's writes once, C3V9); from the last slot back
+/// where the destination overlaps the source past its start, as a copy of
+/// the whole range would.
+fn copy_groups(src: u64, dst: u64, count: u64, step: u64) {
+    let back = dst > src && dst < src + count * step;
+    let grouped = grouped();
+    let mut held: Option<(u64, Writing)> = None;
+    for k in 0..count {
+        let at = (if back { count - 1 - k } else { k }) * step;
+        let group = group(dst + at, grouped);
+        if held.as_ref().is_none_or(|h| h.0 != group) {
+            // (The one before is done first: none is held while another is begun.)
+            drop(held.take());
+            held = Some((group, writing(dst + at)));
+        }
+        // SAFETY: both ranges are descriptor slots the title owns.
+        unsafe { std::ptr::copy((src + at) as *const u8, (dst + at) as *mut u8, step as usize) };
     }
 }
 
@@ -2010,6 +2091,118 @@ static FUNCTIONS: Table<24> = {
 /// words"): the junk words are zeroed and nothing else, by the console's
 /// layouts (`d3d12_xs.h`), and one view of the title's with any junk is one
 /// shape.
+#[cfg(test)]
+mod c3v9_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    #[test]
+    fn c3v9_a_groups_slots_share_a_stripe_and_groups_apart_do_not() {
+        for slot in 0..64u64 {
+            let handle = 0x2_4000_0000 + slot * 32;
+            assert_eq!(group(handle, true), group(handle & !255, true));
+            assert_eq!(stripe_of(group(handle, false), false), slot as usize);
+        }
+        // A heap of 128 K slots, and the same places of a second one: every group in a row has a stripe of its own.
+        for base in [0x2_4000_0000u64, 0x2_4060_0000] {
+            let at = |g: u64| stripe_of(group(base + g * 256, true), true);
+            assert!((0..16_384 - 64).all(|g| at(g) < STRIPES && (1..64).all(|n| at(g) != at(g + n))));
+        }
+        let near = |g: u64| [0x2_4000_0000u64, 0x2_4060_0000].map(|base| stripe_of(group(base + g * 256, true), true));
+        assert!((0..16_384).all(|g| near(g)[0] != near(g)[1]));
+    }
+
+    /// Two threads copy tables of 24 slots over each other's groups while four read: every record read is one that was
+    /// written, whole, and the copies end with the last one's bytes.
+    #[test]
+    fn c3v9_a_table_copied_by_groups_is_never_read_torn() {
+        #[repr(align(256))]
+        struct Table([[u32; 8]; 40]);
+        // A word per writer, slot and round, in all eight words: a torn read mixes two. (The tag of no view.)
+        let fill = |t: &mut Table, v: u32| t.0.iter_mut().enumerate().for_each(|(i, s)| *s = [v << 8 | i as u32; 8]);
+        let mut to = Box::new(Table([[0; 8]; 40]));
+        fill(&mut to, 1);
+        let to = &raw mut to.0 as u64;
+        let done = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            let readers: Vec<_> = (0..4)
+                .map(|r| {
+                    let done = &done;
+                    s.spawn(move || {
+                        let mut reads = 0u64;
+                        while !done.load(Relaxed) {
+                            for i in 0..40u64 {
+                                let words = read_record::<8>(to + ((i + r * 7) % 40) * 32);
+                                assert!(words.iter().all(|w| *w == words[0]), "torn: {words:x?}");
+                                assert_eq!(u64::from(words[0] & 255), (i + r * 7) % 40);
+                                reads += 1;
+                            }
+                        }
+                        reads
+                    })
+                })
+                .collect();
+            let writers: Vec<_> = (0..2u64)
+                .map(|w| {
+                    s.spawn(move || {
+                        let mut from = Box::new(Table([[0; 8]; 40]));
+                        for round in 1..30_000u32 {
+                            fill(&mut from, round << 1 | w as u32);
+                            // Slots of the sixteen in the middle are both writers': apart, the stripes order nothing
+                            // between writers, so each has its own slots, in groups they share.
+                            let first = w * 4 + u64::from(round % 4) * 8;
+                            copy_groups(&raw const from.0 as u64 + first * 32, to + first * 32, 4, 32);
+                        }
+                    })
+                })
+                .collect();
+            writers.into_iter().for_each(|w| w.join().unwrap());
+            done.store(true, Relaxed);
+            assert!(readers.into_iter().map(|r| r.join().unwrap()).sum::<u64>() > 0);
+        });
+        // None is left under way.
+        assert!((0..40u64).all(|i| stripe(to + i * 32).load(Relaxed).is_multiple_of(STRIPE_DONE)));
+    }
+
+    /// A record read from the slot's 32 bytes in hand is the one read at the slot, for every kind and for no record.
+    #[test]
+    fn c3v9_a_record_in_hand_is_the_one_at_the_slot() {
+        #[repr(align(32))]
+        struct Slot([u32; 8]);
+        let (mut named, mut none) = (0, 0);
+        for kind in 0..=u32::MAX >> KIND_SHIFT {
+            for tag in [VIEW_TAG, 0, VIEW_TAG ^ 1] {
+                let slot = Box::new(Slot([tag, 77, kind << KIND_SHIFT | 5, 1, 2, 3, 4, 6]));
+                let at = &raw const slot.0 as u64;
+                // SAFETY: the 32 bytes above.
+                let words = unsafe { (at as *const [u64; 4]).read() };
+                let parts = |r: Option<Record>| r.map(|r| (r.i, r.generation, r.carried));
+                let (here, in_hand) = (parts(staged_known(at, None)), parts(staged_known(at, Some(&words))));
+                assert_eq!(here, in_hand, "kind {kind} tag {tag:#x}");
+                if here.is_some() { named += 1 } else { none += 1 }
+            }
+        }
+        assert!(named > 0 && none > named);
+    }
+
+    /// Overlapping copies move as one copy of the whole range would, both ways, for views and for samplers.
+    #[test]
+    fn c3v9_overlapping_copies_move_as_one() {
+        #[repr(align(256))]
+        struct Bytes([u8; 2048]);
+        for step in [16u64, 32] {
+            for (from, to) in [(0u64, 5u64), (5, 0), (0, 40), (7, 8), (8, 7), (3, 3)] {
+                let mut got = Box::new(Bytes(std::array::from_fn(|i| (i * 7 + i / 256) as u8)));
+                let mut want = got.0;
+                want.copy_within((from * step) as usize..((from + 20) * step) as usize, (to * step) as usize);
+                let base = &raw mut got.0 as u64;
+                copy_groups(base + from * step, base + to * step, 20, step);
+                assert_eq!(got.0, want, "{step} {from} {to}");
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod c3views_tests {
     use super::*;

@@ -139,6 +139,9 @@ const SIREN_ON_BYTES: [u8; 16] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x38, 0x83, 0x79
 /// GET_MISSION_FLAG (unnamed in the table) () -> BOOL: the byte SET_MISSION_FLAG stores.
 const MISSION_FLAG: u64 = 0xDDDB_538E_4C47_4272;
 const MISSION_FLAG_BYTES: [u8; 16] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xce, 0x78, 0x2c, 0x48];
+/// SET_MISSION_FLAG (i32, 0 or not) -> (): the only writer of that byte.
+const SET_MISSION_FLAG: u64 = 0xA57D_0A7C_46C5_70F5;
+const SET_MISSION_FLAG_BYTES: [u8; 16] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xce, 0x78, 0x2b, 0x48];
 
 /// The script store's lookup (it pins the store's globals) and its first 0x62 bytes.
 const STORE_LOOKUP: u32 = 0x029D_E990;
@@ -531,12 +534,24 @@ fn siren_on(g: &Game<'_>, v: &zrox::Vehicle<'_>) -> Option<bool> {
 }
 
 /// The mission flag byte; `None` when the command is not the expected one.
-fn mission_flag(g: &Game<'_>) -> Option<bool> {
+pub(crate) fn mission_flag(g: &Game<'_>) -> Option<bool> {
     if !handler_ok(g, MISSION_FLAG, &MISSION_FLAG_BYTES) {
         return None;
     }
     // SAFETY: () -> BOOL (checked above).
     unsafe { g.call_by_hash(MISSION_FLAG, &Args::new(), 1) }.map(|r| r.bool())
+}
+
+/// CGBJ C3OPEN: sets the mission flag as a mission does (the test hook's `mission` step only). `false`: the
+/// command is not the expected one, nothing was called.
+pub(crate) fn set_mission_flag(g: &Game<'_>, on: bool) -> bool {
+    if !handler_ok(g, SET_MISSION_FLAG, &SET_MISSION_FLAG_BYTES) {
+        return false;
+    }
+    let mut a = Args::new();
+    a.u32(on.into());
+    // SAFETY: (i32) -> (): the handler reads the first cell and stores one byte (checked above).
+    unsafe { g.call_by_hash(SET_MISSION_FLAG, &a, 0) }.is_some()
 }
 // Attribution travels with this code: "KLVS and Z-ROX", in the docs and in the about text of any remake.
 

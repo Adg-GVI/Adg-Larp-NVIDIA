@@ -97,7 +97,9 @@ impl Opt {
 
     /// CGBJ C3LMB: it can change by turns ([`turns`]): the title's own options, and the render's size.
     fn turns(&self) -> bool {
-        self.def.target.in_block() || self.def.target == Target::UpscalerScale && larp_gpu::dlss::live()
+        self.def.target.in_block()
+            || matches!(self.def.target, Target::Dlss5(_)) // CGBJ C3D5
+            || self.def.target == Target::UpscalerScale && larp_gpu::dlss::live()
     }
 
     /// Changes it for this run alone: at the settings manager's next update, or, the render's size, at the title's
@@ -989,7 +991,8 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
 }
 
 /// CGBJ C3LMB, for a run that compares: `LARP_SET_TURNS=<key>=<value>,...`, options that take effect at once, hold
-/// these values while the cut `lmb` is on and their own while it is not (`Run-Bench -Windows -Cuts ...`).
+/// these values while the cut `lmb` is on and their own while it is not (`Run-Bench -Windows -Cuts ...`), or by
+/// `LARP_LMB_EVERY`'s turns.
 fn turns() {
     static LISTED: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
     static IN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -998,7 +1001,7 @@ fn turns() {
         let all = std::env::var("LARP_SET_TURNS").unwrap_or_default();
         all.split([';', ',']).filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.trim().to_owned(), v.trim().to_owned())).collect()
     });
-    let on = !listed.is_empty() && larp_gpu::sixty::cut(larp_gpu::sixty::CUT_LMB);
+    let on = !listed.is_empty() && crate::lmb::turn();
     if on == IN.load(Ordering::Relaxed) || QUEUED.load(Ordering::Acquire) {
         return;
     }
@@ -1024,6 +1027,7 @@ fn turns() {
             s.opts[i].turn(pick);
         }
     }
+    tracing::info!(on, "settings: LARP_SET_TURNS' values take their turn");
     IN.store(on, Ordering::Relaxed);
     QUEUED.store(true, Ordering::Release);
 }
@@ -1137,4 +1141,19 @@ fn thread() -> String {
     // SAFETY: a plain query.
     let id = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
     format!("thread {id}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// CGBJ C3LAMP: every level of the lamps' ray-traced shadows is taken from the file, by its text or number.
+    #[test]
+    fn the_lamps_shadow_levels_are_taken() {
+        let lamps = SETTINGS.iter().find(|s| s.key == "rt_local_shadows").unwrap();
+        for (text, i) in [("low", 0), ("medium", 1), ("High", 2), ("ultra", 3), ("2", 2)] {
+            assert_eq!(parse(lamps, text), Some(Some(i)), "{text}");
+        }
+        assert_eq!((parse(lamps, "default"), parse(lamps, "off")), (Some(None), None));
+    }
 }

@@ -407,8 +407,10 @@ pub(crate) fn serves(heap: usize, host: &HostHeap) -> bool {
         return false;
     }
     // Slots written since the pass looked: the thread here catches them up before the list is
-    // sent. (A pass not begun sees them itself.)
-    if !s.poked && !matches!(s.stage, Stage::Asked) && host.buffer_changes_len() > 0 {
+    // sent. (A pass not begun sees them itself. CGBJ C3OPEN: the entries of the title's persistent
+    // tables, which the look leaves out, do not wake it.)
+    let tables = crate::tablefill::persistent_slots(crate::descriptor::heap(heap as This)).unwrap_or_default();
+    if !s.poked && !matches!(s.stage, Stage::Asked) && host.buffer_changes_beside(&tables) {
         s.poked = true;
         WORK.notify_one();
     }

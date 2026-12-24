@@ -2119,7 +2119,8 @@ impl PadUse {
 mod host {
     use std::time::{Duration, Instant};
 
-    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use larp_loader::game_window::{self, Front};
+    use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_ESCAPE,
     };
@@ -2130,9 +2131,6 @@ mod host {
         XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_GAMEPAD_RIGHT_THUMB, XINPUT_GAMEPAD_START,
         XINPUT_GAMEPAD_X, XINPUT_GAMEPAD_Y, XINPUT_STATE, XINPUT_VIBRATION, XInputGetState,
         XInputSetState,
-    };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowThreadProcessId,
     };
 
     use super::*;
@@ -2200,6 +2198,60 @@ mod host {
         source: [Option<&'static str>; PADS],
         /// Esc held to stop a benchmark.
         esc: EscHold,
+        /// The game's window while it is the one in front, else 0: as this
+        /// poll's [`Source::keys`] was told.
+        game: usize,
+        other: OtherInFront,
+    }
+
+    /// Spells of [`OtherInFront`] said; after them each hundredth.
+    const SPELLS_SAID: u32 = 20;
+
+    /// A window of larp's that is not the game's in front (the console larp
+    /// was started in): the spells of it, numbered in their lines, so that a
+    /// run shows the input kept from such a window
+    /// (docs/topics/controls.md "The game's window").
+    #[derive(Default)]
+    struct OtherInFront {
+        spells: u32,
+        /// The spell now: since when, and its polls.
+        now: Option<(Instant, u32)>,
+    }
+
+    impl OtherInFront {
+        fn step(&mut self, front: Front, now: Instant) {
+            match (front, self.now) {
+                (Front::Other(hwnd), None) => {
+                    self.spells += 1;
+                    self.now = Some((now, 1));
+                    if self.said() {
+                        tracing::info!(
+                            hwnd = format_args!("{:#x}", hwnd as usize),
+                            class = %game_window::class_of(hwnd),
+                            spell = self.spells,
+                            "input: a window of larp's that is not the game's is in front: it gets no keys, no mouse look and no hold"
+                        );
+                    }
+                }
+                (Front::Other(_), Some((since, polls))) => self.now = Some((since, polls + 1)),
+                (_, Some((since, polls))) => {
+                    self.now = None;
+                    if self.said() {
+                        tracing::info!(
+                            spell = self.spells,
+                            ms = now.duration_since(since).as_millis() as u64,
+                            polls,
+                            "input: the window of larp's that is not the game's is no longer in front"
+                        );
+                    }
+                }
+                (_, None) => {}
+            }
+        }
+
+        fn said(&self) -> bool {
+            self.spells <= SPELLS_SAID || self.spells.is_multiple_of(100)
+        }
     }
 
     impl Host {
@@ -2308,12 +2360,18 @@ mod host {
         }
 
         fn keys(&mut self) -> Vec<KeyState> {
+            // What is in front is asked once a poll: the keys here and the
+            // hold on the mouse after them (`stand_in`) go by one answer.
+            let front = game_window::front();
+            self.other.step(front, Instant::now());
+            self.game = if let Front::Game(hwnd) = front { hwnd as usize } else { 0 };
+            let focused = self.game != 0;
             // A benchmark holds the input: no key at all (the scripted ones
             // neither), only Esc held 2 s with our window in front, which
             // asks the benchmark to stop.
             if blocking() {
                 // SAFETY: a plain query.
-                let esc = focused() && unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE)) } < 0;
+                let esc = focused && unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE)) } < 0;
                 if self.esc.step(esc, Instant::now()) {
                     tracing::info!("benchmark: Esc held 2 s with the game in front: stop asked");
                     crate::modules::vinput::glue::benchrun::request_abort();
@@ -2323,7 +2381,7 @@ mod host {
             self.esc.step(false, Instant::now());
             let mut down = scripted();
             down.retain(|&vk| vk != SCRIPT_PAD);
-            if focused() {
+            if focused {
                 // Left/right modifier keys only, as devices report them; no
                 // mouse buttons (below 0x08).
                 let held: Vec<u8> = (0x08..=0xFE_u8)
@@ -2361,12 +2419,11 @@ mod host {
             // The cursor is held in the title's window only while the mouse is
             // the game's: the window in front, no benchmark, no menu of ours or
             // the title's up.
-            let hold = focused()
+            let hold = self.game != 0
                 && !blocking()
                 && !crate::modules::vinput::glue::menu::open()
                 && !larp_controls::cursor_wanted();
-            // SAFETY: a plain query.
-            larp_controls::mouse::hold(hold.then(|| unsafe { GetForegroundWindow() }));
+            larp_controls::mouse::hold(hold.then_some(self.game as HWND));
             Some(fallback(&script_keys))
         }
 
@@ -2471,14 +2528,21 @@ mod host {
             .collect()
     }
 
-    /// The foreground window is one of ours (the title's or our fallback).
-    fn focused() -> bool {
-        let mut process = 0;
-        // SAFETY: plain queries; a null window gives process 0.
-        unsafe {
-            GetWindowThreadProcessId(GetForegroundWindow(), &mut process);
-            process == GetCurrentProcessId()
-        }
+    #[test]
+    fn another_window_of_larp_s_in_front_is_counted_by_spells() {
+        let (mut other, start) = (OtherInFront::default(), Instant::now());
+        let at = |ms| start + Duration::from_millis(ms);
+        let (console, game) = (Front::Other(8 as HWND), Front::Game(16 as HWND));
+        other.step(game, at(0));
+        assert_eq!((other.spells, other.now), (0, None));
+        other.step(console, at(4));
+        other.step(console, at(8));
+        assert_eq!((other.spells, other.now), (1, Some((at(4), 2))));
+        other.step(game, at(12));
+        other.step(Front::Elsewhere, at(16));
+        assert_eq!((other.spells, other.now), (1, None));
+        other.step(console, at(20));
+        assert_eq!((other.spells, other.now), (2, Some((at(20), 1))));
     }
 
     #[test]

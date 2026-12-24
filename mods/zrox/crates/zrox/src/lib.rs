@@ -131,6 +131,22 @@ pub mod host {
     pub use zrox_rt::win32::*;
     /// CGBJ: what the host's own key map (core 3's F10 keys) does with a virtual key, if anything.
     pub use crate::runtime::host_key_use;
+
+    /// CGBJ C3SHAD: whether this is a scripted run, a benchmark (`VICTORY_BENCH`) or fixed views
+    /// (`VICTORY_PROBE_VIEW`) or steps at times (`VICTORY_PROBE_DO`): the player's saved switches are not put back and `store.txt` is not written. Read once.
+    pub fn scripted() -> bool {
+        use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
+        static KNOWN: AtomicU8 = AtomicU8::new(0);
+        match KNOWN.load(Relaxed) {
+            0 => {
+                let set = |name| env_var(name).is_some_and(|t| !t.trim().is_empty());
+                let yes = set("VICTORY_BENCH") || set("VICTORY_PROBE_VIEW") || set("VICTORY_PROBE_DO");
+                KNOWN.store(if yes { 2 } else { 1 }, Relaxed);
+                yes
+            }
+            k => k == 2,
+        }
+    }
 }
 
 /// Writes a line to `zrox.log` (`format!` syntax).

@@ -854,6 +854,30 @@ fn entry_made(i: u32) -> Option<&'static Entry> {
     TABLE.made(i)
 }
 
+/// CGBJ C3V9 (cut `once`; vodka 0.9's `prefetch_entry`): the entry that [`quick`] will look at for the record in the
+/// 32 bytes `slot`, fetched into the cache: the entries of a table's records lie anywhere in the table's pages. Makes
+/// no page and reads nothing of the entry.
+#[inline]
+pub(crate) fn fetch_ahead(slot: &[u64; 4]) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+        let Some(r) = super::record_in(slot) else { return };
+        let entry = match r.generation >> KIND_SHIFT {
+            0 => entry_made(r.i),
+            // (Its words are checked when it is looked up; a hint may be wrong.)
+            PLACED | MIP if r.carried[3] == ENTRY => PLACED_TABLE.made(r.carried[0]),
+            _ => None,
+        };
+        if let Some(entry) = entry {
+            // SAFETY: a hint for the entry's own line.
+            unsafe { _mm_prefetch::<_MM_HINT_T0>(std::ptr::from_ref(entry).cast()) };
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = slot;
+}
+
 /// Whether the entry key `key` answers for records of `generation`.
 fn answers(key: u64, generation: u32) -> bool {
     key != 0 && (key >> 32) as u32 & !(TEXTURE | plainviews::PLAIN) == generation

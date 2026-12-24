@@ -73,6 +73,17 @@ pub(crate) fn fast_minute_ms(hour_s: f32) -> u32 {
     }
 }
 
+/// CGBJ C3OPEN: the game minutes a clock that only runs goes in `ms`, at Fast clock's pace or the game's own
+/// (Freeze time tells a set clock from a running one by it, freeze.rs).
+pub(crate) fn minutes_in(ms: u64) -> u32 {
+    let minute = if FAST.load(Relaxed) {
+        fast_minute_ms(crate::numbers::get(crate::numbers::Num::FastClockHour))
+    } else {
+        zrox::world::DEFAULT_MINUTE_MS
+    };
+    (ms / u64::from(minute)).min(24 * 60) as u32
+}
+
 /// The typed game hour changed: Fast clock, if on, takes it at once.
 pub(crate) fn fast_clock_changed(g: &Game<'_>) {
     if FAST.load(Relaxed) {
@@ -195,5 +206,13 @@ mod tests {
         assert_eq!(super::fast_minute_ms(-5.0), 1);
         assert_eq!(super::fast_minute_ms(1e30), i32::MAX as u32);
         assert_eq!(super::fast_minute_ms(f32::NAN), 1);
+    }
+
+    /// Fast clock off: a look of Freeze time is no whole minute at the game's own pace, a long stall some.
+    #[test]
+    fn a_look_is_less_than_a_game_minute() {
+        assert_eq!(super::minutes_in(650), 0);
+        assert_eq!(super::minutes_in(12_000), 2);
+        assert_eq!(super::minutes_in(u64::MAX), 1440);
     }
 }

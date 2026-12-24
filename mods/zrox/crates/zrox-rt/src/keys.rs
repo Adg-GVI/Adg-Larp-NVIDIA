@@ -332,7 +332,7 @@ pub fn read_game_keyboard() -> KeyTable {
 }
 
 /// Trainer input must not depend on the emulated title's keyboard support.
-/// Use physical Windows keys only while this process owns the foreground window.
+/// Use physical Windows keys only while the game's window is in front.
 pub fn read_trainer_keyboard() -> KeyTable {
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     if crate::win32::api().is_some() {

@@ -336,6 +336,8 @@ struct Block {
     kind: Kind,
     /// Its first pages that are committed: its chunk's.
     committed: u32,
+    /// How many of them its chunk did not ask for (CGBJ C3V9: a kept block's).
+    over: u32,
 }
 
 /// A small page: whether it holds GPU chunks, and which of its 16 slots are
@@ -429,6 +431,228 @@ fn round64k(bytes: u64) -> u64 {
     bytes.wrapping_add(0xFFFF) & !0xFFFF
 }
 
+/// CGBJ C3V9: the freed blocks that stay committed (cut `warm`), after vodka's warm pool (`pager.rs`,
+/// `LARP_STREAM_KEEP_COMMIT`), GPL-3.0-or-later, written anew for this allocator. While the city streams in, each
+/// block given back was a decommit and each handed out a commit, 27 and 30 a frame and 1.7 ms of the title's streaming
+/// thread under the lock it shares, up to 21 ms in a frame (nightwin1-4, this module's own line), then a page fault for
+/// every 4 KiB the storage writes and every processor's address cache flushed. A kept block is out of the buddy, so
+/// it is never handed out twice; it is looked for by its order, where the newest is the likeliest still in the caches.
+/// What it holds is its last owner's bytes, as a pool page on the console.
+#[derive(Default)]
+struct Warm {
+    /// By order, oldest first: first page, committed pages, age.
+    kept: [std::collections::VecDeque<(u32, u32, u64)>; MAX_ORDER + 1],
+    bytes: usize,
+    next: u64,
+}
+
+/// The newest kept blocks of an order that a hand-out looks at.
+const WARM_LOOK: usize = 16;
+
+impl Warm {
+    fn keep(&mut self, page: u32, order: usize, committed: u32) {
+        self.next += 1;
+        self.kept[order].push_back((page, committed, self.next));
+        self.bytes += committed as usize * PAGE;
+    }
+
+    /// The best of the newest for `pages`: the least committed that holds them with at most a quarter and at most
+    /// `spare` pages over, else the most committed of those that fall short.
+    fn take(&mut self, order: usize, pages: u32, spare: u32) -> Option<(u32, u32)> {
+        let kept = &mut self.kept[order];
+        let best = (kept.len().saturating_sub(WARM_LOOK)..kept.len())
+            .filter(|&i| kept[i].1 <= pages + (pages / 4).min(spare))
+            .min_by_key(|&i| {
+                let had = kept[i].1;
+                if had >= pages { (0, had - pages) } else { (1, pages - had) }
+            })?;
+        let (page, committed, _) = kept.remove(best)?;
+        self.bytes -= committed as usize * PAGE;
+        Some((page, committed))
+    }
+
+    /// Takes the block kept longest: first page, order, committed pages.
+    fn oldest(&mut self) -> Option<(u32, usize, u32)> {
+        let order = (0..=MAX_ORDER).filter(|&k| !self.kept[k].is_empty()).min_by_key(|&k| self.kept[k][0].2)?;
+        let (page, committed, _) = self.kept[order].pop_front()?;
+        self.bytes -= committed as usize * PAGE;
+        Some((page, order, committed))
+    }
+}
+
+#[cfg(test)]
+mod c3v9_tests {
+    use super::*;
+
+    #[test]
+    fn c3v9_a_kept_block_is_the_nearest_of_its_order_and_handed_out_once() {
+        let mut w = Warm::default();
+        // (First page, committed) of blocks of 16 pages.
+        for (page, committed) in [(0, 16), (16, 9), (32, 12), (48, 10)] {
+            w.keep(page, 4, committed);
+        }
+        w.keep(64, 3, 8);
+        assert_eq!(w.bytes, (16 + 9 + 12 + 10 + 8) * PAGE);
+        // The least that holds 10 pages; then one with at most a quarter to spare; then the most of those short of it.
+        assert_eq!(w.take(4, 10, 99), Some((48, 10)));
+        assert_eq!(w.take(4, 10, 99), Some((32, 12)));
+        assert_eq!(w.take(4, 10, 99), Some((16, 9)));
+        // 16 pages for 10 is too many: it stays for one that needs them.
+        assert_eq!(w.take(4, 10, 99), None);
+        // As where fewer pages may stay over.
+        assert_eq!(w.take(4, 14, 1), None);
+        assert_eq!(w.take(4, 14, 2), Some((0, 16)));
+        assert_eq!(w.take(4, 14, 99), None);
+        assert_eq!((w.bytes, w.take(3, 8, 0)), (8 * PAGE, Some((64, 8))));
+        assert_eq!((w.bytes, w.oldest()), (0, None));
+    }
+
+    /// However blocks come and go: each is kept once, the bytes are theirs, and the oldest of all orders goes first.
+    #[test]
+    fn c3v9_kept_blocks_add_up_and_go_by_age() {
+        let mut w = Warm::default();
+        let mut held: Vec<(u32, usize, u32, u64)> = Vec::new();
+        let mut rng = 0xC3_09u64;
+        let mut next = |n: u64| {
+            rng = rng.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (rng >> 33) % n
+        };
+        for i in 0..20_000u32 {
+            match next(4) {
+                0 | 1 => {
+                    let order = next(5) as usize;
+                    let committed = 1 + next(1 << order) as u32;
+                    w.keep(i << 5, order, committed);
+                    held.push((i << 5, order, committed, u64::from(i)));
+                }
+                2 => {
+                    let (order, pages) = (next(5) as usize, 1 + next(16) as u32);
+                    if let Some((page, committed)) = w.take(order, pages, 3) {
+                        let at = held.iter().position(|h| (h.0, h.1, h.2) == (page, order, committed)).unwrap();
+                        held.remove(at);
+                        assert!(committed <= pages + (pages / 4).min(3));
+                    }
+                }
+                _ => {
+                    let oldest = held.iter().min_by_key(|h| h.3).map(|h| (h.0, h.1, h.2));
+                    assert_eq!(w.oldest(), oldest);
+                    held.retain(|h| Some((h.0, h.1, h.2)) != oldest);
+                }
+            }
+            assert_eq!(w.bytes, held.iter().map(|h| h.2 as usize * PAGE).sum::<usize>());
+        }
+        assert!(!held.is_empty());
+    }
+
+    /// An allocator of its own over `pages` pages of address space, none committed.
+    fn arena(pages: u32) -> State {
+        use windows_sys::Win32::System::Memory::{MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
+        // SAFETY: a fresh reservation.
+        let base = unsafe { VirtualAlloc(std::ptr::null(), pages as usize * PAGE, MEM_RESERVE, PAGE_READWRITE) };
+        assert!(!base.is_null());
+        State::new(base as usize, pages)
+    }
+
+    /// Whether the system has the page at `address` committed.
+    fn there(address: usize) -> bool {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEMORY_BASIC_INFORMATION, VirtualQuery};
+        // SAFETY: a plain query into a value of our own.
+        unsafe {
+            let mut m: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+            VirtualQuery(address as *const _, &mut m, size_of::<MEMORY_BASIC_INFORMATION>()) != 0 && m.State == MEM_COMMIT
+        }
+    }
+
+    /// Kept blocks past the bound go a few a call, whatever call comes, and are then the system's again; what is
+    /// handed out stays committed; where the free ones have no room, all kept ones make it.
+    #[test]
+    fn c3v9_a_lower_bound_gives_the_kept_blocks_back_a_few_a_call() {
+        let mut s = arena(256);
+        let blocks: Vec<(u32, u32)> = (0..40).map(|_| s.hand_out(2, 3).unwrap()).collect();
+        for &(page, had) in &blocks[1..] {
+            s.warm.keep(page, 2, had);
+        }
+        assert_eq!(s.warm.bytes, 39 * 3 * PAGE);
+        for left in [31usize, 23, 15, 7, 0, 0] {
+            s.warm_trim(0, WARM_GO);
+            assert_eq!(s.warm.bytes, left * 3 * PAGE);
+        }
+        assert!(blocks[1..].iter().all(|&(page, _)| !there(s.address(page))));
+        assert!((0..3).all(|k| there(s.address(blocks[0].0 + k))));
+        // All of the arena kept: a larger block still finds room, and nothing it was given is committed twice over.
+        let all: Vec<(u32, u32)> = std::iter::from_fn(|| s.hand_out(2, 4)).collect();
+        assert_eq!(all.len(), 63);
+        for &(page, had) in &all {
+            s.warm.keep(page, 2, had);
+        }
+        assert_eq!(s.hand_out(5, 20).map(|b| b.1), Some(20));
+        assert_eq!(s.warm.bytes, 0);
+    }
+
+    /// The pages handed out over what was asked are counted while the block lives, and stay under their bound.
+    #[test]
+    fn c3v9_pages_over_are_counted_and_bounded() {
+        let mut s = arena(256);
+        for _ in 0..3 {
+            let b = s.buddy.take(4).unwrap();
+            assert!(s.commit(b, 10, false));
+            s.warm.keep(b, 4, 10);
+        }
+        assert_eq!(s.spare(), (WARM_FULL / 4) as usize / PAGE);
+        s.over = s.spare() - 1;
+        // (One page more may be over: not the two of a block of 10 for 8.)
+        assert_eq!(s.warm.take(4, 8, s.spare() as u32), None);
+        assert_eq!(s.warm.take(4, 9, s.spare() as u32).map(|b| b.1), Some(10));
+        s.over += 1;
+        assert_eq!(s.spare(), 0);
+        assert_eq!(s.warm.take(4, 9, s.spare() as u32), None);
+        assert_eq!(s.warm.take(4, 10, s.spare() as u32).map(|b| b.1), Some(10));
+    }
+}
+
+/// The most bytes of freed blocks that may be kept ([`crate::v09`] sets it by the PC's free memory).
+pub(crate) static WARM_MOST: AtomicU64 = AtomicU64::new(WARM_FULL);
+/// What is kept at most with memory to spare: some 6 s of a fast flight's turnover.
+pub(crate) const WARM_FULL: u64 = 512 << 20;
+/// Kept blocks past the bound that one call gives back: at some 50 us each no call holds the title's lock for long.
+const WARM_GO: usize = 8;
+
+/// What is kept now, read under one lock.
+#[derive(Default)]
+pub(crate) struct WarmNow {
+    /// Blocks and their bytes, summed from each; the bytes by the running count.
+    pub blocks: u64,
+    pub bytes: u64,
+    pub counted: u64,
+    /// Bytes of live blocks past what was asked for them.
+    pub over: u64,
+    /// Kept, taken and given back since the run's start.
+    pub kept: u64,
+    pub taken: u64,
+    pub trimmed: u64,
+}
+
+pub(crate) fn warm_now() -> WarmNow {
+    use crate::v09::{N, total};
+    state().as_ref().map_or_else(WarmNow::default, |s| {
+        let kept = s.warm.kept.iter().flatten();
+        WarmNow {
+            blocks: kept.clone().count() as u64,
+            bytes: kept.map(|k| u64::from(k.1) * PAGE as u64).sum(),
+            counted: s.warm.bytes as u64,
+            over: (s.over * PAGE) as u64,
+            // (Added to under this lock alone.)
+            kept: total(N::WarmKept),
+            taken: total(N::WarmTaken),
+            trimmed: total(N::WarmTrimmed),
+        }
+    })
+}
+
+fn warm_most() -> usize {
+    WARM_MOST.load(Relaxed) as usize
+}
+
 struct State {
     base: usize,
     pages: u32,
@@ -443,6 +667,10 @@ struct State {
     /// page, order and committed pages): free again once it does not
     /// ([`State::settle`]).
     resting: Vec<(u32, usize, u32)>,
+    /// CGBJ C3V9: freed blocks that stay committed, for the next of their order.
+    warm: Warm,
+    /// Committed pages of live blocks past what was asked for them ([`Block::over`]).
+    over: usize,
     /// What is handed out, by the allocator's own count: blocks of chunks
     /// (their chunks' bytes rounded to 64 KiB), small pages (64 KiB each).
     counted: u64,
@@ -464,8 +692,89 @@ impl State {
             small: BTreeMap::new(),
             runs: std::array::from_fn(|_| std::array::from_fn(|_| BTreeSet::new())),
             resting: Vec::new(),
+            warm: Warm::default(),
+            over: 0,
             counted: 0,
         }
+    }
+
+    /// CGBJ C3V9: a block nothing holds and no read writes is free again, its first `committed` pages committed: kept
+    /// so for the next of its order (cut `warm`), the oldest kept going past [`warm_most`]; else its pages go back to
+    /// the system and it to the free ones.
+    fn free(&mut self, page: u32, order: usize, committed: u32) {
+        if !self.warm_on() || committed as usize * PAGE > warm_most() {
+            self.decommit(page, committed);
+            self.buddy.give(page, order);
+            return;
+        }
+        self.warm.keep(page, order, committed);
+        crate::v09::add(crate::v09::N::WarmKept, 1);
+        self.warm_trim(warm_most(), WARM_GO);
+    }
+
+    /// Whether freed blocks are kept now. Off, those kept before stay as they are, under the same bound: giving them
+    /// back then would charge the windows without the cut for what it did.
+    fn warm_on(&mut self) -> bool {
+        self.warm_trim(warm_most(), WARM_GO);
+        crate::sixty::cut(crate::sixty::CUT_WARM)
+    }
+
+    /// The oldest kept blocks go back until at most `most` bytes are kept, at most `blocks` of them.
+    fn warm_trim(&mut self, most: usize, blocks: usize) {
+        for _ in 0..blocks {
+            if self.warm.bytes <= most {
+                return;
+            }
+            let Some((page, order, committed)) = self.warm.oldest() else { return };
+            self.decommit(page, committed);
+            self.buddy.give(page, order);
+            crate::v09::add(crate::v09::N::WarmTrimmed, 1);
+        }
+    }
+
+    /// The pages that live blocks may still have past what was asked for them: a quarter of the bound in all.
+    fn spare(&self) -> usize {
+        (warm_most() / 4 / PAGE).saturating_sub(self.over)
+    }
+
+    /// Commits as [`State::commit`]. Refused while blocks are kept, they all go back first and it is asked once more.
+    fn commit_or_trim(&mut self, page: u32, pages: u32) -> bool {
+        let kept = self.warm.bytes != 0;
+        self.commit(page, pages, kept)
+            || kept && {
+                self.warm_trim(0, usize::MAX);
+                self.commit(page, pages, false)
+            }
+    }
+
+    /// A block of 2^`order` pages with its first `pages` committed, and how many of them are: a kept one, else a free
+    /// one; where none is free, the kept ones are given back first. `None` where there is no room or the host refused.
+    fn hand_out(&mut self, order: usize, pages: u32) -> Option<(u32, u32)> {
+        if self.warm_on()
+            && let Some((page, had)) = self.warm.take(order, pages, self.spare() as u32)
+        {
+            // (Out of what is kept, whatever comes of it: so the line's sum holds.)
+            if had >= pages || self.commit_or_trim(page + had, pages - had) {
+                crate::v09::add(crate::v09::N::WarmTaken, 1);
+                crate::v09::add(crate::v09::N::WarmTakenBytes, u64::from(had.min(pages)) * PAGE as u64);
+                return Some((page, had.max(pages)));
+            }
+            self.decommit(page, had);
+            self.buddy.give(page, order);
+            crate::v09::add(crate::v09::N::WarmTrimmed, 1);
+            return None;
+        }
+        let mut found = self.buddy.take(order);
+        if found.is_none() && self.warm.bytes != 0 {
+            self.warm_trim(0, usize::MAX);
+            found = self.buddy.take(order);
+        }
+        let page = found?;
+        if !self.commit_or_trim(page, pages) {
+            self.buddy.give(page, order);
+            return None;
+        }
+        Some((page, pages))
     }
 
     fn address(&self, page: u32) -> usize {
@@ -499,8 +808,7 @@ impl State {
             self.resting.push((page, order, committed));
             add(RESTED, 1);
         } else {
-            self.decommit(page, committed);
-            self.buddy.give(page, order);
+            self.free(page, order, committed);
         }
     }
 
@@ -514,15 +822,15 @@ impl State {
             if self.written(page, order) {
                 self.resting.push((page, order, committed));
             } else {
-                self.decommit(page, committed);
-                self.buddy.give(page, order);
+                self.free(page, order, committed);
             }
         }
     }
 
     /// Commits `pages` pages from `page`, which a hand-out takes from the
-    /// free ones (none of them committed); false if the host refused.
-    fn commit(&self, page: u32, pages: u32) -> bool {
+    /// free ones (none of them committed); false if the host refused
+    /// (said, unless it is asked `again`).
+    fn commit(&self, page: u32, pages: u32, again: bool) -> bool {
         use windows_sys::Win32::System::Memory::{MEM_COMMIT, PAGE_READWRITE, VirtualAlloc};
         let _zone = larp_tracy::zone_fine!("streamed: arena pages committed");
         let started = std::time::Instant::now();
@@ -530,13 +838,16 @@ impl State {
         // SAFETY: inside the arena's reservation, which is ours.
         let done = unsafe { VirtualAlloc(at as *const _, len, MEM_COMMIT, PAGE_READWRITE) };
         add(SYSTEM_NS, started.elapsed().as_nanos() as u64);
+        crate::v09::arena_call(true, started.elapsed()); // CGBJ C3V9
         if done.is_null() {
-            tracing::error!(
-                at = format_args!("{at:#x}"),
-                len = format_args!("{len:#x}"),
-                error = std::io::Error::last_os_error().to_string(),
-                "streamed memory: the host refused to commit pages of the arena; the hand-out is refused"
-            );
+            if !again {
+                tracing::error!(
+                    at = format_args!("{at:#x}"),
+                    len = format_args!("{len:#x}"),
+                    error = std::io::Error::last_os_error().to_string(),
+                    "streamed memory: the host refused to commit pages of the arena; the hand-out is refused"
+                );
+            }
             return false;
         }
         add(COMMITS, 1);
@@ -557,6 +868,7 @@ impl State {
         // out in and no storage read writes (`give`, `settle`).
         let done = unsafe { VirtualFree(at as *mut _, len, MEM_DECOMMIT) } != 0;
         add(SYSTEM_NS, started.elapsed().as_nanos() as u64);
+        crate::v09::arena_call(false, started.elapsed()); // CGBJ C3V9
         if !done {
             tracing::error!(
                 at = format_args!("{at:#x}"),
@@ -575,17 +887,14 @@ impl State {
     fn block(&mut self, bytes: u64, kind: Kind) -> Option<usize> {
         let order = order_for(bytes);
         self.settle();
-        let Some(page) = self.buddy.take(order) else {
+        let pages = (round64k(bytes) / PAGE as u64) as u32;
+        let Some((page, committed)) = self.hand_out(order, pages) else {
             add(REFUSED_ROOM, 1);
             return None;
         };
-        let committed = (round64k(bytes) / PAGE as u64) as u32;
-        if !self.commit(page, committed) {
-            self.buddy.give(page, order);
-            add(REFUSED_ROOM, 1);
-            return None;
-        }
-        self.blocks.insert(page, Block { order: order as u8, kind, committed });
+        let over = committed - pages;
+        self.over += over as usize;
+        self.blocks.insert(page, Block { order: order as u8, kind, committed, over });
         self.counted += round64k(bytes);
         Some(self.address(page))
     }
@@ -608,6 +917,7 @@ impl State {
             return None;
         }
         self.blocks.remove(&page);
+        self.over -= b.over as usize;
         self.give(page, b.order as usize, b.committed);
         self.counted = self.counted.saturating_sub(round64k(bytes));
         // The buffers whose memory lies in it have their pieces released, and the
@@ -658,15 +968,10 @@ impl State {
             return None;
         }
         self.settle();
-        let Some(page) = self.buddy.take(0) else {
+        let Some((page, _)) = self.hand_out(0, 1) else {
             add(REFUSED_ROOM, 1);
             return None;
         };
-        if !self.commit(page, 1) {
-            self.buddy.give(page, 0);
-            add(REFUSED_ROOM, 1);
-            return None;
-        }
         t.set_used(t.used() + PAGE as u64);
         self.counted += PAGE as u64;
         self.set_small(page, Small { gpu, used: ((1u32 << n) - 1) as u16 });

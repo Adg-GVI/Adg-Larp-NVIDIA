@@ -78,6 +78,10 @@ impl Storage {
     }
 
     fn save_store(&mut self) -> Result<()> {
+        // CGBJ C3SHAD: a scripted run (`crate::host::scripted`) leaves the player's own file as it is.
+        if crate::host::scripted() {
+            return Ok(());
+        }
         let text = self.store().to_text();
         write(&self.package, STORE_FILE, text.as_bytes())
     }

@@ -105,6 +105,10 @@ Upstream here is plus5. What ours adds or changes:
 * `mods/trainer`: Money & police > *Set cash* (an amount typed into the page's search field, up to
   $10,000,000) and *Clear cash* (`money_more.rs`); their own money rows (Give cash, Fill the wallet,
   Keep it full, No wallet limit, Show wallet and bank, Bank balance) stay as they are.
+* `mods/trainer/src/freeze.rs`: Freeze time stands aside while the game or the benchmark has set the
+  clock to an hour of its own, and holds the saved hour from the start (`docs/topics/trainer.md`
+  "Freeze time"); `crates/zrox-rt`, `crates/zrox`: a stop of ours is marked in the clock's stop byte
+  (`Game::let_go_of_clock` takes off only that one). `testhook.rs`: the steps `clock` and `mission`.
 * `mods/trainer/src/bindings.rs`, `more.rs`: the clash check names the host's key map's use of a
   key (`Clash::Host`: "the F10 key map uses it for ..."; a fixed action's key is taken and the
   message says so).
@@ -112,6 +116,8 @@ Upstream here is plus5. What ours adds or changes:
   `crates/zrox/src/lang_tables.bin` is kept (an asset policy exception; `.gitignore` lets it in).
 * `mods/trainer/Cargo.toml`: the SDK's path (the trainer sits one folder higher than upstream's
   `mods/examples/trainer`).
+* `crates/zrox-rt/src/win32.rs`: `focused_window` asks for the marks larp puts on the game's window too, not
+  the process alone (`docs/topics/controls.md` "The game's window"; without larp as the host no window has them).
 * This `Cargo.toml` (the workspace upstream's root had) lists only the three crates here.
 
 ## Tests

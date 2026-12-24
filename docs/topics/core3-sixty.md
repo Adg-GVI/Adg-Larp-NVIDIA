@@ -95,10 +95,10 @@ an even beat (cut `pace`, on by default; "Translation off the title's threads", 
   waits for reserved copies (`Pending`); `jobs` (below); `runs` the copy queue's runs by a sort
   (C3RUNS: submit -3.7 ms, frame unchanged); `defer` (next section, off); `long`, `pace` and `picture` (next section, on).
 - **The heap pass** (`State::heap_buffers`): once a frame, at the first bind of a program that
-  picks buffers by index, inside item 65 (`title@0x141353d40/0/65`): looks at the named slots
-  (`mirror`, `find`, kept in `Picks`), then asks the list to refresh every copy (~6,400); the
-  bytes move at submission (`Step::Refresh`). 10-19 ms a frame (c3bench11-12); round 9 dropped
-  its echo (`same` 604 -> 123, time unchanged).
+  picks buffers by index, inside item 65 (`title@0x141353d40/0/65`): looks at the named slots (not
+  the persistent tables': card-memory.md; `mirror`, `find`, kept in `Picks`), then asks the list to
+  refresh every copy (~6,400); the bytes move at submission (`Step::Refresh`). 10-19 ms a frame
+  (c3bench11-12); round 9 dropped its echo (`same` 604 -> 123, time unchanged).
 - **The processor is full** (5800X3D, 8 cores / 16 threads; c3bench13): 13 of 16 busy, the
   process 427 ms a frame (jobs 197, items 145, host 39, submit 17), `rec_off` 81 of 225. The job
   workers (priority 2 x13, set by FUN_142240da0 from the "%i_%i" config) preempt the recording

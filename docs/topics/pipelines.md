@@ -1,9 +1,10 @@
 # The title's pipelines: the first launch, the warm start, the driver's cache
 
 How larp makes all of the title's pipelines before its world, on a first launch and on the ones
-after it (C3COLD, 2026-12-10). Code: `crates/larp-gpu/src/pipeline/` (`make.rs` the queue and its
-workers, `seed.rs` what is known ahead, `created.rs` the PC's own lists, `blobs.rs` the compiled
-pipelines on disk, `ready.rs` which are there, `coldbench.rs` the measuring).
+after it (C3COLD, 2026-12-10), and one of each set of programs no run has drawn with (C3OPEN). Code:
+`crates/larp-gpu/src/pipeline/` (`make.rs` the queue and its workers, `seed.rs` what is known ahead,
+`created.rs` the PC's own lists, `blobs.rs` the compiled pipelines on disk, `ready.rs` which are there,
+`coldbench.rs` the measuring).
 
 ## How many, and when the title creates them
 
@@ -116,7 +117,8 @@ c3warm1 loaded the same 8,597 blobs at about ten times the cost (compute 643.7 s
 time against 66.5 in c3warm2). The reading: the driver's cache was cold for loads. With the present
 hold the play build on the bench's cache (c3play3, 3,408 pipelines kept there for the second time) gave
 input after 2.8 s, but its loads took 55 s and the world came at 57.9 s: c3warm4 had loaded as many in
-7.3 s. What makes a load slow at one start and not at another is open.
+7.3 s. Mesh loads took 466 to 671 ms each in the first run from a folder (c3lmb37base1, c3bv1, c3xefg1,
+c3shad10) and 11 to 17 in a later one: the driver's own cache, below.
 
 ## The driver's own cache
 
@@ -127,6 +129,59 @@ input after 2.8 s, but its loads took 55 s and the world came at 57.9 s: c3warm4
 - `ID3D12ApplicationIdentity` (the same name for every build) was taken by the runtime and did not
   share the cache: a second program with the name compiled as cold as the first. Not used.
 - `LARP_DRIVER_CACHE=off` turns it off for our process alone, for a test; the files are left as they are.
+
+## One of each other set, ahead
+
+A start creates what an earlier run drew with. Of the play list's sets of programs 9,625 (7,928 mesh,
+1,697 vertex) have no such pipeline: their blobs are only known to be there, and the driver is given
+the first of them at its first draw.
+
+- **What that costs depends on the set, not on the blob.** c3xell3, Jason's death by explosion: three
+  first draws of such sets held world frames of 511, 913 and 1,535 ms, two of them loaded from their
+  blobs. c3xell2: seven new states of sets the driver had, compiled from nothing, 196 ms together. The
+  play of 2026-12-23: of 552 first draws of a set loaded before, none was a load over 100 ms on a title
+  thread; of 26 of the others, 5 (188 to 1,323 ms).
+- **It is the driver's code for the set, and the driver keeps it.** Card test, two processes
+  (`another_state_in_a_later_process`): of 50 sets the first process had given it, the second's pipelines in another
+  state took 8.9 ms on average, none over 100 ms; those of 50 other sets 945 ms, 47 of them over.
+- **In the game**, the same start twice from one folder (`LARP_PIPELINES_KEEP_DRAWN=0`: no pipeline loaded ahead by its
+  own name): before the pass (c3open5), of 691 first draws of sets not loaded 320 waited over 100 ms, the longest 3.4 s.
+  After a run that had made 8,284 of 9,406 sets (c3open7), none of 168 did, the longest 44 ms (c3open8), and of 747 of
+  sets loaded 2 (195 and 171 ms). In c3open9 and c3open10 no long frame came of a pipeline.
+- **So one pipeline of each such set is created and released** (`make::others_ahead`), once the stored
+  ones are loaded: the one with the smallest key, so each start makes the same. Sets that share a program
+  with a kept pipeline come first. No compute pipelines (all are kept), and no quad mask variants: theirs
+  is a pixel program of its own, so the first draw of a new one still costs a compile.
+- One with only a blob of the older sampler order is compiled anew, once, and has a right one from then
+  on; the finished pipelines' index gets its name.
+- Two at a time, by the workers, after everything else there is to make, within the limit in play and
+  never while the title is held. `LARP_PIPELINES_AHEAD=<n>` is how many at once (0 off; more than the
+  limit in play if it says so: 12 to do a new folder at the menu, below); `<n>:<s>` has it at work and at rest by turns
+  of `<s>` seconds, to measure what it costs in frame time.
+- **The cost**, two at a time, a still scene, turns of 20 s (c3open6): 24.4 ms a frame at rest, 25.3 at work, no long
+  frame in 7 minutes. Twelve at once beside the running game make few more (3.5 a second against 2.8) and are not for
+  play: c3open7 had two long frames, one of 8.6 s (what held it is not known).
+- **They are counted apart** (`make::AHEAD_NOW`): the menu's hold, the wait at the render phases, frame
+  generation's steady stretch, the stall watch and the panel's "compiling" do not see them. One a draw
+  asks for while it is made is an ordinary one from then on, and kept. The totals over all creations do
+  have them: the panel's pipelines, the blobs' line, the sixty line's `pso_loaded`, `pso_made`, `pso_ms`.
+  The long frames' warning names them (`of_them_ahead`, `ahead_ms`).
+- With less than 25 GB free where the driver's cache (`%LOCALAPPDATA%\D3DSCache`, a junction counts as
+  the disk it leads to) or the blobs lie, looked at every 30 s, the pass ends.
+- **Limits.** Until the pass has first come to a set its first draw stalls as before. A program copied to a new folder
+  with an old cache has some 9,400 to make: about an hour of play at 2.8 a second (c3open6), or 5 minutes standing at the
+  menu with `LARP_PIPELINES_AHEAD=12` (c3openwarm, 32 a second). From then on a set is covered from the start, before
+  the pass has loaded it again (c3open8); that takes 69 s, two at a time (c3openplay). Not covered: a new quad mask variant (its
+  first draw 168 and 256 ms in c3open8).
+- **A benchmark** holds the pass from its being asked for until it has ended (`benchrun::active`), so its figures do not
+  tell how far the pass had got. In any other run that is measured set `LARP_PIPELINES_AHEAD=0`, or wait for `left=0`.
+
+In the log: `one of each other set of programs is made ahead` every 30 s and at the end (`done` of `sets`;
+done, not_made, asked_meanwhile, passed_over, no_room and left add up to sets). `a first draw waited`: each
+first draw or dispatch that waited 50 ms or more, with its programs, who made it, whether its set was loaded
+before and how many others of the set were being created. `first draws that waited`, every 30 s: how many,
+those over 100 ms and the longest, for `set_loaded`, `set_not_loaded` and `quad_or_compute`. The cause above
+holds while `set_loaded` has none over 100 ms; the pass works if `set_not_loaded` has none once it is done.
 
 ## Static samplers in a kept pipeline
 
@@ -162,17 +217,43 @@ input after 2.8 s, but its loads took 55 s and the world came at 57.9 s: c3warm4
   `LARP_COLD_COMPUTE|GRAPHICS|MESH|TWINS` how many of each, `LARP_COLD_CACHES=1` the driver's cache on.
 - `warm_bench`: loading from blobs. `LARP_WARM_CACHE` (a copy: it replaces blobs its runtime refuses,
   which the game then refuses), `LARP_WARM_THREADS`, `LARP_WARM_EACH`.
-- `LARP_SKIP_PIPELINES=passes:<hash>+<hash>,none`: in a game run, the programs whose pipelines are
-  left out, one list a benchmark pass, for an A/B of what a pass costs.
-- `LARP_SKIP_PIPELINES=cycle:<s>:<list>,<list>,...` (a list `<hash>+<hash>` or `none`; C3NORT round
-  79): window k of `<s>` seconds from the world's first frame (the windows of `LARP_NORT_FLAGS`,
-  `shader_replace::world_since_ms`) skips the draws and dispatches of list k mod n; the pipelines are
-  still made. Each window's start is logged (`LARP_SKIP_PIPELINES: cycle window w (s s each, list i of
-  n) skips [...]; d draws and dispatches skipped in window w-1`: the switch's self-check). Picture
-  faults are pinned to a program with it (`docs/topics/ray-tracing-off.md` "The fixes' switch").
-  (test pipeline::tests::a_cycle_skips_its_lists_by_world_window_in_turn)
+- `another_state_in_a_later_process` (`LARP_CENSUS_DIR`; two processes, the driver's cache on): the first
+  creates one state of each of 50 sets of mesh programs, the second another state of those and of 50 others.
 - Built with `LARP_TEST_SDK=1` the test program runs on the Agility runtime as `larp.exe` does; it
   then needs `D3D12\` beside it.
 
 Cold, driver's cache off, a second: vertex 257-325 on 12 threads, 372 on 16; mesh 12.8-13.1 and
 16.8; compute 11.4-11.7 on 12 (a sample without the slowest).
+
+## Programs left out
+
+`LARP_SKIP_PIPELINES` leaves out, in a game run, every draw, dispatch and indirect execution whose
+pipeline has one of the programs it names (16 hex digits each). Three forms:
+
+- `<hash>,<hash>,...`: for the whole run; their pipelines are not made. Said once, at the title's
+  first pipeline ("these programs' pipelines are not made ..., as asked"). The play launcher switches
+  the title's depth of field off with it (the user, 2026-12-22): `03c01507703d7449` CS_MainBlur, one
+  indirect dispatch a frame, and `456f02b52910aabc` PS_CompositeIndirectDrawBlend, one indirect draw.
+- `passes:<hash>+<hash>,none`: one list a benchmark pass, for an A/B of what a pass costs.
+- `cycle:<s>:<list>,<list>,...` (a list `<hash>+<hash>` or `none`; C3NORT round 79): window k of
+  `<s>` seconds from the world's first frame (the windows of `LARP_NORT_FLAGS`,
+  `shader_replace::world_since_ms`) skips the draws and dispatches of list k mod n; the pipelines are
+  still made. Each window's start is logged (`LARP_SKIP_PIPELINES: cycle window w (s s each, list i of
+  n) skips [...]; d draws and dispatches skipped in window w-1`: the switch's self-check). Picture
+  faults are pinned to a program with it (`docs/topics/ray-tracing-off.md` "The fixes' switch").
+  (test pipeline::skip_tests::a_cycle_skips_its_lists_by_world_window_in_turn)
+
+**Left out as asked is not dropped** (C3OPEN). A drop is a fault to look for, so the two are counted
+apart (`HostPipeline::skipped_as_asked`, `list::note_skipped`):
+
+- The frame line ends with "N more left out as asked (LARP_SKIP_PIPELINES)" (runlog's `left_out`),
+  beside its drops: those without a host pipeline (`dropped`) and the indirect executions
+  (`indirect`). Without the switch it is 0. In a cycle, N times a window's frames must be about the
+  count its own line gives.
+- Each pipeline left out is said once (INFO "a pipeline's work is left out as asked", with its
+  programs), so a run's own log names what is missing from its picture.
+- Every other call that does not run is a drop as before, an indirect one with its warning: no
+  pipeline set, no host pipeline, the structure builder's, arguments not in a known buffer.
+- A diagnostics build's list of drops by reason still has them, as "skipped shader <hash>".
+
+(test pipeline::make::left_out_tests)

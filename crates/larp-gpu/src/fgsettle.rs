@@ -214,11 +214,16 @@ pub(crate) fn say_held(generator: &str) {
     );
 }
 
+/// Tests that count presents or open the gate, one at a time: it is the process's.
+#[cfg(test)]
+pub(crate) static GATE: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     /// CGBJ C3NORT fg: every present counted while the gate is shut has one kind; they add up.
     #[test]
     fn held_presents_add_up_by_kind() {
+        let _one = super::GATE.lock().unwrap_or_else(|e| e.into_inner());
         assert!(super::gated(), "LARP_FG_SETTLE=0 leaves the gate open: unset it for this test");
         for _ in 0..3 {
             super::presented(false);

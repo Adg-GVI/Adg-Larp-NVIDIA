@@ -619,6 +619,102 @@ pub fn pop(items: &mut [Item], threads: usize, spare: usize, began: u64) -> usiz
     if j > 0 { j + 1 } else { 0 }
 }
 
+// CGBJ C3FREEZE: the earliest item is always begun, whatever the order.
+
+/// The item each recording thread is in (its address in the title's array,
+/// which is in the phase list's order), 0 none; by [`SEAT`].
+static IN: [AtomicUsize; THREADS as usize] = [const { AtomicUsize::new(0) }; THREADS as usize];
+static SEATS: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    /// This thread's place in [`IN`].
+    static SEAT: usize = SEATS.fetch_add(1, Relaxed);
+}
+
+/// Since the last line: items taken; the earliest taken in place of the
+/// ring's next; the most threads in items later than one not begun.
+static EARLIEST: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+/// The recording threads there were at the last look.
+static RECORDERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Where on `ring` (what is left of the batch, not empty) the earliest item
+/// is, if the calling thread must take it: every other of the `threads` is in
+/// a later one (`within`: the items the others are in).
+///
+/// The title submits its items in the phase list's order, and what an item
+/// took of the command memory all share comes back only once it is submitted
+/// ([`SPARE_LEAST`]). In the title's own order the earliest item not
+/// submitted is always begun. Out of it all threads can stand in later items,
+/// each waiting for memory, while the one whose end would free some is on the
+/// ring: nightwin1 froze so (eight threads at title+0x4a19, the wait of an item
+/// whose turn it is not, the render thread at title+0x43c3d5d for the one
+/// whose turn it is). One thread left for the earliest is enough: were all in
+/// items later than one not begun, the last of them to come would have been
+/// given that one here, as what was not begun then was no later.
+fn must_begin(ring: &[usize], within: impl Iterator<Item = usize>, threads: usize) -> Option<usize> {
+    let (j, &earliest) = ring.iter().enumerate().min_by_key(|r| r.1)?;
+    let later = within.filter(|&at| at > earliest).count();
+    (later + 1 >= threads).then_some(j)
+}
+
+/// The calling thread comes for its next item; under the ring's lock. `ring`:
+/// the addresses of what is left of the batch, in the ring's order (empty: it
+/// takes the null that ends its batch). When it must take the earliest
+/// ([`must_begin`]) that is moved to the front; returns whether it must, so
+/// that nothing else is chosen, and how many of the first places changed.
+pub fn earliest_first(ring: &mut [usize], threads: usize) -> (bool, usize) {
+    let seat = SEAT.with(|&s| s);
+    let within = IN.iter().enumerate().filter(|(i, _)| *i != seat).map(|(_, at)| at.load(Relaxed));
+    // (A thread without a seat is not seen by the others: always the earliest.)
+    let threads = if seat < IN.len() { threads } else { 0 };
+    let Some(j) = must_begin(ring, within, threads) else { return (false, 0) };
+    ring[..=j].rotate_right(1);
+    if let Some(f) = FIRST.iter().find(|f| f.load(Relaxed) == ring[0]) {
+        f.store(0, Relaxed);
+    }
+    if j > 0 {
+        EARLIEST[1].fetch_add(1, Relaxed);
+    }
+    (true, if j > 0 { j + 1 } else { 0 })
+}
+
+/// The calling thread takes the first of `ring` (as [`earliest_first`] and
+/// [`pop`] left it), or nothing; under the ring's lock.
+pub fn takes(ring: &[usize], threads: usize) {
+    if let Some(at) = IN.get(SEAT.with(|&s| s)) {
+        at.store(ring.first().copied().unwrap_or(0), Relaxed);
+    }
+    RECORDERS.store(threads, Relaxed);
+    if ring.is_empty() {
+        return;
+    }
+    EARLIEST[0].fetch_add(1, Relaxed);
+    if let Some(&earliest) = ring[1..].iter().min() {
+        let later = IN.iter().filter(|at| at.load(Relaxed) > earliest).count();
+        EARLIEST[2].fetch_max(later as u64, Relaxed);
+    }
+}
+
+/// The recording threads' call is replaced (before the title runs): the
+/// line is written every 5 s. With [`placed`].
+pub fn earliest_placed() {
+    crate::threadset::each_step(earliest_line);
+}
+
+fn earliest_line() {
+    static HELD: Held = Held::new();
+    let on = HELD.over(CUT_ORDER);
+    let [taken, kept, most] = std::array::from_fn(|i| EARLIEST[i].swap(0, Relaxed));
+    let threads = RECORDERS.load(Relaxed);
+    // All of them in items later than one not begun is what must never be.
+    let ok = kept <= taken && (taken == 0 || (most as usize) < threads);
+    tracing::info!(
+        target: "larp_gpu::dropit",
+        "c3dropit earliest: on={on} taken={taken} earliest_kept={kept} most_later={most} threads={threads} check={}",
+        if ok { "ok" } else { "off" },
+    );
+}
+
 /// The recording threads' call is replaced (before the title runs): the
 /// line is written every 5 s. With [`placed`].
 pub fn pop_placed() {
@@ -853,6 +949,96 @@ mod tests {
         assert_eq!(FIRST.iter().filter(|f| f.load(Relaxed) != 0).count(), FRONT - 1);
         back();
         FIRST.iter().for_each(|f| f.store(0, Relaxed));
+    }
+
+    /// Batches in any order whose items share the command memory as the
+    /// title's do: an item takes segments one by one, waits where none is left
+    /// unless its turn is there (all before it submitted), and gives them back
+    /// when it is submitted. In the order as sorted some stand still for good;
+    /// with [`must_begin`] none does. `threads` 1 to 8.
+    #[test]
+    fn no_order_keeps_the_earliest_item_from_its_memory() {
+        /// Whether the batch ends; and how often the earliest went before the ring's next.
+        fn run(sorted: &[usize], needs: &[usize], threads: usize, shared: usize, keep: bool) -> (bool, usize) {
+            let n = needs.len();
+            let mut ring = sorted.to_vec();
+            let mut within: Vec<usize> = vec![0; threads];
+            // How far each is, and how many of its segments are of the shared ones.
+            let (mut has, mut took, mut done) = (vec![0; n + 1], vec![0; n + 1], vec![false; n + 1]);
+            let (mut spare, mut turn, mut kept) = (shared, 1, 0);
+            while turn <= n {
+                let mut moved = false;
+                for t in 0..threads {
+                    let i = within[t];
+                    if i == 0 {
+                        if ring.is_empty() {
+                            continue;
+                        }
+                        let others = within.iter().copied();
+                        let j = if keep { must_begin(&ring, others, threads).unwrap_or(0) } else { 0 };
+                        kept += usize::from(j > 0);
+                        within[t] = ring.remove(j);
+                    } else if has[i] == needs[i - 1] {
+                        (done[i], within[t]) = (true, 0);
+                    } else if spare > 0 {
+                        spare -= 1;
+                        took[i] += 1;
+                        has[i] += 1;
+                    } else if i == turn {
+                        // (Those of the items before it, all submitted by now.)
+                        has[i] += 1;
+                    } else {
+                        continue;
+                    }
+                    moved = true;
+                }
+                while turn <= n && done[turn] {
+                    spare += took[turn];
+                    turn += 1;
+                }
+                if !moved {
+                    return (false, kept);
+                }
+            }
+            (true, kept)
+        }
+        let mut seed = 5u64;
+        let mut rnd = |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        let (mut froze, mut kept) = (0, 0);
+        for round in 0..4_000 {
+            let (threads, n) = (1 + round % 8, 1 + rnd(78));
+            // Addresses in the phase list's order, from 1; a third of them moved.
+            let mut sorted: Vec<usize> = (1..=n).collect();
+            let needs: Vec<usize> = (0..n).map(|_| rnd(6)).collect();
+            assert!(run(&sorted, &needs, threads, 11, false).0, "the title's own order stands still");
+            for _ in 0..n / 3 {
+                let (from, to) = (rnd(n), rnd(n));
+                let item = sorted.remove(from);
+                sorted.insert(to, item);
+            }
+            froze += usize::from(!run(&sorted, &needs, threads, 11, false).0);
+            let (ends, k) = run(&sorted, &needs, threads, 11, true);
+            assert!(ends, "{threads} threads stand still over {n} items");
+            kept += k;
+        }
+        assert!(froze > 100 && kept > 1_000, "{froze} {kept}");
+    }
+
+    #[test]
+    fn the_last_thread_free_takes_the_earliest() {
+        let must = |ring: &[usize], within: &[usize], threads| must_begin(ring, within.iter().copied(), threads);
+        // Three of four are in later items than 2: the fourth takes it.
+        assert_eq!(must(&[9, 5, 2], &[7, 8, 6, 0], 4), Some(2));
+        // One of them is in an earlier one, or between items: the ring's next is as good.
+        assert_eq!(must(&[9, 5, 2], &[7, 8, 1, 0], 4), None);
+        assert_eq!(must(&[9, 5, 2], &[7, 8, 0, 0], 4), None);
+        // It is next anyway; a thread alone; nothing left.
+        assert_eq!(must(&[2, 5, 9], &[7, 8, 6, 0], 4), Some(0));
+        assert_eq!(must(&[9, 5, 2], &[], 1), Some(2));
+        assert_eq!(must(&[], &[7, 8, 6], 4), None);
     }
 
     fn keys(items: &[Item]) -> Vec<u64> {

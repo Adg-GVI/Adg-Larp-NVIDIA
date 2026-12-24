@@ -223,4 +223,12 @@
     // this program's group grid, one host wave's tiles of one list, differing from frame to
     // frame. Under vkd3d-proton the same form lost none.
     (0x1aa2_47ed_3653_b616, Rule::LocalWaves),
+    // CS_TraceShadowRays_ScreenSpaceOnlyFullRes (64 x 1 x 1 threads: one 8 x 8-pixel tile per console
+    // wave), run above rt_local_shadows Low. The wave decides for the tile: "every lane the same byte"
+    // (0x6014-0x6028), the sum and the sum of squares of the visibility over 64 lanes (DPP rows,
+    // `v_permlanex16_b32`, `v_readlane_b32` of lanes 32 and 0: 0x602c-0x60c4), and from them whether
+    // the tile is one flat value or takes a place in the atlas; lane 0 stores the tile's word and
+    // tells the others through LDS (0x6304, 0x6324). Each host wave on its own, lane 0's knows the
+    // tile's upper four rows only: a shadow's edge in the lower four leaves a flat 8 x 8 block.
+    (0xeb9a_057a_81d1_8c42, Rule::WaveWide),
 ]

@@ -161,10 +161,13 @@ impl TrainerMenu {
                 | ((v.is_engine_on().unwrap_or(true) as u64) << VEHICLE_BIT_ENGINE)
                 | (((v.power_percent().unwrap_or(0.0) > 0.0) as u64) << VEHICLE_BIT_POWER)
         } else { 0 };
-        let (hour, minute) = g.clock();
+        // CGBJ C3OPEN: Freeze time as the player set it, also while it stands aside for the story's own hour
+        // (freeze.rs): the clock then reads the scene's time and runs.
+        let held = crate::freeze::held();
+        let (hour, minute) = held.unwrap_or_else(|| g.clock());
         let snapshot = Snapshot {
             player,
-            world: g.is_clock_frozen() as u64 | ((g.slow_motion().is_some() as u64) << 1)
+            world: (held.is_some() || g.is_clock_frozen()) as u64 | ((g.slow_motion().is_some() as u64) << 1)
                 | ((self.no_npcs as u64) << 2) | ((self.skip_checkpoint as u64) << 3),
             vehicle,
             weather: g.held_weather().map_or(u64::MAX, |h| h as u64),
@@ -201,8 +204,11 @@ impl TrainerMenu {
                 }
             }
             if snapshot.world & 1 != 0 {
-                if let Err(e) = g.set_clock(snapshot.hour, snapshot.minute) {
-                    zrox::log!("restore clock: {e}"); failed = true;
+                match g.set_clock(snapshot.hour, snapshot.minute) {
+                    // CGBJ C3OPEN: the switch replayed above took the hour the clock read before the save's
+                    // load (12:00 at every start); the hold is told the saved one, and keeps it through the load.
+                    Ok(()) => crate::freeze::clock_set(g),
+                    Err(e) => { zrox::log!("restore clock: {e}"); failed = true; }
                 }
             }
             if snapshot.weather == u64::MAX { g.clear_weather(); }
@@ -311,6 +317,21 @@ mod tests {
         assert_eq!(snap.vehicle & (1 << VEHICLE_BIT_INVINCIBLE), 1 << VEHICLE_BIT_INVINCIBLE);
         assert_eq!(snap.criminal, 2);
         let _ = WorldRow::Slow;
+    }
+    /// CGBJ C3OPEN: the restore tells Freeze time the saved hour once it is set (else the hold puts back the hour
+    /// from before the save's load), and what is saved is the hold's hour and switch while there is one. (Both
+    /// need the game to run, so the code is looked at.)
+    #[test]
+    fn the_saved_hour_is_the_one_freeze_time_holds() {
+        let src = include_str!("preferences.rs");
+        let src = &src[..src.find("#[cfg(test)]").unwrap()];
+        let replayed = src.find("for action in actions {").expect("the switches are replayed");
+        let set = src.find("match g.set_clock(snapshot.hour, snapshot.minute) {").expect("the restore sets the saved hour");
+        let told = src.find("Ok(()) => crate::freeze::clock_set(g),").expect("then tells the hold");
+        assert!(replayed < set && set < told);
+        assert!(src.contains("let held = crate::freeze::held();"));
+        assert!(src.contains("let (hour, minute) = held.unwrap_or_else(|| g.clock());"));
+        assert!(src.contains("world: (held.is_some() || g.is_clock_frozen()) as u64 |"));
     }
     #[test]
     fn super_strength_does_not_save_fast_run_and_no_fall_damage_as_chosen() {

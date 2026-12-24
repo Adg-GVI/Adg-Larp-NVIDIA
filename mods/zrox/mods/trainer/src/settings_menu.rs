@@ -1459,6 +1459,12 @@ fn choose(g: &Game<'_>) -> Spot {
 pub(crate) fn start(g: &Game<'_>, trainer: Rc<RefCell<TrainerMenu>>) {
     // The language first: the settings file written below shows it.
     crate::language::start(g);
+    // CGBJ C3OPEN: a scripted run writes nothing in the game's folder, this file no more than the store: it
+    // took the player's edits for its own and wrote the file again (c3open2).
+    if zrox::host::scripted() {
+        zrox::log!("settings: {EXPORT_FILE} is neither read nor written (a scripted run)");
+        return;
+    }
     let spot = choose(g);
     IN_RELEASE.store(spot == Spot::Release, Relaxed);
     let mut export = Export { spot, written: None, pending: None };
@@ -1952,6 +1958,7 @@ mod tests {
     #[test]
     fn descriptions_lose_the_bind_hint_and_the_state_of_now() {
         assert_eq!(neutral("Stops the clock. Now 14:05."), "Stops the clock.");
+        assert_eq!(neutral("Stops the clock. Now 18:00: the game has set its own time, 13:48 comes back after it."), "Stops the clock.");
         assert_eq!(neutral("Copy the nearest object, place copies of it, take them away. 3 placed."), "Copy the nearest object, place copies of it, take them away.");
         assert_eq!(neutral("Fixed at Level 3."), "");
         assert_eq!(neutral("How bright. Now 1.25. Past the tested range. Any value."), "How bright. Past the tested range. Any value.");

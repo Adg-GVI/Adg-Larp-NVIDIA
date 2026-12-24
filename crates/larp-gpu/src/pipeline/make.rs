@@ -24,6 +24,10 @@
 //! one run, the size of the blobs on disk), for the few thousand a
 //! session draws with.
 //!
+//! CGBJ C3OPEN (docs/topics/pipelines.md "One of each other set, ahead"): milliseconds only where
+//! the driver has the code of its programs. So once the start's are made, one pipeline of every set
+//! of programs nothing kept uses is created and released beside the title ([`others_ahead`]).
+//!
 //! A compute pipeline is kept from its making on, as the title holds its
 //! own: it creates each of its few thousand before its world. They are the
 //! slowest to make again from a blob, a thread that dispatches with one not
@@ -31,6 +35,7 @@
 //! passes and frames read ([`Pending::lasting`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -61,6 +66,13 @@ pub(crate) struct Pending {
     prefetched: AtomicBool,
     /// CGBJ C3COLD: counted in [`TO_COMPILE`] while it is queued or being made.
     to_compile: AtomicBool,
+    /// CGBJ C3OPEN: its programs were said to be left out as asked ([`HostPipeline::say_left_out`]).
+    said_left_out: AtomicBool,
+    /// CGBJ C3OPEN: a worker makes it ahead ([`others_ahead`]) and no draw has asked: counted in
+    /// [`AHEAD_NOW`] alone ([`asked_meanwhile`]).
+    ahead: AtomicBool,
+    /// CGBJ C3OPEN: a title thread that waited made it ([`make_here`]), for [`FirstWait`]'s line.
+    here: AtomicBool,
     /// Draws and dispatches dropped while it was being made: how many, the
     /// first and the last frame ([`note_dropped`]).
     #[cfg(feature = "diagnostics")]
@@ -90,6 +102,9 @@ impl Pending {
             keep: AtomicBool::new(false),
             prefetched: AtomicBool::new(false),
             to_compile: AtomicBool::new(false),
+            said_left_out: AtomicBool::new(false),
+            ahead: AtomicBool::new(false),
+            here: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             base: None,
@@ -111,6 +126,9 @@ impl Pending {
             keep: AtomicBool::new(false),
             prefetched: AtomicBool::new(false),
             to_compile: AtomicBool::new(false),
+            said_left_out: AtomicBool::new(false),
+            ahead: AtomicBool::new(false),
+            here: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             base: Some(base.clone()),
@@ -145,21 +163,38 @@ impl Pending {
     /// choice is made under the queue's lock, where a first ask queues it
     /// ([`start`]): an ask before the choice is seen by it, and one after
     /// finds the pipeline not queued.
-    fn make(&self) {
+    ///
+    /// CGBJ C3OPEN: one made `ahead` ([`others_ahead`]) is created with its blob on disk too, for the
+    /// code the driver then keeps, and released as the others are. Whether it had its blob, and
+    /// `None` if it could not be made.
+    fn make(&self, ahead: bool) -> Option<bool> {
         if self.made.get().is_some() {
-            return;
+            return None;
         }
-        let host = || match &self.base {
-            None => HostPipeline::new(&self.shaders, self.graphics.as_deref(), false),
-            Some(base) => {
-                let made = HostPipeline::new(&self.shaders, base.graphics.as_deref(), true);
-                if let Some(p) = &made {
-                    tracing::debug!(shaders = ?self.shaders, pixel_stage_added = p.quad_stage, "quad mask variant: made");
-                    #[cfg(feature = "diagnostics")]
-                    crate::draw::quad_variant_made(p.quad_stage);
-                }
-                made
+        let set = set_of(self);
+        let host = || {
+            if let Some(set) = set {
+                set.creating.fetch_add(1, Ordering::Relaxed);
             }
+            let made = match &self.base {
+                None => HostPipeline::new(&self.shaders, self.graphics.as_deref(), false),
+                Some(base) => {
+                    let made = HostPipeline::new(&self.shaders, base.graphics.as_deref(), true);
+                    if let Some(p) = &made {
+                        tracing::debug!(shaders = ?self.shaders, pixel_stage_added = p.quad_stage, "quad mask variant: made");
+                        #[cfg(feature = "diagnostics")]
+                        crate::draw::quad_variant_made(p.quad_stage);
+                    }
+                    made
+                }
+            };
+            if let Some(set) = set {
+                if made.is_some() {
+                    set.created.store(true, Ordering::Relaxed);
+                }
+                set.creating.fetch_sub(1, Ordering::Relaxed);
+            }
+            made
         };
         // A graphics pipeline nothing has asked for is made only for its
         // blob (released below), so not at all when its blob is there
@@ -173,10 +208,12 @@ impl Pending {
         let kept_drawn = self.keep.load(Ordering::Relaxed);
         let warming = !self.computes() && self.asked.load(Ordering::Relaxed) == u64::MAX && !kept_drawn;
         // CGBJ C3NORT: nor is it made anew for the places of its samplers (`super::blobs::older_serves`).
-        let older = !self.computes() && !kept_drawn;
+        // CGBJ C3OPEN: one made ahead is, so that what the driver keeps of it has the right places.
+        let older = !self.computes() && !kept_drawn && !ahead;
         // CGBJ C3COLD: known to have it by the title's description alone (`super::ready`), or
-        // found out, and known from then on.
-        let (mut made, passed) = if warming && super::ready::has(&self.key) {
+        // found out, and known from then on. (What is known can be a blob of the older name, so for
+        // one made ahead it is found out.)
+        let (mut made, passed) = if warming && !ahead && super::ready::has(&self.key) {
             (None, true)
         } else {
             let (made, passed) = super::blobs::older_serves(older, || super::blobs::unless_on_disk(warming, host));
@@ -186,33 +223,17 @@ impl Pending {
             (made, passed)
         };
         if passed {
-            let released = {
-                let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
-                let asked = self.asked.load(Ordering::Relaxed) != u64::MAX || kept_drawn;
-                if !asked {
-                    self.warmed.store(true, Ordering::Relaxed);
-                    self.queue_state.store(NOT_QUEUED, Ordering::Relaxed);
-                }
-                !asked
-            };
-            if released {
+            if !ahead && !self.stays(kept_drawn) {
                 let (lock, done) = &DONE;
                 let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
                 done.notify_all();
-                return;
+                return Some(true);
             }
             made = super::blobs::older_serves(older, host);
         }
+        let had_blob = made.is_some().then_some(passed);
         let compute = made.is_some() && self.computes();
-        let keep = made.is_none() || compute || {
-            let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
-            let asked = self.asked.load(Ordering::Relaxed) != u64::MAX || kept_drawn;
-            if !asked {
-                self.warmed.store(true, Ordering::Relaxed);
-                self.queue_state.store(NOT_QUEUED, Ordering::Relaxed);
-            }
-            asked
-        };
+        let keep = made.is_none() || compute || self.stays(kept_drawn);
         if keep {
             let kept = if compute { &KEPT_COMPUTE } else { &KEPT_FOR_DRAWS };
             kept.fetch_add(u64::from(made.is_some()), Ordering::Relaxed);
@@ -239,6 +260,26 @@ impl Pending {
                 "pipeline: made after draws or dispatches with it were dropped while it was being made"
             );
         }
+        had_blob
+    }
+
+    /// [`Pending::make`]'s choice, under the queue's lock: whether it is kept once made, because a
+    /// draw has asked for it (or one of an earlier run did, `kept_drawn`); else it stands as not
+    /// queued again.
+    fn stays(&self, kept_drawn: bool) -> bool {
+        let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+        // (Read again: one of its miss's siblings can be marked while it is made ahead, which nothing queues then.)
+        let asked = self.asked.load(Ordering::Relaxed) != u64::MAX || kept_drawn || self.keep.load(Ordering::Relaxed);
+        if !asked {
+            self.warmed.store(true, Ordering::Relaxed);
+            self.queue_state.store(NOT_QUEUED, Ordering::Relaxed);
+        }
+        asked
+    }
+
+    /// Its programs, each by the start of its hash: what tells one set of programs from another.
+    fn programs(&self) -> Vec<u64> {
+        self.shaders.iter().filter_map(|s| super::seed::short(&s.hash)).collect()
     }
 
     /// Whether it is a compute pipeline.
@@ -321,9 +362,83 @@ pub(crate) fn note_dropped(p: &Pending) {
     );
 }
 
-/// Why a pipeline has no host pipeline (diagnostics): its shaders that do
+/// CGBJ C3SHAD: here and not in `pipeline.rs`, whose text the index of finished pipelines is keyed to (`ready.rs` `tag`):
+/// a line more there throws every player's index away, three minutes at their next start (run c3shad10).
+impl HostPipeline {
+    /// The programs of the title's pipeline `this`, and why a call of it is dropped before it reaches the host, if it is
+    /// (else the caller's own reason holds): the once-said warning of a dropped indirect execution. (One left out as asked
+    /// is no drop: [`HostPipeline::skipped_as_asked`].)
+    pub(crate) fn left_out(this: super::This) -> (String, Option<String>) {
+        if this.is_null() {
+            return ("none".into(), Some("no pipeline set".into()));
+        }
+        let p = super::pipeline(this);
+        let names: Vec<&str> = p.shaders.iter().map(|s| s.hash.as_str()).collect();
+        let why = if p.builder {
+            Some("the structure builder's: the card builds its structures itself".into())
+        } else {
+            missing(&p.host).map(|why| format!("no host pipeline: {why}"))
+        };
+        (names.join("+"), why)
+    }
+
+    /// CGBJ C3OPEN: those made ahead so far ([`others_ahead`]), which no frame waited for, and the
+    /// microseconds that took: the stall watch counts them apart (`crate::stall`).
+    pub(crate) fn made_ahead() -> [u64; 2] {
+        let c = |i: usize| AHEAD[i].load(Ordering::Relaxed);
+        [c(AHEAD_LOADED) + c(AHEAD_COMPILED), c(AHEAD_US)]
+    }
+
+    /// CGBJ C3OPEN: whether a call of the title's pipeline `this` that did not run was left out because
+    /// `LARP_SKIP_PIPELINES` asks for it now ([`asked_out`]). For every other reason, no pipeline set included, it is a drop.
+    pub(crate) fn skipped_as_asked(this: super::This) -> bool {
+        !this.is_null()
+            && asked_out(
+                super::skips(),
+                crate::nort::bench_pass_now(),
+                crate::shader_replace::world_since_ms(),
+                &super::pipeline(this).shaders,
+            )
+    }
+
+    /// CGBJ C3OPEN: says the programs of `this`, a call of which was left out as asked, so a run's own log names what the
+    /// switch took from its picture: once a pipeline, with no lock (the title's threads come here at each such call).
+    pub(crate) fn say_left_out(this: super::This) {
+        if !this.is_null() && !super::pipeline(this).host.said_left_out.swap(true, Ordering::Relaxed) {
+            let (programs, _) = Self::left_out(this);
+            tracing::info!(
+                programs,
+                "LARP_SKIP_PIPELINES: a pipeline's work is left out as asked (said once per pipeline)"
+            );
+        }
+    }
+}
+
+/// CGBJ C3OPEN: whether `skips` names one of `programs` in bench pass `pass` (0: none under way) or `since` ms from the
+/// world's first frame: the answer of `super::skipped_shader`, with the switch as an argument and nothing said.
+fn asked_out(skips: &super::Skips, pass: u32, since: Option<u64>, programs: &[Arc<Shader>]) -> bool {
+    let asked = match skips {
+        super::Skips::Cycle(..) => skips.of_window(skips.window(since)),
+        _ => skips.of_pass(pass),
+    };
+    programs.iter().any(|program| asked.contains(&program.hash))
+}
+
+/// CGBJ C3OPEN: says the plain form of `LARP_SKIP_PIPELINES`, at the title's first pipeline (the bench passes and the cycle
+/// say theirs as they come): a play had it on with no line to tell, and what it left out read as a fault.
+fn say_skipped_for_good() {
+    if let super::Skips::Always(programs) = super::skips()
+        && !programs.is_empty()
+    {
+        tracing::info!(
+            programs = programs.join(", "),
+            "LARP_SKIP_PIPELINES: these programs' pipelines are not made, their draws and dispatches left out, as asked"
+        );
+    }
+}
+
+/// Why a pipeline has no host pipeline: its shaders that do
 /// not translate, else "refused" or "being made"; `None` if it has one.
-#[cfg(feature = "diagnostics")]
 pub(crate) fn missing(p: &Pending) -> Option<String> {
     match p.made.get() {
         Some(Some(_)) => None,
@@ -561,9 +676,9 @@ pub(crate) fn waiting() -> u64 {
 /// queues it on first use.
 pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     let frame = crate::frame::current();
-    if p.asked.load(Ordering::Relaxed) == u64::MAX
-        && p.asked.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed).is_ok()
-    {
+    let first = p.asked.load(Ordering::Relaxed) == u64::MAX
+        && p.asked.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed).is_ok();
+    if first {
         if let Some(base) = &p.base {
             // The next start makes the variant with its pipeline ([`listed`]).
             super::created::note_quad(&base.key);
@@ -583,6 +698,7 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
         }
     }
     if p.made.get().is_none() {
+        let first = first.then(|| FirstWait::of(p));
         start(p, REQUESTED);
         if waits_for_all() {
             wait_for(p, frame);
@@ -592,8 +708,121 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
                 wait_lasting(p, frame);
             }
         }
+        if let Some(first) = first {
+            first.ended(p, frame);
+        }
     }
     p.made.get()?.as_ref()
+}
+
+/// CGBJ C3OPEN (docs/topics/pipelines.md "One of each other set, ahead"): what the driver was given
+/// of a set of programs in this run ([`set_of`]).
+struct Set {
+    /// Which set ([`set_of`]'s number); 0 while the place is free.
+    of: AtomicU64,
+    /// One of its pipelines was created, from its blob or anew: the driver has its code.
+    created: AtomicBool,
+    /// Those being created now.
+    creating: AtomicU64,
+}
+
+/// The sets by their number, never locked, as the title's threads ask here. The title has some
+/// 15,000 and the quad mask variants no more than that again, so half of the places stay free.
+static SETS: [Set; 1 << 16] =
+    [const { Set { of: AtomicU64::new(0), created: AtomicBool::new(false), creating: AtomicU64::new(0) } }; 1 << 16];
+
+/// The place of `p`'s set of programs (a quad mask variant has a pixel program of its own); `None`
+/// only if all are taken.
+fn set_of(p: &Pending) -> Option<&'static Set> {
+    let mix = |h: u64, program: u64| (h.rotate_left(5) ^ program).wrapping_mul(0x517c_c1b7_2722_0a95);
+    let set = p.programs().into_iter().fold(1 + u64::from(p.base.is_some()), mix) | 1;
+    let from = (set >> 48) as usize;
+    (0..SETS.len()).map(|i| &SETS[(from + i) % SETS.len()]).find(|place| {
+        let there = place.of.load(Ordering::Relaxed);
+        there == set
+            || (there == 0
+                && place.of.compare_exchange(0, set, Ordering::Relaxed, Ordering::Relaxed).map_or_else(|now| now == set, |_| true))
+    })
+}
+
+/// CGBJ C3OPEN: a first draw or dispatch that finds its pipeline not made, as it stood before the
+/// wait. What it costs is to depend on whether the driver had the code of its programs, not on its
+/// blob: each wait is counted by that ([`FIRST_DRAWS`]), and one of [`FirstWait::SAID_MS`] or more
+/// is said.
+struct FirstWait {
+    began: Instant,
+    /// The driver was given one of its set in this run.
+    set_loaded: bool,
+    /// Others of its set being created, and of any set being made ([`making_now`]).
+    same_set: u64,
+    making: u64,
+    /// A worker was making it ahead.
+    ahead: bool,
+}
+
+/// The first draws that waited, by whether their set was loaded before; then the quad mask
+/// variants' and the dispatches', which are not made ahead. How many, those of 100 ms or more, and
+/// the longest's ms.
+static FIRST_DRAWS: [[AtomicU64; 3]; 3] = [const { [const { AtomicU64::new(0) }; 3] }; 3];
+
+impl FirstWait {
+    const SAID_MS: u64 = 50;
+
+    fn of(p: &Pending) -> FirstWait {
+        let set = set_of(p);
+        let ahead = p.ahead.load(Ordering::Relaxed);
+        let itself = p.queue_state.load(Ordering::Relaxed) == MAKING;
+        FirstWait {
+            began: Instant::now(),
+            set_loaded: set.is_some_and(|s| s.created.load(Ordering::Relaxed)),
+            same_set: set.map_or(0, |s| s.creating.load(Ordering::Relaxed).saturating_sub(u64::from(itself))),
+            making: making_now().saturating_sub(u64::from(itself && !ahead)),
+            ahead,
+        }
+    }
+
+    fn ended(self, p: &Pending, frame: u64) {
+        let ms = self.began.elapsed().as_millis() as u64;
+        let kind = if p.base.is_some() || p.computes() { 2 } else { usize::from(!self.set_loaded) };
+        let [n, over, longest] = &FIRST_DRAWS[kind];
+        n.fetch_add(1, Ordering::Relaxed);
+        over.fetch_add(u64::from(ms >= 100), Ordering::Relaxed);
+        longest.fetch_max(ms, Ordering::Relaxed);
+        if ms < Self::SAID_MS {
+            return;
+        }
+        tracing::info!(
+            key = %p.key,
+            programs = ?p.shaders,
+            quad_mask_variant = p.base.is_some(),
+            ms,
+            made_by = if p.here.load(Ordering::Relaxed) { "title thread" } else { "worker" },
+            set_loaded_before = self.set_loaded,
+            same_set_running = self.same_set,
+            others_being_made = self.making,
+            prefetched = p.prefetched.load(Ordering::Relaxed),
+            being_made_ahead = self.ahead,
+            frame,
+            "pipelines: a first draw waited"
+        );
+    }
+}
+
+/// The first draws' figures since the start ([`FIRST_DRAWS`]), if one waited since the last time.
+fn say_first_draws() {
+    static SAID: AtomicU64 = AtomicU64::new(0);
+    let c = |kind: usize, i: usize| FIRST_DRAWS[kind][i].load(Ordering::Relaxed);
+    let all: u64 = (0..3).map(|kind| c(kind, 0)).sum();
+    if SAID.swap(all, Ordering::Relaxed) == all {
+        return;
+    }
+    let figures = |kind: usize| format!("n={} over_100ms={} longest_ms={}", c(kind, 0), c(kind, 1), c(kind, 2));
+    tracing::info!(
+        "pipelines: first draws that waited: set_loaded {} | set_not_loaded {} | quad_or_compute {}",
+        figures(0),
+        figures(1),
+        figures(2)
+    );
 }
 
 /// Whether a draw or dispatch whose pipeline is being made waits for it,
@@ -671,9 +900,10 @@ struct Episode {
 
 static EPISODE: Mutex<Option<Episode>> = Mutex::new(None);
 
-/// Library loads and compiles so far.
+/// Library loads and compiles so far, without those made ahead ([`others_ahead`]).
 fn made_so_far() -> u64 {
-    super::blobs::MADE.load(Ordering::Relaxed) + super::blobs::LOADED.load(Ordering::Relaxed)
+    let all = super::blobs::MADE.load(Ordering::Relaxed) + super::blobs::LOADED.load(Ordering::Relaxed);
+    all.saturating_sub(HostPipeline::made_ahead()[0])
 }
 
 /// Episodes under a second, and their milliseconds (said in the
@@ -926,7 +1156,8 @@ fn claim(p: &Pending) -> bool {
 /// made" line after it never came).
 fn make_here(p: &Pending) {
     HERE_NOW.fetch_add(1, Ordering::Relaxed);
-    p.make();
+    p.here.store(true, Ordering::Relaxed);
+    p.make(false);
     HERE_NOW.fetch_sub(1, Ordering::Relaxed);
     MADE_HERE.fetch_add(1, Ordering::Relaxed);
     finished(p);
@@ -952,7 +1183,8 @@ static HERE_NOW: AtomicU64 = AtomicU64::new(0);
 static BUSY: AtomicU64 = AtomicU64::new(0);
 static WORKERS: AtomicU64 = AtomicU64::new(0);
 
-/// Pipelines being made now, by workers and by title threads.
+/// Pipelines being made now, by workers and by title threads. Not those made ahead
+/// ([`AHEAD_NOW`]): frame generation waits for a stretch without any (`crate::fgsettle`).
 pub(crate) fn making_now() -> u64 {
     BUSY.load(Ordering::Relaxed) + HERE_NOW.load(Ordering::Relaxed)
 }
@@ -1089,7 +1321,10 @@ fn queue(p: &Arc<Pending>) {
 /// the workers. The first creation starts the listed ones ([`listed`]).
 pub(crate) fn created(p: Pending) -> Arc<Pending> {
     static LISTED: std::sync::Once = std::sync::Once::new();
-    LISTED.call_once(listed);
+    LISTED.call_once(|| {
+        say_skipped_for_good();
+        listed();
+    });
     CREATED[usize::from(p.computes())].fetch_add(1, Ordering::Relaxed);
     let p = shared(p);
     queue(&p);
@@ -1374,6 +1609,9 @@ fn progress() {
         let mut shown: Option<(u64, u64, bool)> = None;
         // The hold's end, until the stored ones are loaded too.
         let mut released: Option<Instant> = None;
+        // CGBJ C3OPEN: the pass of those made ahead after that, and the first draws' figures.
+        let mut ahead: Option<AheadPass> = None;
+        let mut figures_said = Instant::now();
         loop {
             std::thread::sleep(Duration::from_millis(250));
             let waiting = WAITING.load(Ordering::Relaxed);
@@ -1410,8 +1648,19 @@ fn progress() {
                         ms = since.elapsed().as_millis() as u64,
                         "pipelines: the stored ones are loaded too"
                     );
+                    ahead = others_ahead();
                 }
                 batch_from = FINISHED.load(Ordering::Relaxed);
+            }
+            if let Some(pass) = &mut ahead {
+                pass.turn();
+                if pass.over() {
+                    ahead = None;
+                }
+            }
+            if figures_said.elapsed() >= Duration::from_secs(30) {
+                figures_said = Instant::now();
+                say_first_draws();
             }
             // Loading beside the title is not shown: nothing waits for it, but at its render phases.
             let show = hold || (of >= SHOWN_FROM && waiting > 0 && (compiling > 0 || AT_PHASES.load(Ordering::Relaxed)));
@@ -1540,6 +1789,8 @@ struct Queue {
     requested: VecDeque<Arc<Pending>>,
     /// The sets of programs queued so far, and whether as a quad mask variant.
     sets: Option<HashSet<(Vec<u64>, bool)>>,
+    /// CGBJ C3OPEN: those to make ahead ([`others_ahead`]), not queued: nothing waits for them.
+    ahead: VecDeque<Arc<Pending>>,
 }
 
 impl Queue {
@@ -1550,14 +1801,14 @@ impl Queue {
             requested: VecDeque::new(),
             stored: VecDeque::new(),
             sets: None,
+            ahead: VecDeque::new(),
         }
     }
 
     /// Whether `p` is the first of its programs (a quad mask variant has a pixel program of its
     /// own).
     fn first_of_its_set(&mut self, p: &Pending) -> bool {
-        let set = p.shaders.iter().filter_map(|s| super::seed::short(&s.hash)).collect();
-        self.sets.get_or_insert_with(HashSet::new).insert((set, p.base.is_some()))
+        self.sets.get_or_insert_with(HashSet::new).insert((p.programs(), p.base.is_some()))
     }
 
     /// Queues a pipeline, or puts a queued one among those asked for.
@@ -1630,6 +1881,25 @@ impl Queue {
         }
         (self.pop(), false)
     }
+
+    /// CGBJ C3OPEN: the next one to make ahead ([`others_ahead`]), if nothing else is left to make.
+    /// One queued, asked for or made since is passed over, and one whose set the driver was given
+    /// since. A draw that asks for it from here on waits for the worker that has it.
+    fn pop_ahead(&mut self) -> Option<Arc<Pending>> {
+        if !(self.requested.is_empty() && self.first.is_empty() && self.queued.is_empty() && self.stored.is_empty()) {
+            return None;
+        }
+        while let Some(p) = self.ahead.pop_front() {
+            if p.queue_state.load(Ordering::Relaxed) == NOT_QUEUED && wanted_ahead(&p) {
+                p.queue_state.store(MAKING, Ordering::Relaxed);
+                p.ahead.store(true, Ordering::Relaxed);
+                AHEAD_NOW.fetch_add(1, Ordering::Relaxed);
+                return Some(p);
+            }
+            AHEAD[AHEAD_PASSED].fetch_add(1, Ordering::Relaxed);
+        }
+        None
+    }
 }
 
 static QUEUE: Mutex<Queue> = Mutex::new(Queue::new());
@@ -1645,12 +1915,15 @@ fn start(p: &Arc<Pending>, priority: u8) {
     }
     if !workers() {
         if p.queue_state.swap(MAKING, Ordering::Relaxed) == NOT_QUEUED {
-            p.make();
+            p.make(false);
         }
         return;
     }
     let stored = super::ready::knows(&p.key);
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    if priority == REQUESTED {
+        asked_meanwhile(p);
+    }
     if let Some(new) = queue.push(p, priority, stored) {
         if new {
             if !stored {
@@ -1685,8 +1958,11 @@ fn most_in_play() -> Option<u64> {
 }
 
 /// The next pipeline for a worker. CGBJ C3COLD: one of those `beyond` the usual number works only
-/// while the title is held ([`worker_count`]).
-fn next(beyond: bool) -> Arc<Pending> {
+/// while the title is held ([`worker_count`]). CGBJ C3OPEN: and whether it is made ahead
+/// ([`others_ahead`]): never while the title is held or a benchmark is asked for or runs (its
+/// figures would tell how far the pass had got), within the limit in play as the others, but as many
+/// as `LARP_PIPELINES_AHEAD` names if that is more.
+fn next(beyond: bool) -> (Arc<Pending>, bool) {
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     let mut woken = false;
     loop {
@@ -1707,7 +1983,7 @@ fn next(beyond: bool) -> Arc<Pending> {
             if most.is_some() {
                 crate::texcut::add(crate::texcut::N::PlayTaken, 1);
             }
-            return p;
+            return (p, false);
         }
         if limited {
             // (CGBJ C3DROPIT: those at work take the rest as they finish; looked at again in case
@@ -1717,9 +1993,261 @@ fn next(beyond: bool) -> Arc<Pending> {
             woken = true;
             continue;
         }
-        queue = AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner());
+        // (With as many at work as may be, the one that is done first looks again.)
+        let ahead = !queue.ahead.is_empty() && AHEAD_NOW.load(Ordering::Relaxed) < ahead_at_once();
+        if ahead
+            && !HOLD.load(Ordering::Relaxed)
+            && !AT_PHASES.load(Ordering::Relaxed)
+            && !crate::benchrun::active()
+            && !AHEAD_RESTS.load(Ordering::Relaxed)
+            && most.is_none_or(|most| TAKEN.load(Ordering::Relaxed) < most.max(ahead_at_once()))
+            && let Some(p) = queue.pop_ahead()
+        {
+            TAKEN.fetch_add(1, Ordering::Relaxed);
+            return (p, true);
+        }
+        queue = if ahead && !queue.ahead.is_empty() {
+            // Held back, and nothing wakes a worker when the title goes on: looked at again.
+            AVAILABLE.wait_timeout(queue, Duration::from_millis(500)).unwrap_or_else(|e| e.into_inner()).0
+        } else {
+            AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner())
+        };
         woken = true;
     }
+}
+
+// CGBJ C3OPEN (docs/topics/pipelines.md "One of each other set, ahead"). The driver keeps the code it
+// makes for a set of programs, for each folder larp runs from, and a blob of ours does not stand in
+// for it: the first pipeline of a set it has no code for took 0.4 to 1.5 s at its first draw, with
+// its blob on disk or without (c3xell3: world frames of 511, 913 and 1,535 ms at Jason's death), and
+// one of a set it has took some 30 ms, compiled from nothing (c3xell2). At a start only what an
+// earlier run drew with is created, which leaves 9,625 of the title's 15,000 sets without any.
+
+/// [`AHEAD`]: the sets of a pass, and what became of the one of each: created from its blob,
+/// compiled, not to be made, asked for by a draw while a worker made it (an ordinary one from then
+/// on), passed over ([`Queue::pop_ahead`]), left out for want of room on a disk. Then the
+/// microseconds the created ones took, and the longest's.
+const AHEAD_SETS: usize = 0;
+const AHEAD_LOADED: usize = 1;
+const AHEAD_COMPILED: usize = 2;
+const AHEAD_NOT_MADE: usize = 3;
+const AHEAD_ASKED: usize = 4;
+const AHEAD_PASSED: usize = 5;
+const AHEAD_NO_ROOM: usize = 6;
+const AHEAD_US: usize = 7;
+const AHEAD_LONGEST_US: usize = 8;
+static AHEAD: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
+
+/// Those being made ahead now: counted here and not in [`BUSY`], [`WAITING`] or [`TO_COMPILE`],
+/// so neither the title, its menu, frame generation nor the stall watch waits for them.
+static AHEAD_NOW: AtomicU64 = AtomicU64::new(0);
+
+/// The driver's cache may not fill a disk: with less than this free where it or the blobs lie, no
+/// more are made ahead.
+const AHEAD_ROOM: u64 = 25 << 30;
+
+/// `LARP_PIPELINES_AHEAD=<n>[:<s>]`: how many are made ahead at once (0 off), and for what that costs in frame time
+/// the seconds of its turns: that long at it, that long at rest ([`AHEAD_RESTS`]).
+fn ahead_set() -> (u64, Option<u64>) {
+    static SET: OnceLock<(u64, Option<u64>)> = OnceLock::new();
+    *SET.get_or_init(|| parse_ahead(&std::env::var("LARP_PIPELINES_AHEAD").unwrap_or_default()))
+}
+
+fn parse_ahead(v: &str) -> (u64, Option<u64>) {
+    let (most, turn) = v.split_once(':').unwrap_or((v, ""));
+    (most.trim().parse().unwrap_or(2), turn.trim().parse().ok().filter(|&s| s > 0))
+}
+
+fn ahead_at_once() -> u64 {
+    ahead_set().0
+}
+
+/// The pass is in a turn at rest ([`AheadPass::turn`]).
+static AHEAD_RESTS: AtomicBool = AtomicBool::new(false);
+
+/// Whether `p` is one to make ahead: no draw has asked for it, it is neither made nor to be kept,
+/// and the driver was given none of its set in this run.
+fn wanted_ahead(p: &Pending) -> bool {
+    p.asked.load(Ordering::Relaxed) == u64::MAX
+        && p.made.get().is_none()
+        && !p.keep.load(Ordering::Relaxed)
+        && !set_of(p).is_some_and(|set| set.created.load(Ordering::Relaxed))
+}
+
+/// One pipeline of every set of programs whose pipelines in `all` are all [`wanted_ahead`]. Compute
+/// pipelines are made and kept at the start; the quad mask variants are left as they are.
+///
+/// Of a set always the same one, by its key: what one start gave the driver the next one loads.
+/// The sets that share a program with one that is there come first, as the likelier to be drawn.
+fn others_of(all: Vec<Arc<Pending>>) -> Vec<Arc<Pending>> {
+    let graphics = all.into_iter().filter(|p| !p.computes() && p.base.is_none() && !p.shaders.is_empty());
+    let (mut others, there): (Vec<_>, Vec<_>) = graphics.partition(|p| wanted_ahead(p));
+    let mut sets: HashSet<Vec<u64>> = there.iter().map(|p| p.programs()).collect();
+    let programs: HashSet<u64> = sets.iter().flatten().copied().collect();
+    others.retain(|p| super::skipped_for_making(&p.shaders).is_none());
+    others.sort_by(|a, b| a.key.cmp(&b.key));
+    others.retain(|p| sets.insert(p.programs()));
+    others.sort_by_cached_key(|p| !p.programs().iter().any(|program| programs.contains(program)));
+    others
+}
+
+/// Gives the workers one pipeline of every other set of programs ([`others_of`]), once the start's
+/// own are made: created for the driver's code alone and released ([`Pending::make`]), below the
+/// title's threads and after everything else there is to make ([`next`]).
+fn others_ahead() -> Option<AheadPass> {
+    let off = if ahead_at_once() == 0 {
+        Some("LARP_PIPELINES_AHEAD=0")
+    } else if crate::host::on_wine() {
+        Some("not measured under Wine")
+    } else if crate::pix::capturing() {
+        Some("PIX captures")
+    } else if std::env::var("LARP_DRIVER_CACHE").is_ok_and(|v| v.trim().eq_ignore_ascii_case("off")) {
+        Some("the driver keeps nothing (LARP_DRIVER_CACHE=off)")
+    } else {
+        None
+    };
+    if let Some(why) = off {
+        tracing::info!(why, "pipelines: none of the other sets of programs is made ahead");
+        return None;
+    }
+    let all: Vec<Arc<Pending>> =
+        SHARED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|all| all.values().cloned().collect()).unwrap_or_default();
+    let others = others_of(all);
+    AHEAD[AHEAD_SETS].store(others.len() as u64, Ordering::Relaxed);
+    tracing::info!(
+        sets = others.len(),
+        at_once = ahead_at_once(),
+        "pipelines: one of each other set of programs is to be made ahead and released, for the driver's code \
+         (LARP_PIPELINES_AHEAD=<at once>, 0 off)"
+    );
+    if others.is_empty() {
+        return None;
+    }
+    QUEUE.lock().unwrap_or_else(|e| e.into_inner()).ahead.extend(others);
+    let pass = AheadPass { began: Instant::now(), looked: Instant::now() };
+    pass.look_at_the_disks();
+    AVAILABLE.notify_all();
+    Some(pass)
+}
+
+/// A pass of [`others_ahead`], for the progress loop: when it began, and was last looked at.
+struct AheadPass {
+    began: Instant,
+    looked: Instant,
+}
+
+impl AheadPass {
+    /// The turns of `LARP_PIPELINES_AHEAD=<n>:<s>`, each said at its start with how many were done until then.
+    fn turn(&self) {
+        let Some(s) = ahead_set().1 else { return };
+        let turn = self.began.elapsed().as_secs() / s;
+        let rests = turn % 2 == 1;
+        if AHEAD_RESTS.swap(rests, Ordering::Relaxed) != rests {
+            let done = HostPipeline::made_ahead()[0];
+            tracing::info!(turn, rests, done, "pipelines: a turn of those made ahead (LARP_PIPELINES_AHEAD=<n>:<s>)");
+        }
+    }
+
+    /// Whether it is over; every 30 s, and at its end, how far it is and whether the disks have room.
+    fn over(&mut self) -> bool {
+        let c = |i: usize| AHEAD[i].load(Ordering::Relaxed);
+        let done = c(AHEAD_LOADED) + c(AHEAD_COMPILED);
+        let gone = done + c(AHEAD_NOT_MADE) + c(AHEAD_ASKED) + c(AHEAD_PASSED) + c(AHEAD_NO_ROOM);
+        // (Those being made now are among them.)
+        let left = c(AHEAD_SETS).saturating_sub(gone);
+        if left > 0 && self.looked.elapsed() < Duration::from_secs(30) {
+            return false;
+        }
+        self.looked = Instant::now();
+        tracing::info!(
+            sets = c(AHEAD_SETS),
+            done,
+            loaded = c(AHEAD_LOADED),
+            compiled = c(AHEAD_COMPILED),
+            not_made = c(AHEAD_NOT_MADE),
+            asked_meanwhile = c(AHEAD_ASKED),
+            passed_over = c(AHEAD_PASSED),
+            no_room = c(AHEAD_NO_ROOM),
+            left,
+            ms = self.began.elapsed().as_millis() as u64,
+            making_ms = c(AHEAD_US) / 1000,
+            longest_ms = c(AHEAD_LONGEST_US) / 1000,
+            "pipelines: one of each other set of programs is made ahead"
+        );
+        if left > 0 {
+            self.look_at_the_disks();
+        }
+        left == 0
+    }
+
+    /// Ends the pass if a disk its files go to is nearly full: the driver's cache's, which grows
+    /// with it, or the blobs'.
+    fn look_at_the_disks(&self) {
+        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        // (Where the driver has no folder yet, the disk it will be on.)
+        let driver = local.map(|local| Some(local.join("D3DSCache")).filter(|dir| dir.exists()).unwrap_or(local));
+        for dir in driver.iter().chain(super::blobs::dir()) {
+            // (A disk that does not say is written to.)
+            let Some(free) = free_bytes(dir).filter(|&free| free < AHEAD_ROOM) else { continue };
+            let left_out = std::mem::take(&mut QUEUE.lock().unwrap_or_else(|e| e.into_inner()).ahead);
+            AHEAD[AHEAD_NO_ROOM].fetch_add(left_out.len() as u64, Ordering::Relaxed);
+            tracing::info!(
+                left_out = left_out.len(),
+                free_gb = free >> 30,
+                needed_gb = AHEAD_ROOM >> 30,
+                dir = %dir.display(),
+                "pipelines: no more are made ahead, the disk has too little room for what the driver keeps of them"
+            );
+            return;
+        }
+    }
+}
+
+/// Bytes free to us on the disk `dir` lies on; a folder that is a junction to another disk gives
+/// that one's (measured with the driver's cache, which is one on the user's PC).
+fn free_bytes(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(dir: *const u16, free: *mut u64, total: *mut u64, all_free: *mut u64) -> i32;
+    }
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0u64;
+    // SAFETY: a path that ends in 0, and one of the three figures asked for.
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) };
+    (ok != 0).then_some(free)
+}
+
+/// A draw asks for `p`: if a worker is making it ahead, it is an ordinary one from now on, and
+/// counts as one a worker took from the queue. Under the queue's lock.
+fn asked_meanwhile(p: &Pending) {
+    if p.ahead.swap(false, Ordering::Relaxed) {
+        AHEAD[AHEAD_ASKED].fetch_add(1, Ordering::Relaxed);
+        AHEAD_NOW.fetch_sub(1, Ordering::Relaxed);
+        BUSY.fetch_add(1, Ordering::Relaxed);
+        WAITING.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// A worker that made `p` ahead is done with it: whether it had its blob ([`Pending::make`]), and
+/// how long that took.
+fn finished_ahead(p: &Pending, had_blob: Option<bool>, took: Duration) {
+    if !p.ahead.swap(false, Ordering::Relaxed) {
+        // Asked for meanwhile.
+        BUSY.fetch_sub(1, Ordering::Relaxed);
+        finished(p);
+        return;
+    }
+    let us = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
+    AHEAD[AHEAD_US].fetch_add(us, Ordering::Relaxed);
+    AHEAD[AHEAD_LONGEST_US].fetch_max(us, Ordering::Relaxed);
+    let outcome = match had_blob {
+        Some(true) => AHEAD_LOADED,
+        Some(false) => AHEAD_COMPILED,
+        None => AHEAD_NOT_MADE,
+    };
+    AHEAD[outcome].fetch_add(1, Ordering::Relaxed);
+    AHEAD_NOW.fetch_sub(1, Ordering::Relaxed);
 }
 
 /// How many workers make pipelines: three quarters of the logical
@@ -1765,10 +2293,16 @@ fn workers() -> bool {
                     }
                     loop {
                         let asked = Instant::now();
-                        let p = next(i >= workers);
+                        let (p, ahead) = next(i >= workers);
                         let began = Instant::now();
+                        if ahead {
+                            let had_blob = p.make(true);
+                            finished_ahead(&p, had_blob, began.elapsed());
+                            TAKEN.fetch_sub(1, Ordering::Relaxed);
+                            continue;
+                        }
                         BUSY.fetch_add(1, Ordering::Relaxed);
-                        p.make();
+                        p.make(false);
                         BUSY.fetch_sub(1, Ordering::Relaxed);
                         let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
                         WORKER_NS[0].fetch_add(ns(began - asked), Ordering::Relaxed);
@@ -1827,6 +2361,51 @@ fn say_drained() {
                 super::TRANSLATION_NS[1].load(Ordering::Relaxed) / 1_000_000_000,
             "host pipelines: all made"
         );
+    }
+}
+
+/// CGBJ C3OPEN: work left out as asked is told from dropped work (docs/topics/pipelines.md "Programs left out").
+#[cfg(test)]
+mod left_out_tests {
+    use super::super::{Skips, fresh_shader};
+    use super::*;
+
+    #[test]
+    fn only_work_the_switch_names_is_left_out_as_asked() {
+        let blur = [fresh_shader("compute", b"blur")];
+        let blend = [fresh_shader("vertex", b"screen"), fresh_shader("pixel", b"blend")];
+        let other = [fresh_shader("vertex", b"screen"), fresh_shader("pixel", b"other")];
+        let (a, b) = (blur[0].hash.as_str(), blend[1].hash.as_str());
+
+        let always = Skips::parse(&format!("{a},{b}"));
+        assert!(asked_out(&always, 0, None, &blur) && asked_out(&always, 0, None, &blend));
+        assert!(!asked_out(&always, 0, None, &other), "neither of its programs is named");
+        assert!(!asked_out(&Skips::parse(""), 0, None, &blur), "no switch");
+
+        let passes = Skips::parse(&format!("passes:none,{a}+{b}"));
+        assert!(asked_out(&passes, 2, None, &blur) && asked_out(&passes, 2, None, &blend));
+        assert!(!asked_out(&passes, 2, None, &other));
+        assert!([0, 1, 3].iter().all(|&pass| !asked_out(&passes, pass, None, &blur)), "in its pass only");
+
+        let cycle = Skips::parse(&format!("cycle:15:none,{a}+{b}"));
+        assert!(asked_out(&cycle, 0, Some(15_000), &blur) && asked_out(&cycle, 0, Some(29_999), &blend));
+        assert!(!asked_out(&cycle, 0, Some(15_000), &other));
+        assert!(
+            [None, Some(14_999), Some(30_000)].iter().all(|&since| !asked_out(&cycle, 0, since, &blur)),
+            "in its windows only, and not before the world"
+        );
+    }
+
+    #[test]
+    fn a_call_without_a_pipeline_or_a_host_pipeline_is_a_drop() {
+        assert!(!HostPipeline::skipped_as_asked(std::ptr::null()));
+        let (programs, why) = HostPipeline::left_out(std::ptr::null());
+        assert_eq!((programs.as_str(), why.as_deref()), ("none", Some("no pipeline set")));
+
+        let always = Skips::parse(&fresh_shader("compute", b"blur").hash);
+        let unmade = Pending::new(vec![fresh_shader("compute", b"other")], None);
+        assert_eq!(missing(&unmade).as_deref(), Some("being made"));
+        assert!(!asked_out(&always, 0, None, &unmade.shaders));
     }
 }
 
@@ -1896,6 +2475,137 @@ mod cold_tests {
             assert!(Arc::ptr_eq(&queue.pop().unwrap(), p));
         }
         assert!(queue.pop().is_none());
+    }
+
+    /// `p` as a worker takes it to make it ahead.
+    fn taken_ahead(p: &Arc<Pending>) -> Arc<Pending> {
+        let mut queue = Queue::new();
+        queue.ahead.push_back(p.clone());
+        queue.pop_ahead().expect("nothing else is left to make")
+    }
+
+    /// CGBJ C3OPEN (docs/topics/pipelines.md "One of each other set, ahead").
+    #[test]
+    fn one_is_made_ahead_only_with_nothing_else_left_to_make() {
+        let [other, asked, kept, made, wanted] =
+            [b"1", b"2", b"3", b"4", b"5"].map(|code| pending(&[("vertex", b"ahead"), ("pixel", code)]));
+        for priority in [QUEUED, REQUESTED] {
+            for stored in [false, true] {
+                let mut queue = Queue::new();
+                queue.ahead.push_back(wanted.clone());
+                other.queue_state.store(NOT_QUEUED, Ordering::Relaxed);
+                queue.push(&other, priority, stored);
+                assert!(queue.pop_ahead().is_none(), "priority {priority}, stored {stored}");
+                assert!(Arc::ptr_eq(&queue.pop().unwrap(), &other));
+                assert_eq!(queue.ahead.len(), 1, "it is still there");
+            }
+        }
+        // Since the pass began: asked for, to be kept, made (it cannot be, here).
+        asked.asked.store(7, Ordering::Relaxed);
+        kept.keep.store(true, Ordering::Relaxed);
+        assert!(made.made.set(None).is_ok());
+        let mut queue = Queue::new();
+        queue.ahead.extend([&other, &asked, &kept, &made, &wanted].map(Arc::clone));
+        let got = queue.pop_ahead().expect("the one still wanted (the first is being made)");
+        assert!(Arc::ptr_eq(&got, &wanted) && got.ahead.load(Ordering::Relaxed));
+        assert_eq!(got.queue_state.load(Ordering::Relaxed), MAKING);
+        assert!(queue.pop_ahead().is_none() && queue.ahead.is_empty());
+        finished_ahead(&got, None, Duration::ZERO);
+    }
+
+    #[test]
+    fn one_pipeline_of_each_set_that_nothing_kept_uses_is_made_ahead() {
+        let of = |vertex: &[u8], pixel: &[u8], targets: &[u32]| {
+            let shaders = [("vertex", vertex), ("pixel", pixel)].map(|(stage, code)| super::super::fresh_shader(stage, code));
+            Arc::new(Pending::new(shaders.into(), Some(state(0.0, 0.0, targets, 20))))
+        };
+        let kept = of(b"set a", b"set b", &[29]);
+        kept.keep.store(true, Ordering::Relaxed);
+        let same_set = of(b"set a", b"set b", &[28]);
+        let [one, two] = [[29u32], [28]].map(|targets| of(b"set a", b"set c", &targets));
+        let apart = of(b"set d", b"set e", &[29]);
+        let quad = Arc::new(Pending::quad_of(&apart));
+        let compute = pending(&[("compute", b"set f")]);
+        let all = [&apart, &one, &kept, &quad, &same_set, &two, &compute].map(Arc::clone);
+        let got = others_of(all.into());
+        let first = if one.key < two.key { &one } else { &two };
+        assert_eq!(got.len(), 2, "one of (a, c), and (d, e)");
+        assert!(Arc::ptr_eq(&got[0], first), "the one of the smaller key; it shares a program with one kept");
+        assert!(Arc::ptr_eq(&got[1], &apart));
+    }
+
+    #[test]
+    fn one_asked_for_while_it_is_made_ahead_is_kept_and_another_released() {
+        let [asked, left] = [b"1", b"2"].map(|code| taken_ahead(&pending(&[("vertex", b"stays"), ("pixel", code)])));
+        // As `ready` and `start` have it.
+        asked.asked.store(7, Ordering::Relaxed);
+        asked_meanwhile(&asked);
+        assert!(asked.stays(false) && !asked.ahead.load(Ordering::Relaxed));
+        assert_eq!(asked.queue_state.load(Ordering::Relaxed), MAKING, "a second ask does not queue it");
+        assert!(!left.stays(false) && left.warmed.load(Ordering::Relaxed));
+        let sibling = taken_ahead(&pending(&[("vertex", b"stays"), ("pixel", b"3")]));
+        sibling.keep.store(true, Ordering::Relaxed);
+        assert!(sibling.stays(false), "marked to be kept while it was made");
+        finished_ahead(&sibling, Some(true), Duration::ZERO);
+        assert_eq!(left.queue_state.load(Ordering::Relaxed), NOT_QUEUED, "its first draw queues it");
+        for p in [&asked, &left] {
+            finished_ahead(p, Some(true), Duration::ZERO);
+        }
+    }
+
+    #[test]
+    fn the_switch_of_those_made_ahead_names_how_many_and_their_turns() {
+        let of = [("", (2, None)), ("0", (0, None)), (" 12 ", (12, None)), ("2:20", (2, Some(20))), ("3:0", (3, None)), ("x", (2, None))];
+        for (v, want) in of {
+            assert_eq!(parse_ahead(v), want, "{v:?}");
+        }
+    }
+
+    /// The counts the menu's hold, frame generation, the stall watch and the panel go by do not see
+    /// one made ahead, until a draw asks for it. (Other tests of this process make pipelines too:
+    /// tried until none does meanwhile.)
+    #[test]
+    fn one_made_ahead_is_counted_apart_until_a_draw_asks() {
+        let counts = || {
+            let [_, _, making, waiting] = super::super::host_counts();
+            [making, waiting, TO_COMPILE.load(Ordering::Relaxed)]
+        };
+        let steps = |asks: bool| {
+            let before = counts();
+            let p = taken_ahead(&pending(&[("vertex", b"apart"), ("pixel", b"1")]));
+            if asks {
+                asked_meanwhile(&p);
+            }
+            let during = counts();
+            finished_ahead(&p, Some(false), Duration::ZERO);
+            (before, during, counts())
+        };
+        let seen = |asks: bool, more: u64| {
+            (0..200).any(|_| {
+                std::thread::sleep(Duration::from_millis(1));
+                let (before, during, after) = steps(asks);
+                during == [before[0] + more, before[1] + more, before[2]] && after == before
+            })
+        };
+        assert!(seen(false, 0), "made ahead: none is being made, waited for or to compile");
+        assert!(seen(true, 1), "asked for meanwhile: one is being made and waited for");
+    }
+
+    #[test]
+    fn a_set_of_programs_has_one_place_whatever_the_state() {
+        let place = |p: &Pending| std::ptr::from_ref(set_of(p).expect("a free place"));
+        let first = pending(&[("vertex", b"place a"), ("pixel", b"place b")]);
+        let same = pending(&[("vertex", b"place a"), ("pixel", b"place b")]);
+        let other = pending(&[("vertex", b"place a"), ("pixel", b"place c")]);
+        assert_eq!(place(&first), place(&same));
+        assert_ne!(place(&first), place(&other));
+        assert_ne!(place(&first), place(&Pending::quad_of(&first)), "a pixel program of its own");
+    }
+
+    #[test]
+    fn a_disk_says_what_is_free_on_it() {
+        assert!(free_bytes(&std::env::temp_dir()).is_some_and(|free| free > 0));
+        assert_eq!(free_bytes(Path::new("no such folder of ours")), None);
     }
 
     /// A graphics state of a rasterizer's bias, target formats and a depth format.

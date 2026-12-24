@@ -56,8 +56,9 @@ pub extern "system" fn UnregisterAppStateChangeNotification(registration: usize)
     routines().retain(|&(id, ..)| id != registration);
 }
 
-/// The window procedure a title window had before ours.
-const TITLE_PROC: PCWSTR = w!("larp.wndproc");
+/// The window procedure a title window had before ours; that a window has it is how the game's is
+/// known (docs/topics/controls.md "The game's window").
+const TITLE_PROC: PCWSTR = larp_loader::game_window::MARK;
 
 /// CGBJ: the project's name in the title bar from the window's creation (the title names its
 /// window "Americas"; the frame reports put the rate after the name later, `larp_gpu` host).

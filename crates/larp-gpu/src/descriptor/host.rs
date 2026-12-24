@@ -122,8 +122,9 @@ pub(crate) struct HostHeap {
     /// buffers from the whole heap.
     buffers: Mutex<std::collections::BTreeSet<u32>>,
     /// Of those and of the slots that left the set: the ones written since
-    /// [`HostHeap::buffer_changes`] last took them.
-    changed: Mutex<std::collections::HashSet<u32>>,
+    /// [`HostHeap::buffer_changes`] last took them (in order:
+    /// [`HostHeap::buffer_changes_beside`]).
+    changed: Mutex<std::collections::BTreeSet<u32>>,
     /// Diagnostics: per slot (the title's, then the dynamic ones), why the
     /// placed texture view it was last made from reads nothing
     /// (`crate::nullviews`; 0: it reads its texture, or is no such view).
@@ -1381,10 +1382,12 @@ impl HostHeap {
         std::mem::take(&mut *changed).into_iter().collect()
     }
 
-    /// CGBJ C3DROPIT: how many slots the next [`HostHeap::buffer_changes`]
-    /// gives, left there (`crate::passahead`).
-    pub(crate) fn buffer_changes_len(&self) -> usize {
-        self.changed.lock().unwrap_or_else(|e| e.into_inner()).len()
+    /// CGBJ C3DROPIT: whether the next [`HostHeap::buffer_changes`] gives
+    /// any slot, left there (`crate::passahead`); CGBJ C3OPEN: any but
+    /// those of `tables`, which the heap pass leaves out.
+    pub(crate) fn buffer_changes_beside(&self, tables: &std::ops::Range<u32>) -> bool {
+        let changed = self.changed.lock().unwrap_or_else(|e| e.into_inner());
+        changed.first().is_some_and(|&slot| slot < tables.start) || changed.last().is_some_and(|&slot| slot >= tables.end)
     }
 
     /// Whether title slot `index` is among those the next

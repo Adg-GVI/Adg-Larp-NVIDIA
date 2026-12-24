@@ -3523,6 +3523,12 @@ pub(crate) fn register_object(object: Arc<crate::bufobj::Object>) {
     insert(0, start, len, Registered::Uploaded(object));
 }
 
+/// CGBJ C3OPEN: whether a registered title buffer holds all of `[address,
+/// end)`, as an ask for it looks for one ([`lookup`]).
+pub(crate) fn held(address: u64, end: u64) -> bool {
+    holding(&buffers(), address, end).is_some()
+}
+
 /// Whether a registered title buffer shares a byte with `[start, start +
 /// len)`.
 pub(crate) fn meets_registered(start: usize, len: usize) -> bool {
@@ -4850,6 +4856,9 @@ struct AskTime {
     /// CGBJ C3TAKES: the last other caller that asked the same range
     /// ([`WindowAsks::note`] keeps one record a range).
     earlier: Option<&'static std::panic::Location<'static>>,
+    /// CGBJ C3OPEN: the view-heap slot it was for, if the heap pass asked
+    /// (`crate::regions::pass_slot`).
+    slot: Option<u32>,
 }
 
 /// CGBJ C3REGIONS: a window's asks by range ([`Shadow::asks`]), each with
@@ -5000,10 +5009,10 @@ fn judge_take_gone(
 
 /// For a log line: the asks `met` (newest first, at most 6): each range,
 /// the frame of its latest time, its asker and the other one before it
-/// (C3TAKES: the layer's line that asked, passed down by track-caller), and
-/// the buffer let go before it that held it all, else how many let-gos
-/// came before it; and what they span (the buffer's `[start, end)` if
-/// none).
+/// (C3TAKES: the layer's line that asked, passed down by track-caller; the
+/// view-heap slot of an ask of the heap pass, C3OPEN), and the buffer let go
+/// before it that held it all, else how many let-gos came before it; and
+/// what they span (the buffer's `[start, end)` if none).
 fn asks_words(met: &[((u64, u64), AskTime)], start: u64, end: u64) -> (String, (usize, usize)) {
     let from = met.iter().map(|(k, _)| k.0).min().unwrap_or(start);
     let to = met.iter().map(|(k, _)| k.1).max().unwrap_or(end);
@@ -5014,7 +5023,8 @@ fn asks_words(met: &[((u64, u64), AskTime)], start: u64, end: u64) -> (String, (
             let earlier = t.earlier.map_or_else(String::new, |e| format!(" (before it by {e})"));
             let after = crate::regions::asked_after_let_go(*at as usize, *end as usize, t.gones)
                 .unwrap_or_else(|| format!("after {} let-gos", t.gones));
-            format!("{at:#x}+{:#x} last in frame {} by {}{earlier} {after}", end - at, t.frame, t.by)
+            let slot = t.slot.map_or_else(String::new, |s| format!(" slot={s}"));
+            format!("{at:#x}+{:#x} last in frame {} by {}{slot}{earlier} {after}", end - at, t.frame, t.by)
         })
         .collect();
     if met.len() > 6 {
@@ -5090,7 +5100,8 @@ fn loose(address: u64, end: u64, unsized_ask: bool) -> Option<Arc<Shadow>> {
         if unsized_ask {
             shadow.unsized_asks.fetch_add(1, Ordering::Relaxed);
         }
-        shadow.note_ask(address, end, AskTime { frame, started: crate::host::started(), by, gones, earlier: None });
+        let slot = crate::regions::pass_slot();
+        shadow.note_ask(address, end, AskTime { frame, started: crate::host::started(), by, gones, earlier: None, slot });
     };
     if let Some(shadow) = map.get(&(start, len)) {
         note(shadow);
@@ -5246,7 +5257,7 @@ mod c3errors_tests {
     };
 
     fn at(frame: u64, started: u64) -> AskTime {
-        AskTime { frame, started, by: std::panic::Location::caller(), gones: 0, earlier: None }
+        AskTime { frame, started, by: std::panic::Location::caller(), gones: 0, earlier: None, slot: None }
     }
 
     /// A window's asks, each `(at, end, frame, submission started)`, with
@@ -5331,6 +5342,11 @@ mod c3errors_tests {
         let (words, _) = asks_words(&met, range.0, range.1);
         assert!(words.contains(&format!("(before it by {a})")), "{words}");
         assert!(words.ends_with("after 0 let-gos"), "{words}");
+        assert!(!words.contains("slot="), "{words}");
+        // C3OPEN: asked by the heap pass, with the slot it looked at.
+        w.note(range.0, range.1, AskTime { by: b, slot: Some(330_228), ..at(21007, 902) });
+        let (words, _) = asks_words(&w.meeting(range.0, range.1), range.0, range.1);
+        assert!(words.contains(&format!("by {b} slot=330228 (before it by {a}) after")), "{words}");
     }
 
     /// A full window drops old records first, then the oldest; a dropped

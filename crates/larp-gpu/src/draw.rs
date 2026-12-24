@@ -319,7 +319,7 @@ impl crate::host::Reuse for Views {
 /// What one title list has set, and what its host list was last given.
 #[derive(Default)]
 pub(crate) struct State {
-    pipeline: usize,
+    pub(crate) pipeline: usize,
     /// View heap, sampler heap.
     heaps: [usize; 2],
     graphics: Vec<Root>,
@@ -1725,6 +1725,9 @@ impl Bits {
     }
 }
 
+/// CGBJ C3V9: how many entries ahead a table's walk fetches ([`crate::descriptor::stage::fetch_ahead`]).
+const STAND_AHEAD: usize = 3;
+
 /// Single dynamic slots a list takes at a time (`State::single`).
 const SINGLES_AT_ONCE: u32 = 16;
 
@@ -1971,7 +1974,8 @@ pub(crate) static HEAP_BUFFER_PASSES: AtomicU64 = AtomicU64::new(0);
 pub(crate) static HEAP_BUFFER_MICROS: AtomicU64 = AtomicU64::new(0);
 /// Buffer views the pass looked at, and the host copies it refreshed.
 pub(crate) static HEAP_PASS_VIEWS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
-/// Of the views looked at, by what named them: the slot was written; a
+/// Of the views looked at, by what named them: the slot was written (CGBJ
+/// C3OPEN: without the persistent tables' entries, which are left out); a
 /// release ended its view; the host copies of its memory changed; a pass
 /// over every slot (a heap's first, or after more releases or changes than
 /// their logs keep); in a diagnostics build, the sweep's share
@@ -2253,6 +2257,18 @@ fn meets(joined: &[(u64, u64)], (start, end): (u64, u64)) -> bool {
     joined.get(k).is_some_and(|r| r.0 < end)
 }
 static DROPPED: AtomicU64 = AtomicU64::new(0);
+
+/// Counts a draw or mesh dispatch of `pipeline` that did not run on the host: dropped, or (CGBJ C3OPEN) left out as asked
+/// (docs/topics/pipelines.md "Programs left out").
+fn not_run(pipeline: usize) {
+    if HostPipeline::skipped_as_asked(pipeline as This) {
+        crate::list::note_skipped(pipeline as This);
+    } else {
+        DROPPED.fetch_add(1, Ordering::Relaxed);
+    }
+    #[cfg(feature = "diagnostics")]
+    dropped(pipeline);
+}
 
 /// Marks the last traced draw as not run on the host.
 #[cfg(feature = "diagnostics")]
@@ -3587,7 +3603,7 @@ impl State {
         // address is another host pipeline (the list keeps the old one).
         if self.host_pipeline != p.pso.as_raw() as usize {
             // SAFETY: an open list and a live pipeline.
-            unsafe { l.SetPipelineState(&p.pso) };
+            p.first_bind.with(p.pso.as_raw() as usize, || unsafe { l.SetPipelineState(&p.pso) });
             self.host_pipeline = p.pso.as_raw() as usize;
             crate::ported::bind_set(false); // CGBJ C3FPS
             // CGBJ C3DROPIT: once a list (`crate::bindfast`).
@@ -4238,7 +4254,8 @@ impl State {
     /// its host slot and its memory brought up to date when `list` is
     /// submitted. Tables tell us which views a draw reads; nothing tells
     /// us which of the heap's a computed index names, so all of them are
-    /// made ready, once per list.
+    /// made ready, once per list. (All but the entries of the title's
+    /// persistent tables, which no index names: [`State::heap_pass`].)
     /// shortcut: the buffers are read, not written: what such a shader
     /// writes through a picked unordered access view stays in the host
     /// copy. A list refreshes them where it first runs such a shader;
@@ -4381,6 +4398,25 @@ impl State {
         };
         slots.sort_unstable();
         slots.dedup();
+        // CGBJ C3OPEN (docs/topics/card-memory.md "Views of released buffers
+        // in the persistent tables"): not the entries of the title's
+        // persistent tables, which are bound by address: no index names one,
+        // and a draw that binds a table readies what it reads of it itself
+        // (`State::list_entry`). The title clears a released buffer's own
+        // pool slot alone: a table's entry keeps its view until the title
+        // fills the table again, and an ask for such a view was answered by
+        // a window of title memory, over whatever buffer was made there
+        // since. (Named by their writes, or at a pass over every slot; none
+        // is in `picks`, as the title writes no table before it has made
+        // them all.)
+        let tables = crate::tablefill::persistent_slots(heap).unwrap_or_default();
+        let from = slots.partition_point(|&slot| slot < tables.start);
+        let to = slots.partition_point(|&slot| slot < tables.end);
+        if from < to {
+            crate::tablefill::left_out(&slots[from..to], &tables);
+            why[0] = why[0].saturating_sub((to - from) as u64);
+            slots.drain(from..to);
+        }
         // CGBJ C3SIXTY round 7: the pass's naming of the slots to look at
         // (`sixty`'s `heap_pass`).
         let named_us = started.elapsed().as_micros() as u64;
@@ -4405,7 +4441,7 @@ impl State {
         // (`HEAP_SWEEP_FOUND`), and brought up to date as a named one is.
         // (One run: none found in 45 reports, 16,000 slots swept a frame.)
         // Without it a slot is looked at when an event names it, and at no
-        // other time.
+        // other time. (The persistent tables' entries are left out here too.)
         #[cfg(feature = "diagnostics")]
         let named = slots.len();
         #[cfg(feature = "diagnostics")]
@@ -4417,7 +4453,7 @@ impl State {
                 _ => 0,
             };
             for slot in swept {
-                if slots[..named].binary_search(&slot).is_err() {
+                if !tables.contains(&slot) && slots[..named].binary_search(&slot).is_err() {
                     slots.push(slot);
                 }
             }
@@ -4468,6 +4504,8 @@ impl State {
             if n % 32 == 31 {
                 block_end(&mut block);
             }
+            // CGBJ C3OPEN: for the lines of the asks made for it.
+            crate::regions::pass_looks(Some(index));
             // For a slot of the sweep's share: whether the title wrote it
             // since the pass began, and the counts now. Taken before the
             // look, which may make a copy itself.
@@ -4591,6 +4629,7 @@ impl State {
                 picks.put(index, now);
             }
         }
+        crate::regions::pass_looks(None);
         block_end(&mut block);
         drop(look);
         let Some(list) = list else {
@@ -4826,7 +4865,7 @@ impl State {
     /// thread groups.
     pub(crate) fn dispatch(&mut self, list: &HostList, x: u32, y: u32, z: u32, threads: bool) {
         if crate::pipeline::is_skipped(self.pipeline as This) {
-            DROPPED.fetch_add(1, Ordering::Relaxed);
+            crate::list::note_skipped(self.pipeline as This); // CGBJ C3OPEN: no drop, it was asked for
             #[cfg(feature = "diagnostics")]
             crate::pipeline::note_drop(self.pipeline as This);
             return;
@@ -5757,9 +5796,7 @@ impl State {
         }
         self.queried(list, ran);
         if !ran {
-            DROPPED.fetch_add(1, Ordering::Relaxed);
-            #[cfg(feature = "diagnostics")]
-            dropped(self.pipeline);
+            not_run(self.pipeline);
         }
     }
 
@@ -6322,12 +6359,24 @@ impl State {
             // meanwhile; its slots, bytes and constants, and the entries
             // the other way finds.
             let mut by_plain = by_plain.filter(|_| layout != 0);
+            // CGBJ C3V9 (cut `once`): such a table's record, read whole below, answers whoever asks for it.
+            let once = layout != 0 && crate::sixty::cut(crate::sixty::CUT_ONCE);
             let (mut plainly, mut others) = ([0u32; 3], 0u32);
             built.found.clear();
             if from_before {
                 built.found.resize(built.words.len().div_ceil(64), 0);
             }
             for i in 0..built.entries.len() {
+                // CGBJ C3V9: what the entry three on is looked up by, on its way while the ones before are found.
+                if once
+                    && staged_here
+                    && let Some(&ahead) = built.entries.get(i + STAND_AHEAD)
+                    && title(ahead & tablefill::INDEX).is_some()
+                {
+                    // SAFETY: an entry of the table in the view heap, 32 bytes.
+                    let record = unsafe { (handle(ahead & tablefill::INDEX) as *const [u64; 4]).read_unaligned() };
+                    crate::descriptor::stage::fetch_ahead(&record);
+                }
                 let e = built.entries[i];
                 let k = e & tablefill::INDEX;
                 // SAFETY: an entry of the table in the view heap, 32 bytes.
@@ -6398,7 +6447,8 @@ impl State {
                     here => {
                         others += u32::from(here.is_none());
                         ENTRY_PATH.set(EP_OTHER);
-                        let other = match title(k).and_then(|_| bytes_word(list, host, handle(k))) {
+                        let known = record.as_ref().filter(|_| once);
+                        let other = match title(k).and_then(|_| bytes_word(list, host, handle(k), known)) {
                             Some(word) => {
                                 built.bytes.push(k);
                                 tables_add(TC_BYTES, 1);
@@ -6407,7 +6457,7 @@ impl State {
                             }
                             None => {
                                 tables_add(TC_LISTED, 1);
-                                self.list_entry(list, title(k), host, heap_key, staged_here, handle(k), entry_kind(e), reads.has(k), kept)?
+                                self.list_entry(list, title(k), host, heap_key, staged_here, handle(k), known, entry_kind(e), reads.has(k), kept)?
                             }
                         };
                         match (&mut by_plain, &record) {
@@ -6444,6 +6494,10 @@ impl State {
                 }
             }
             built.owe();
+            if once {
+                crate::v09::add(crate::v09::N::OnceBuilds, 1);
+                crate::v09::add(crate::v09::N::OnceEntries, (built.entries.len() as u64).saturating_sub(carried));
+            }
             if changed {
                 (built.chunk, built.offset) = self.put(list, heap_key, host, &built.words)?;
             }
@@ -6485,7 +6539,7 @@ impl State {
                     own => Some((own, *word)),
                 };
                 let entry =
-                    self.list_entry(list, title(k), host, heap_key, staged_here, handle(k), entry_kind(*e), reads.has(k), kept);
+                    self.list_entry(list, title(k), host, heap_key, staged_here, handle(k), None, entry_kind(*e), reads.has(k), kept);
                 let Some(entry) = entry else {
                     built.made = false;
                     return None;
@@ -6622,9 +6676,9 @@ impl State {
     ) {
         use crate::tablefill::{self, N};
         let found = if was_bytes {
-            bytes_word(list, host, handle)
+            bytes_word(list, host, handle, None)
         } else {
-            self.list_entry(list, title, host, heap_key, staged_here, handle, entry_kind(old), false, None)
+            self.list_entry(list, title, host, heap_key, staged_here, handle, None, entry_kind(old), false, None)
                 .filter(|e| e.own == Own::of(old))
                 .map(|e| e.word)
         };
@@ -6814,6 +6868,7 @@ impl State {
         heap_key: usize,
         staged_here: bool,
         handle: u64,
+        known: Option<&[u64; 4]>,
         kind: ResourceType,
         read: bool,
         kept: Option<(Own, u32)>,
@@ -6846,7 +6901,7 @@ impl State {
             ENTRY_PATH.set(EP_NULL); // CGBJ C3PATHS
             return Some(Entry { word: host.title_null(), owed: false, lasts: Lasts::List, own: Own::None });
         }
-        let record = crate::descriptor::staged_record(handle);
+        let record = crate::descriptor::staged_known(handle, known);
         // Named by the list already, with nothing left to make readable (or
         // nothing to make readable now: the stage does not read it).
         if staged_here
@@ -7273,12 +7328,21 @@ impl State {
             self.note_views(list, false, None);
             bind_sum(BindSum::Drawn, 1);
             crate::sixty::items::drew(); // CGBJ C3LMB
+            // CGBJ C3D5: the title's tone mapping (one triangle into one
+            // target): DLSS 5 on the picture it made.
+            if count == 3
+                && instances == 1
+                && crate::dlss5::asked()
+                && let [target] = self.targets[..]
+                && crate::pipeline::host_pipeline(self.pipeline as This)
+                    .is_some_and(|p| p.stages.iter().any(|s| crate::dlss5::tone_maps(s.shader.hash.as_str())))
+            {
+                crate::dlss5::record(list, self, target);
+            }
         }
         self.queried(list, ran);
         if !ran {
-            DROPPED.fetch_add(1, Ordering::Relaxed);
-            #[cfg(feature = "diagnostics")]
-            dropped(self.pipeline);
+            not_run(self.pipeline);
         }
     }
 
@@ -7448,9 +7512,7 @@ impl State {
         }
         self.queried(list, ran);
         if !ran {
-            DROPPED.fetch_add(1, Ordering::Relaxed);
-            #[cfg(feature = "diagnostics")]
-            dropped(self.pipeline);
+            not_run(self.pipeline);
         }
     }
 }
@@ -7487,9 +7549,14 @@ impl State {
             return true;
         }
         #[cfg(feature = "diagnostics")]
-        let why = |what: &str| crate::pipeline::note_why(format!("indirect kind {kind}: {what}"));
+        let noted = |what: &str| crate::pipeline::note_why(format!("indirect kind {kind}: {what}"));
         #[cfg(not(feature = "diagnostics"))]
-        let why = |_: &str| {};
+        let noted = |_: &str| {};
+        // CGBJ C3SHAD: the reason for the once-said warning too (`list::execute_indirect`).
+        let why = |what: &'static str| {
+            crate::list::note_indirect_why(what);
+            noted(what);
+        };
         let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else {
             #[cfg(feature = "diagnostics")]
             crate::pipeline::note_drop(self.pipeline as This);
@@ -7519,7 +7586,8 @@ impl State {
             _ => false,
         };
         if !matches_kind {
-            why(&format!(
+            crate::list::note_indirect_why("pipeline mismatch");
+            noted(&format!(
                 "pipeline mismatch (compute {}, mesh {}, topology {})",
                 p.compute, p.mesh, self.topology
             ));
@@ -7547,6 +7615,11 @@ impl State {
             why("no host signature");
             return false;
         };
+        // CGBJ C3V9 (cut `sig`): without it the call counts its holds as it did: the signature's, and below the
+        // argument buffer's, each a write of a line every recording thread writes.
+        let lent = crate::sixty::cut(crate::sixty::CUT_SIG);
+        let _counted = (!lent).then(|| signature.clone());
+        crate::v09::add(if lent { crate::v09::N::IndirectLent } else { crate::v09::N::IndirectCounted }, 1);
         let offset = args.offset(arguments);
         // A dispatch by a program that takes the number of its first group,
         // which may have more groups than the host runs in one dimension:
@@ -7588,20 +7661,22 @@ impl State {
             let bounded = if parts.is_some() {
                 crate::indirect::bound_split(list, (&args.buffer, offset)).map(|(buffer, at, parts)| {
                     split = parts;
-                    (buffer, at)
+                    (Some(buffer), at)
                 })
             } else if mesh_rows {
                 let hash = p.stages.first().map_or("", |s| s.shader.hash.as_str());
                 let count = counter.as_ref().map(|(s, at)| (&s.buffer, s.offset(*at)));
                 crate::indirect::bound_mesh(list, (&args.buffer, offset), count, (stride, max), hash)
-                    .or_else(|| Some((args.buffer.clone(), offset)))
+                    .map(|(buffer, at)| (Some(buffer), at))
+                    .or_else(|| Some((Some(args.buffer.clone()), offset)))
             } else {
-                Some((args.buffer.clone(), offset))
+                Some(((!lent).then(|| args.buffer.clone()), offset))
             };
             let Some((bounded, at)) = bounded else {
                 why("not bounded (no clamp, or arguments not 4-byte aligned)");
                 return false;
             };
+            // (None: the host copy itself, which `args` names.)
             #[cfg(feature = "diagnostics")]
             note_based(exempt, parts.is_some().then_some(p));
             // Diagnostics: whether a record executed as made by its count's
@@ -7609,7 +7684,7 @@ impl State {
             #[cfg(feature = "diagnostics")]
             let checked = exempt.is_some() && {
                 let tag = p.stages.first().and_then(|s| u32::from_str_radix(s.shader.hash.get(..8)?, 16).ok());
-                crate::indirect::record_check(list, (&bounded, at), tag.unwrap_or(u32::MAX))
+                crate::indirect::record_check(list, (bounded.as_ref().unwrap_or(&args.buffer), at), tag.unwrap_or(u32::MAX))
             };
             #[cfg(not(feature = "diagnostics"))]
             let checked = false;
@@ -7622,6 +7697,7 @@ impl State {
             // scratch buffer, or in the host copy itself.
             (bounded, at, split)
         };
+        let bounded = bounded.as_ref().unwrap_or(&args.buffer);
         let ran = match kind {
             DRAW | INDEXED => self.prepare(list, kind == INDEXED),
             MESH => self.prepare_for(list, false, true),
@@ -7666,13 +7742,13 @@ impl State {
         unsafe {
             let l = if kind == DISPATCH { list.list.dispatching(true) } else { &*list.list };
             if let Some((base, signature)) = &parts {
-                crate::indirect::execute_parts(l, signature, *base, (&bounded, at, split));
+                crate::indirect::execute_parts(l, signature, *base, (bounded, at, split));
                 self.sent.forget(true, base.0);
             } else {
                 l.ExecuteIndirect(
-                    &signature,
+                    signature,
                     max,
-                    &bounded,
+                    bounded,
                     at,
                     counter.as_ref().map(|(s, _)| &s.buffer),
                     counter.as_ref().map_or(0, |(s, at)| s.offset(*at)),
@@ -7788,29 +7864,30 @@ fn group_base(p: &crate::pipeline::host::HostPipeline) -> Option<(u32, u32)> {
 /// The host command signature for one argument of `kind` with records
 /// `stride` bytes apart (no root arguments, so no root signature), made
 /// once.
-fn host_signature(kind: u32, stride: u32) -> Option<ID3D12CommandSignature> {
-    type Made = Vec<((u32, u32), ID3D12CommandSignature)>;
+fn host_signature(kind: u32, stride: u32) -> Option<&'static ID3D12CommandSignature> {
+    type Made = Vec<((u32, u32), &'static ID3D12CommandSignature)>;
     // Each thread keeps the ones it asked for: the lock is taken at a
     // thread's first ask of a kind only.
     thread_local! {
         static MINE: std::cell::RefCell<Made> = const { std::cell::RefCell::new(Vec::new()) };
     }
-    let mine = MINE.with_borrow(|m| m.iter().find(|(k, _)| *k == (kind, stride)).map(|(_, s)| s.clone()));
+    // CGBJ C3V9: lent, not counted: they are kept for the run.
+    let mine = MINE.with_borrow(|m| m.iter().find(|(k, _)| *k == (kind, stride)).map(|&(_, s)| s));
     if mine.is_some() {
         return mine;
     }
     let signature = host_signature_made(kind, stride)?;
-    MINE.with_borrow_mut(|m| m.push(((kind, stride), signature.clone())));
+    MINE.with_borrow_mut(|m| m.push(((kind, stride), signature)));
     Some(signature)
 }
 
 /// [`host_signature`], from the signatures every thread shares.
-fn host_signature_made(kind: u32, stride: u32) -> Option<ID3D12CommandSignature> {
-    static MADE: std::sync::Mutex<Vec<((u32, u32), ID3D12CommandSignature)>> =
+fn host_signature_made(kind: u32, stride: u32) -> Option<&'static ID3D12CommandSignature> {
+    static MADE: std::sync::Mutex<Vec<((u32, u32), &'static ID3D12CommandSignature)>> =
         std::sync::Mutex::new(Vec::new());
     let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, s)) = made.iter().find(|(k, _)| *k == (kind, stride)) {
-        return Some(s.clone());
+    if let Some(&(_, s)) = made.iter().find(|(k, _)| *k == (kind, stride)) {
+        return Some(s);
     }
     let argument = D3D12_INDIRECT_ARGUMENT_DESC {
         Type: D3D12_INDIRECT_ARGUMENT_TYPE(kind as i32),
@@ -7838,7 +7915,8 @@ fn host_signature_made(kind: u32, stride: u32) -> Option<ID3D12CommandSignature>
     let signature = signature?;
     #[cfg(feature = "diagnostics")]
     crate::passes::signature(&signature, kind);
-    made.push(((kind, stride), signature.clone()));
+    let signature: &'static ID3D12CommandSignature = Box::leak(Box::new(signature));
+    made.push(((kind, stride), signature));
     Some(signature)
 }
 
@@ -7895,8 +7973,15 @@ fn entry_kind(entry: u32) -> ResourceType {
 /// stands while the list does. None for any other record, and for bytes the
 /// heap view does not show on 16 bytes (or with no heap view): that entry
 /// is a view like any other.
-fn bytes_word(list: &HostList, host: &crate::descriptor::host::HostHeap, handle: u64) -> Option<u32> {
-    let r = crate::descriptor::staged_record(handle)?;
+///
+/// CGBJ C3V9: `known`, the slot's 32 bytes where the caller has read them and nothing writes them.
+fn bytes_word(
+    list: &HostList,
+    host: &crate::descriptor::host::HostHeap,
+    handle: u64,
+    known: Option<&[u64; 4]>,
+) -> Option<u32> {
+    let r = crate::descriptor::staged_known(handle, known)?;
     let (at, len) = crate::descriptor::stage::carried_bytes(&r)?;
     let units = host.heap_view(at, len)?;
     let copy = crate::heapfeed::copy_holding(at, u64::from(len))?;
@@ -7939,6 +8024,40 @@ impl Built {
         self.owed == 0
             || self.owing.iter().zip(reads.bits).all(|(owing, bits)| owing & bits == 0)
                 && !reads.picks.iter().any(|&k| self.owes(k))
+    }
+}
+
+/// CGBJ C3V9 (cut `depth`; vodka 0.9's `steady_texture_read`): whether a shader's read of a depth texture stands until
+/// the list's next texture write ([`Steady::Texture`]). `HostList::uses` counts each use that writes a texture the list
+/// has read, a depth view's as any other's, and a view that writes no plane is a read as this one is
+/// (`crate::host::use_class`). Not one read in another format beside its write in the same command (`cast`), nor one
+/// whose unordered accesses go to a twin, nor one of the layer's own that rests in a state shaders may not read
+/// (`HostList::own_back` puts it there with no count).
+fn steady_depth(cast: bool, twin: bool, rest: Option<u32>) -> bool {
+    const SHADER_READ: u32 = 0x40 | 0x80;
+    !cast && !twin && rest.is_none_or(|state| state & SHADER_READ == SHADER_READ)
+}
+
+#[cfg(test)]
+mod c3v9_tests {
+    use super::*;
+    use crate::host::use_class;
+
+    /// A depth texture's read stands only where the count of texture writes ends it: a depth view that writes is another
+    /// use than a shader's read, one that writes no plane is not.
+    #[test]
+    fn c3v9_a_depth_read_stands_where_its_writes_are_counted() {
+        const DEPTH_WRITE: u32 = 0x10;
+        const DEPTH_READ: u32 = 0x20;
+        const SHADERS: u32 = 0x40 | 0x80;
+        const PIXEL: u32 = 0x80;
+        assert_eq!((use_class(DEPTH_READ), use_class(PIXEL)), (use_class(SHADERS), use_class(SHADERS)));
+        assert_ne!(use_class(DEPTH_WRITE), use_class(SHADERS));
+        assert_ne!(use_class(DEPTH_WRITE | DEPTH_READ), use_class(SHADERS));
+        assert!(steady_depth(false, false, None));
+        assert!(steady_depth(false, false, Some(SHADERS)) && steady_depth(false, false, Some(SHADERS | DEPTH_READ)));
+        assert!(!steady_depth(true, false, None) && !steady_depth(false, true, None));
+        assert!(!steady_depth(false, false, Some(DEPTH_WRITE)) && !steady_depth(false, false, Some(PIXEL)));
     }
 }
 
@@ -8200,9 +8319,21 @@ fn readable(
                 // of the list is written: but a view placed by the title,
                 // an alias's copy, and a depth texture (a draw between may
                 // write it) are asked at every use.
+                // CGBJ C3V9 (cut `depth`): a depth texture too, where every
+                // write of it in the list is counted ([`steady_depth`]).
                 const DEPTH_STENCIL: u32 = 0x2;
-                if placed.is_none() && alias.is_none() && copy.flags() & DEPTH_STENCIL == 0 {
-                    steady = Some(Steady::Texture);
+                if placed.is_none() && alias.is_none() {
+                    if copy.flags() & DEPTH_STENCIL == 0 {
+                        steady = Some(Steady::Texture);
+                    } else {
+                        let stays = steady_depth(side.cast, side.twin.is_some(), copy.rest());
+                        let on = crate::sixty::cut(crate::sixty::CUT_DEPTH);
+                        if stays && on {
+                            steady = Some(Steady::Texture);
+                        }
+                        use crate::v09::{N, add};
+                        add(if !stays { N::DepthAsked } else if on { N::DepthStays } else { N::DepthMight }, 1);
+                    }
                 }
             }
             #[cfg(feature = "diagnostics")]
@@ -8725,5 +8856,117 @@ mod c3dropit_tests {
         assert!(std::ptr::eq(BindSum::total(BindSum::Part(1, 6).place()), &BIND_PARTS[1][6]));
         assert!(std::ptr::eq(BindSum::total(BindSum::Rebind(1, REBIND_CYCLES).place()), &REBIND[1][REBIND_CYCLES]));
         assert!(std::ptr::eq(BindSum::total(BindSum::Drawn.place()), &DRAWN));
+    }
+}
+
+/// CGBJ C3OPEN (docs/topics/card-memory.md "Views of released buffers in the
+/// persistent tables").
+#[cfg(test)]
+mod c3open_tests {
+    use super::*;
+    use crate::list::Detached;
+    use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
+
+    /// On the card, heap passes over a title heap whose slots 100 to 103 are a
+    /// persistent table: a view at slot 3 is picked, with its buffer's copy;
+    /// the table's entry is left out and counted, at the pass over every slot,
+    /// at a pass and at a catch-up its write names it to, and after its buffer
+    /// was let go and one the GPU owns made over it; the census then names it.
+    /// (One test: a process has one set of persistent tables, for its run.
+    /// What is made for them here is never freed.)
+    #[test]
+    fn a_persistent_tables_entries_are_left_out_of_the_heap_pass() {
+        const SIZE: u64 = 0x1000;
+        const ENTRY: u32 = 101;
+        const RESOURCES: [usize; 2] = [0x0c30_9e01, 0x0c30_9e02];
+        // The two buffers' memory, below 1 TB as all of the title's is: a
+        // view's record then holds the view whole.
+        let live = (1..64usize)
+            .find_map(|k| {
+                // SAFETY: a reservation of our own, kept for the process.
+                let at = unsafe { VirtualAlloc((k << 33) as *const _, 1 << 17, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) };
+                (!at.is_null()).then_some(at as u64)
+            })
+            .expect("room below 1 TB");
+        let gone = live + (1 << 16);
+        // The write-combined heap's reservation, whose let-gos are kept.
+        crate::regions::reserved(gone as usize, 1 << 16, 0x2000_3000, 0x283, 0x2404, false);
+
+        // The description's words (views, 4,096, shader visible) and no memory
+        // of the title's for it.
+        let desc = [0u32, 4096, 1, 0, 0, 0, 0, 0];
+        let mut object: This = std::ptr::null();
+        crate::descriptor::create_heap(std::ptr::null(), desc.as_ptr().cast(), &crate::resource::PAGEABLE_IIDS[0], &mut object);
+        assert!(!object.is_null(), "no title heap");
+        let heap = crate::descriptor::heap(object);
+        let host = heap.host().expect("a host view heap on the card");
+
+        // The title's array of one table object: its layout, of four slots
+        // (+8), and its table's address.
+        static MADE: u8 = 1;
+        let layout: &'static [u64; 4] = Box::leak(Box::new([0u64, 4, 0, 0]));
+        let table: &'static [u64; 2] =
+            Box::leak(Box::new([layout.as_ptr() as u64, heap.handle(ENTRY - 1).expect("a slot")]));
+        let array: &'static [usize; 1] = Box::leak(Box::new([table.as_ptr() as usize]));
+        crate::tablefill::persistent_tables(array.as_ptr() as usize, 1, std::ptr::from_ref(&MADE) as usize, 0, 8);
+        assert_eq!(crate::tablefill::persistent_slots(heap), Some(100..104));
+
+        // The title writes a raw view of the `len` bytes at `at` to `slot`.
+        let write = |slot: u32, at: u64, len: u64| {
+            let (mut resource, mut desc) = ([0u32; 14], [0u32; 16]);
+            (resource[0], resource[4]) = (1, len as u32);
+            (desc[0], desc[1], desc[2], desc[6], desc[8]) = (39, 1, 5768, len as u32 / 4, 1);
+            (desc[10], desc[11]) = (at as u32, (at >> 32) as u32);
+            crate::descriptor::create_placed_srv(std::ptr::null(), &resource, &desc, heap.handle(slot).expect("a slot"));
+        };
+        // A pass with a list of its own, as one made ahead has.
+        let pass = |frame: u64| {
+            let list = Detached::own(crate::list::spare_list().expect("a host list"));
+            State::heap_pass(heap, host, Some(list.host()), frame);
+            crate::list::recycle(vec![list], &[0]);
+        };
+        // What the passes keep of `slot`: whether its view reads a copy.
+        let picked = |slot: u32| -> Option<bool> {
+            let kept = HEAP_PICKS.lock().unwrap_or_else(|e| e.into_inner());
+            let picks = kept.as_ref()?.get(&(std::ptr::from_ref(host) as usize))?;
+            picks.slots.get(&slot).map(|p| p.copy.is_some())
+        };
+        // Whether the table's entry was left out since the last question.
+        let mut before = crate::tablefill::LEFT_OUT.load(Ordering::Relaxed);
+        let mut left_out = || {
+            let now = crate::tablefill::LEFT_OUT.load(Ordering::Relaxed);
+            std::mem::replace(&mut before, now) < now
+        };
+
+        crate::shadow::register(RESOURCES[0], live, SIZE);
+        crate::shadow::register(RESOURCES[1], gone, SIZE);
+        write(3, live, SIZE);
+        write(ENTRY, gone, SIZE / 2);
+        pass(1);
+        assert_eq!((picked(3), picked(ENTRY), left_out()), (Some(true), None, true), "the pass over every slot");
+        write(ENTRY, gone, SIZE);
+        pass(2);
+        assert_eq!((picked(3), picked(ENTRY), left_out()), (Some(true), None, true), "a pass its write names it to");
+
+        crate::shadow::unregister(RESOURCES[1], gone);
+        assert!(crate::regions::take(gone as usize + 0x100, 0x200));
+        pass(3);
+        assert_eq!((picked(3), picked(ENTRY)), (Some(true), None), "its buffer let go");
+        write(ENTRY, gone, SIZE / 2);
+        write(ENTRY, gone, SIZE);
+        State::heap_pass(heap, host, None, 0);
+        assert_eq!((picked(ENTRY), left_out()), (None, true), "a catch-up");
+        assert!(State::heap_caught(host).iter().all(|c| c.2 <= gone || gone + SIZE <= c.1));
+
+        let found = crate::tablefill::stale().expect("the tables");
+        assert_eq!((found.views, found.released, found.over_taken), (1, 1, 1), "{:?}", found.named);
+        assert!(found.named[0].starts_with(&format!("slot {ENTRY}: {gone:#x}+{SIZE:#x} after the let-go #")), "{:?}", found.named);
+        // The buffer registered again: the entry is as any.
+        assert!(crate::regions::untake(gone as usize + 0x100));
+        crate::shadow::register(RESOURCES[1], gone, SIZE);
+        let found = crate::tablefill::stale().expect("the tables");
+        assert_eq!((found.views, found.released, found.over_taken), (1, 0, 0), "{:?}", found.named);
+        crate::shadow::unregister(RESOURCES[0], live);
+        crate::shadow::unregister(RESOURCES[1], gone);
     }
 }

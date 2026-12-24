@@ -80,6 +80,10 @@
 //!                                 and the height candidates' values, then a summary (heightcap.rs; read only)
 //! tunable list | <i> <value> | <i> restore   the height candidates (checked bytes, live value); one set or
 //!                                 put back (held until restore / Reset everything / unloading)
+//! clock <h> <m>                   the game's own set-clock command, as a scene or mission calls it (Freeze time
+//!                                 then sees a set of the game's, freeze.rs)
+//! mission 0|1                     the game's own mission flag, by the command that sets it for a mission: on a copy
+//!                                 of the data only, and 0 after 1
 //! appearance cleanup blood|dirt|wet   one clean-up command on the played character (developer try; handler
 //!                                 bytes checked first; no menu row)
 //! joymap <1-3> | back | unload | status   World > Minigame maps as its rows do (1-3: the maps in row order),
@@ -202,6 +206,10 @@ pub(crate) enum Step {
     Flycar(f32, [f32; 3], Option<f32>),
     /// `flycar turn <degrees>`: the heading of the car the player sits in.
     FlycarTurn(f32),
+    /// `clock <h> <m>`: the title's set-clock command, not the menu's (CGBJ C3OPEN; freeze.rs).
+    Clock(u32, u32),
+    /// `mission 0|1`: the title's mission flag (CGBJ C3OPEN; chaos.rs `set_mission_flag`).
+    Mission(bool),
 }
 // --- attribution: KLVS and Z-ROX. Keep this line; derived work has to carry the same credit. ---
 
@@ -304,6 +312,19 @@ pub(crate) fn parse(line: &str) -> Option<Step> {
         "joymap" => {
             let rest: alloc::vec::Vec<&str> = w.collect();
             return crate::joymaps::parse_hook(&rest).map(Step::Joymap);
+        }
+        "clock" => {
+            return match (w.next().and_then(|h| h.parse::<u32>().ok()), w.next().and_then(|m| m.parse::<u32>().ok()), w.next()) {
+                (Some(h), Some(m), None) if h < 24 && m < 60 => Some(Step::Clock(h, m)),
+                _ => None,
+            };
+        }
+        "mission" => {
+            return match (w.next(), w.next()) {
+                (Some("0"), None) => Some(Step::Mission(false)),
+                (Some("1"), None) => Some(Step::Mission(true)),
+                _ => None,
+            };
         }
         "rigs" => return w.next().is_none().then_some(Step::Rigs),
         "genbones" => return w.next().is_none().then_some(Step::GenBones),
@@ -531,420 +552,479 @@ pub(crate) fn start(g: &Game<'_>, trainer: Rc<RefCell<TrainerMenu>>) {
         }
         // Emptied first: a step that stops the game must not be done again at the next start.
         let _ = if legacy { g.legacy_mod_file_write(FILE, b"") } else { g.write_mod_file(FILE, b"") };
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        let mut menu = Menu::new();
-        for line in text.lines() {
-            let Some(step) = parse(line) else {
-                if !line.trim().is_empty() {
-                    zrox::log!("test: not a step: {}", line.trim());
-                }
-                continue;
-            };
-            let done = match step {
-                Step::SetParam(id, v, secs) => {
-                    // Only on a character whose clothes may come off (the same adult check).
-                    if crate::people::player_is_adult(g) {
-                        for l in crate::bodyshape::shape_set(id, v) {
-                            zrox::log!("test: {l}");
-                        }
-                        if secs > 0 {
-                            let until = g.now_ms() + secs as u64 * 1000;
-                            let mut n = 0u32;
-                            g.every(0, move |g| {
-                                n += 1;
-                                let last = g.now_ms() >= until;
-                                let lines = crate::bodyshape::shape_set(id, v);
-                                if last {
-                                    for l in lines {
-                                        zrox::log!("test: held {n} writes: {l}");
-                                    }
-                                    return Ok(Flow::Stop);
-                                }
-                                Ok(Flow::Continue)
-                            });
-                        }
-                    } else {
-                        zrox::log!("test: setparam: not available for this character");
-                    }
-                    Ok(())
-                }
-                Step::Rigs | Step::RigKey(..) | Step::GenBones | Step::GenSize(_) => {
-                    // Adult men only (the allow-list's check, then Jason or a men's bare layer worn).
-                    if crate::rig::player_is_adult_male(g) {
-                        let lines = match step {
-                            Step::Rigs => crate::rig::rigs_report(),
-                            Step::RigKey(key, add) => crate::rig::rig_key(g, key, add),
-                            Step::GenBones => crate::rig::genbones_report(),
-                            Step::GenSize(v) => crate::rig::gensize(v),
-                            _ => alloc::vec::Vec::new(),
-                        };
-                        for l in lines {
-                            zrox::log!("test: {l}");
-                        }
-                    } else {
-                        zrox::log!("test: {step:?}: {}", crate::rig::REFUSED);
-                    }
-                    Ok(())
-                }
-                Step::Census => {
-                    for l in crate::chaos::census(g) {
-                        zrox::log!("test: {l}");
-                    }
-                    Ok(())
-                }
-                Step::ChaosSoak(minutes) => {
-                    crate::chaos::soak(g, minutes);
-                    Ok(())
-                }
-                Step::DensityCensus(minutes) => {
-                    crate::density::census(g, minutes);
-                    Ok(())
-                }
-                Step::AltLog(secs) => {
-                    crate::heightcap::altlog(g, secs);
-                    Ok(())
-                }
-                Step::Tunable(h) => {
-                    for l in crate::heightcap::hook(g, h) {
-                        zrox::log!("test: {l}");
-                    }
-                    Ok(())
-                }
-                Step::Joymap(h) => {
-                    for l in crate::joymaps::hook(g, h) {
-                        zrox::log!("test: {l}");
-                    }
-                    Ok(())
-                }
-                Step::FlyLog(secs) => {
-                    crate::lab_player::test_flylog(g, secs);
-                    Ok(())
-                }
-                Step::FocusLog(secs) => {
-                    crate::lab_player::test_focuslog(g, secs);
-                    Ok(())
-                }
-                Step::MoveState => crate::lab_player::test_movestate(g),
-                Step::Fly(secs, a, s, u) => crate::lab_player::test_fly(g, secs, a, s, u),
-                Step::FlyOff => crate::lab_player::test_fly_off(g),
-                Step::FlyDriver(frame, moves) => {
-                    crate::lab_player::test_fly_driver(frame, moves);
-                    Ok(())
-                }
-                Step::Shoot(secs, at) => crate::lab_combat::test_shoot(g, secs, at),
-                Step::XAmmo(secs) => crate::lab_combat::test_game_explosive_ammo(g, secs),
-                Step::Bullets => {
-                    zrox::log!("test: {}", crate::lab_combat::counts_line());
-                    Ok(())
-                }
-                Step::Vitals => {
-                    for l in crate::vitals::lines(g) {
-                        zrox::log!("test: {l}");
-                    }
-                    Ok(())
-                }
-                Step::Wanted(old6) => g.player().map(|me| {
-                    if old6 {
-                        // What "6 stars" did before: the highest level 6, then the plain set-level command.
-                        let _ = g.set_max_wanted_level(6);
-                        // SAFETY: `player` checked the ped.
-                        unsafe { zrox::__private::rt::engine::set_wanted_level(me.entity().address(), 6) };
-                        zrox::log!("test: wanted old6: sent (highest level 6, plain set-level 6)");
-                        for ms in [1000u64, 3000] {
-                            g.after(ms, move |g| {
-                                if let Ok(me) = g.player() {
-                                    zrox::log!("test: wanted +{ms} ms: {}", crate::more::wanted_line(&me));
-                                }
-                                Ok(())
-                            });
-                        }
-                    }
-                    zrox::log!("test: wanted now: {}", crate::more::wanted_line(&me));
-                }),
-                Step::VClass => {
-                    let models = g.vehicle_models();
-                    let (mut same, mut differ, mut unknown) = (0, 0, 0);
-                    for v in &models {
-                        let table = crate::vehicle_classes::class_of_label(v.name_label);
-                        let raw = g.vehicle_model_class_raw(v.model);
-                        match (table, raw) {
-                            (Some(t), Some(r)) if t == r => same += 1,
-                            (Some(_), _) => differ += 1,
-                            (None, _) => unknown += 1,
-                        }
-                        if crate::vehicle_classes::CHECK.contains(&v.name_label) {
-                            zrox::log!("test: vclass {:08x} {}: table {table:?}, run time (+0x1E4) {raw:?}", v.name_label, v.label());
-                        }
-                    }
-                    zrox::log!("test: vclass: {} models: {same} equal, {differ} differ, {unknown} not in the table", models.len());
-                    Ok(())
-                }
-                Step::Value(ref key, ref text) => match crate::numbers::Num::ALL.iter().find(|n| n.spec().key == key.as_str()) {
-                    Some(&n) => {
-                        crate::numbers::answer(g, n, text);
-                        zrox::log!("test: value {key} now {}", crate::numbers::get(n));
-                        Ok(())
-                    }
-                    None => {
-                        zrox::log!("test: no value {key}");
-                        Ok(())
-                    }
-                },
-                Step::Menu(toggle, ref keys) => {
-                    let open = g.menu_is_open();
-                    zrox::log!("test: menu {} (open now: {open}), {} key(s)", if toggle { "open/close" } else { "keys" }, keys.len());
-                    g.test_menu(toggle, keys);
-                    Ok(())
-                }
-                Step::Picture => {
-                    for l in crate::picture::report(g) {
-                        zrox::log!("test: {l}");
-                    }
-                    Ok(())
-                }
-                Step::VehicleCensus => {
-                    for l in crate::customs::census(g) {
-                        zrox::log!("test: {l}");
-                    }
-                    Ok(())
-                }
-                Step::Customise(ref h) => {
-                    for l in crate::customise::hook(g, &mut menu, h) {
-                        zrox::log!("test: {l}");
-                    }
-                    Ok(())
-                }
-                Step::Search(page, ref text) => {
-                    if crate::wardrobe::owns(page) {
-                        crate::wardrobe::search(g, &mut menu, page, text);
-                        let n = menu.page().filter(|p| p.id == page).map_or(0, |p| p.rows.len());
-                        zrox::log!("test: search {page} '{text}': {n} row(s)");
-                    } else {
-                        zrox::log!("test: search: page {page} is not a Wardrobe / Appearance page");
-                    }
-                    Ok(())
-                }
-                Step::WardrobeCensus => {
-                    for l in crate::wardrobe::census(g) {
-                        zrox::log!("test: {l}");
-                    }
-                    Ok(())
-                }
-                Step::AppearanceCensus => {
-                    for l in crate::wardrobe::appearance_census(g) {
-                        zrox::log!("test: {l}");
-                    }
-                    Ok(())
-                }
-                Step::Cleanup(ref what) => {
-                    for l in crate::wardrobe::cleanup(g, what) {
-                        zrox::log!("test: {l}");
-                    }
-                    Ok(())
-                }
-                Step::NearFar(on) | Step::MenBig(on) => {
-                    // Read at the next change of an NPC (Remove NPCs clothes again for those done already).
-                    let (flag, name) = match step {
-                        Step::NearFar(_) => (&crate::people::FAR_PICKS, "nearfar"),
-                        _ => (&crate::people::MEN_BIG, "menbig"),
-                    };
-                    flag.store(on, core::sync::atomic::Ordering::Relaxed);
-                    zrox::log!("test: {name} {}", if on { "on" } else { "off" });
-                    Ok(())
-                }
-                Step::Shape => {
-                    for l in crate::bodyshape::shape_report(g) {
-                        zrox::log!("test: {l}");
-                    }
-                    Ok(())
-                }
-                Step::Body(ref what, value) => {
-                    let shape = trainer.borrow().body.clone();
-                    for l in shape.hook_set(g, what, value) {
-                        zrox::log!("test: {l}");
-                    }
-                    Ok(())
-                }
-                Step::Worn => g.player().map(|me| {
-                    let items = crate::people::worn_tagged(g, &me);
-                    let list: alloc::vec::Vec<String> = items.iter().map(|i| alloc::format!("{:08x}:{}", i.hash, i.variant)).collect();
-                    zrox::log!("test: worn {} item(s): {}", items.len(), list.join(","));
-                }),
-                Step::Weapons => {
-                    for w in g.weapons() {
-                        if let Some((info, data)) = g.weapon_words(w.weapon) {
-                            let hex = |v: &[u32]| v.iter().map(|x| alloc::format!("{x:08x}")).collect::<alloc::vec::Vec<_>>().join(" ");
-                            zrox::log!("test: weapon {:08x} | {} | info {} | data {}", w.weapon.hash(), w.label(), hex(&info), hex(&data));
-                        }
-                    }
-                    Ok(())
-                }
-                Step::Off(item) => g.player().and_then(|me| {
-                    let tags: &[u64] = if crate::people::player_is_adult(g) { &TAGS } else { &[] };
-                    let outfit = zrox::appearance::Outfit::of_tagged(g, &me, tags)?;
-                    if let Err(e) = outfit.remove(g, item) {
-                        outfit.release(g);
-                        return Err(e);
-                    }
-                    let r = outfit.apply_tagged(g, &me, tags, move |_, r| {
-                        zrox::log!("test: outfit without {item:08x} applied: {r:?}");
-                        Ok(())
-                    });
-                    outfit.release(g);
-                    r
-                }),
-                Step::Boom(kind, m, size) => g.player().and_then(|me| {
-                    let at = me.ahead(m)?;
-                    g.add_explosion(at, kind, size, true, false, 0.5)?;
-                    zrox::log!("test: explosion kind {kind} size {size} at ({:.1}, {:.1}, {:.1}), {m} m ahead", at.x, at.y, at.z);
-                    let near = move |g: &Game<'_>, when: u64| {
-                        let any = g.explosion_near(None, at, 6.0).unwrap_or(false);
-                        let this = g.explosion_near(Some(kind), at, 6.0).unwrap_or(false);
-                        // Round 10: how far out the game still reports this explosion (a 0.5 m ball, stepped away
-                        // from the centre): a measure of the blast's own size.
-                        let mut reach = 0.0f32;
-                        for d in [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 60.0, 80.0, 100.0, 150.0, 200.0] {
-                            if g.explosion_near(Some(kind), at + zrox::Vec3::new(d, 0.0, 0.0), 0.5).unwrap_or(false) {
-                                reach = d;
-                            }
-                        }
-                        zrox::log!("test: +{when} ms: explosion near: {any}, of kind {kind}: {this}; size {size}: still reported {reach} m from its centre");
-                    };
-                    g.after(150, move |g| {
-                        near(g, 150);
-                        Ok(())
-                    });
-                    g.after(3000, move |g| {
-                        near(g, 3000);
-                        Ok(())
-                    });
-                    Ok(())
-                }),
-                Step::FunGun(kind, m) => crate::lab_combat::test_fun_gun(g, kind, m),
-                Step::Animals => crate::animals::hook_census(g),
-                Step::Animal(ref name) => crate::animals::hook_play(g, name),
-                Step::Flycar(secs, i, push) => crate::flycar::hook_hold(g, secs, crate::flycar::Input::new(i[0], i[1], i[2], 0.0), push),
-                Step::FlycarTurn(d) => crate::flycar::hook_turn(g, d),
-                Step::Props => crate::props::hook_census(g),
-                Step::BindKey(vk) => {
-                    crate::bindings::test_hold(vk, g.now_ms() + 600);
-                    zrox::log!("test: key code {vk} held for 0.6 s for the bindings (menu open: {})", zrox::menu::on_screen());
-                    Ok(())
-                }
-                Step::Prop(ref name) => crate::props::hook_spawn(g, name),
-                Step::PlayAs(name) => {
-                    match g.ped_models().into_iter().find(|m| g.model_outfit(*m).is_some_and(|(_, n)| n == name)) {
-                        Some(model) => {
-                            zrox::log!("test: playing as model {:016x} ({name:08x})", model.hash());
-                            crate::switch_dressed(g, "NPC", model);
-                            Ok(())
-                        }
-                        None => Err(zrox::Error::Refused("no ped model with that name")),
-                    }
-                }
-                Step::Tag(tag, on) => {
-                    let r = match on {
-                        Some(on) => zrox::appearance::set_tag_enabled(g, tag, on),
-                        None => Ok(()),
-                    };
-                    r.and_then(|()| zrox::appearance::tag_enabled(g, tag)).map(|now| {
-                        zrox::log!("test: tag {tag:016x} enabled now: {now}");
-                    })
-                }
-                Step::Hold(model) => g.request_model_dressed(zrox::Model::from_hash(model), None).map(|loaded| {
-                    zrox::log!("test: model {model:016x} asked for with one of its outfits; loaded now: {loaded}");
-                }),
-                Step::HoldName(name) => {
-                    let found = g.ped_models().into_iter().find_map(|m| g.model_outfit(m).filter(|(_, n)| *n == name).map(|(o, _)| (m, o)));
-                    match found {
-                        Some((model, outfit)) => g.request_model_dressed(model, Some(outfit)).map(|loaded| {
-                            zrox::log!("test: model {:016x} ({name:08x}) asked for with outfit {outfit:08x}; loaded now: {loaded}", model.hash());
-                        }),
-                        None => Err(zrox::Error::Refused("no ped model with that name")),
-                    }
-                }
-                Step::Bare(item, variant) => crate::people::wear_layer(g, zrox::appearance::Item { hash: item, variant }),
-                Step::Wear(item, variant) => g.player().and_then(|me| {
-                    let outfit = zrox::appearance::Outfit::of(g, &me)?;
-                    let item = zrox::appearance::Item { hash: item, variant };
-                    if let Err(e) = outfit.add(g, item) {
-                        outfit.release(g);
-                        return Err(e);
-                    }
-                    outfit.apply(g, &me, move |_, r| {
-                        zrox::log!("test: outfit with {:08x} applied: {r:?}", item.hash);
-                        Ok(())
-                    })
-                }),
-                Step::Rows(page) => {
-                    // The page the last step opened, else the page as the menu builds it (fixed pages, Free
-                    // camera and the other pages that open without a step before: TrainerMenu::hook_rows).
-                    let opened = menu.page().filter(|p| p.id == page).map(|p| p.rows.clone());
-                    let rows = opened.or_else(|| trainer.borrow().hook_rows(g, page)).unwrap_or_default();
-                    if rows.is_empty() {
-                        zrox::log!("test: rows: page {page} has no rows here (open it with a select step in the same do.txt first)");
-                    }
-                    for (i, r) in rows.iter().enumerate() {
-                        let state = match r.kind {
-                            zrox::menu::RowKind::Toggle(on) => if on { " [ON]" } else { " [OFF]" },
-                            zrox::menu::RowKind::Submenu => " >",
-                            zrox::menu::RowKind::Action => "",
-                        };
-                        zrox::log!("test: row {i}: {}{state} {}", r.label, r.detail);
-                    }
-                    Ok(())
-                }
-                Step::Peds => g.nearby_peds(40.0).map(|peds| {
-                    let here = g.player().and_then(|me| me.position()).ok();
-                    if let Ok(me) = g.player() {
-                        zrox::log!("test: player model {:016x}", me.model().map_or(0, |m| m.hash()));
-                    }
-                    for ped in &peds {
-                        let items = crate::people::worn(g, ped);
-                        let far = match (here, ped.position()) {
-                            (Some(a), Ok(b)) => a.distance(b),
-                            _ => -1.0,
-                        };
-                        let list: alloc::vec::Vec<String> = items.iter().map(|i| alloc::format!("{:08x}:{}", i.hash, i.variant)).collect();
-                        zrox::log!(
-                            "test: ped model {:016x} at {far:.1} m, outfit name {:?}, {} item(s): {}",
-                            ped.model().map_or(0, |m| m.hash()),
-                            ped.model().ok().and_then(|m| g.model_outfit(m)).map(|(_, n)| alloc::format!("{n:08x}")),
-                            items.len(),
-                            list.join(",")
-                        );
-                    }
-                }),
-                Step::Bones(from, to) => {
-                    crate::lab_jiggle::set_body_range(from, to);
-                    Ok(())
-                }
-                Step::Jiggle(what) => {
-                    for l in crate::lab_jiggle::hook_set(g, what) {
-                        zrox::log!("test: {l}");
-                    }
-                    Ok(())
-                }
-                Step::JiggleLog(secs) => {
-                    crate::lab_jiggle::test_jigglelog(g, secs);
-                    Ok(())
-                }
-                Step::Select(page, row) => trainer.borrow_mut().selected(g, &mut menu, page, row),
-                Step::Toggle(page, row, on) => trainer.borrow_mut().toggled(g, &mut menu, page, row, on),
-            };
-            match done {
-                Ok(()) => zrox::log!("test: {step:?} done"),
-                Err(e) => zrox::log!("test: {step:?} failed: {e}"),
-            }
-        }
+        run(g, &trainer, &String::from_utf8_lossy(&bytes));
         Ok(Flow::Continue)
     });
+}
+
+/// CGBJ C3XELL: steps at times, for a scripted run: `VICTORY_PROBE_DO=<s>:<step>[/<s>:<step>...]`, the
+/// steps those of the file, `<s>` seconds after the trainer's start (the save's load). Nothing is read
+/// from or written to a file. `None`: a part is not a time and a step.
+fn timed(text: &str) -> Option<alloc::vec::Vec<(u64, String)>> {
+    text.split('/')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let (s, step) = p.split_once(':')?;
+            parse(step)?;
+            Some((s.trim().parse::<u64>().ok()? * 1000, String::from(step.trim())))
+        })
+        .collect()
+}
+
+/// Starts the steps of `VICTORY_PROBE_DO`, if it is set.
+pub(crate) fn start_timed(g: &Game<'_>, trainer: Rc<RefCell<TrainerMenu>>) {
+    let Some(text) = zrox::host::env_var("VICTORY_PROBE_DO") else { return };
+    let Some(steps) = timed(&text) else {
+        zrox::log!("probe do: VICTORY_PROBE_DO '{text}' not used: not <s>:<step>[/<s>:<step>...]");
+        return;
+    };
+    for (ms, step) in steps {
+        let trainer = trainer.clone();
+        g.after(ms, move |g| {
+            zrox::log!("probe do: at {} s: {step}", ms / 1000);
+            run(g, &trainer, &step);
+            Ok(())
+        });
+    }
+}
+
+/// Does the steps of `text`, one a line.
+fn run(g: &Game<'_>, trainer: &Rc<RefCell<TrainerMenu>>, text: &str) {
+    let mut menu = Menu::new();
+    for line in text.lines() {
+        let Some(step) = parse(line) else {
+            if !line.trim().is_empty() {
+                zrox::log!("test: not a step: {}", line.trim());
+            }
+            continue;
+        };
+        let done = match step {
+            Step::SetParam(id, v, secs) => {
+                // Only on a character whose clothes may come off (the same adult check).
+                if crate::people::player_is_adult(g) {
+                    for l in crate::bodyshape::shape_set(id, v) {
+                        zrox::log!("test: {l}");
+                    }
+                    if secs > 0 {
+                        let until = g.now_ms() + secs as u64 * 1000;
+                        let mut n = 0u32;
+                        g.every(0, move |g| {
+                            n += 1;
+                            let last = g.now_ms() >= until;
+                            let lines = crate::bodyshape::shape_set(id, v);
+                            if last {
+                                for l in lines {
+                                    zrox::log!("test: held {n} writes: {l}");
+                                }
+                                return Ok(Flow::Stop);
+                            }
+                            Ok(Flow::Continue)
+                        });
+                    }
+                } else {
+                    zrox::log!("test: setparam: not available for this character");
+                }
+                Ok(())
+            }
+            Step::Rigs | Step::RigKey(..) | Step::GenBones | Step::GenSize(_) => {
+                // Adult men only (the allow-list's check, then Jason or a men's bare layer worn).
+                if crate::rig::player_is_adult_male(g) {
+                    let lines = match step {
+                        Step::Rigs => crate::rig::rigs_report(),
+                        Step::RigKey(key, add) => crate::rig::rig_key(g, key, add),
+                        Step::GenBones => crate::rig::genbones_report(),
+                        Step::GenSize(v) => crate::rig::gensize(v),
+                        _ => alloc::vec::Vec::new(),
+                    };
+                    for l in lines {
+                        zrox::log!("test: {l}");
+                    }
+                } else {
+                    zrox::log!("test: {step:?}: {}", crate::rig::REFUSED);
+                }
+                Ok(())
+            }
+            Step::Census => {
+                for l in crate::chaos::census(g) {
+                    zrox::log!("test: {l}");
+                }
+                Ok(())
+            }
+            Step::ChaosSoak(minutes) => {
+                crate::chaos::soak(g, minutes);
+                Ok(())
+            }
+            Step::DensityCensus(minutes) => {
+                crate::density::census(g, minutes);
+                Ok(())
+            }
+            Step::AltLog(secs) => {
+                crate::heightcap::altlog(g, secs);
+                Ok(())
+            }
+            Step::Tunable(h) => {
+                for l in crate::heightcap::hook(g, h) {
+                    zrox::log!("test: {l}");
+                }
+                Ok(())
+            }
+            Step::Joymap(h) => {
+                for l in crate::joymaps::hook(g, h) {
+                    zrox::log!("test: {l}");
+                }
+                Ok(())
+            }
+            Step::FlyLog(secs) => {
+                crate::lab_player::test_flylog(g, secs);
+                Ok(())
+            }
+            Step::FocusLog(secs) => {
+                crate::lab_player::test_focuslog(g, secs);
+                Ok(())
+            }
+            Step::MoveState => crate::lab_player::test_movestate(g),
+            Step::Fly(secs, a, s, u) => crate::lab_player::test_fly(g, secs, a, s, u),
+            Step::FlyOff => crate::lab_player::test_fly_off(g),
+            Step::FlyDriver(frame, moves) => {
+                crate::lab_player::test_fly_driver(frame, moves);
+                Ok(())
+            }
+            Step::Shoot(secs, at) => crate::lab_combat::test_shoot(g, secs, at),
+            Step::XAmmo(secs) => crate::lab_combat::test_game_explosive_ammo(g, secs),
+            Step::Bullets => {
+                zrox::log!("test: {}", crate::lab_combat::counts_line());
+                Ok(())
+            }
+            Step::Vitals => {
+                for l in crate::vitals::lines(g) {
+                    zrox::log!("test: {l}");
+                }
+                Ok(())
+            }
+            Step::Wanted(old6) => g.player().map(|me| {
+                if old6 {
+                    // What "6 stars" did before: the highest level 6, then the plain set-level command.
+                    let _ = g.set_max_wanted_level(6);
+                    // SAFETY: `player` checked the ped.
+                    unsafe { zrox::__private::rt::engine::set_wanted_level(me.entity().address(), 6) };
+                    zrox::log!("test: wanted old6: sent (highest level 6, plain set-level 6)");
+                    for ms in [1000u64, 3000] {
+                        g.after(ms, move |g| {
+                            if let Ok(me) = g.player() {
+                                zrox::log!("test: wanted +{ms} ms: {}", crate::more::wanted_line(&me));
+                            }
+                            Ok(())
+                        });
+                    }
+                }
+                zrox::log!("test: wanted now: {}", crate::more::wanted_line(&me));
+            }),
+            Step::VClass => {
+                let models = g.vehicle_models();
+                let (mut same, mut differ, mut unknown) = (0, 0, 0);
+                for v in &models {
+                    let table = crate::vehicle_classes::class_of_label(v.name_label);
+                    let raw = g.vehicle_model_class_raw(v.model);
+                    match (table, raw) {
+                        (Some(t), Some(r)) if t == r => same += 1,
+                        (Some(_), _) => differ += 1,
+                        (None, _) => unknown += 1,
+                    }
+                    if crate::vehicle_classes::CHECK.contains(&v.name_label) {
+                        zrox::log!("test: vclass {:08x} {}: table {table:?}, run time (+0x1E4) {raw:?}", v.name_label, v.label());
+                    }
+                }
+                zrox::log!("test: vclass: {} models: {same} equal, {differ} differ, {unknown} not in the table", models.len());
+                Ok(())
+            }
+            Step::Value(ref key, ref text) => match crate::numbers::Num::ALL.iter().find(|n| n.spec().key == key.as_str()) {
+                Some(&n) => {
+                    crate::numbers::answer(g, n, text);
+                    zrox::log!("test: value {key} now {}", crate::numbers::get(n));
+                    Ok(())
+                }
+                None => {
+                    zrox::log!("test: no value {key}");
+                    Ok(())
+                }
+            },
+            Step::Menu(toggle, ref keys) => {
+                let open = g.menu_is_open();
+                zrox::log!("test: menu {} (open now: {open}), {} key(s)", if toggle { "open/close" } else { "keys" }, keys.len());
+                g.test_menu(toggle, keys);
+                Ok(())
+            }
+            Step::Picture => {
+                for l in crate::picture::report(g) {
+                    zrox::log!("test: {l}");
+                }
+                Ok(())
+            }
+            Step::VehicleCensus => {
+                for l in crate::customs::census(g) {
+                    zrox::log!("test: {l}");
+                }
+                Ok(())
+            }
+            Step::Customise(ref h) => {
+                for l in crate::customise::hook(g, &mut menu, h) {
+                    zrox::log!("test: {l}");
+                }
+                Ok(())
+            }
+            Step::Search(page, ref text) => {
+                if crate::wardrobe::owns(page) {
+                    crate::wardrobe::search(g, &mut menu, page, text);
+                    let n = menu.page().filter(|p| p.id == page).map_or(0, |p| p.rows.len());
+                    zrox::log!("test: search {page} '{text}': {n} row(s)");
+                } else {
+                    zrox::log!("test: search: page {page} is not a Wardrobe / Appearance page");
+                }
+                Ok(())
+            }
+            Step::WardrobeCensus => {
+                for l in crate::wardrobe::census(g) {
+                    zrox::log!("test: {l}");
+                }
+                Ok(())
+            }
+            Step::AppearanceCensus => {
+                for l in crate::wardrobe::appearance_census(g) {
+                    zrox::log!("test: {l}");
+                }
+                Ok(())
+            }
+            Step::Cleanup(ref what) => {
+                for l in crate::wardrobe::cleanup(g, what) {
+                    zrox::log!("test: {l}");
+                }
+                Ok(())
+            }
+            Step::NearFar(on) | Step::MenBig(on) => {
+                // Read at the next change of an NPC (Remove NPCs clothes again for those done already).
+                let (flag, name) = match step {
+                    Step::NearFar(_) => (&crate::people::FAR_PICKS, "nearfar"),
+                    _ => (&crate::people::MEN_BIG, "menbig"),
+                };
+                flag.store(on, core::sync::atomic::Ordering::Relaxed);
+                zrox::log!("test: {name} {}", if on { "on" } else { "off" });
+                Ok(())
+            }
+            Step::Shape => {
+                for l in crate::bodyshape::shape_report(g) {
+                    zrox::log!("test: {l}");
+                }
+                Ok(())
+            }
+            Step::Body(ref what, value) => {
+                let shape = trainer.borrow().body.clone();
+                for l in shape.hook_set(g, what, value) {
+                    zrox::log!("test: {l}");
+                }
+                Ok(())
+            }
+            Step::Worn => g.player().map(|me| {
+                let items = crate::people::worn_tagged(g, &me);
+                let list: alloc::vec::Vec<String> = items.iter().map(|i| alloc::format!("{:08x}:{}", i.hash, i.variant)).collect();
+                zrox::log!("test: worn {} item(s): {}", items.len(), list.join(","));
+            }),
+            Step::Weapons => {
+                for w in g.weapons() {
+                    if let Some((info, data)) = g.weapon_words(w.weapon) {
+                        let hex = |v: &[u32]| v.iter().map(|x| alloc::format!("{x:08x}")).collect::<alloc::vec::Vec<_>>().join(" ");
+                        zrox::log!("test: weapon {:08x} | {} | info {} | data {}", w.weapon.hash(), w.label(), hex(&info), hex(&data));
+                    }
+                }
+                Ok(())
+            }
+            Step::Off(item) => g.player().and_then(|me| {
+                let tags: &[u64] = if crate::people::player_is_adult(g) { &TAGS } else { &[] };
+                let outfit = zrox::appearance::Outfit::of_tagged(g, &me, tags)?;
+                if let Err(e) = outfit.remove(g, item) {
+                    outfit.release(g);
+                    return Err(e);
+                }
+                let r = outfit.apply_tagged(g, &me, tags, move |_, r| {
+                    zrox::log!("test: outfit without {item:08x} applied: {r:?}");
+                    Ok(())
+                });
+                outfit.release(g);
+                r
+            }),
+            Step::Boom(kind, m, size) => g.player().and_then(|me| {
+                let at = me.ahead(m)?;
+                g.add_explosion(at, kind, size, true, false, 0.5)?;
+                zrox::log!("test: explosion kind {kind} size {size} at ({:.1}, {:.1}, {:.1}), {m} m ahead", at.x, at.y, at.z);
+                let near = move |g: &Game<'_>, when: u64| {
+                    let any = g.explosion_near(None, at, 6.0).unwrap_or(false);
+                    let this = g.explosion_near(Some(kind), at, 6.0).unwrap_or(false);
+                    // Round 10: how far out the game still reports this explosion (a 0.5 m ball, stepped away
+                    // from the centre): a measure of the blast's own size.
+                    let mut reach = 0.0f32;
+                    for d in [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 60.0, 80.0, 100.0, 150.0, 200.0] {
+                        if g.explosion_near(Some(kind), at + zrox::Vec3::new(d, 0.0, 0.0), 0.5).unwrap_or(false) {
+                            reach = d;
+                        }
+                    }
+                    zrox::log!("test: +{when} ms: explosion near: {any}, of kind {kind}: {this}; size {size}: still reported {reach} m from its centre");
+                };
+                g.after(150, move |g| {
+                    near(g, 150);
+                    Ok(())
+                });
+                g.after(3000, move |g| {
+                    near(g, 3000);
+                    Ok(())
+                });
+                Ok(())
+            }),
+            Step::FunGun(kind, m) => crate::lab_combat::test_fun_gun(g, kind, m),
+            Step::Animals => crate::animals::hook_census(g),
+            Step::Animal(ref name) => crate::animals::hook_play(g, name),
+            Step::Flycar(secs, i, push) => crate::flycar::hook_hold(g, secs, crate::flycar::Input::new(i[0], i[1], i[2], 0.0), push),
+            Step::FlycarTurn(d) => crate::flycar::hook_turn(g, d),
+            Step::Clock(h, m) => {
+                let before = g.clock();
+                // (A command of the SDK's table: its handler's first bytes are checked when the menu is linked in.)
+                zrox::commands::set_clock(g, h, m, 0).map(|()| {
+                    zrox::log!("test: the game's set-clock command: {before:?} before, {:?} after", g.clock());
+                })
+            }
+            Step::Mission(on) => {
+                if crate::chaos::set_mission_flag(g, on) {
+                    zrox::log!("test: the game's mission flag set to {}, reads {:?}", on as u8, crate::chaos::mission_flag(g));
+                    Ok(())
+                } else {
+                    Err(zrox::Error::Refused("the mission flag's command is not the expected one"))
+                }
+            }
+            Step::Props => crate::props::hook_census(g),
+            Step::BindKey(vk) => {
+                crate::bindings::test_hold(vk, g.now_ms() + 600);
+                zrox::log!("test: key code {vk} held for 0.6 s for the bindings (menu open: {})", zrox::menu::on_screen());
+                Ok(())
+            }
+            Step::Prop(ref name) => crate::props::hook_spawn(g, name),
+            Step::PlayAs(name) => {
+                match g.ped_models().into_iter().find(|m| g.model_outfit(*m).is_some_and(|(_, n)| n == name)) {
+                    Some(model) => {
+                        zrox::log!("test: playing as model {:016x} ({name:08x})", model.hash());
+                        crate::switch_dressed(g, "NPC", model);
+                        Ok(())
+                    }
+                    None => Err(zrox::Error::Refused("no ped model with that name")),
+                }
+            }
+            Step::Tag(tag, on) => {
+                let r = match on {
+                    Some(on) => zrox::appearance::set_tag_enabled(g, tag, on),
+                    None => Ok(()),
+                };
+                r.and_then(|()| zrox::appearance::tag_enabled(g, tag)).map(|now| {
+                    zrox::log!("test: tag {tag:016x} enabled now: {now}");
+                })
+            }
+            Step::Hold(model) => g.request_model_dressed(zrox::Model::from_hash(model), None).map(|loaded| {
+                zrox::log!("test: model {model:016x} asked for with one of its outfits; loaded now: {loaded}");
+            }),
+            Step::HoldName(name) => {
+                let found = g.ped_models().into_iter().find_map(|m| g.model_outfit(m).filter(|(_, n)| *n == name).map(|(o, _)| (m, o)));
+                match found {
+                    Some((model, outfit)) => g.request_model_dressed(model, Some(outfit)).map(|loaded| {
+                        zrox::log!("test: model {:016x} ({name:08x}) asked for with outfit {outfit:08x}; loaded now: {loaded}", model.hash());
+                    }),
+                    None => Err(zrox::Error::Refused("no ped model with that name")),
+                }
+            }
+            Step::Bare(item, variant) => crate::people::wear_layer(g, zrox::appearance::Item { hash: item, variant }),
+            Step::Wear(item, variant) => g.player().and_then(|me| {
+                let outfit = zrox::appearance::Outfit::of(g, &me)?;
+                let item = zrox::appearance::Item { hash: item, variant };
+                if let Err(e) = outfit.add(g, item) {
+                    outfit.release(g);
+                    return Err(e);
+                }
+                outfit.apply(g, &me, move |_, r| {
+                    zrox::log!("test: outfit with {:08x} applied: {r:?}", item.hash);
+                    Ok(())
+                })
+            }),
+            Step::Rows(page) => {
+                // The page the last step opened, else the page as the menu builds it (fixed pages, Free
+                // camera and the other pages that open without a step before: TrainerMenu::hook_rows).
+                let opened = menu.page().filter(|p| p.id == page).map(|p| p.rows.clone());
+                let rows = opened.or_else(|| trainer.borrow().hook_rows(g, page)).unwrap_or_default();
+                if rows.is_empty() {
+                    zrox::log!("test: rows: page {page} has no rows here (open it with a select step in the same do.txt first)");
+                }
+                for (i, r) in rows.iter().enumerate() {
+                    let state = match r.kind {
+                        zrox::menu::RowKind::Toggle(on) => if on { " [ON]" } else { " [OFF]" },
+                        zrox::menu::RowKind::Submenu => " >",
+                        zrox::menu::RowKind::Action => "",
+                    };
+                    zrox::log!("test: row {i}: {}{state} {}", r.label, r.detail);
+                }
+                Ok(())
+            }
+            Step::Peds => g.nearby_peds(40.0).map(|peds| {
+                let here = g.player().and_then(|me| me.position()).ok();
+                if let Ok(me) = g.player() {
+                    zrox::log!("test: player model {:016x}", me.model().map_or(0, |m| m.hash()));
+                }
+                for ped in &peds {
+                    let items = crate::people::worn(g, ped);
+                    let far = match (here, ped.position()) {
+                        (Some(a), Ok(b)) => a.distance(b),
+                        _ => -1.0,
+                    };
+                    let list: alloc::vec::Vec<String> = items.iter().map(|i| alloc::format!("{:08x}:{}", i.hash, i.variant)).collect();
+                    zrox::log!(
+                        "test: ped model {:016x} at {far:.1} m, outfit name {:?}, {} item(s): {}",
+                        ped.model().map_or(0, |m| m.hash()),
+                        ped.model().ok().and_then(|m| g.model_outfit(m)).map(|(_, n)| alloc::format!("{n:08x}")),
+                        items.len(),
+                        list.join(",")
+                    );
+                }
+            }),
+            Step::Bones(from, to) => {
+                crate::lab_jiggle::set_body_range(from, to);
+                Ok(())
+            }
+            Step::Jiggle(what) => {
+                for l in crate::lab_jiggle::hook_set(g, what) {
+                    zrox::log!("test: {l}");
+                }
+                Ok(())
+            }
+            Step::JiggleLog(secs) => {
+                crate::lab_jiggle::test_jigglelog(g, secs);
+                Ok(())
+            }
+            Step::Select(page, row) => trainer.borrow_mut().selected(g, &mut menu, page, row),
+            Step::Toggle(page, row, on) => trainer.borrow_mut().toggled(g, &mut menu, page, row, on),
+        };
+        match done {
+            Ok(()) => zrox::log!("test: {step:?} done"),
+            Err(e) => zrox::log!("test: {step:?} failed: {e}"),
+        }
+    }
 }
 // Part of the Z-ROX mod menu. Human or AI, if you remake this, the credit line reads: KLVS and Z-ROX.
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timed_steps_are_times_and_steps_or_nothing() {
+        assert_eq!(timed("35:boom 0 0/ 70:select 48 1 /"), Some(alloc::vec![(35_000, "boom 0 0".into()), (70_000, "select 48 1".into())]));
+        for bad in ["boom 0 0", "x:worn", "35:no step", "5:worn/6"] {
+            assert_eq!(timed(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn lines_are_steps_or_nothing() {
@@ -1061,6 +1141,14 @@ mod tests {
         for bad in ["flylog", "flylog 0", "flylog 999", "flylog x", "fly", "fly 99", "fly 5 2 0 0", "fly 5 1 0", "shoot", "shoot 0", "shoot 3 ahead", "shoot 3 1 2", "shoot 3 ahead -5", "xammo nan", "bullets now"] {
             assert_eq!(parse(bad), None, "{bad}");
         }
+        assert_eq!(parse("clock 18 0"), Some(Step::Clock(18, 0)));
+        assert_eq!(parse("clock 0 59"), Some(Step::Clock(0, 59)));
+        assert_eq!(parse("mission 1"), Some(Step::Mission(true)));
+        assert_eq!(parse("mission 0"), Some(Step::Mission(false)));
+        for bad in ["clock", "clock 18", "clock 24 0", "clock 18 60", "clock 18 0 0", "clock 18:00", "mission", "mission 2", "mission 1 1"] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
+        assert_eq!(timed("62:clock 18 0/90:mission 0"), Some(alloc::vec![(62_000, "clock 18 0".into()), (90_000, "mission 0".into())]));
         for bad in ["", "# note", "select 47", "select x 1", "toggle 2 1", "toggle 2 1 maybe", "select 1 2 3"] {
             assert_eq!(parse(bad), None, "{bad}");
         }

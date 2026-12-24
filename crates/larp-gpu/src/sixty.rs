@@ -371,10 +371,38 @@ pub const CUTS_BV: u64 = CUT_PLACE
     | CUT_BLOCKS
     | CUT_NEAR
     | CUT_RTPOOL;
+/// CGBJ C3V9: the title's loop that writes a fed range's cache lines back is left out (`apps/larp` `heap_events`;
+/// vodka 0.9's `LARP_SKIP_TITLE_CLWB`).
+pub const CUT_CLWB: u64 = 1 << 50;
+/// CGBJ C3V9: a streamed buffer's system copy read where it lies, not through the kernel (`crate::pieces`; vodka
+/// 0.9's `LARP_PIECES_READ_IN_PLACE`).
+pub const CUT_PIECES: u64 = 1 << 51;
+/// CGBJ C3V9: a freed block of streamed memory stays committed for the next one of its size (`crate::pager`; after
+/// vodka's `LARP_STREAM_KEEP_COMMIT`).
+pub const CUT_WARM: u64 = 1 << 52;
+/// CGBJ C3V9: a table entry's record is read once for all that ask it, and the staged entries ahead are fetched
+/// (`crate::draw`; after vodka's `LARP_BIND_UNIFIED` and `LARP_STAND_PREFETCH`).
+pub const CUT_ONCE: u64 = 1 << 53;
+/// CGBJ C3V9: a depth texture that shaders read stays ready until a texture of the list is written (`crate::draw`;
+/// vodka's `LARP_DEPTH_READ_STICKY`).
+pub const CUT_DEPTH: u64 = 1 << 54;
+/// CGBJ C3V9: a list keeps the command signature of its last indirect call and names the argument buffer without a
+/// count of its own (`crate::draw`; vodka).
+pub const CUT_SIG: u64 = 1 << 55;
+/// CGBJ C3V9: at most [`crate::v09::readers`] storage workers at once (`larp_hle` `dstorage`; after vodka's
+/// `LARP_DSTORAGE_TOPOLOGY_V2`).
+pub const CUT_READERS: u64 = 1 << 56;
+/// CGBJ C3V9: scratch chunks past the pool's room wait 90 frames for a taker, then go on a thread of their own
+/// (`crate::host`; vodka's `Surplus`).
+pub const CUT_SURPLUS: u64 = 1 << 57;
+/// CGBJ C3V9: the speedups of vodka 0.9 (the word `v9`), a part of [`CUTS_DEFAULT`] but for [`CUT_SURPLUS`]: no chunk
+/// was turned away in c3v9a, so it had nothing to do.
+pub const CUTS_V9: u64 =
+    CUT_CLWB | CUT_PIECES | CUT_WARM | CUT_ONCE | CUT_DEPTH | CUT_SIG | CUT_READERS | CUT_SURPLUS;
 /// Every cut there is.
-const CUT_ALL: u64 = (1 << 50) - 1;
+const CUT_ALL: u64 = (1 << 58) - 1;
 /// The cuts' words, in their bits' order.
-const CUT_WORDS: [(&str, u64); 50] = [
+const CUT_WORDS: [(&str, u64); 58] = [
     ("marks", CUT_MARKS),
     ("feed", CUT_FEED),
     ("jobs", CUT_JOBS),
@@ -425,6 +453,14 @@ const CUT_WORDS: [(&str, u64); 50] = [
     ("blocks", CUT_BLOCKS),
     ("near", CUT_NEAR),
     ("rtpool", CUT_RTPOOL),
+    ("clwb", CUT_CLWB),
+    ("pieces", CUT_PIECES),
+    ("warm", CUT_WARM),
+    ("once", CUT_ONCE),
+    ("depth", CUT_DEPTH),
+    ("sig", CUT_SIG),
+    ("readers", CUT_READERS),
+    ("surplus", CUT_SURPLUS),
 ];
 
 /// A state of cuts by name: its words joined by `+` in [`CUT_WORDS`]'s
@@ -445,8 +481,11 @@ fn cut_word(word: &str) -> Option<u64> {
         "none" => return Some(0),
         // CGBJ C3BV: a state reads `base` for the cuts on before the ports of C3BV, `bv` for those ports, and
         // `-word` takes one away ([`cut_bits`]).
-        "base" => return Some(CUTS_DEFAULT & !CUTS_BV),
+        "base" => return Some(CUTS_DEFAULT & !CUTS_BV & !CUTS_V9),
         "bv" => return Some(CUTS_BV),
+        // CGBJ C3V9: `now` is the default, `v9` the ports of vodka 0.9.
+        "now" => return Some(CUTS_DEFAULT),
+        "v9" => return Some(CUTS_V9),
         _ => {}
     }
     CUT_WORDS.iter().find(|w| w.0 == word).map(|w| w.1)
@@ -501,9 +540,11 @@ pub const CUTS_BASE: u64 = CUT_MARKS | CUT_FEED | CUT_JOBS | CUT_RUNS | CUT_LONG
 /// [`CUT_OBJ_PLACE`] (less to gain than a run can show). C3READY: [`CUT_LEVEL`], the job workers at
 /// normal (c3ready1, states every 5 s: -1.75 ms a frame, all 6 passes); not
 /// [`CUT_READY`] (+0.12 on top). C3BV: [`CUTS_BV`] (c3bv5, states every 5 s:
-/// -3.13 ms a frame, 1.73 of it [`CUT_PLACE`], and p99 85.1 to 75.4).
+/// -3.13 ms a frame, 1.73 of it [`CUT_PLACE`], and p99 85.1 to 75.4). C3V9: [`CUTS_V9`] but [`CUT_SURPLUS`] (c3v9a,
+/// states every 5 s: -1.09 +- 1.03 ms a frame, p99 72.0 to 66.3).
 pub const CUTS_DEFAULT: u64 = CUTS_BASE
     | CUTS_BV
+    | (CUTS_V9 & !CUT_SURPLUS)
     | CUT_LEVEL
     | CUT_LMB
     | CUT_PASS_AHEAD
@@ -580,6 +621,7 @@ pub fn cuts_init() {
         CUTS_NOW.store(cuts_state(0, asked), Relaxed);
         crate::threadset::cuts_known(); // CGBJ C3DROPIT
         crate::weigh::placed(); // CGBJ C3BV
+        crate::v09::placed(); // CGBJ C3V9
         let set = std::env::var("LARP_SIXTY_CUTS").ok();
         let how = match (asked, &set) {
             (_, Some(t)) if cuts_parse(t).is_none() => format!("the default; LARP_SIXTY_CUTS={t:?} not read"),
@@ -651,12 +693,26 @@ static CUT_PASS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::ne
 /// of the process run beside this one).
 #[cfg(test)]
 pub(crate) fn test_cuts(bits: u64) {
+    test_asked();
     CUTS_NOW.fetch_or(bits, Relaxed);
+}
+
+/// CGBJ C3V9: tests run under the cuts `LARP_SIXTY_CUTS` names, so that the whole suite can be run with a port on and off.
+#[cfg(test)]
+fn test_asked() {
+    static ASKED: std::sync::Once = std::sync::Once::new();
+    ASKED.call_once(|| {
+        if let Some(CutsAsked::Fixed(bits)) = std::env::var("LARP_SIXTY_CUTS").ok().and_then(|t| cuts_parse(&t)) {
+            CUTS_NOW.store(bits, Relaxed);
+        }
+    });
 }
 
 /// Whether cut `bit` is on now (read on the recording path: one load).
 #[inline]
 pub fn cut(bit: u64) -> bool {
+    #[cfg(test)]
+    test_asked();
     CUTS_NOW.load(Relaxed) & bit != 0
 }
 
@@ -3510,28 +3566,31 @@ mod tests {
         assert_eq!(by_name(""), Role::Host);
     }
 
-    /// The census sees this process's threads, a busy one's cycles grow,
-    /// and the threads' sum stays within the process's own count.
+    /// The census sees this process's threads, and a busy one's cycles are those the clock counts. In slices of 1 ms:
+    /// one in which the system ran something else counts fewer, never more, so the fullest is the one to look at
+    /// (against 50 ms of the clock as a whole this failed beside other tests, 17 to 33 ms counted).
     #[test]
     fn the_census_counts_a_busy_thread() {
         let ids = snapshot();
         // SAFETY: plain query.
         assert!(ids.contains(&unsafe { GetCurrentThreadId() }));
-        let before = my_cycles();
-        let t = Instant::now();
         let mut x = 0u64;
-        while t.elapsed().as_millis() < 50 {
-            x = x.wrapping_mul(6364136223846793005).wrapping_add(1);
-        }
-        std::hint::black_box(x);
-        let after = my_cycles();
-        let hz = {
-            let (a, i) = (tsc(), Instant::now());
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            (tsc() - a) as f64 / i.elapsed().as_secs_f64()
+        let mut slice = || {
+            let (cycles, clock, t) = (my_cycles(), tsc(), Instant::now());
+            while t.elapsed().as_micros() < 1000 {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1);
+            }
+            (my_cycles() - cycles) as f64 / (tsc() - clock) as f64
         };
-        let ms = (after - before) as f64 / hz * 1e3;
-        assert!((35.0..80.0).contains(&ms), "a 50 ms spin counted {ms:.1} ms");
+        let shares: Vec<f64> = (0..50).map(|_| slice()).collect();
+        std::hint::black_box(x);
+        let fullest = shares.iter().copied().fold(0.0, f64::max);
+        assert!((0.7..1.6).contains(&fullest), "the fullest of 50 busy slices counted {fullest:.2} of its cycles: {shares:.2?}");
+        // Asleep it counts next to none.
+        let (cycles, clock) = (my_cycles(), tsc());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let asleep = (my_cycles() - cycles) as f64 / (tsc() - clock) as f64;
+        assert!(asleep < 0.1, "asleep it counted {asleep:.2}");
     }
 
     /// With two flights the throttle is given the token before.
@@ -3657,7 +3716,9 @@ mod tests {
             | CUT_READY
             // C3BV: no gain in a run.
             | CUT_BOOST
-            | CUT_STILL;
+            | CUT_STILL
+            // C3V9: nothing to do in a run.
+            | CUT_SURPLUS;
         assert_eq!(jobs_at(CUTS_DEFAULT), Some(0));
         assert_eq!((CUTS_DEFAULT & CUTS_BASE, CUTS_DEFAULT), (CUTS_BASE, CUT_ALL & !off));
         assert_eq!(cut_name(0), "none");
@@ -3667,11 +3728,18 @@ mod tests {
         assert!(CUT_WORDS.iter().all(|w| cut_bits(cut_name(CUTS_DEFAULT | w.1)) == Some(CUTS_DEFAULT | w.1)));
         assert_eq!(cut_bits("marks+nothing"), None);
         // C3BV: `base`, `bv` and a word taken away.
-        assert_eq!(cut_bits("base"), Some(CUTS_DEFAULT & !CUTS_BV));
-        assert_eq!(cut_bits("base+bv"), Some(CUTS_DEFAULT));
-        assert_eq!(cut_bits("base+bv+-weigh"), Some(CUTS_DEFAULT & !CUT_WEIGH));
+        assert_eq!(cut_bits("base"), Some(CUTS_DEFAULT & !CUTS_BV & !CUTS_V9));
+        assert_eq!(cut_bits("base+bv"), Some(CUTS_DEFAULT & !CUTS_V9));
+        assert_eq!(cut_bits("base+bv+-weigh"), Some(CUTS_DEFAULT & !CUTS_V9 & !CUT_WEIGH));
         assert_eq!(cut_bits("base+-nothing"), None);
-        assert_eq!(cuts_parse("base+bv+-weigh"), Some(Fixed(CUTS_DEFAULT & !CUT_WEIGH)));
+        // C3V9: `now` and the ports of vodka 0.9.
+        assert_eq!((CUTS_V9 & CUTS_BV, CUTS_V9.count_ones()), (0, 8));
+        assert_eq!(cut_bits("now"), Some(CUTS_DEFAULT));
+        assert_eq!(cut_bits("now+-v9"), cut_bits("base+bv"));
+        assert_eq!(cut_bits("now+v9"), Some(CUTS_DEFAULT | CUT_SURPLUS));
+        assert_eq!(cut_bits("now+v9+-warm"), Some((CUTS_DEFAULT | CUTS_V9) & !CUT_WARM));
+        assert_eq!(cut_bits("now+-pace"), Some(CUTS_DEFAULT & !CUT_PACE));
+        assert_eq!(cuts_parse("now+-weigh"), Some(Fixed(CUTS_DEFAULT & !CUT_WEIGH)));
         // C3RECALL (removed: c3recall1, 1.4 % of builds): the word is not read.
         assert_eq!(cuts_parse("recall"), None);
         assert_eq!(cuts_parse("passes:"), None);

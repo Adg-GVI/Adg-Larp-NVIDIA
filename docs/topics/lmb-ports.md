@@ -111,13 +111,15 @@ What does not hold the loads back, each tried or measured here:
 ## Structure builds and recording
 
 - **`group`**: the title gives several recording items one counter to wait for; the heaviest is taken first
-  (`larp_gpu::itemorder`), so that the last to end is a light one.
+  (`larp_gpu::itemorder`), so that the last to end is a light one. The earliest item not begun always keeps a thread
+  (dropit-ports.md "From LarpCeption").
 - **`direct`**: a call that builds ray-tracing structures names some 300 of them; they are read in place, under one guard,
   not copied out first (`safecopy::named`), and the pieces' table is a reader's lock.
 - **`table`**: the table of the bottom levels alive is kept by parts of 1 MB and only the parts that changed are read again
   (`rt::live`; `parts_read` 150,000 to 15,000 per 5 s, `check=ok` against the whole map).
 
-Measured in the city by turns: `group+direct` -9.88 +-1.43 ms (c3lmb20); `table` -0.78 +-1.64 ms (c3lmb24), so no gain
+Measured in the city by turns: `group+direct` -9.88 +-1.43 ms (c3lmb20, before `table`), +0.20 +-1.26 with `table` and the
+other parts held on (c3freeze1); `table` -0.78 +-1.64 ms (c3lmb24), so no gain
 shown, kept because it does the same with a tenth of the reads.
 
 ## The render's size
@@ -155,14 +157,19 @@ M the grain comes in ahead of the camera, faint at full size on the screen. L gi
 0.75 (c3dlss3), and is dearer at native (33.4 ms against K's 30.8, c3dlss1). `LARP_DLSS_PRESET=<letter>` sets one model for all.
 
 Changed while the world runs, the reset leaves draws that name buffers the title let go: ERROR `memory the GPU owns: an ask
-answered by a window` within a second of each change, 19 in that run and 17 in the user's play of 2026-12-15. Open; a start at
-one size has none.
+answered by a window` within a second of each change, 19 in that run and 17 in the user's play of 2026-12-15. Fixed by C3OPEN:
+they were the title's own tables, not draws ([card-memory.md](card-memory.md) "Views of released buffers"); three changes in c3open11 gave none.
 
 ## Built from a profile
 
-`probes\Build.ps1 -Collect` builds an exe that counts what runs; one flight of it (c3lmb36pgo: suburbs-south and Key Lento, two
+`probes\Build.ps1 -Collect` builds an exe that counts what runs; one flight of it (now c3openpgo: suburbs-south and Key Lento, two
 passes each), `-Merge`, and `-Fast` builds by `E:\CGBJ-deps\pgo\larp.profdata`, with link-time optimisation over everything, one
 codegen unit and x86-64-v3. Functions changed after the flight are built as without it: collect again after big changes.
+
+A function is known by its crate's id, which cargo makes from the crate's version, features, dependencies and `--target`. Both
+builds therefore take `--target` and the same features (the collecting one is told by `--cfg larp_pgo`), and `-Fast` ends with a
+line a crate (`probes\pgo_ids.py`): `known`, or `OTHER ID`, which gets nothing of the profile. Until 2026-12-22 no crate of ours was
+known, so the play build and v2026.12.22 have none of it ([v9-ports.md](v9-ports.md)). A new dependency changes the id too.
 
 ## Against main
 
@@ -203,6 +210,11 @@ Read with `pops.py` and `steps.py` ([picture-meters.md](picture-meters.md) "Qual
 start and end, so `larp_hle::lmb` puts the option's value back every frame (`lod_again`). Measured in the city (c3lmb8, by
 turns): 41.3 ms with 1, 47.4 with 2.
 
+## Local shadows above Low
+
+larp-more-better holds `rt_local_shadows` at Low (their issue #4: the lamps' shadows in squares above it), and so did C3SHAD
+here. Fixed since C3LAMP, all levels offered: [lamp-shadows.md](lamp-shadows.md).
+
 ## The occluders' depth picture
 
 The title draws its occluders into a small depth picture on the job threads; `larp_hle::occlusion` (part `occl`) does the same
@@ -225,7 +237,7 @@ by default. Off gives no shorter frame here ([core3-sixty.md](core3-sixty.md), l
 
 `LARP_LMB=<parts>` are the parts the cut `lmb` turns on (`Run-Bench -Windows -Cuts "a,a+lmb"`), `LARP_LMB_HELD=<parts>` those on
 in both arms, `LARP_LMB_EVERY=<s>` turns by time for a still view, `LARP_SET_TURNS=<option>=<value>,...` settings that go with
-the cut. Two launches compare only in processes of their own: `Run.ps1` sets a run's variables in the shell it runs in, and
+the cut or those turns (each turn is a log line). Two launches compare only in processes of their own: `Run.ps1` sets a run's variables in the shell it runs in, and
 the next run from the same shell has them too (c3lmb15 did).
 
 ## What is left out

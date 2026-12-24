@@ -351,3 +351,94 @@ fn ported_lists_make_their_pipelines() {
     assert!(faults.is_empty(), "{faults:#?}");
     assert!(made >= wanted.len());
 }
+
+/// CGBJ C3OPEN (docs/topics/pipelines.md "One of each other set, ahead"): whether the code the driver keeps of one
+/// pipeline of a set of programs serves another state of the set in a later process, as a larp started again needs
+/// it. Two processes of this program, the driver's own cache on whatever `LARP_COLD_CACHES` says and no blobs of
+/// ours: the first creates one state of each of 50 sets of mesh programs and releases it, the second another state
+/// of those 50 and of 50 sets no process had, in turns. Prints what both halves took. The sets are others at each
+/// run (the driver's cache is this program's folder's), and no two of them share a program.
+#[test]
+#[ignore = "reads the user's pipeline lists; about a minute on the card"]
+fn another_state_in_a_later_process() {
+    const PHASE: &str = "LARP_TEST_AHEAD_PHASE";
+    const SAMPLE: &str = "LARP_TEST_AHEAD_SAMPLE";
+    const EACH: usize = 50;
+    let dir = std::path::PathBuf::from(std::env::var_os("LARP_CENSUS_DIR").expect("LARP_CENSUS_DIR"));
+    let Ok(phase) = std::env::var(PHASE) else {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("after 1970");
+        for phase in ["first", "second"] {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "pipeline::coldbench::another_state_in_a_later_process", "--ignored", "--nocapture"])
+                .env(PHASE, phase)
+                .env(SAMPLE, now.as_secs().to_string())
+                .output()
+                .expect("run");
+            let said = String::from_utf8_lossy(&out.stdout);
+            said.lines().filter(|l| l.contains("process: ")).for_each(|l| println!("{l}"));
+            assert!(out.status.success(), "the {phase} process: {said}{}", String::from_utf8_lossy(&out.stderr));
+        }
+        return;
+    };
+    let sample = std::env::var(SAMPLE).expect(SAMPLE);
+    crate::nvprofile::LEAVE.store(true, Relaxed);
+    crate::shader_replace::open().expect("the replacements' folder");
+    let list = super::created::list_of(&dir);
+    let containers = super::created::containers_of(&dir);
+    caches(true);
+    let mut sets: HashMap<String, Vec<&super::created::Listed>> = HashMap::new();
+    for l in list.iter().filter(|l| l.shaders.iter().any(|(s, _)| *s == "mesh")) {
+        sets.entry(format!("{:?}", l.shaders)).or_default().push(l);
+    }
+    let mut sets: Vec<_> = sets.into_iter().filter(|(_, states)| states.len() > 1).collect();
+    sets.sort_by_cached_key(|(set, _)| *blake3::hash(format!("{sample} {set}").as_bytes()).as_bytes());
+    let mut used: std::collections::HashSet<&String> = std::collections::HashSet::new();
+    let mut picked = Vec::new();
+    for (_, states) in &sets {
+        let programs = &states[0].shaders;
+        if picked.len() < 2 * EACH && programs.iter().all(|(_, hash)| containers.contains_key(hash) && !used.contains(hash)) {
+            used.extend(programs.iter().map(|(_, hash)| hash));
+            picked.push((states[0], states[states.len() - 1]));
+        }
+    }
+    assert_eq!(picked.len(), 2 * EACH, "sets with two states");
+    // The creation's own ms, the translation made before; those the first process has are the even ones.
+    let first = phase == "first";
+    let took = std::sync::Mutex::new([Vec::new(), Vec::new()]);
+    spread(picked.len(), 4, |i| {
+        if first && i % 2 == 1 {
+            return;
+        }
+        let l = if first { picked[i].0 } else { picked[i].1 };
+        let shaders: Vec<_> = l.shaders.iter().map(|(s, h)| super::fresh_shader(s, &containers[h])).collect();
+        shaders.iter().for_each(|s| {
+            s.translated();
+        });
+        let graphics = l.graphics();
+        let at = Instant::now();
+        let made = HostPipeline::new(&shaders, graphics.as_deref(), false);
+        let ms = at.elapsed().as_secs_f64() * 1e3;
+        assert!(made.is_some(), "not made: {:?}", l.shaders);
+        took.lock().unwrap()[i % 2].push(ms);
+    });
+    let say = |what: &str, mut ms: Vec<f64>| {
+        assert_eq!(ms.len(), EACH, "{what}");
+        ms.sort_by(f64::total_cmp);
+        println!(
+            "{phase} process: {what}: mean {:.1} ms, median {:.1}, longest {:.1}, {} of {EACH} over 100 ms",
+            ms.iter().sum::<f64>() / EACH as f64,
+            ms[EACH / 2],
+            ms[EACH - 1],
+            ms.iter().filter(|&&ms| ms >= 100.0).count()
+        );
+    };
+    let [had, new] = took.into_inner().unwrap();
+    if first {
+        say("one state of 50 sets, released", had);
+        // (The driver writes its cache on a thread of its own.)
+        std::thread::sleep(std::time::Duration::from_secs(10));
+    } else {
+        say("another state of those 50", had);
+        say("a state of 50 other sets", new);
+    }
+}

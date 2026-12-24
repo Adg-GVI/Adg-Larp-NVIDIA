@@ -719,6 +719,8 @@ pub(crate) struct HostPipeline {
     pub(crate) quad_stage: bool,
     /// CGBJ C3DROPIT: a mesh pipeline had its first draw (`crate::texcut::first_mesh`).
     pub(crate) mesh_drawn: std::sync::atomic::AtomicBool,
+    /// CGBJ C3V9: whether a list has had it set.
+    pub(crate) first_bind: FirstBind,
     /// What the card's time spent in it goes under (`crate::cardzones::pipeline`): made at its
     /// first mark and kept for the run.
     pub(crate) card_name: std::sync::OnceLock<&'static str>,
@@ -726,6 +728,65 @@ pub(crate) struct HostPipeline {
     /// (`crate::draw`'s `program_mark`), made at the first and kept.
     #[cfg_attr(feature = "diagnostics", allow(dead_code))]
     pub(crate) marks: [std::sync::OnceLock<crate::host::Mark>; crate::draw::MARK_KINDS.len()],
+}
+
+/// CGBJ C3V9 (vodka 0.9, 42d8d12, GPL-3.0-or-later): a pipeline's first `SetPipelineState` ends before another thread
+/// makes one of the same pipeline. D3D12 allows both at once; on NVIDIA's 621 drivers two recording threads that bound a
+/// new pipeline together faulted in one object of the driver's (their users' reports, RTX 3080 to 5050; no run of ours
+/// shows it). One acquire load once it is set.
+#[derive(Default)]
+pub(crate) struct FirstBind(std::sync::atomic::AtomicBool);
+
+impl FirstBind {
+    /// Runs `bind` for the pipeline at `key`: one at a time until the first has returned.
+    #[inline]
+    pub(crate) fn with(&self, key: usize, bind: impl FnOnce()) {
+        if self.0.load(std::sync::atomic::Ordering::Acquire) {
+            return bind();
+        }
+        self.first(key, bind);
+    }
+
+    #[cold]
+    fn first(&self, key: usize, bind: impl FnOnce()) {
+        static LOCKS: [std::sync::Mutex<()>; 64] = [const { std::sync::Mutex::new(()) }; 64];
+        let lock = &LOCKS[(key as u64 >> 4).wrapping_mul(0x9E37_79B9_7F4A_7C15) as usize >> 58];
+        let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
+        bind();
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod c3v9_tests {
+    use super::FirstBind;
+    use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+
+    /// Eight threads bind a new pipeline at once: no bind overlaps another until the first has returned.
+    #[test]
+    fn c3v9_the_first_bind_of_a_pipeline_is_alone() {
+        for key in 0..50usize {
+            let (first, inside, binds) = (FirstBind::default(), AtomicU32::new(0), AtomicU32::new(0));
+            let gate = std::sync::Barrier::new(8);
+            std::thread::scope(|s| {
+                for _ in 0..8 {
+                    s.spawn(|| {
+                        gate.wait();
+                        first.with(key << 6, || {
+                            if binds.load(SeqCst) == 0 {
+                                assert_eq!(inside.fetch_add(1, SeqCst), 0, "two first binds at once");
+                                std::thread::sleep(std::time::Duration::from_micros(200));
+                                inside.fetch_sub(1, SeqCst);
+                            }
+                            binds.fetch_add(1, SeqCst);
+                        });
+                    });
+                }
+            });
+            assert_eq!(binds.load(SeqCst), 8);
+            assert!(first.0.load(SeqCst));
+        }
+    }
 }
 
 /// Logs a pipeline that gets no host pipeline, once per reason.
@@ -1020,6 +1081,7 @@ impl HostPipeline {
                 sample_mask: u32::MAX,
                 quad_stage: false,
                 mesh_drawn: Default::default(),
+                first_bind: Default::default(),
                 card_name: std::sync::OnceLock::new(),
                 marks: Default::default(),
             });
@@ -1083,6 +1145,7 @@ impl HostPipeline {
                 sample_mask: g.sample_mask,
                 quad_stage: quad_stage.is_some(),
                 mesh_drawn: Default::default(),
+                first_bind: Default::default(),
                 card_name: std::sync::OnceLock::new(),
                 marks: Default::default(),
             });
@@ -1211,6 +1274,7 @@ impl HostPipeline {
             sample_mask: g.sample_mask,
             quad_stage: quad_stage.is_some(),
             mesh_drawn: Default::default(),
+            first_bind: Default::default(),
             card_name: std::sync::OnceLock::new(),
             marks: Default::default(),
             state: {

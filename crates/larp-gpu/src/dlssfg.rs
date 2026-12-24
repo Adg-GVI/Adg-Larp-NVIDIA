@@ -89,7 +89,7 @@ use windows::Win32::Graphics::Direct3D12::{
     D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_NONE,
     D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
     D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET,
-    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATES, ID3D12CommandAllocator, ID3D12Fence,
+    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATES, ID3D12CommandAllocator, ID3D12Device, ID3D12Fence,
     ID3D12GraphicsCommandList, ID3D12Resource,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
@@ -512,11 +512,11 @@ pub(crate) struct Dispatched {
 
 /// Our copies of a frame's depth and motion vectors. Whoever names them in
 /// a list holds a share until the list has run.
-struct InputCopies {
-    depth: ID3D12Resource,
-    vectors: ID3D12Resource,
+pub(crate) struct InputCopies {
+    pub(crate) depth: ID3D12Resource,
+    pub(crate) vectors: ID3D12Resource,
     /// Width, height and format of the title's two textures.
-    made_for: [(u64, u32, i32); 2],
+    pub(crate) made_for: [(u64, u32, i32); 2],
 }
 
 /// A frame's inputs, from its dispatch to its present.
@@ -660,30 +660,17 @@ fn input_copies(depth: &ID3D12Resource, vectors: &ID3D12Resource) -> Option<Arc<
     tracing::debug!(
         depth = format_args!("{}x{} format {}", depth_key.0, depth_key.1, depth_key.2),
         motion_vectors = format_args!("{}x{} format {}", vectors_key.0, vectors_key.1, vectors_key.2),
-        "frame generation: copies of the frame's depth and motion vectors made"
+        "copies of the frame's depth and motion vectors made (frame generation, DLSS 5)"
     );
     *slot = Some(made.clone());
     Some(made)
 }
 
-/// The title's upscaler dispatch was answered on `list`, the host side of
-/// `title_list`: the frame's depth and motion vectors are copied where the
-/// dispatch stands, and its camera is read.
-pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
-    // CGBJ C3XEFG: also while it is asked for and not on yet: FSR and XeSS come
-    // on once presents with inputs have been steady (`crate::fgsettle`), and
-    // without copies before that no present ever had any.
-    if generated_each() == 0 && wanted().1 == 0 {
-        return;
-    }
-    let _zone = larp_tracy::zone!("frame generation: copy the frame's inputs");
-    let (Some(depth), Some(vectors)) = (crate::resource::host_resource(d.depth), crate::resource::host_resource(d.vectors)) else {
-        return;
-    };
-    let Some(copies) = input_copies(depth, vectors) else { return };
-    const COPY_SOURCE: u32 = 0x800;
-    crate::list::uses(list, d.depth, COPY_SOURCE);
-    crate::list::uses(list, d.vectors, COPY_SOURCE);
+/// The frame's depth and motion vectors (host textures, as the title hands
+/// them to its upscaler) copied on `list`, which holds the copies until it
+/// has run: for frame generation, and for DLSS 5 (`crate::dlss5`).
+pub(crate) fn copy_inputs(list: &HostList, depth: &ID3D12Resource, vectors: &ID3D12Resource) -> Option<Arc<InputCopies>> {
+    let copies = input_copies(depth, vectors)?;
     // SAFETY: an open host list; the title's two textures in the layouts
     // it hands them to its upscaler in, which shaders read and so a copy
     // may (`crate::barriers`); our two, which every list leaves in their
@@ -701,6 +688,27 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
         ]);
     }
     list.hold(Box::new(copies.clone()));
+    Some(copies)
+}
+
+/// The title's upscaler dispatch was answered on `list`, the host side of
+/// `title_list`: the frame's depth and motion vectors are copied where the
+/// dispatch stands, and its camera is read.
+pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
+    // CGBJ C3XEFG: also while it is asked for and not on yet: FSR and XeSS come
+    // on once presents with inputs have been steady (`crate::fgsettle`), and
+    // without copies before that no present ever had any.
+    if generated_each() == 0 && wanted().1 == 0 {
+        return;
+    }
+    let _zone = larp_tracy::zone!("frame generation: copy the frame's inputs");
+    let (Some(depth), Some(vectors)) = (crate::resource::host_resource(d.depth), crate::resource::host_resource(d.vectors)) else {
+        return;
+    };
+    const COPY_SOURCE: u32 = 0x800;
+    crate::list::uses(list, d.depth, COPY_SOURCE);
+    crate::list::uses(list, d.vectors, COPY_SOURCE);
+    let Some(copies) = copy_inputs(list, depth, vectors) else { return };
     COPIED.fetch_add(1, Relaxed);
     let inputs = Inputs {
         copies,
@@ -1235,13 +1243,17 @@ fn give_up(generator: Generator, why: std::fmt::Arguments) {
     }
 }
 
-/// Inputs gathered so far are let go: no present takes them.
+/// Inputs gathered so far are let go: no present takes them. The copies stay
+/// while DLSS 5 takes them (CGBJ C3D5): with the generation off this runs at
+/// every present, and each frame made two textures anew.
 fn forget_inputs() {
     held(&PENDING).clear();
     PENDING_ANY.store(false, Relaxed);
     *held(&SUBMITTED) = None;
     *held(&LAST_FED) = None;
-    *held(&COPIES) = None;
+    if !crate::dlss5::takes_inputs() {
+        *held(&COPIES) = None;
+    }
 }
 
 /// Takes up `wanted`, the generator and count asked for, at this present
@@ -2199,6 +2211,18 @@ static XE_SIDE: Mutex<Option<Presenting>> = Mutex::new(None);
 static XE_ANEW: AtomicBool = AtomicBool::new(true);
 static XE_TOLD: AtomicU32 = AtomicU32::new(XE_NONE);
 static XE_FAILURES: AtomicU32 = AtomicU32::new(0);
+/// CGBJ C3XELL: its presents of no game tick since the last line (among those
+/// it was off for).
+static XE_NO_TICK: AtomicU64 = AtomicU64::new(0);
+/// CGBJ C3OPEN: its presents held until the frames are steady since the last
+/// line (among those it was off for).
+static XE_HELD: AtomicU64 = AtomicU64::new(0);
+/// CGBJ C3OPEN: the flags of its swap chain for the inputs to come
+/// ([`inputs_named`]).
+static XE_NAMED: AtomicU32 = AtomicU32::new(XE_UNNAMED);
+/// [`XE_NAMED`] before the title's first FidelityFX context: no flags of
+/// XeSS-FG's.
+const XE_UNNAMED: u32 = u32::MAX;
 /// The version line of Intel's libraries.
 static XE_VERSIONS: OnceLock<String> = OnceLock::new();
 
@@ -2257,10 +2281,18 @@ static XE_SPAN: Mutex<(XeSpan, Option<Instant>)> = Mutex::new((
     None,
 ));
 
+/// CGBJ C3OPEN (docs/topics/xess-frame-generation.md "Switching on"): the title
+/// made a FidelityFX context, whose frames have such inputs. XeSS-FG's swap
+/// chain is made with these flags before any frame has had inputs, behind the
+/// loading picture. Told at every context: the title makes one anew at each
+/// change of its settings.
+pub(crate) fn inputs_named(depth_inverted: bool, vectors_jittered: bool, vectors_at_output: bool) {
+    XE_NAMED.store(crate::xess::flags(depth_inverted, vectors_jittered, vectors_at_output), Relaxed);
+}
+
 /// For the host, at each present, before its swap chain is used: XeSS-FG is to
 /// have the window's swap chain, made with these flags; `None`: a plain one
-/// (Streamline's proxy where that is set up). It comes on once the frames are
-/// steady and its pipelines are compiled, which goes on beside the frames.
+/// (Streamline's proxy where that is set up).
 pub(crate) fn xess_wanted(host: &Host, format: DXGI_FORMAT) -> Option<u32> {
     let (generator, count) = wanted();
     if generator != Generator::Xess || count == 0 {
@@ -2274,20 +2306,32 @@ pub(crate) fn xess_wanted(host: &Host, format: DXGI_FORMAT) -> Option<u32> {
         }
         return None;
     }
+    xess_flags(&host.device).unwrap_or_else(|why| {
+        give_up(generator, format_args!("{why}"));
+        None
+    })
+}
+
+/// The flags XeSS-FG's swap chain is to have: those of the frame about to be
+/// presented, or while it has no inputs those the title's context names; none
+/// before the title has made one, nor until its pipelines are compiled for them,
+/// which goes on beside the frames.
+///
+/// CGBJ C3OPEN: not held until the frames are steady, which only the generating
+/// waits for ([`xess_frame`]): made then, the change of swap chain held the
+/// picture 2 to 3.5 s into the shown world at every start (c3xell2, c3xell3,
+/// c3playcheck2, c3front4: long frames of 752, 773, 674 and 742 ms).
+pub(crate) fn xess_flags(device: &ID3D12Device) -> Result<Option<u32>, String> {
+    let named = Some(XE_NAMED.load(Relaxed)).filter(|&flags| flags != XE_UNNAMED);
     let flags = held(&SUBMITTED)
         .as_ref()
-        .map(|i| crate::xess::flags(i.depth_inverted, i.vectors_jittered, i.vectors_at_output));
+        .map(|i| crate::xess::flags(i.depth_inverted, i.vectors_jittered, i.vectors_at_output))
+        .or(named);
     if let Some(now) = crate::xess::live_flags() {
-        return Some(flags.unwrap_or(now));
+        return Ok(Some(flags.unwrap_or(now)));
     }
-    match crate::xess::warmed(&host.device, flags?) {
-        Ok(true) if crate::fgsettle::open() => flags,
-        Ok(_) => None,
-        Err(why) => {
-            give_up(generator, format_args!("{why}"));
-            None
-        }
-    }
+    let Some(flags) = flags else { return Ok(None) };
+    Ok(crate::xess::warmed(device, flags)?.then_some(flags))
 }
 
 /// Its swap chain could not be made.
@@ -2372,12 +2416,17 @@ fn xess_last_present() {
 }
 
 fn xess_say(s: XeSpan, seconds: f64) {
+    let (sleeps, refused) = crate::xess::take_counts();
     tracing::info!(
         presents = s.presents,
         generated = s.generated,
         reset = s.reset,
         off = s.off,
         missed = s.missed,
+        no_tick = XE_NO_TICK.swap(0, Relaxed),
+        held = XE_HELD.swap(0, Relaxed),
+        xell_sleeps = sleeps,
+        xell_refused = refused,
         title_fps = format_args!("{:.1}", s.presents as f64 / seconds),
         shown_fps = format_args!("{:.1}", s.shown as f64 / seconds),
         "XeSS frame generation: running"
@@ -2389,7 +2438,9 @@ fn xess_say(s: XeSpan, seconds: f64) {
 /// caller then makes on its proxy as it always does, which becomes the
 /// generated frame and this one, each shown at its time. A frame without
 /// inputs has it off, or while it is on the last ones with a reset
-/// ([`inputs_for_present`]).
+/// ([`inputs_for_present`]); so has every frame until they are steady
+/// (`crate::fgsettle`), though the swap chain is there from the loading screens
+/// on.
 #[allow(clippy::too_many_arguments)]
 fn xess_frame(
     host: &Host,
@@ -2430,19 +2481,31 @@ fn xess_frame(
         XE_TOLD.store(XE_OFF, Relaxed);
         xess_given((crate::reflex::presenting_frame(), "off", false, [0; 2], [0; 2], false, None));
     };
-    // Every present carries its number, generated to or not.
+    // Every present of a game tick carries its number, generated to or not;
+    // one of none has none, and it is off for it (CGBJ C3XELL:
+    // `crate::xess::id`).
     let frame = crate::reflex::presenting_frame();
-    let numbered = frame != 0 && crate::xess::seen(frame);
-    if numbered && let Err(why) = crate::xess::present_id(frame) {
+    let id = crate::xess::id(frame);
+    XE_NO_TICK.fetch_add(u64::from(id.is_none()), Relaxed);
+    if let Some(id) = id
+        && let Err(why) = crate::xess::present_id(id)
+    {
         return xess_frame_failed(&why, off);
     }
-    if plain || !numbered {
-        return off(&STEPPED_ASIDE);
+    // CGBJ C3OPEN: the generating alone waits for steady frames, no longer the
+    // swap chain ([`xess_flags`]): switched on during the load, core 2 lost the
+    // device (`crate::fgsettle`).
+    if !crate::fgsettle::open() {
+        crate::fgsettle::say_held("XeSS");
+        XE_HELD.fetch_add(1, Relaxed);
+        return off(&crate::fgsettle::HELD);
     }
+    let Some(id) = id.filter(|_| !plain) else { return off(&STEPPED_ASIDE) };
+    let follows = crate::xess::follows(id);
     let (inputs, held_over) = inputs_for_present(submitted, crate::xess::enabled());
     let Some(inputs) = inputs else { return off(&NO_INPUTS) };
     let Some(view) = inputs.camera.as_ref().and_then(|camera| View::of(camera, &inputs)) else { return off(&NO_CAMERA) };
-    let reset = inputs.reset || XE_ANEW.load(Relaxed);
+    let reset = !follows || inputs.reset || XE_ANEW.load(Relaxed);
     let mut side = held(&XE_SIDE);
     if side.is_none() {
         *side = Presenting::new(host, swap_chain, (window, format));
@@ -2462,7 +2525,7 @@ fn xess_frame(
         drop(side);
         return xess_frame_failed("it could not be switched on", off);
     }
-    if !was_on && let Err(why) = crate::xess::present_id(frame) {
+    if !was_on && let Err(why) = crate::xess::present_id(id) {
         drop(side);
         return xess_frame_failed(&why, off);
     }
@@ -2473,7 +2536,7 @@ fn xess_frame(
         }
         // Copied by it on this list: ours may be written again at once.
         tagged = crate::xess::tag(
-            frame,
+            id,
             list,
             crate::xess::Tag { texture: &inputs.copies.depth, state: INPUT_REST, size: inputs.render },
             crate::xess::Tag { texture: &inputs.copies.vectors, state: INPUT_REST, size: inputs.vectors_size },
@@ -2484,7 +2547,7 @@ fn xess_frame(
     drop(side);
     let given = if !ran { Err("a list of ours did not run".to_owned()) } else { tagged }.and_then(|()| {
         crate::xess::constants(
-            frame,
+            id,
             &crate::xess::Constants {
                 view: single(&view.from_world),
                 projection: single(&view.to_clip),
@@ -2628,6 +2691,38 @@ mod tests {
         for bad in ["", "20", "0:1,3", "20:", "20:1,4", "x:1"] {
             assert_eq!(turns(bad), None, "{bad}");
         }
+    }
+
+    /// CGBJ C3D5: with the generation off every present lets the inputs go:
+    /// the copies DLSS 5 takes are the same pair the next frame, and gone
+    /// once it is off.
+    #[test]
+    fn the_copies_stay_while_dlss_5_takes_them() {
+        use super::*;
+        use crate::dlss5::{Knob, set};
+        let like = |format| D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width: 64,
+            Height: 32,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: format,
+            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            ..Default::default()
+        };
+        let [depth, vectors] = [
+            windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R32_FLOAT,
+            windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R16G16_FLOAT,
+        ]
+        .map(|f| texture(&like(f), INPUT_REST).expect("a texture on the card"));
+        set(Knob::On, Some(1.0));
+        let first = input_copies(&depth, &vectors).expect("copies");
+        forget_inputs();
+        let next = input_copies(&depth, &vectors).expect("copies");
+        assert!(Arc::ptr_eq(&first, &next), "made anew though DLSS 5 takes them");
+        set(Knob::On, None);
+        forget_inputs();
+        assert!(held(&COPIES).is_none(), "kept though nothing takes them");
     }
 
     /// CGBJ C3XEFG: XeSS's presents by kind add up, and only one told on that

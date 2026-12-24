@@ -893,6 +893,13 @@ impl<'r> Game<'r> {
         s.world.checked = self.now;
     }
 
+    /// CGBJ C3OPEN: gives the clock back to the game: our stop is taken off and no longer held. A stop the
+    /// game set itself stays ([`Game::freeze_clock`]`(false)` takes any off).
+    pub fn let_go_of_clock(&self) {
+        engine::clear_our_clock_stop();
+        self.state.borrow_mut().world.clock_frozen = false;
+    }
+
     /// Whether the clock is stopped.
     pub fn is_clock_frozen(&self) -> bool {
         engine::clock_frozen()

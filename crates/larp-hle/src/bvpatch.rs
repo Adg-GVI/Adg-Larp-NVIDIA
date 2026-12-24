@@ -41,6 +41,46 @@ const PAGES_ASKED: u32 = 384;
 /// hold the shared fifth and its rank's part, 206 of 512.
 const PAGES_MOST: u32 = 600;
 
+/// CGBJ C3V9 (vodka 0.9, `apps/larp/src/batch_contexts.rs`, #4882, GPL-3.0-or-later): the pool of contexts the title
+/// builds its frame's batches of jobs in. Its count comes from a table of pool sizes: the call and the function it names
+/// (`FUN_1450cef40`: the table, its buckets, the pool, the count without an entry), whose answer goes to
+/// `FUN_1416cbe00` with 0x9660 bytes each. The title has 3; who finds none left crashes (`FUN_1408f65b0` has no answer to
+/// an empty pool), which their users met with long frames.
+const BATCHES: usize = 0x5ad_a160;
+const BATCHES_CALL: [u8; 5] = [0xE8, 0xDB, 0x4D, 0x5F, 0xFF];
+const POOL_SIZE: usize = 0x50c_ef40;
+/// An index into the pool is 17 bits with all but the lowest set for none; far below that.
+const BATCHES_MOST: u32 = 4096;
+
+fn batches(count: u32) -> u32 {
+    count.saturating_mul(4).min(BATCHES_MOST).max(count)
+}
+
+static LOOKUP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+extern "system" fn batch_count(table: usize, buckets: u32, pool: u32, default: u32) -> u32 {
+    // SAFETY: the function the call named, stored before the call was redirected; its arguments and answer.
+    let lookup: extern "system" fn(usize, u32, u32, u32) -> u32 =
+        unsafe { std::mem::transmute(LOOKUP.load(std::sync::atomic::Ordering::Acquire)) };
+    let was = lookup(table, buckets, pool, default);
+    let now = batches(was);
+    tracing::info!("c3v9 batches: the title's frame has {was} contexts for its batches of jobs, now {now} (LARP_FRAME_BATCHES=0: its own)");
+    now
+}
+
+/// Four times the title's contexts for a frame's batches (`LARP_FRAME_BATCHES=0`: its own). Call before the title runs.
+pub fn frame_batches(blake3_hex: &str, base: usize) {
+    if blake3_hex != BUILD || std::env::var("LARP_FRAME_BATCHES").is_ok_and(|v| v.trim() == "0") {
+        return;
+    }
+    LOOKUP.store(base + POOL_SIZE, std::sync::atomic::Ordering::Release);
+    // SAFETY: the call's bytes are compared; the hook has its signature and lives as long as the process; no title code
+    // runs yet.
+    if let Err(e) = unsafe { larp_loader::call_site(base + BATCHES, &BATCHES_CALL, batch_count as *const () as usize) } {
+        tracing::warn!("title patch: the frame's batches at title+{BATCHES:#x} not raised: {e}; they stay the title's");
+    }
+}
+
 /// The function that zeroes a mix buffer.
 const ZERO: usize = 0x4d9_f6c0;
 
@@ -202,6 +242,21 @@ mod tests {
             }
             assert!(buffer.0[..0x400].iter().all(|&b| b == 0) && buffer.0[0x400..].iter().all(|&b| b == 0xAB), "{op:#x}");
         }
+    }
+
+    #[test]
+    fn c3v9_the_batches_are_raised_and_never_lowered() {
+        // The call names the lookup.
+        let far = i32::from_le_bytes([BATCHES_CALL[1], BATCHES_CALL[2], BATCHES_CALL[3], BATCHES_CALL[4]]);
+        assert_eq!((BATCHES + 5).wrapping_add_signed(far as isize), POOL_SIZE);
+        for (was, now) in [(0, 0), (3, 12), (1024, 4096), (2000, 4096), (5000, 5000), (u32::MAX, u32::MAX)] {
+            assert_eq!(batches(was), now);
+        }
+        extern "system" fn lookup(table: usize, buckets: u32, pool: u32, default: u32) -> u32 {
+            if (table, buckets, pool, default) == (0x1_2345_6789, 16, 73, 1) { 3 } else { 0 }
+        }
+        LOOKUP.store(lookup as *const () as usize, std::sync::atomic::Ordering::Release);
+        assert_eq!((batch_count(0x1_2345_6789, 16, 73, 1), batch_count(1, 16, 73, 1)), (12, 0));
     }
 
     #[test]

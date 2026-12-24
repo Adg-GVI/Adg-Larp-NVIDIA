@@ -162,7 +162,12 @@ fn held() -> u32 {
 
 /// The parts on now.
 fn now() -> u32 {
-    held() | if TURN.load(Relaxed) && cut(CUT_LMB) { parts() } else { 0 }
+    held() | if turn() { parts() } else { 0 }
+}
+
+/// Whether the cut `lmb` is on and, with `LARP_LMB_EVERY`, it is its turn.
+pub(crate) fn turn() -> bool {
+    TURN.load(Relaxed) && cut(CUT_LMB)
 }
 
 /// Whether `part` is on now.

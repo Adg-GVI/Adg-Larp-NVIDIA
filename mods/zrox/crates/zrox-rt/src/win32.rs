@@ -39,6 +39,7 @@ pub struct Win32Api {
     pub get_async_key_state: unsafe extern "system" fn(i32) -> i16,
     pub get_foreground_window: unsafe extern "system" fn() -> Hwnd,
     pub get_window_thread_process_id: unsafe extern "system" fn(Hwnd, *mut u32) -> u32,
+    pub get_prop_w: unsafe extern "system" fn(Hwnd, *const u16) -> Handle,
     pub get_window_long_ptr_w: unsafe extern "system" fn(Hwnd, i32) -> isize,
     pub set_window_long_ptr_w: unsafe extern "system" fn(Hwnd, i32, isize) -> isize,
     pub call_window_proc_w: unsafe extern "system" fn(isize, Hwnd, u32, usize, isize) -> isize,
@@ -355,6 +356,7 @@ mod imp {
         let get_async_key_state = find_export(user32, "GetAsyncKeyState")?;
         let get_foreground_window = find_export(user32, "GetForegroundWindow")?;
         let get_window_thread_process_id = find_export(user32, "GetWindowThreadProcessId")?;
+        let get_prop_w = find_export(user32, "GetPropW")?;
         let get_window_long_ptr_w = find_export(user32, "GetWindowLongPtrW")?;
         let set_window_long_ptr_w = find_export(user32, "SetWindowLongPtrW")?;
         let call_window_proc_w = find_export(user32, "CallWindowProcW")?;
@@ -370,6 +372,7 @@ mod imp {
             get_async_key_state: core::mem::transmute(get_async_key_state),
             get_foreground_window: core::mem::transmute(get_foreground_window),
             get_window_thread_process_id: core::mem::transmute(get_window_thread_process_id),
+            get_prop_w: core::mem::transmute(get_prop_w),
             get_window_long_ptr_w: core::mem::transmute(get_window_long_ptr_w),
             set_window_long_ptr_w: core::mem::transmute(set_window_long_ptr_w),
             call_window_proc_w: core::mem::transmute(call_window_proc_w),
@@ -403,7 +406,26 @@ mod imp {
         unsafe { (api.get_async_key_state)(vk) < 0 }
     }
 
-    /// Returns the foreground window handle if it belongs to the current process.
+    /// `name` (ASCII, its NUL included) as UTF-16.
+    const fn utf16<const N: usize>(name: &[u8; N]) -> [u16; N] {
+        let mut out = [0; N];
+        let mut i = 0;
+        while i < N {
+            out[i] = name[i] as u16;
+            i += 1;
+        }
+        out
+    }
+
+    /// The window properties larp marks the game's window with: one the title made, and its own in
+    /// that one's place. The names of `larp-loader`'s `game_window.rs` (`MARK`, `FALLBACK_MARK`),
+    /// which this image cannot use.
+    static TITLE_MARK: [u16; 13] = utf16(b"larp.wndproc\0");
+    static FALLBACK_MARK: [u16; 14] = utf16(b"larp.fallback\0");
+
+    /// Returns the foreground window handle if it is the game's: of the current process and marked.
+    /// Its process alone does not tell: the console larp was started in counts as larp's too
+    /// (docs/topics/controls.md "The game's window").
     pub fn focused_window() -> Option<Hwnd> {
         let api = api()?;
         let mut pid = 0u32;
@@ -414,7 +436,10 @@ mod imp {
                 return None;
             }
             (api.get_window_thread_process_id)(hwnd, &mut pid);
-            (pid == (api.get_current_process_id)()).then_some(hwnd)
+            let marked = |name: *const u16| !(api.get_prop_w)(hwnd, name).is_null();
+            (pid == (api.get_current_process_id)()
+                && (marked(TITLE_MARK.as_ptr()) || marked(FALLBACK_MARK.as_ptr())))
+            .then_some(hwnd)
         }
     }
 

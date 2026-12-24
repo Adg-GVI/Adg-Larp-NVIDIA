@@ -12,8 +12,7 @@ trying something: failed experiments are recorded there. Core 3 (larp) is the on
 | [decisions.md](decisions.md) | What was decided and is in force, why, and on what evidence? |
 | [runs.md](runs.md) | Which game runs were made, with what build and settings, and what did each show? |
 
-The docs before this tree (2026-12-02) are archived in
-`E:\CGBJ-deps\archive\docs-before-restructure-2026-12-02.zip`; their content is in the files below.
+The docs before this tree (2026-12-02) are archived in `E:\CGBJ-deps\archive\docs-before-restructure-2026-12-02.zip`; their content is in the files below.
 
 ## Topics (how it works now)
 
@@ -52,8 +51,9 @@ The docs before this tree (2026-12-02) are archived in
 | [topics/workflow.md](topics/workflow.md) | Where does every file live (cache, data, logs, builds, scratch)? How do I build, take the lock, run the game, test on the card, read logs, debug? |
 | [topics/upstream.md](topics/upstream.md) | Where does the code come from (upstream, forks, Whiplash), and how are merges done? |
 | [topics/dropit-ports.md](topics/dropit-ports.md) | Which frame-time changes of the sibling fork DropItLikeItsHot could core 3 take, in what order, and which not? |
-| [topics/lmb-ports.md](topics/lmb-ports.md) | What did core 3 take from larp-more-better (frame time, texture detail, picture), what did each part measure, and which not? |
+| [topics/lmb-ports.md](topics/lmb-ports.md), [topics/lamp-shadows.md](topics/lamp-shadows.md) | What did core 3 take from larp-more-better (frame time, texture detail, picture), what did each part measure, and which not? What do the lamps' ray-traced shadows run above Low, and why were they square? |
 | [topics/bv-ports.md](topics/bv-ports.md) | What did core 3 take from bandaid and vodka (frame time, processor time), what did it gain, and what is not taken and why? |
+| [topics/v9-ports.md](topics/v9-ports.md) | What did core 3 take from vodka 0.9 (frame time, long frames), which counter must move for each, why did the profile reach nothing, what is not taken? |
 | [topics/asset-policy.md](topics/asset-policy.md) | What may be committed (rule #1), and how is it checked? |
 | [topics/zrox.md](topics/zrox.md) | How does Z-ROX link mods into the game, update itself, and warm pipelines? |
 | [topics/zrox-mods.md](topics/zrox-mods.md) | How do I write a Z-ROX mod, and what game API does it have? |
