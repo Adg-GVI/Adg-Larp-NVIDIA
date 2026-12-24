@@ -2,7 +2,7 @@
 
 A compatibility layer that runs an Xbox Series title natively on Windows from files the user
 supplies, tuned for NVIDIA RTX cards (made and tested on an RTX 5090). It is larp, a fork of
-[VIctory](https://github.com/Marvisak/VIctory), with our additions on top. The program is still
+VIctory, with our additions on top. The program is still
 `larp.exe` (NVIDIA's driver profile and shader cache follow the file name and path).
 
 **This repository contains no game files, code or assets.** You need your own copy of the game.
@@ -39,7 +39,7 @@ named on each line.
 
 **Controls** ([controls.md](docs/topics/controls.md))
 - Keyboard and mouse, ours by default (`VICTORY_INPUT=larp` takes larp's):
-  - native, from [truekeys](https://github.com/FiveNine/truekeys): keys drive the game's own actions
+  - native, from truekeys: keys drive the game's own actions
     and the mouse its cameras, menus and map directly, with no controller between;
   - keys and mouse settings on the F10 Keys page, kept in `controls.txt` in the data folder;
   - the controller takes over, prompts included, as soon as it is played with, and back.
@@ -54,7 +54,7 @@ named on each line.
   - hovering picks only near the mouse.
 
 **First person and driving** ([fpv.md](docs/topics/fpv.md))
-- [Villain-FPV](https://github.com/Villain-GH/Villain-FPV) v1.4.0 (GPL-3.0-or-later) built in from its source: first person as
+- Villain-FPV v1.4.0 (GPL-3.0-or-later) built in from its source: first person as
   the camera key's 4th step, a driving camera, mirrors and sun visors, gauges, manual gears, a field of view for each camera.
 - F9 opens its menu. `VICTORY_FPV=0` leaves it out of a run.
 - Ours: no black picture at a change into or out of first person (`VICTORY_FPV_FADE=1` leaves the title's in).
@@ -120,7 +120,7 @@ named on each line.
   once more (10 minutes on the PC it was measured on).
 
 **Less processor time a frame** ([bv-ports.md](docs/topics/bv-ports.md))
-- From two sibling forks of larp, [bandaid](https://github.com/dasidk/bandaid) and [vodka](https://github.com/skuza-oss/vodka)
+- From two sibling forks of larp, bandaid and vodka
   (GPL-3.0-or-later), and our own: 17 changes that leave the picture as it is. Measured in one spot of the city on the PC
   above, 4.2 +- 1.3 ms less of 52.5 ms a frame.
 - Seven speedups of vodka 0.9 on top, on by default ([v9-ports.md](docs/topics/v9-ports.md)): in the same spot 1.1 +- 1.0 ms less of
@@ -166,7 +166,7 @@ named on each line.
 - Textures in use are no longer thrown out while there is room, and the samplers take the game's own sharper level bias.
 - The game's three threads that read the world from the disk run at normal priority. On a full processor their idle one left
   them waiting for most of the time, and textures came in seconds late.
-- From [larp-more-better](https://git.gtahub.st/larp-more-better/larp-more-better) (GPL-3.0-or-later): the title's
+- From larp-more-better (GPL-3.0-or-later): the title's
   thread-block reads without a call, the mimalloc allocator, depth bias in the right units, cube arrays, rounded points and
   bounded reads in shaders, hair in tiled sun shadows, the water disturbers' order, no darker edges while aiming.
 - Switches for one run, all with a default that needs no setting: `LARP_LMB` (the parts, `none` for the old behaviour),
@@ -276,7 +276,7 @@ You need:
 - Windows 10/11 x64;
 - Rust (the version pinned in `rust-toolchain.toml`; rustup installs it);
 - Visual Studio 2022's C++ tools (a C++17 compiler);
-- dxc 1.10 or newer (from [DirectXShaderCompiler releases](https://github.com/microsoft/DirectXShaderCompiler/releases)),
+- dxc 1.10 or newer (from Microsoft's DirectXShaderCompiler releases),
   named by the `DXC` variable. The Windows Kits' dxc 1.6 refuses two of the replacement shaders.
 
 ```powershell
@@ -289,7 +289,7 @@ tracing off) into `target\shader-replace-nort`, and builds the Z-ROX trainer int
 - To play from the build: `target\release\larp.exe` with no arguments works as the package does.
   It needs `D3D12\D3D12Core.dll` and `streamline\` beside it (from the package, or from
   [Microsoft.Direct3D.D3D12 1.620.2](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2)
-  and [NVIDIA Streamline](https://github.com/NVIDIA-RTX/Streamline/releases)).
+  and NVIDIA Streamline).
 - Or name each folder with a variable:
   ```powershell
   target\release\larp.exe run <game folder>\game_scarlett_master.exe --execute
@@ -307,22 +307,22 @@ tracing off) into `target\shader-replace-nort`, and builds the Z-ROX trainer int
 
 ## Credits
 
-- **[VIctory](https://github.com/Marvisak/VIctory)** by Marvisak and its contributors is the
+- **VIctory** by Marvisak and its contributors is the
   base of everything here. GPL-3.0-or-later; so is this fork.
 - **larp**, by its author, is the fork of VIctory this tree is built on since 2026-12-06.
-- **[Darner](https://git.gtahub.st/TrustNo1/Darner)** by TrustNo1 and its contributors
+- **Darner** by TrustNo1 and its contributors
   (GPL-3.0): larp's own mouse and keyboard support was ported from its v2026.12.04.01 release.
-- **[truekeys](https://github.com/FiveNine/truekeys)** by FiveNine and its contributors (MIT): the
+- **truekeys** by FiveNine and its contributors (MIT): the
   keyboard and mouse (`crates/larp-controls`, its licence beside it).
-- **[Villain-FPV](https://github.com/Villain-GH/Villain-FPV)** by Villain-GH (GPL-3.0-or-later): first person and driving
+- **Villain-FPV** by Villain-GH (GPL-3.0-or-later): first person and driving
   (`crates/larp-fpv`). It holds work of 0xAuro, MonolithBI, jackonick, Stygia, reqlay (MIT) and PengVIn, all named in
   [its CREDITS.md](crates/larp-fpv/CREDITS.md).
-- **[bandaid](https://github.com/dasidk/bandaid)** by dasidk, **[vodka](https://github.com/skuza-oss/vodka)** by skuza-oss and
-  **[larp-more-better](https://git.gtahub.st/larp-more-better/larp-more-better)**, with their contributors (GPL-3.0-or-later):
+- **bandaid** by dasidk, **vodka** by skuza-oss and
+  **larp-more-better**, with their contributors (GPL-3.0-or-later):
   sibling forks of larp whose frame time and picture work was ported here; each port names its source in the code.
-- The lamps' ray-traced shadows above Low: found by eipastel ([larpcity/larp PR #3096](https://github.com/larpcity/larp/pull/3096)) and
+- The lamps' ray-traced shadows above Low: found by eipastel (larpcity's larp, PR 3096) and
   zeldapkmn (larp-RT), both GPL-3.0 ([lamp-shadows.md](docs/topics/lamp-shadows.md)).
-- **[XCL](https://github.com/ivall/xcl)** by ivall and its contributors (GPL-2.0-only) was read
+- **XCL** by ivall and its contributors (GPL-2.0-only) was read
   for how the same title behaves under another layer. No code of it is here.
 - **Z-ROX** (GPL-3.0-or-later): the trainer, its runtime and its menu (`mods/zrox/`, its own
   README). Its plus5 release brings the free camera and the Key bindings page.

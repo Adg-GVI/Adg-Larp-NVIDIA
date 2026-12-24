@@ -50,10 +50,9 @@ program carries no personal path.
 
 - **Identity (the user, 2026-12-08):** commits there are made as `Adg
   <366408438+Adg-GVI@users.noreply.github.com>` (author and committer, `GIT_AUTHOR_*` and
-  `GIT_COMMITTER_*`), as this clone's local git config says. The PC's global one names another
-  account: a new clone needs the local setting first. The first push (7d70d29) lacked it and was
-  replaced by dabeb2e.
-
+  `GIT_COMMITTER_*`), as this clone's local git config says: a new clone needs that setting first. Never on GitHub's own pages.
+- The public branch's commits were made again on 2026-12-24 with the same trees, messages and dates: the ids here are the new ones,
+  the zips' names keep the earlier ones. Its tags are moved, never deleted: a release whose tag goes becomes a draft.
 - The user, 2026-12-08: a fresh commit, without this tree's history. Remote `github`; the local
   branch `github-release` holds what was pushed: commits made with `git commit-tree` from main's
   tree (a temporary index), each on the last one pushed, so main's history never goes there.
@@ -61,18 +60,23 @@ program carries no personal path.
   runner, and the sign-in has no `workflow` scope). The user's choice, 2026-12-08.
 - The release: `probes\Package.ps1 -Commit <the pushed commit>`, then
   `gh release create v<date> <zip> --repo Adg-GVI/Adg-Larp-NVIDIA --target <commit>`. The first,
-  v2026.12.08 on dabeb2e (sign-in: `gh auth login` as Adg-GVI, done by the user).
-- **Pushing:** git's own saved sign-in is another account (403); push with gh's:
+  v2026.12.08 on 90f9431 (sign-in: `gh auth login` as Adg-GVI, done by the user).
+- **Pushing:** git's own saved sign-in does not work there (403); push with gh's:
   `git -c credential.helper= -c "credential.helper=!gh auth git-credential" push github <commit>:refs/heads/main`.
-  Pushed since: e9cc23a, d8215c3 (2026-12-10), 3503cec (2026-12-15), 5d408df (main 2f2279f), 3135689 (main 1a568ce).
-- **The second release, v2026.12.17 on 5d408df:** the zip unpacked, played with no arguments (run
+  Pushed since: cb60476, 48f4e78 (2026-12-10), 2cb941a (2026-12-15), 1686d55 (main 2f2279f), 26f3cf8 (main 1a568ce),
+  33394b7 (main 97b6c62).
+- **The second release, v2026.12.17 on 1686d55:** the zip unpacked, played with no arguments (run
   c3release2), then published; SHA-256 63dfd0d6...86f5. A new larp.exe knows none of the stored
   pipelines (`known=0`), so its first start checks them all: 3 min 8 s at the menu, none compiled.
   v2026.12.08's larp.exe names the builder's Windows account in its libraries' paths; this one does not.
-- **The third release, v2026.12.22 on 3135689:** first person, DLSS Quality with model M, bandaid's, vodka's and
+- **The third release, v2026.12.22 on 26f3cf8:** first person, DLSS Quality with model M, bandaid's, vodka's and
   larp-more-better's frame time, XeSS, the exe built with `-Fast` (needs AVX2, as the title). SHA-256 067009f0...34ae. Published without a
   full start: run c3release3 was closed at the menu after half a minute, as the user asked (no warning or error until then), and the
-  notes say so. Open: the zip's start to the end of a benchmark flight, and how long an update's first start takes (`known=0`).
+  notes say so.
+- **The fourth release, v2026.12.24 on 33394b7:** C3FREEZE, C3V9, C3LAMP, C3D5, C3FRONT2, C3XELL, C3OPEN. SHA-256 f34b6f7b...3363.
+  The zip (the same larp.exe, an earlier readme) played from a new folder, a classic console, no arguments, to the end of a benchmark
+  flight (c3release4): 233 s at the menu (`known=0`), no error. Uploaded with `gh release create --draft`, GitHub's own digest
+  compared, then `gh release edit --draft=false --latest`. Open: unpacking over the release before, a long play of the zip.
 
 ## Tests
 

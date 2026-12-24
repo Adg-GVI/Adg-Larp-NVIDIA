@@ -2,6 +2,15 @@
 
 Newest first. One entry per item. Grep before trying something.
 
+## 2026-12-24 C3RELEASE: the fourth release, v2026.12.24
+- The user: "push to origins with the rules", "and make a new release on github". origin at main's head; source 33394b7 (main 97b6c62).
+- The whole outgoing diff read before it went out (two credits added to the zip's readme), the README and
+  the notes checked against code and runs: the cache's size was out of date (17 GB, not 13), as were the video memory and the job workers' level.
+- c3release4: the zip from a new folder to the end of a benchmark flight, no error; the world's first frame took 1.8 s.
+- c3open4's second long frame was 806 ms: `ms` in that warning is the frame's own length, not a sum (it was written as 274).
+- The public branch's eight commits were made again the same day (same trees, messages, dates; tags moved): the docs name the new ids
+  ([release.md](../topics/release.md) "Publishing on GitHub").
+
 ## 2026-12-24 C3OPEN: one pipeline of each set of programs no run has drawn with, made ahead
 - c3xell3, a death: three first draws held frames of 0.5 to 1.5 s, two of them with a blob. Missing was the driver's own code for the set.
 - Shown on the card across two processes: 50 sets given before 8.9 ms on average, 50 others 945 ms. The driver keeps it by exe folder.
@@ -119,7 +128,7 @@ Newest first. One entry per item. Grep before trying something.
   that priority (17 of 50 ms counted), not alone.
 
 ## 2026-12-22 C3RELEASE: the third release, v2026.12.22
-- The user, 2026-12-22: "merge to main and push origins and make a release build on github". Source 3135689 (main 1a568ce).
+- The user, 2026-12-22: "merge to main and push origins and make a release build on github". Source 26f3cf8 (main 1a568ce).
 - `Package.ps1` builds with `-Fast` now and adds the first-person mod's credits and fp-drivecam's licence; 71 MB with XeSS.
 - Run c3release3 (the zip in a fresh folder, no settings.ini, add-ons answered no) was closed after half a minute because the user
   wanted no game then: replacements usable=85 and 76, `fpv: installed parts=10 of=10`, DLSS and XeSS available, no warning or
@@ -181,7 +190,7 @@ Newest first. One entry per item. Grep before trying something.
 - Against main (c3lmb37): 17.9 and 17.5 fps moving, detail 46-72 % up; the fast build from a profile.
 
 ## 2026-12-17 C3RELEASE: the second release, v2026.12.17
-- The user, 2026-12-17: "create a release on github". Source 5d408df (main 2f2279f), the package named by it.
+- The user, 2026-12-17: "create a release on github". Source 1686d55 (main 2f2279f), the package named by it.
 - `Package.ps1` rewrites the libraries' paths (`--remap-path-prefix`): v2026.12.08's larp.exe held
   the builder's account folder 233 times, this one none; the script refuses a larp.exe that names it.
 - Run c3release2 (the zip unpacked in a fresh folder, no arguments, no LARP_ variables, the cache
