@@ -120,7 +120,7 @@ fn set_up(data: &Path, dirs: &Dirs, mut settings: Settings, again: bool) -> Resu
         if !std::io::stdin().is_terminal() {
             return Ok(());
         }
-        key = ask_key();
+        key = ask_key(&mut |hidden| if hidden { unseen(line) } else { line() }, &|| open_page(KEY_PAGE));
     }
     let Some(key) = key else {
         // Asked and answered: not again until `larp.exe spotify`.
@@ -170,32 +170,37 @@ fn set_up(data: &Path, dirs: &Dirs, mut settings: Settings, again: bool) -> Resu
     Ok(())
 }
 
-/// The key as the user gives it; `None`: no Spotify.
-fn ask_key() -> Option<String> {
+/// The key as the user gives it; `None`: no Spotify. `read(hidden)` gives a line, not shown as it is
+/// typed when `hidden`. Once it waits for the key it goes on waiting: an Enter too many went back to
+/// the question, where the key pasted next stood on the screen and was no answer.
+fn ask_key(read: &mut dyn FnMut(bool) -> Option<String>, open: &dyn Fn()) -> Option<String> {
+    let mut waiting = false;
     loop {
-        println!(
-            "\n  Enter: I have a key.  W and Enter: open Spotify's page to make one ({KEY_PAGE}).\n\
-             \x20 N and Enter: no Spotify. (The key can also lie in a file {KEY_FILE} beside larp.exe.)"
-        );
-        match line()?.trim().to_ascii_lowercase().as_str() {
-            "n" | "no" => return None,
-            "w" => {
-                open_page(KEY_PAGE);
+        if waiting {
+            println!("  Paste the key (it is not shown) and press Enter.  W and Enter: that page.  N and Enter: no Spotify.");
+        } else {
+            println!(
+                "\n  Enter: I have a key.  W and Enter: open Spotify's page to make one ({KEY_PAGE}).\n\
+                 \x20 N and Enter: no Spotify. (The key can also lie in a file {KEY_FILE} beside larp.exe.)"
+            );
+        }
+        match read(waiting)?.trim() {
+            "n" | "N" | "no" => return None,
+            "w" | "W" => {
+                open();
                 println!("  Sign in there, make a \"Spotify Soloist API Key\", and copy it.");
             }
             "" => {}
-            _ => continue,
+            key if soloist::key_like(key) => {
+                println!("  A key of {} characters.", key.len());
+                return Some(key.to_owned());
+            }
+            _ => {
+                println!("  That is no key: one line without spaces.");
+                continue;
+            }
         }
-        println!("  Paste the key (it is not shown) and press Enter:");
-        let typed = unseen(line)?;
-        let key = typed.trim();
-        if soloist::key_like(key) {
-            println!("  A key of {} characters.", key.len());
-            return Some(key.to_owned());
-        }
-        if !key.is_empty() {
-            println!("  That is no key: one line without spaces.");
-        }
+        waiting = true;
     }
 }
 
@@ -259,5 +264,35 @@ fn open_page(page: &str) {
     let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(page), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
     if r.0 as usize <= 32 {
         println!("  The browser did not open: go to {page}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `ask_key` makes of these lines, whether each was read hidden, and how often the page opened.
+    fn asked(lines: &[&str]) -> (Option<String>, Vec<bool>, u32) {
+        let (mut hidden, opened) = (Vec::new(), std::cell::Cell::new(0));
+        let mut lines = lines.iter();
+        let mut read = |h| lines.next().map(|l| (hidden.push(h), format!("{l}\r\n")).1);
+        let key = ask_key(&mut read, &|| opened.set(opened.get() + 1));
+        (key, hidden, opened.get())
+    }
+
+    #[test]
+    fn an_enter_too_many_still_waits_for_the_key() {
+        let key = "not-a-real-key-0123456789";
+        let given = Some(key.to_owned());
+        // The page first, then the key; as the readme of v2026.12.25 said it, with an Enter between.
+        assert_eq!(asked(&["w", key]), (given.clone(), vec![false, true], 1));
+        assert_eq!(asked(&["W", "", key]), (given.clone(), vec![false, true, true], 1));
+        assert_eq!(asked(&["", "", "two words", key]), (given.clone(), vec![false, true, true, true], 0));
+        // Pasted at the question itself: taken.
+        assert_eq!(asked(&[key]), (given, vec![false], 0));
+        // No Spotify, at either place; and no more lines.
+        assert_eq!(asked(&["n", key]).0, None);
+        assert_eq!(asked(&["", "N", key]).0, None);
+        assert_eq!(asked(&["", ""]).0, None);
     }
 }

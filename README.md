@@ -303,8 +303,8 @@ fetches Spotify's own player from Spotify.
 **1. The key: the music**
 1. When it asks, type W and Enter. Spotify's page for developers opens (<https://developer.spotify.com/dashboard>). Sign in with your
    Spotify account, make a **Spotify Soloist API Key** there, and copy it.
-2. Back in the console press Enter, paste the key (it is not shown as you paste) and press Enter. N and Enter instead: no Spotify, and
-   it does not ask again.
+   - You have a key already: Enter alone in place of W. You want no Spotify: N and Enter, and it does not ask again.
+2. Back in the console paste the key straight away (it is not shown as you paste) and press Enter.
    - Or put the key, alone on one line, into a file `spotify.key` beside `larp.exe` or in the data folder: it is then used without a question.
 3. larp fetches Soloist, Spotify's own player (10 MB), and gives it the key.
 4. Open Spotify on your phone or PC, press the devices button and pick **GTA VI**. If Windows' firewall asks about Soloist, allow

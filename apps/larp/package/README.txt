@@ -65,8 +65,8 @@ start; to do it later or again, open a console in this folder and run  .\larp.ex
 
 The key (for the music):
 1. Type W and Enter: Spotify's page opens (https://developer.spotify.com/dashboard). Sign in, make a
-   "Spotify Soloist API Key" there and copy it.
-2. Back in the console press Enter, paste the key (it is not shown) and press Enter. Or put it, alone
+   "Spotify Soloist API Key" there and copy it. (You have a key already: Enter alone in place of W.)
+2. Back in the console paste the key straight away (it is not shown) and press Enter. Or put it, alone
    on one line, into a file spotify.key beside larp.exe: it is then used without a question.
 3. larp fetches Soloist, Spotify's own player, from Spotify (10 MB).
 4. Open Spotify on your phone or PC, press the devices button and pick "GTA VI". If Windows' firewall

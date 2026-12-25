@@ -23,7 +23,7 @@ It needs Spotify Premium and a "Spotify Soloist API Key" of the user's own, made
 
 - **The first start** of `larp.exe` (and of the user's `GTA6_Larp.bat`) asks once (`apps/larp` `spotify.rs`): a key file that is
   there is used without a question; else Enter to paste a key (not shown), W to open the page where one is made, N for no
-  Spotify. `larp.exe spotify` asks again.
+  Spotify. `larp.exe spotify` asks again. After Enter or W it waits for the key, also when Enter comes once too often.
 - Then it fetches Soloist from Spotify (10 MB), gives it the key, and waits up to 3 minutes for the user to pick "GTA VI" in
   their Spotify app on the same network; Enter goes on without. Not picked: the game's phone app says how, whenever it runs.
 - **The key** is `spotify.key` in the data folder, beside `larp.exe` or in a folder above it (`*.key` is gitignored). It goes to
