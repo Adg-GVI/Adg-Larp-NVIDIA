@@ -282,6 +282,7 @@ mod sampler {
             Pool::Diagnostics => [164, 164, 196],
             Pool::AliasPool => [226, 232, 120],
             Pool::Dlss5 => [118, 185, 0], // CGBJ C3DLSS5
+            Pool::Reconstruction => [96, 160, 40], // CGBJ C3RR
         }
     }
 

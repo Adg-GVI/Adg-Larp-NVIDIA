@@ -377,27 +377,60 @@ pub fn register_car(m: &mut Mod) {
             if !still && now.saturating_sub(since) < PLACE_MOST_MS {
                 return Ok(Flow::Continue);
             }
-            let model = match g.find_vehicle_models("Banshee").first() {
-                Some(v) => Ok(v.model),
-                None => crate::nearest_vehicle_model(g),
-            };
-            // (A model not in memory is asked for and refused until it is there.)
-            match model.and_then(|model| crate::spawn(g, model)) {
-                Ok(()) => {
-                    zrox::log!("probe car: spawned at ({:.1}, {:.1}, {:.1})", pos.x, pos.y, pos.z);
-                    Ok(Flow::Stop)
-                }
-                Err(e) => {
-                    said += 1;
-                    if said % 20 == 1 {
-                        zrox::log!("probe car: not yet: {e}");
-                    }
-                    Ok(if said < 200 { Flow::Continue } else { Flow::Stop })
-                }
-            }
+            Ok(car_here(g, pos, &mut said))
         });
         Ok(())
     });
+}
+
+/// Puts the player at `pos` in a new car, asked again until its model is there; `tries` so far.
+fn car_here(g: &Game<'_>, pos: Vec3, tries: &mut u32) -> Flow {
+    let model = match g.find_vehicle_models("Banshee").first() {
+        Some(v) => Ok(v.model),
+        None => crate::nearest_vehicle_model(g),
+    };
+    // (A model not in memory is asked for and refused until it is there.)
+    match model.and_then(|model| crate::spawn(g, model)) {
+        Ok(()) => {
+            zrox::log!("probe car: spawned at ({:.1}, {:.1}, {:.1})", pos.x, pos.y, pos.z);
+            Flow::Stop
+        }
+        Err(e) => {
+            *tries += 1;
+            if *tries % 20 == 1 {
+                zrox::log!("probe car: not yet: {e}");
+            }
+            if *tries < 200 { Flow::Continue } else { Flow::Stop }
+        }
+    }
+}
+
+/// The test hook's `car`: a new car, its engine running, on the ground where the player stands, or
+/// below (CGBJ C3SPOTIFY: on a floor above the ground it fell and lay on its roof, run c3spot3; a
+/// car's radio is silent while its engine is off, run c3spot5).
+pub(crate) fn hook_car(g: &Game<'_>) -> Result<()> {
+    let me = g.player()?;
+    let pos = me.position()?;
+    me.teleport_to_ground(pos.x, pos.y)?;
+    let (placed, mut tries, mut there) = (g.now_ms(), 0, false);
+    g.every(100, move |g| {
+        let Ok(pos) = g.player().and_then(|me| me.position()) else { return Ok(Flow::Continue) };
+        if g.now_ms().saturating_sub(placed) < 2_000 {
+            return Ok(Flow::Continue);
+        }
+        if !there {
+            there = matches!(car_here(g, pos, &mut tries), Flow::Stop);
+            return Ok(Flow::Continue);
+        }
+        let runs = crate::with_vehicle(g, |v| v.set_engine_on(true, true, false).and_then(|()| v.is_engine_on()));
+        tries += 1;
+        if matches!(runs, Ok(true)) || tries > 300 {
+            zrox::log!("probe car: the engine {}", if matches!(runs, Ok(true)) { "runs" } else { "does not run" });
+            return Ok(Flow::Stop);
+        }
+        Ok(Flow::Continue)
+    });
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]

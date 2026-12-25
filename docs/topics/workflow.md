@@ -36,7 +36,8 @@ Everything of the project is under `E:\CGBJ` (the user, 2026-12-06). The four ou
   `-Diag`; `--profile capture --features capture` with `-Capture`, replay.md "The capture build").
   (code Build.ps1)
 - `<dir>`: `E:\CGBJ\target` for the play build; `E:\CGBJ\Work\target-<line>` for an agent's line
-  of work, kept between rounds of that line. Two lines never share one folder.
+  of work, kept between rounds of that line. Two lines never share one folder,
+  and only the main checkout builds into `target\`: cargo keeps a worktree's build scripts there, and runs them again.
 - The lock: `Work\build.lock`, made with `New-Item -ErrorAction Stop`, who and why written in it,
   taken/released lines appended to `Logs\build-lock.log`, removed in a `finally`. Wait while it
   exists or any `larp.exe` runs, inside one command (a loop, as `Build.ps1` does). A waiter

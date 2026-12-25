@@ -34,11 +34,11 @@ The docs before this tree (2026-12-02) are archived in `E:\CGBJ-deps\archive\doc
 | [topics/shader-census.md](topics/shader-census.md) | Which of the title's programs translate (the census over the book), and which descriptor and address forms does the tracker follow? |
 | [topics/ray-tracing.md](topics/ray-tracing.md) | How does the title's ray tracing run here (builder, structures, RT cores, the stand-in)? |
 | [topics/ray-tracing-off.md](topics/ray-tracing-off.md) | What runs with the F10 menu's Ray tracing off (C3NORT): the switch, the replacement set without rays, each trace program's stand-in? |
-| [topics/display.md](topics/display.md) | Game time, frame limiters, window, render size, DLSS and frame generation? |
+| [topics/display.md](topics/display.md), [topics/ray-reconstruction.md](topics/ray-reconstruction.md) | Game time, frame limiters, window, render size, DLSS and frame generation? DLSS Ray Reconstruction: which build it is from, what it is given, when plain DLSS takes over (C3RR), raw reflections (C3RAW)? |
 | [topics/xess-frame-generation.md](topics/xess-frame-generation.md) | How does Intel's XeSS frame generation run here: whose files, its swap chain, XeLL, its lines and tests (C3XEFG)? |
 | [topics/hdr.md](topics/hdr.md) | How does the title ask for HDR, and how does larp present HDR10 (the F10 `hdr` switch, off by default)? |
 | [topics/controls.md](topics/controls.md) | How do keyboard, mouse, prompts and the settings menu work? |
-| [topics/fpv.md](topics/fpv.md) | First person, the driving camera, mirrors, gauges and manual gears (Villain-FPV built in, C3FPV): keys, settings, hooks, drawing? |
+| [topics/fpv.md](topics/fpv.md), [topics/spotify.md](topics/spotify.md) | First person, the driving camera, mirrors, gauges and manual gears (Villain-FPV built in, C3FPV): keys, settings, hooks, drawing? The user's Spotify on a radio station and in an app on the phone (C3SPOTIFY): set-up, the key, hooks, testing without an account? |
 | [topics/trainer.md](topics/trainer.md) | How do heat, money and the trainer's commands work in the title? The free camera and the teleport spots? |
 | [topics/ultimate.md](topics/ultimate.md) | What gates the Ultimate Edition and pre-order content (the title's store licences) and GTA+ (its membership record), and how do I name the add-ons I own (`owned_addons`, `LARP_OWNED`)? |
 | [topics/benchmark.md](topics/benchmark.md) | How do I run the benchmark flight, what does it hold fixed, what does it log, how do I compare two runs? |
@@ -54,6 +54,7 @@ The docs before this tree (2026-12-02) are archived in `E:\CGBJ-deps\archive\doc
 | [topics/lmb-ports.md](topics/lmb-ports.md), [topics/lamp-shadows.md](topics/lamp-shadows.md) | What did core 3 take from larp-more-better (frame time, texture detail, picture), what did each part measure, and which not? What do the lamps' ray-traced shadows run above Low, and why were they square? |
 | [topics/bv-ports.md](topics/bv-ports.md) | What did core 3 take from bandaid and vodka (frame time, processor time), what did it gain, and what is not taken and why? |
 | [topics/v9-ports.md](topics/v9-ports.md) | What did core 3 take from vodka 0.9 (frame time, long frames), which counter must move for each, why did the profile reach nothing, what is not taken? |
+| [topics/chapter3-play.md](topics/chapter3-play.md) | Why did the play of chapter 3 crash, crackle and stand still for 18.5 s, what was changed, and which counters must the next play show? |
 | [topics/asset-policy.md](topics/asset-policy.md) | What may be committed (rule #1), and how is it checked? |
 | [topics/zrox.md](topics/zrox.md) | How does Z-ROX link mods into the game, update itself, and warm pipelines? |
 | [topics/zrox-mods.md](topics/zrox-mods.md) | How do I write a Z-ROX mod, and what game API does it have? |
@@ -107,9 +108,8 @@ The docs before this tree (2026-12-02) are archived in `E:\CGBJ-deps\archive\doc
 1. An agent in a worktree that finishes a piece of work rewrites the topic it changed (present
    tense, no narrative) and adds a history entry (`## YYYY-MM-DD <what>`, ≤ 10 lines, newest
    first), in its own branch.
-2. status.md, runs.md and decisions.md belong to the orchestrating session. Agents do not edit
-   them: they put status, run rows (the columns of runs.md) and decisions in their reports, and
-   the orchestrating session folds them in. That way parallel branches do not collide.
+2. status.md, runs.md and decisions.md belong to the orchestrating session, so parallel branches do not collide. Agents put
+   status, run rows (the columns of runs.md) and decisions in their reports, and the orchestrating session folds them in.
 3. Topics ≤ 300 lines, status.md ≤ 150, decisions.md ≤ 250 (each decision ≤ 8 lines), this file
    ≤ 120. Over budget: split the topic and list both here.
 4. No dated, handoff, prompt or plan files outside `history/`; a plan is a topic section or a

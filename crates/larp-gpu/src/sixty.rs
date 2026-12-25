@@ -541,9 +541,10 @@ pub const CUTS_BASE: u64 = CUT_MARKS | CUT_FEED | CUT_JOBS | CUT_RUNS | CUT_LONG
 /// normal (c3ready1, states every 5 s: -1.75 ms a frame, all 6 passes); not
 /// [`CUT_READY`] (+0.12 on top). C3BV: [`CUTS_BV`] (c3bv5, states every 5 s:
 /// -3.13 ms a frame, 1.73 of it [`CUT_PLACE`], and p99 85.1 to 75.4). C3V9: [`CUTS_V9`] but [`CUT_SURPLUS`] (c3v9a,
-/// states every 5 s: -1.09 +- 1.03 ms a frame, p99 72.0 to 66.3).
+/// states every 5 s: -1.09 +- 1.03 ms a frame, p99 72.0 to 66.3). C3CH3: not [`CUT_OPUS`]: it spares 3.5 % of one core
+/// and pays with up to 32 packets decoded at once inside one mix (about 1 ms of its 5.3), in a play whose sound crackled.
 pub const CUTS_DEFAULT: u64 = CUTS_BASE
-    | CUTS_BV
+    | (CUTS_BV & !CUT_OPUS)
     | (CUTS_V9 & !CUT_SURPLUS)
     | CUT_LEVEL
     | CUT_LMB
@@ -3718,7 +3719,9 @@ mod tests {
             | CUT_BOOST
             | CUT_STILL
             // C3V9: nothing to do in a run.
-            | CUT_SURPLUS;
+            | CUT_SURPLUS
+            // C3CH3: bursts of decoding inside the sound's mix.
+            | CUT_OPUS;
         assert_eq!(jobs_at(CUTS_DEFAULT), Some(0));
         assert_eq!((CUTS_DEFAULT & CUTS_BASE, CUTS_DEFAULT), (CUTS_BASE, CUT_ALL & !off));
         assert_eq!(cut_name(0), "none");
@@ -3729,13 +3732,13 @@ mod tests {
         assert_eq!(cut_bits("marks+nothing"), None);
         // C3BV: `base`, `bv` and a word taken away.
         assert_eq!(cut_bits("base"), Some(CUTS_DEFAULT & !CUTS_BV & !CUTS_V9));
-        assert_eq!(cut_bits("base+bv"), Some(CUTS_DEFAULT & !CUTS_V9));
-        assert_eq!(cut_bits("base+bv+-weigh"), Some(CUTS_DEFAULT & !CUTS_V9 & !CUT_WEIGH));
+        assert_eq!(cut_bits("base+bv"), Some((CUTS_DEFAULT & !CUTS_V9) | CUT_OPUS));
+        assert_eq!(cut_bits("base+bv+-weigh+-opus"), Some(CUTS_DEFAULT & !CUTS_V9 & !CUT_WEIGH));
         assert_eq!(cut_bits("base+-nothing"), None);
         // C3V9: `now` and the ports of vodka 0.9.
         assert_eq!((CUTS_V9 & CUTS_BV, CUTS_V9.count_ones()), (0, 8));
         assert_eq!(cut_bits("now"), Some(CUTS_DEFAULT));
-        assert_eq!(cut_bits("now+-v9"), cut_bits("base+bv"));
+        assert_eq!(cut_bits("now+-v9"), cut_bits("base+bv+-opus"));
         assert_eq!(cut_bits("now+v9"), Some(CUTS_DEFAULT | CUT_SURPLUS));
         assert_eq!(cut_bits("now+v9+-warm"), Some((CUTS_DEFAULT | CUTS_V9) & !CUT_WARM));
         assert_eq!(cut_bits("now+-pace"), Some(CUTS_DEFAULT & !CUT_PACE));

@@ -87,7 +87,8 @@ pub(crate) fn class(pool: Pool) -> Class {
         | Pool::ReadBack
         | Pool::Diagnostics
         | Pool::AliasPool
-        | Pool::Dlss5 => Class::Required, // CGBJ C3DLSS5: Dlss5
+        | Pool::Dlss5 // CGBJ C3DLSS5: Dlss5
+        | Pool::Reconstruction => Class::Required, // CGBJ C3RR: Reconstruction
     }
 }
 

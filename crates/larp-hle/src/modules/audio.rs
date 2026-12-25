@@ -460,53 +460,40 @@ impl Xma {
     }
 }
 
-/// `m`'s guard for a command of the title's; a diagnostics build keeps the
-/// longest wait for one (the report's line).
+/// `m`'s guard for a command of the title's; the longest wait for one is
+/// kept (the line `c3ch3 sound`).
 fn lock_for_command<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    #[cfg(feature = "diagnostics")]
     let at = Instant::now();
     let guard = lock(m);
-    #[cfg(feature = "diagnostics")]
     count::WAIT_US.fetch_max(at.elapsed().as_micros() as u64, Ordering::Relaxed);
     guard
 }
 
-/// Counts for the diagnostics report's line.
-#[cfg(feature = "diagnostics")]
-mod count {
-    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+/// What the decoder's rings went through since the last line (CGBJ C3CH3:
+/// in every build; `crate::ch3fix` writes them).
+pub(crate) struct Counts {
+    pub(crate) reads: u64,
+    pub(crate) wait_us: u64,
+    pub(crate) pass_us: u64,
+    pub(crate) rest_us: u64,
+}
 
-    pub(super) static ENABLES: AtomicU64 = AtomicU64::new(0);
-    pub(super) static DISABLES: AtomicU64 = AtomicU64::new(0);
+pub(crate) fn counts() -> Counts {
+    let [reads, wait_us, pass_us, rest_us] = [&count::READS, &count::WAIT_US, &count::PASS_US, &count::REST_US]
+        .map(|n| n.swap(0, Ordering::Relaxed));
+    Counts { reads, wait_us, pass_us, rest_us }
+}
+
+mod count {
+    use std::sync::atomic::AtomicU64;
+
     pub(super) static READS: AtomicU64 = AtomicU64::new(0);
-    /// Read commands that left a ring empty while its context had input.
-    pub(super) static DRAINED: AtomicU64 = AtomicU64::new(0);
     /// The longest wait of a command for a context's lock.
     pub(super) static WAIT_US: AtomicU64 = AtomicU64::new(0);
     /// The decoder's longest pass, and its longest rest between two passes
     /// after one that found contexts enabled.
     pub(super) static PASS_US: AtomicU64 = AtomicU64::new(0);
     pub(super) static REST_US: AtomicU64 = AtomicU64::new(0);
-    /// Contexts enabled at the decoder's last pass.
-    pub(super) static ACTIVE: AtomicU64 = AtomicU64::new(0);
-
-    /// The report's line (`larp_gpu::on_report`); none while no context is
-    /// enabled and no command came.
-    pub(super) fn report() {
-        let [enables, disables, reads, drained, wait, pass, rest] =
-            [&ENABLES, &DISABLES, &READS, &DRAINED, &WAIT_US, &PASS_US, &REST_US].map(|n| n.swap(0, Relaxed));
-        let active = ACTIVE.load(Relaxed);
-        if active + enables + disables + reads == 0 {
-            return;
-        }
-        tracing::debug!(
-            "XMA since the last line: {active} contexts enabled at the decoder's last pass; the title's commands: \
-             {enables} enables, {disables} disables, {reads} reads, the longest wait of one for a context's lock \
-             {wait} us; {drained} reads left a ring empty whose context had input (the title took all that was \
-             decoded); the decoder's longest pass {pass} us, its longest rest between passes with contexts enabled \
-             {rest} us (2000 asked)"
-        );
-    }
 }
 
 /// Written only when the context arrays are allocated or released.
@@ -587,8 +574,6 @@ impl Xma {
         *lock(&slot.ring) = Taken::default();
         self.mark(index, true);
         drop(voice);
-        #[cfg(feature = "diagnostics")]
-        count::ENABLES.fetch_add(1, Ordering::Relaxed);
         wake_decoder();
     }
 
@@ -602,8 +587,6 @@ impl Xma {
             self.mark(index, false);
             (voice.take(), *lock(&slot.ring))
         };
-        #[cfg(feature = "diagnostics")]
-        count::DISABLES.fetch_add(1, Ordering::Relaxed);
         let Some(mut voice) = voice else {
             return;
         };
@@ -662,14 +645,7 @@ impl Xma {
         taken.blocks += blocks as usize;
         taken.takes += 1;
         taken.partial_takes += u32::from(blocks < size);
-        #[cfg(feature = "diagnostics")]
-        {
-            count::READS.fetch_add(1, Ordering::Relaxed);
-            // Empty (writable, and the write block at the read block) before the input ran out.
-            if context.field(1, 31, 1) == 1 && context.field(0, 27, 5) == read && context.field(2, 31, 1) == 0 {
-                count::DRAINED.fetch_add(1, Ordering::Relaxed);
-            }
-        }
+        count::READS.fetch_add(1, Ordering::Relaxed);
         drop(taken);
         wake_decoder();
     }
@@ -705,11 +681,7 @@ impl Xma {
         if took.as_millis() >= 4 {
             tracing::debug!(active, ms = took.as_millis(), "XMA decoding: a slow pass");
         }
-        #[cfg(feature = "diagnostics")]
-        {
-            count::PASS_US.fetch_max(took.as_micros() as u64, Ordering::Relaxed);
-            count::ACTIVE.store(u64::from(active), Ordering::Relaxed);
-        }
+        count::PASS_US.fetch_max(took.as_micros() as u64, Ordering::Relaxed);
         active
     }
 }
@@ -952,6 +924,27 @@ fn decode(context: Context, voice: &mut Voice) -> bool {
     true
 }
 
+/// CGBJ C3CH3: the decoding thread goes before every other, like the
+/// title's mixer that takes its samples (time-critical). On the console
+/// the decoder is a chip and waits for no thread; at normal priority this
+/// one waited behind the 17 threads the cut `side` raises, and a ring that
+/// runs out is a gap in the sound. It works a few percent of one core.
+/// `LARP_XMA_FIRST=0`: normal.
+fn decode_first() {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
+    if std::env::var("LARP_XMA_FIRST").is_ok_and(|v| v.trim() == "0") {
+        tracing::info!("XMA decoder: at normal priority (LARP_XMA_FIRST=0)");
+        return;
+    }
+    // SAFETY: the calling thread's own priority.
+    let raised = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) } != 0;
+    if raised {
+        tracing::info!("XMA decoder: time-critical, like the title's mixer (LARP_XMA_FIRST=0: normal)");
+    } else {
+        tracing::warn!("XMA decoder: its priority could not be raised: {}", std::io::Error::last_os_error());
+    }
+}
+
 /// Starts the decoding thread on the first enabled voice, and has it fill
 /// rings now: a voice just enabled or read from.
 fn wake_decoder() {
@@ -961,19 +954,16 @@ fn wake_decoder() {
             std::thread::Builder::new()
                 .name("larp XMA decoder".into())
                 .spawn(|| {
-                    #[cfg(feature = "diagnostics")]
-                    larp_gpu::on_report(count::report);
+                    decode_first();
                     let mut busy = Vec::new();
                     loop {
                         // CGBJ C3DROPIT: a fading voice decodes to denormal floats (the cut `denorm`).
                         larp_gpu::threadset::float_mode(larp_gpu::threadset::FTZ_DAZ);
-                        let _active = xma().pump(&mut busy);
-                        #[cfg(feature = "diagnostics")]
+                        let active = xma().pump(&mut busy);
                         let rested = Instant::now();
                         // A 256-byte output block lasts 2.7 ms at 48 kHz mono.
                         std::thread::park_timeout(std::time::Duration::from_millis(2));
-                        #[cfg(feature = "diagnostics")]
-                        if _active > 0 {
+                        if active > 0 {
                             count::REST_US.fetch_max(rested.elapsed().as_micros() as u64, Ordering::Relaxed);
                         }
                     }

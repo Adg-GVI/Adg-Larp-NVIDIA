@@ -21,6 +21,7 @@ larp-gpu = { path = "crates/larp-gpu" }
 larp-shader = { path = "crates/larp-shader" }
 larp-controls = { path = "crates/larp-controls" }
 larp-fpv = { path = "crates/larp-fpv" }
+larp-spotify = { path = "crates/larp-spotify" }
 larp-formats = { path = "crates/larp-formats" }
 larp-pipeline = { path = "crates/larp-pipeline" }
 larp-game = { path = "crates/larp-game" }

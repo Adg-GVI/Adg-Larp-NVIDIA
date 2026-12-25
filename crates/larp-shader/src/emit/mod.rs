@@ -121,6 +121,7 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use sampler::StaticSampler;
 pub use lower::{host_uses_wave32, set_host_max_wave};
+pub use lower::rr_raw::PROGRAMS as RR_RAW; // CGBJ C3RAW
 pub use rect::rect_list_gs;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_SHIFTS, SLOT_STRIDES,
@@ -345,6 +346,12 @@ pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
 /// (`lower::with_quad_mask`). Programs of other stages translate as by [`translate`].
 pub fn translate_quad_masked(container: &[u8]) -> Result<HostShader, ShaderError> {
     lower::with_quad_mask(|| translate(container))
+}
+
+/// CGBJ C3RAW: [`translate`] of one of the title's reflection ray programs ([`RR_RAW`]) as DLSS Ray
+/// Reconstruction wants its rays (`lower::rr_raw`), with the bindings its own translation has.
+pub fn translate_rr_raw(container: &[u8]) -> Result<HostShader, ShaderError> {
+    lower::rr_raw::with_raw(|| translate(container))
 }
 
 /// The pixel stage of the quad mask variant of a pipeline that has none (depth or

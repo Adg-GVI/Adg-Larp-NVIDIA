@@ -99,10 +99,12 @@ pub(crate) enum Pool {
     AliasPool,
     /// CGBJ C3DLSS5: DLSS 5's own textures (`crate::dlss5`).
     Dlss5,
+    /// CGBJ C3RR: DLSS Ray Reconstruction's guides (`crate::rrdecode`, `crate::rrhit`).
+    Reconstruction,
 }
 
 /// Every pool, in [`Pool`]'s order.
-pub(crate) const POOLS: [Pool; 14] = [
+pub(crate) const POOLS: [Pool; 15] = [
     Pool::Streamed,
     Pool::Textures,
     Pool::Copies,
@@ -117,6 +119,7 @@ pub(crate) const POOLS: [Pool; 14] = [
     Pool::Diagnostics,
     Pool::AliasPool,
     Pool::Dlss5, // CGBJ C3DLSS5
+    Pool::Reconstruction, // CGBJ C3RR
 ];
 const N: usize = POOLS.len();
 
@@ -138,6 +141,7 @@ impl Pool {
             Pool::Diagnostics => "diagnostics",
             Pool::AliasPool => "alias pool, shared",
             Pool::Dlss5 => "DLSS 5", // CGBJ C3DLSS5
+            Pool::Reconstruction => "ray reconstruction", // CGBJ C3RR
         }
     }
 }

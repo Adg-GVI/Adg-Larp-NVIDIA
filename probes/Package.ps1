@@ -52,7 +52,7 @@ Copy-Item (Join-Path $Agility 'build\native\bin\x64\D3D12Core.dll') "$dir\D3D12"
 Copy-Item (Join-Path $Agility 'LICENSE.txt') "$dir\licenses\Microsoft-DirectX-Agility-SDK-LICENSE.txt"
 $bin = Join-Path $Streamline 'bin\x64'
 foreach ($f in 'sl.interposer.dll', 'sl.common.dll', 'sl.dlss_g.dll', 'sl.reflex.dll', 'sl.pcl.dll',
-                'nvngx_dlssg.dll', 'nvngx_dlss.dll') {
+                'nvngx_dlssg.dll', 'nvngx_dlss.dll', 'nvngx_dlssd.dll') {
   Copy-Item (Join-Path $bin $f) "$dir\streamline"
 }
 Copy-Item (Join-Path $Streamline 'license.txt') "$dir\licenses\NVIDIA-Streamline-LICENSE.txt"

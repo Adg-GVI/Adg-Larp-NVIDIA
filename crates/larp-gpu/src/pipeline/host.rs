@@ -728,6 +728,8 @@ pub(crate) struct HostPipeline {
     /// (`crate::draw`'s `program_mark`), made at the first and kept.
     #[cfg_attr(feature = "diagnostics", allow(dead_code))]
     pub(crate) marks: [std::sync::OnceLock<crate::host::Mark>; crate::draw::MARK_KINDS.len()],
+    /// CGBJ C3RAW: a program of the title's reflections, for raw ones (`crate::rrraw`).
+    pub(crate) raw: Option<crate::rrraw::Part>,
 }
 
 /// CGBJ C3V9 (vodka 0.9, 42d8d12, GPL-3.0-or-later): a pipeline's first `SetPipelineState` ends before another thread
@@ -1084,6 +1086,7 @@ impl HostPipeline {
                 first_bind: Default::default(),
                 card_name: std::sync::OnceLock::new(),
                 marks: Default::default(),
+                raw: shaders.iter().find_map(|s| crate::rrraw::part(s.stage, &s.hash)),
             });
         }
         let Some(g) = g else {
@@ -1148,6 +1151,7 @@ impl HostPipeline {
                 first_bind: Default::default(),
                 card_name: std::sync::OnceLock::new(),
                 marks: Default::default(),
+                raw: shaders.iter().find_map(|s| crate::rrraw::part(s.stage, &s.hash)),
             });
         }
 
@@ -1277,6 +1281,7 @@ impl HostPipeline {
             first_bind: Default::default(),
             card_name: std::sync::OnceLock::new(),
             marks: Default::default(),
+            raw: shaders.iter().find_map(|s| crate::rrraw::part(s.stage, &s.hash)),
             state: {
                 let (d, r, b) = (&g.depth, &g.rasterizer, &g.blend.RenderTarget[0]);
                 let face = |f: &D3D12_DEPTH_STENCILOP_DESC| {

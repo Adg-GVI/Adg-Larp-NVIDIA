@@ -280,6 +280,55 @@ fn shown_pick(s: &State, o: usize) -> (Pick, bool) {
     }
 }
 
+/// CGBJ C3XEFG (the user, 2026-12-25: "with XeSS chosen, the menu shows just off and 2x"): the frame generator the
+/// menu shows (picked and waiting, else the file's; the environment's over both) and the most pictures it makes to
+/// each of the title's frames on this card, where that is known.
+fn generator_most(s: &State) -> Option<(&'static str, u32)> {
+    let o = s.opts.iter().position(|o| o.def.target == Target::FrameGenerator)?;
+    let opt = &s.opts[o];
+    let value = opt.env.as_ref().map(|(_, v)| *v).or_else(|| shown_pick(s, o).0.map(|i| opt.def.choices[i].value));
+    let which = value.map(|v| v as u32);
+    #[cfg(test)]
+    if let Some(found) = tests::GENERATORS.get(which.unwrap_or(0) as usize) {
+        return *found;
+    }
+    larp_gpu::dlssfg::most_of(which)
+}
+
+/// CGBJ C3XEFG: how many of option `o`'s values the menu offers, from its first: all, but of the frame generation only
+/// those the generator makes.
+fn offered(s: &State, o: usize) -> usize {
+    let def = s.opts[o].def;
+    match generator_most(s).filter(|_| def.target == Target::FrameGeneration) {
+        Some((_, most)) => def.choices.iter().take_while(|c| c.value <= f64::from(most)).count(),
+        None => def.choices.len(),
+    }
+}
+
+/// CGBJ C3XEFG: `pick` of option `o` as this run takes it: one past what is offered ([`offered`]; the file keeps it, for
+/// a generator that makes it) is the last one offered.
+fn within(s: &State, o: usize, pick: Pick) -> Pick {
+    pick.map(|i| i.min(offered(s, o).saturating_sub(1)))
+}
+
+/// What the row of option `o` says of its value, the one being chosen (`edit`) or the one shown; and whether it waits.
+fn value_text(s: &State, o: usize, edit: Option<usize>) -> (String, bool) {
+    let opt = &s.opts[o];
+    if let Some(e) = edit {
+        return (format!("< {} >", opt.text(pick(e))), false);
+    }
+    // (C3MENU2) A value waiting for Apply is marked *.
+    let (shown, waiting) = shown_pick(s, o);
+    let taken = within(s, o, shown);
+    let mut text = opt.text(taken);
+    if taken != shown
+        && let Some((name, _)) = generator_most(s)
+    {
+        text.push_str(&format!(" ({name}'s most)"));
+    }
+    (if waiting { format!("* {text}") } else { text }, waiting)
+}
+
 /// (ours, C3MENU2) Apply: every value waiting is written and given to the title as [`change`]
 /// does, the Mods page's lines written. What happened, for the note.
 fn apply(s: &mut State) -> String {
@@ -464,7 +513,7 @@ fn act_on(s: &mut State, act: u32) {
     let Some(&o) = list.get(at) else { return };
     s.menu.note = None;
     if let Some(e) = s.menu.edit {
-        let n = s.opts[o].def.choices.len() + 1;
+        let n = offered(s, o) + 1;
         if act & (UP | LEFT) != 0 {
             s.menu.edit = Some((e + n - 1) % n);
         } else if act & (DOWN | RIGHT) != 0 {
@@ -508,7 +557,7 @@ fn act_on(s: &mut State, act: u32) {
                     "Fixed by {var} in the environment: not changed here."
                 ))
             }
-            None => s.menu.edit = Some(index(shown_pick(s, o).0)),
+            None => s.menu.edit = Some(index(within(s, o, shown_pick(s, o).0))),
         }
     }
     keep_in_view(s);
@@ -971,19 +1020,8 @@ fn show(s: &State) {
                 spans.push(span(VALUE_AT, text.clone(), Tone::Fixed));
                 spans.push(span(WHEN_AT, "environment", Tone::Fixed));
             }
-            (None, Some(e)) => {
-                spans.push(span(
-                    VALUE_AT,
-                    format!("< {} >", opt.text(pick(e))),
-                    Tone::Value,
-                ));
-                let (w, t) = when_text(opt.when(s.live));
-                spans.push(span(WHEN_AT, w, t));
-            }
-            (None, None) => {
-                // (C3MENU2) A value waiting for Apply is marked *.
-                let (shown, waiting) = shown_pick(s, o);
-                let text = if waiting { format!("* {}", opt.text(shown)) } else { opt.text(shown) };
+            (None, edit) => {
+                let (text, waiting) = value_text(s, o, edit);
                 spans.push(span(VALUE_AT, text, if waiting { Tone::Later } else { Tone::Value }));
                 let (w, t) = when_text(opt.when(s.live));
                 spans.push(span(WHEN_AT, w, t));
@@ -1073,6 +1111,29 @@ fn show(s: &State) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The generators by their number (0: the default), as the menu's tests have them: DLSS, FSR, XeSS on a card not
+    /// Intel's.
+    pub(super) static GENERATORS: [Option<(&str, u32)>; 4] =
+        [Some(("DLSS", 3)), Some(("DLSS", 3)), Some(("FSR", 1)), Some(("XeSS", 1))];
+
+    /// What the row of the option with this key says of its value, chosen from or not.
+    pub(crate) fn row_of(key: &str) -> String {
+        let guard = state();
+        let s = guard.as_ref().unwrap();
+        let o = s.opts.iter().position(|o| o.def.key == key).unwrap();
+        let list = on_page(s, s.menu.page);
+        let selected = list.get(s.menu.cursor[s.menu.page]) == Some(&o);
+        value_text(s, o, s.menu.edit.filter(|_| selected)).0
+    }
+
+    /// The cursor onto the option with this key, on the page shown.
+    pub(crate) fn go_to(key: &str) {
+        let mut guard = state();
+        let s = guard.as_mut().unwrap();
+        let page = s.menu.page;
+        s.menu.cursor[page] = on_page(s, page).iter().position(|&o| s.opts[o].def.key == key).unwrap();
+    }
 
     #[test]
     fn the_start_menu_opens_once_the_pipeline_hold_lets_go() {

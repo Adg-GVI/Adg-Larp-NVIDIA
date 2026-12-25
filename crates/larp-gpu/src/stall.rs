@@ -259,6 +259,37 @@ fn after_s() -> u64 {
     *S.get_or_init(|| std::env::var("LARP_STALL_S").ok().and_then(|v| v.parse().ok()).unwrap_or(20))
 }
 
+/// CGBJ C3CH3: this thread's sleep of a tenth of a second from which on the
+/// whole process counts as having stood still.
+const STOOD: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// CGBJ C3CH3: what is said when this thread's sleep of a tenth of a second
+/// took `slept`: nothing below [`STOOD`]; else for how long, and what the
+/// PC's processors did meanwhile (`crate::sixty::system_times` before and
+/// after). Twice a play stood still for 18.5 s (2026-12-13 23:02,
+/// 2026-12-24 17:02) with nothing said by us: no thread of ours ran, this one
+/// included. Both times Windows' log `Microsoft-Windows-Kernel-CPU-Starvation`
+/// had its processors held in the kernel for as long: the PC stood still, not
+/// the game alone (docs/topics/chapter3-play.md).
+fn stood(slept: std::time::Duration, before: Option<[u64; 3]>, after: Option<[u64; 3]>) -> Option<String> {
+    if slept < STOOD {
+        return None;
+    }
+    let s = slept.as_secs_f64();
+    let shares = before.zip(after).map(|(b, a)| {
+        let [idle, kernel, user] = [0, 1, 2].map(|i| a[i].saturating_sub(b[i]) as f64);
+        let all = (kernel + user).max(1.0);
+        [idle, (kernel - idle).max(0.0), user].map(|n| 100.0 * n / all)
+    });
+    let did = shares.map_or("what the PC's processors did meanwhile is not known".into(), |[idle, kernel, user]| {
+        format!("the PC's processors meanwhile: {idle:.0} % idle, {kernel:.0} % in the kernel, {user:.0} % in programs")
+    });
+    Some(format!(
+        "stood still: no thread of this process ran for {s:.1} s (the watch's sleep of 0.1 s took that long); {did}. A stop \
+         of the whole PC is in Windows' log Microsoft-Windows-Kernel-CPU-Starvation/Operational at this minute"
+    ))
+}
+
 /// Starts the thread that watches for stalls, once.
 pub(crate) fn start() {
     static ONCE: std::sync::Once = std::sync::Once::new();
@@ -277,7 +308,14 @@ pub(crate) fn start() {
             let mut made_at = pipelines_made();
             let mut long = LongFrame::new(frame);
             loop {
+                let (asleep, times) = (std::time::Instant::now(), crate::sixty::system_times());
                 std::thread::sleep(std::time::Duration::from_millis(100));
+                let slept = asleep.elapsed();
+                if slept >= STOOD
+                    && let Some(text) = stood(slept, times, crate::sixty::system_times())
+                {
+                    tracing::warn!("{text}");
+                }
                 COARSE.store(now_ms(), Relaxed);
                 crate::host::tick();
                 let now = crate::frame::current();
@@ -663,7 +701,21 @@ fn say_at(why: &str, warn: bool) {
 /// CGBJ C3ERRORS round 9: when a long world frame is said.
 #[cfg(test)]
 mod long_frame_tests {
-    use super::{LONG_SAID, long_due, stacks_due};
+    use super::{LONG_SAID, long_due, stacks_due, stood};
+
+    /// CGBJ C3CH3: a sleep of 18.5 s is said with the processors' shares, a slow one of a loaded PC is not.
+    #[test]
+    fn a_process_that_stood_still_is_said_with_what_the_pc_did() {
+        use std::time::Duration;
+        let before = Some([1_000, 5_000, 2_000]);
+        assert_eq!(stood(Duration::from_millis(1900), before, before), None);
+        // 100 ns over the processors: 10 idle, 80 in the kernel besides, 10 in programs.
+        let said = stood(Duration::from_millis(18_500), before, Some([1_010, 5_090, 2_010])).unwrap();
+        assert!(said.contains("18.5 s") && said.contains("10 % idle, 80 % in the kernel, 10 % in programs"), "{said}");
+        assert!(stood(Duration::from_secs(3), None, before).unwrap().contains("not known"));
+        // (No time passed by the PC's own count.)
+        assert!(stood(Duration::from_secs(3), before, before).unwrap().contains("0 % idle, 0 % in the kernel"));
+    }
 
     #[test]
     fn stacks_are_said_for_the_first_frames_then_spaced_over_the_run() {

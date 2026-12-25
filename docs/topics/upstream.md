@@ -57,6 +57,10 @@ from elsewhere name the commit and its author.
   build this tree merges from.
 - **XCL** (ivall/xcl, GPL-2.0-only) was read for how the same title behaves under another layer;
   no code of it is here.
+- **DLSS Ray Reconstruction** ([ray-reconstruction.md](ray-reconstruction.md)): larp-more-better's code, DropIt's
+  hold, and by larp-more-better's own notes rickestrickster/larp v1.3.0-rr-release before them (GPL-3.0-or-later).
+- **Raw reflections** under it: Beer's, as larp-more-better 0.8.1 has them (on CuddlyBlanket's larp-frontier; GPL-3.0-or-later):
+  the places in the title, the programs' edits, the weighting, the distances, the water and glass guides.
 - Z-ROX (`mods/zrox/`): its own README and attribution headers ([zrox.md](zrox.md)).
 - Changes were made with Claude Code.
 

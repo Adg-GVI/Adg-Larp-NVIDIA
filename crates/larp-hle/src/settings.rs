@@ -88,7 +88,7 @@ impl Opt {
             When::Now | When::Reset if !live && self.def.target.in_block() => {
                 When::Start("no hook of the condition of the settings manager's update")
             }
-            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) && !larp_gpu::dlss::live() => {
+            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale | Target::Reflections) && !larp_gpu::dlss::live() => {
                 When::Start("neither DLSS nor FSR is there, or no hook of the title's frame reset")
             }
             w => w,
@@ -184,6 +184,14 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
         .map(Some)
 }
 
+/// CGBJ C3CH3: `value` as a number for an option that is a fraction of the title's block, whether or not the menu offers
+/// it: above 0 and at most four times the most it offers.
+fn beyond(s: &Setting, value: &str) -> Option<f64> {
+    let most = s.choices.iter().map(|c| c.value).fold(0.0, f64::max);
+    let scale = matches!(s.target, Target::Field { kind: Kind::F32, .. });
+    value.parse::<f64>().ok().filter(|n| scale && *n > 0.0 && *n <= 4.0 * most)
+}
+
 /// The environment's value for `s`, if a variable fixes it.
 fn env(s: &Setting) -> Option<(String, f64)> {
     // CGBJ C3LMB: any option for one run, by the file's own key: `LARP_SET=lod_scale=1.5;ui=...`
@@ -194,6 +202,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
     if let Some(text) = listed {
         if let Some(Some(i)) = parse(s, &text) {
             return Some((text, s.choices[i].value));
+        }
+        // CGBJ C3CH3: a scale the menu does not offer, to load the title past its own limits in a run.
+        if let Some(n) = beyond(s, &text) {
+            tracing::info!("settings: LARP_SET {}={n}, a value the menu does not offer", s.key);
+            return Some((text, n));
         }
         tracing::warn!("settings: LARP_SET {}={text} is not a value this option takes, not used", s.key);
     }
@@ -218,7 +231,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "0" if s.target == Target::Upscaler => Some(0.0),
             "1" => Some(1.0),
             "2" => Some(2.0),
-            "3" if s.target == Target::FrameGenerator => Some(3.0), // CGBJ C3XEFG
+            "3" => Some(3.0), // CGBJ C3XEFG, C3RR
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
         // A strength from 0 to 1, or off.
@@ -250,6 +263,12 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         },
         // CGBJ C3NORT: off or on, or 0 and 1.
         Target::RayTracing => match text.trim() {
+            "0" => Some(0.0),
+            "1" => Some(1.0),
+            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
+        },
+        // CGBJ C3RAW: raw or filtered, or 1 and 0.
+        Target::Reflections => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
@@ -314,6 +333,7 @@ fn ours(target: Target, value: Option<f64>) {
         }
         Target::Upscaler => larp_gpu::dlss::ask_upscaler(value.map(|v| v as u32)),
         Target::UpscalerScale => larp_gpu::dlss::ask_scale(value),
+        Target::Reflections => larp_gpu::rrraw::ask(value.is_none_or(|v| v != 0.0)), // CGBJ C3RAW
         Target::Sharpening => larp_gpu::sharpen::ask(value.unwrap_or(0.0)),
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
@@ -410,6 +430,7 @@ fn ours_status(target: Target) -> String {
         Target::Reflex => larp_gpu::reflex::status(),
         Target::FrameGeneration => larp_gpu::dlssfg::status(),
         Target::Upscaler | Target::UpscalerScale => larp_gpu::dlss::status(),
+        Target::Reflections => larp_gpu::rrraw::option_status(), // CGBJ C3RAW
         Target::Sharpening => larp_gpu::sharpen::status(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
@@ -788,6 +809,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::Hdr // CGBJ C3HDR
             | Target::Console // CGBJ C3CONSOLE
             | Target::RayTracing // CGBJ C3NORT
+            | Target::Reflections // CGBJ C3RAW
             | Target::Dlss5(_) => None, // CGBJ C3DLSS5: Dlss5; C3DISPLAY
         }
     }
@@ -820,6 +842,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::Hdr // CGBJ C3HDR
             | Target::Console // CGBJ C3CONSOLE
             | Target::RayTracing // CGBJ C3NORT
+            | Target::Reflections // CGBJ C3RAW
             | Target::Dlss5(_) => {} // CGBJ C3DLSS5: Dlss5; C3DISPLAY
         }
     }
@@ -869,6 +892,9 @@ pub unsafe fn applying(block: *mut u8) {
     }
     // CGBJ C3LMB: what is held each frame after this apply (`crate::lmb::frame`).
     crate::lmb::applied(s.opts.iter().find(|o| o.def.key == "lod_scale").and_then(Opt::written));
+    // CGBJ C3RR: at `ultra` the title draws its reflections at the render's own size.
+    let light = s.opts.iter().find(|o| o.def.key == "global_illumination_quality");
+    larp_gpu::rr::reflections_full(light.and_then(|o| o.written().or(o.title)).is_some_and(|v| v >= 3.0));
     // SAFETY: the caller's block, writable.
     unsafe { ui_layout(block, first) };
     // SAFETY: the caller's block, writable.
@@ -1155,5 +1181,16 @@ mod tests {
             assert_eq!(parse(lamps, text), Some(Some(i)), "{text}");
         }
         assert_eq!((parse(lamps, "default"), parse(lamps, "off")), (Some(None), None));
+    }
+
+    /// CGBJ C3CH3: a run may ask for an object distance the menu does not offer; other kinds of options take none.
+    #[test]
+    fn a_run_may_go_beyond_the_menus_scales() {
+        let of = |key: &str| SETTINGS.iter().find(|s| s.key == key).unwrap();
+        let distance = of("lod_scale");
+        assert_eq!((parse(distance, "4"), parse(distance, "8")), (Some(Some(6)), None));
+        let taken = ["8", "6.5", "16", "16.5", "0", "-1", "inf", "NaN", "far"].map(|v| beyond(distance, v));
+        assert_eq!(taken, [Some(8.0), Some(6.5), Some(16.0), None, None, None, None, None, None]);
+        assert_eq!(beyond(of("rt_local_shadows"), "1.5"), None);
     }
 }

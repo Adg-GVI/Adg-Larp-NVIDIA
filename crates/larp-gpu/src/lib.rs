@@ -87,6 +87,11 @@ pub mod tableslots;
 pub mod bvh;
 pub mod dlss;
 pub mod dlss5; // CGBJ C3DLSS5
+pub mod rr; // CGBJ C3RR
+mod gbuffer; // CGBJ C3RR
+mod rrdecode; // CGBJ C3RR
+mod rrhit; // CGBJ C3RR
+pub mod rrraw; // CGBJ C3RAW
 pub mod dlssfg;
 pub mod fgsettle; // CGBJ C3DLSS5 (C3LESSONS)
 pub mod ffx;

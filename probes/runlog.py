@@ -27,7 +27,7 @@
   python probes\\runlog.py windows <tag> [lead]        a bench whose cuts change every 5 s (Run-Bench -Cuts -Windows):
                                                        the states compared at the same places, with their error (C3READY)
   python probes\\runlog.py tail <tag> [--after S]        the longest frames: what they have above the median frame (C3LMB)
-  python probes\\runlog.py dropit <tag> [name]         the ports' lines (`c3dropit <name>:`, `c3bv <name>:`, `c3v9 <name>:`), medians per bench pass
+  python probes\\runlog.py dropit <tag> [name]         the ports' lines (`c3dropit <name>:`, `c3bv <name>:`, `c3v9 <name>:`, `c3ch3 <name>:`), medians per bench pass
   python probes\\runlog.py sixty-passes <tag>           a bench with one cuts state a pass (Run-Bench -Cuts):
                                                        per-segment deltas against pass 1's state, noise floor
   python probes\\runlog.py pacing <tag>                 a bench's present intervals per pass and phase: median,
@@ -3524,7 +3524,7 @@ def dropit(tag: str, only: str | None = None) -> str:
         if m:
             passes.append((t, int(m.group(1)), m.group(2)))
             continue
-        m = re.search(r"c3(?:dropit |bv |v9 )?([a-z]+): (.*)", msg)
+        m = re.search(r"c3(?:dropit |bv |v9 |ch3 )?([a-z]+): (.*)", msg)
         if not m or (only and m.group(1) != only):
             continue
         name, rest = m.group(1), m.group(2)

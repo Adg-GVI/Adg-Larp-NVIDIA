@@ -59,6 +59,14 @@ named on each line.
 - F9 opens its menu. `VICTORY_FPV=0` leaves it out of a run.
 - Ours: no black picture at a change into or out of first person (`VICTORY_FPV_FADE=1` leaves the title's in).
 
+**Spotify** ([spotify.md](docs/topics/spotify.md))
+- Your own Spotify in the game: the radio station WKTT plays it, with the song's cover, artist and title on the wheel, and the
+  phone has a Spotify app: the song and its controls, search, your library (Liked Songs, Discover Weekly, playlists, albums) and
+  the queue, with a controller or a keyboard. It needs Spotify Premium and a "Spotify Soloist API Key" of your own.
+- How to set it up, step by step: [Setting up Spotify](#setting-up-spotify).
+- `LARP_SPOTIFY=0` leaves it out of a run; `LARP_SPOTIFY_KEY` names another key file, `LARP_SPOTIFY_SOLOIST` another
+  `soloist.exe`.
+
 **Picture and display** ([display.md](docs/topics/display.md), [hdr.md](docs/topics/hdr.md))
 - True widescreen: the output takes the screen's shape (4296x1800 on 3440x1440) instead of a
   16:9 picture stretched over it.
@@ -70,12 +78,17 @@ named on each line.
   ([lamp-shadows.md](docs/topics/lamp-shadows.md)).
 - Console profile: Series X (default) or Series S. Each console's back-buffer budget is sized to
   the output.
+- DLSS Ray Reconstruction (F10 > Picture > Upscaler > `dlss rr`; off by default; RTX cards): one NVIDIA model upscales the picture and
+  cleans its ray-traced reflections and light. Where it cannot run, plain DLSS does. It gets the reflections, water and glass as their
+  rays found them, at the picture's full render size (Reflections (DLSS RR) > `raw`, the default there), or after the game's own
+  smoothing (`filtered`). It shows indoors, in glass, tiles and chrome; `raw` costs about 0.5 ms more of an RTX 5090's time. After
+  larp-more-better, with Beer's raw reflections, and DropItLikeItsHot ([ray-reconstruction.md](docs/topics/ray-reconstruction.md)).
 - DLSS 5 through NGX (off by default; needs an RTX 50 card, DLSS as the upscaler and NVIDIA's runtime, which you add). It works on the
   finished, tone-mapped picture before the game's interface, for 3.3 ms of the card's time at 3440x1440 on an RTX 5090. With HDR10 it
   is tested on the card only, not in the game.
 - Frame generation switches on only once frames are steady.
-- Frame generation by DLSS, FSR or Intel XeSS (F10 > Picture > Frame generator; XeSS makes 2x on
-  cards not Intel's).
+- Frame generation by DLSS, FSR or Intel XeSS (F10 > Picture > Frame generator). XeSS makes 2x at most on cards not Intel's, and
+  FSR 2x on any: with one of them chosen the menu offers only off and 2x.
 - The picture is held to the card's even beat on a present queue of its own: frames change on
   screen at an even pace.
 - Placed views' junk words zeroed, so view shapes stop growing.
@@ -145,6 +158,11 @@ named on each line.
   - larp's own console window no longer holds frames for 0.3-0.6 s or catches the mouse: where Windows counts it as larp's (a double click
     on Windows 10) the game runs in a process of its own beside it, and a start from a terminal no longer hands the front back to it;
   - with XeSS, making its swap chain no longer costs a long frame (about 0.7 s) as the world starts: it is made behind the loading picture.
+- Crowded places and long play ([chapter3-play.md](docs/topics/chapter3-play.md)):
+  - two crashes of the game's own are fixed: it wrote past the end of its pool of instance data (20,000 entries, now 40,000) and of its
+    list of all that a frame draws (47,500, now 64,000), and both now have an end;
+  - crackling sound: the game keeps 21 ms of sound ready, and one slow mix emptied it. Now it keeps 43 ms: no gap in seven test runs,
+    where the game's own size would have had 51 in 2.5 minutes of one of them. The sound comes 21 ms later.
 - Errors fixed from their causes (runs read for every WARN and ERROR):
   - presents wait for the title's CPU gate;
   - frame generation is kept fed;
@@ -173,7 +191,9 @@ named on each line.
   `LARP_INFLATE_CACHE_MB`, `LARP_HEAP=system`, `LARP_HEAP_KEEP=0`, `LARP_VIGNETTE`, `LARP_AIM_VIGNETTE=1`, `LARP_TLS_ELIDE=0`,
   `LARP_D16_BIAS=0`, `LARP_CUBE_ARRAYS=0`, `LARP_ROUNDED_POINTS=0`, `LARP_BOUNDED_SCALAR_READS=0`,
   `LARP_HAIR_TILE_SHADOWS=off`, `LARP_WATER_DISTURBER_ORDER=0`, `LARP_D3D_BACKGROUND=0`,
-  `LARP_SET=<option>=<value>,...` (options of `settings.ini` for one run).
+  `LARP_SET=<option>=<value>,...` (options of `settings.ini` for one run; a scale may go beyond the menu's values, up to four
+  times the most), `LARP_INSTANCE_POOL=0`, `LARP_DRAWN_LIST=0`, `LARP_SOUND_RING=0`, `LARP_MIX_OWN=0`, `LARP_XMA_FIRST=0` (the
+  title's own sizes and ways again: [chapter3-play.md](docs/topics/chapter3-play.md)).
 
 **The F10 menu** ([core3-additions.md](docs/topics/core3-additions.md) "Mod menu")
 - Changes wait for Apply, Apply and restart, or Discard. The menu opens at the start screen.
@@ -248,7 +268,8 @@ You need:
    - the cache folder (compiled pipelines, shaders and game data, about 17 GB after weeks of play).
 
    Cancel keeps the folder shown. The choice is saved in `larp-folders.ini` beside the exe;
-   `larp.exe setup` asks again.
+   `larp.exe setup` asks again. Then it asks which of the game's add-ons you own, and about Spotify
+   ([below](#setting-up-spotify); N and Enter for none).
 3. Once, Windows asks for administrator rights to write one setting into NVIDIA's driver profile
    for `larp.exe` (its shader heap). Allow it.
 4. The first start compiles every pipeline into the cache while the game waits at its menu, with a
@@ -269,6 +290,50 @@ In game:
 Optional, not in the package, with links in its `README.txt`:
 - DLSS 5's runtime, in a `dlss5\` folder beside the exe;
 - AMD's FSR runtime, in `fsr\` (for other cards).
+
+## Setting up Spotify
+
+Optional. It plays your own Spotify on the radio station WKTT and puts a Spotify app on the phone. You need Spotify Premium and a
+Spotify app (phone or PC) on the same network. No key and no part of Spotify comes with larp: you make the keys yourself, free, and larp
+fetches Spotify's own player from Spotify.
+
+`larp.exe` asks in its console window at the first start. If you said no then, or to do it again, open a console in its folder and run
+`.\larp.exe spotify`.
+
+**1. The key: the music**
+1. When it asks, type W and Enter. Spotify's page for developers opens (<https://developer.spotify.com/dashboard>). Sign in with your
+   Spotify account, make a **Spotify Soloist API Key** there, and copy it.
+2. Back in the console press Enter, paste the key (it is not shown as you paste) and press Enter. N and Enter instead: no Spotify, and
+   it does not ask again.
+   - Or put the key, alone on one line, into a file `spotify.key` beside `larp.exe` or in the data folder: it is then used without a question.
+3. larp fetches Soloist, Spotify's own player (10 MB), and gives it the key.
+4. Open Spotify on your phone or PC, press the devices button and pick **GTA VI**. If Windows' firewall asks about Soloist, allow
+   private networks. larp waits up to 3 minutes; Enter goes on without, and you can pick it later while the game runs.
+
+**2. The Client ID: search and your own playlists** (optional, asked once after that)
+1. On the same page choose **Create app**. Any name and description will do.
+2. As **Redirect URI** enter exactly `http://127.0.0.1:43117/callback`, press Add, agree to the terms and save.
+3. Copy the app's **Client ID** (32 letters and digits; not the secret), paste it into the console and press Enter.
+4. Your browser shows Spotify's page: say yes there.
+
+Without it the music, the radio and the app work, but the search finds only what is already in the game's library, and your playlists
+are missing. `.\larp.exe spotify --search` asks for it again.
+
+**In the game**
+- Tune a car's radio to WKTT, shown as "Spotify": the music starts, and it pauses when you leave the station. How loud it is follows the
+  game's music slider.
+- On the phone, the Spotify icon at the end of the home screen opens the app: song, search, library and queue. The tabs change with Tab or
+  Q (Y on a controller), R (X) opens the search, Esc (B) goes back.
+
+| If | Then |
+|---|---|
+| The app says "Connect your Spotify", or the station plays the game's own music | pick **GTA VI** in your Spotify app's list of devices |
+| Search finds only your library | `.\larp.exe spotify --search` |
+| A key was wrong, or you want another account's | `.\larp.exe spotify` (a `spotify.key` file, if you made one, comes first: change it before) |
+| You want no Spotify | N at the question, or `enabled = false` in `spotify\spotify.ini` in the data folder; `LARP_SPOTIFY=0` for one run |
+
+Your key goes only to Spotify's player and never into a log. The access for search is encrypted by Windows for your account. Both stay in
+your data folder: do not share that folder. More: [spotify.md](docs/topics/spotify.md).
 
 ## Building from source
 
@@ -317,6 +382,8 @@ tracing off) into `target\shader-replace-nort`, and builds the Z-ROX trainer int
 - **Villain-FPV** by Villain-GH (GPL-3.0-or-later): first person and driving
   (`crates/larp-fpv`). It holds work of 0xAuro, MonolithBI, jackonick, Stygia, reqlay (MIT) and PengVIn, all named in
   [its CREDITS.md](crates/larp-fpv/CREDITS.md).
+- **kyty-spotify-fm** by drkm9743: the idea of Spotify on the radio and the phone, and what to look for in the game
+  (`crates/larp-spotify`). No code of it is here.
 - **bandaid** by dasidk, **vodka** by skuza-oss and
   **larp-more-better**, with their contributors (GPL-3.0-or-later):
   sibling forks of larp whose frame time and picture work was ported here; each port names its source in the code.

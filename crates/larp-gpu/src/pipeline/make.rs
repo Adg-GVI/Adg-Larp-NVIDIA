@@ -135,6 +135,11 @@ impl Pending {
         }
     }
 
+    /// CGBJ C3RAW: the pipeline, once made; asks for nothing.
+    pub(crate) fn made(&self) -> Option<&HostPipeline> {
+        self.made.get()?.as_ref()
+    }
+
     /// What identifies it across runs ([`key_of`]).
     pub(crate) fn key(&self) -> &str {
         &self.key
@@ -1315,6 +1320,17 @@ fn queue(p: &Arc<Pending>) {
     if super::skipped_for_making(&p.shaders).is_none() && !p.shaders.is_empty() {
         start(p, QUEUED);
     }
+}
+
+/// CGBJ C3RAW: the pipeline of `shader`, a compute program of the title's reflections, in its
+/// second translation (`super::raw_shader`), queued for the workers: in no list of the title's
+/// creations, its blob beside the others'.
+pub(crate) fn raw_of(shader: &Shader) -> Arc<Pending> {
+    let mut p = Pending::new(vec![super::raw_shader(shader)], None);
+    p.key = blake3::hash(format!("{} raw reflections", p.key).as_bytes()).to_hex()[..32].to_owned();
+    let p = shared(p);
+    queue(&p);
+    p
 }
 
 /// At the title's creation of a pipeline: the one with its key, queued for

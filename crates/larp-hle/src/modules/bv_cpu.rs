@@ -155,7 +155,8 @@ pub(crate) fn start() {
     STARTED.call_once(|| {
         let lines: [(u64, fn()); 4] =
             [(CUT_XMA, xma_line), (CUT_REVERB, reverb_line), (CUT_SCRATCH, scratch_line), (CUT_OPUS, opus_line)];
-        for (_, line) in lines.into_iter().filter(|&(bit, _)| cut_asked(bit)) {
+        // CGBJ C3CH3: the Opus line in every run: its longest packet tells of a mixer held up, with the cut or without.
+        for (_, line) in lines.into_iter().filter(|&(bit, _)| bit == CUT_OPUS || cut_asked(bit)) {
             COUNTED.store(true, Relaxed);
             each_step(line);
         }

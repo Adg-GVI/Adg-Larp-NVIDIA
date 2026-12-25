@@ -162,7 +162,7 @@ they were the title's own tables, not draws ([card-memory.md](card-memory.md) "V
 
 ## Built from a profile
 
-`probes\Build.ps1 -Collect` builds an exe that counts what runs; one flight of it (now c3openpgo: suburbs-south and Key Lento, two
+`probes\Build.ps1 -Collect` builds an exe that counts what runs; one flight of it (now c3spotpgo: suburbs-south and Key Lento, two
 passes each), `-Merge`, and `-Fast` builds by `E:\CGBJ-deps\pgo\larp.profdata`, with link-time optimisation over everything, one
 codegen unit and x86-64-v3. Functions changed after the flight are built as without it: collect again after big changes.
 

@@ -160,6 +160,11 @@ pub fn set_ds4(ds4: bool) {
     }
 }
 
+/// Whether a pad's buttons are the DualShock 4's ([`set_ds4`]).
+pub fn ds4() -> bool {
+    DS4.load(Ordering::Relaxed)
+}
+
 /// Called once, at the title's first lookup of its icon movie.
 pub fn on_icons_asked(f: fn()) {
     let _ = ICONS_ASKED.set(f);

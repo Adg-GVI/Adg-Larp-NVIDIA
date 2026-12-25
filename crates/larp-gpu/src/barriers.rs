@@ -131,6 +131,8 @@ const LAYOUT_RESOLVE_DEST: u32 = 10;
 const LAYOUT_SHADING_RATE_SOURCE: u32 = 11;
 const LAYOUT_DIRECT_GENERIC_READ: u32 = 19;
 const LAYOUT_DISPLAYED: u32 = 31;
+/// `D3D12_TEXTURE_BARRIER_FLAG_DISCARD`.
+const FLAG_DISCARD: u32 = 1;
 
 /// The sync bits the title's sync mapping gives (`gctx_state_code_to_barrier_sync`
 /// 0x144E3A780; the title's global barrier ORs pending ones): ALL,
@@ -445,6 +447,24 @@ pub(crate) fn record_textures(list: &ID3D12GraphicsCommandList, barriers: &[Text
         Ok(list7) => record(&list7, &[], barriers),
         Err(e) => crate::host::fail(format_args!("a host list is no ID3D12GraphicsCommandList7 ({e})")),
     }
+}
+
+/// CGBJ C3RR: a copy of the layer's own recorded next into `list` waits for the compute work
+/// before it, and reads what that wrote (a texture's layout stays what it is).
+pub(crate) fn compute_to_copy(list: &HostList) {
+    const WAIT: Global =
+        Global { sync: [SYNC_COMPUTE_SHADING, SYNC_COPY], access: [ACCESS_UNORDERED_ACCESS, ACCESS_COPY_SOURCE] };
+    record(list.list.seven(), &[WAIT], &[]);
+}
+
+/// CGBJ C3RAW: a dispatch of the layer's own recorded next into `list` waits for the shader work
+/// before it, and reads and writes what that wrote through unordered access.
+pub(crate) fn before_compute(list: &HostList) {
+    const WAIT: Global = Global {
+        sync: [SYNC_ALL_SHADING, SYNC_COMPUTE_SHADING],
+        access: [ACCESS_UNORDERED_ACCESS, ACCESS_UNORDERED_ACCESS | ACCESS_SHADER_RESOURCE | ACCESS_CONSTANT_BUFFER],
+    };
+    record(list.list.seven(), &[WAIT], &[]);
 }
 
 /// The barriers that take the whole of a depth texture from the common
@@ -827,7 +847,14 @@ impl Read {
             return;
         }
         let depth_unordered = crate::resource::depth_and_unordered(resource);
-        let [before, after] = [0, 1].map(|i| side(r.layout[i], r.access[i], r.sync[i], depth_unordered));
+        let [before, mut after] = [0, 1].map(|i| side(r.layout[i], r.access[i], r.sync[i], depth_unordered));
+        // CGBJ C3RR: the title is done with a target Ray Reconstruction's guides are read from
+        // later in the frame (`crate::gbuffer`): left readable in place of in no layout, which
+        // keeps what it holds. The title's next entry leaves UNDEFINED, which any layout may be
+        // left as.
+        if after.0 == LAYOUT_UNDEFINED && before.0 != LAYOUT_UNDEFINED && r.flags & FLAG_DISCARD == 0 && crate::gbuffer::guides_read(r.resource) {
+            after = side(LAYOUT_SHADER_RESOURCE, ACCESS_SHADER_RESOURCE, SYNC_ALL_SHADING, false);
+        }
         let at = match self.copies.iter().position(|c| std::sync::Arc::ptr_eq(c, &copy)) {
             Some(at) => at,
             None => {

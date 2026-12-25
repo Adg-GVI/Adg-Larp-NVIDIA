@@ -838,7 +838,6 @@ impl Refusal {
         Refusal::Header,
     ];
 
-    #[cfg(feature = "diagnostics")]
     fn name(self) -> &'static str {
         match self {
             Refusal::VertexFormat => "vertex format",
@@ -1048,8 +1047,35 @@ fn put(m: &mut BTreeMap<u64, Structure>, at: u64, s: Structure) {
     }
 }
 
-/// Takes the structure mapped at `at` out.
-fn gone(m: &mut BTreeMap<u64, Structure>, at: u64) -> Option<Structure> {
+/// CGBJ C3CH3: why the newest structures of the title's have no record, by their names (a slot each, a later name takes
+/// it over): the reason, a second name (a copy's source) and when. For the line of [`placed`]: in the user's play of
+/// 2026-12-24 one structure's updates found no record from one moment on, and nothing said what had ended it.
+static LOST: [Mutex<(u64, &str, u64, Option<std::time::Instant>)>; 1024] = [const { Mutex::new((0, "", 0, None)) }; 1024];
+
+fn lost_slot(at: u64) -> std::sync::MutexGuard<'static, (u64, &'static str, u64, Option<std::time::Instant>)> {
+    LOST[(at >> 8) as usize % LOST.len()].lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The structure at `at` has no record from here on: `why`, and the other structure of a copy (0: none).
+fn lost(at: u64, why: &'static str, other: u64) {
+    *lost_slot(at) = (at, why, other, Some(std::time::Instant::now()));
+}
+
+/// What [`lost`] noted of `at` last, and of a copy's source.
+fn why_lost(at: u64) -> String {
+    let (name, why, other, when) = *lost_slot(at);
+    let Some(when) = when.filter(|_| name == at) else { return "not noted".into() };
+    let ago = when.elapsed().as_secs_f32();
+    if other == 0 {
+        return format!("{why} {ago:.2} s ago");
+    }
+    let (source, of_source, _, _) = *lost_slot(other);
+    format!("{why} {ago:.2} s ago, from {other:#x} ({})", if source == other { of_source } else { "not noted" })
+}
+
+/// Takes the structure mapped at `at` out; `why` is noted ([`lost`]).
+fn gone(m: &mut BTreeMap<u64, Structure>, at: u64, why: &'static str) -> Option<Structure> {
+    lost(at, why, 0);
     let old = m.remove(&at);
     if old.as_ref().is_some_and(|s| !s.top) {
         changed(at);
@@ -1230,7 +1256,7 @@ fn keep_span(list: &HostList, span: &Option<Arc<Span>>) {
 /// The record at `at` ends, as the title gives the memory there back (counted: a structure
 /// was there, or none was).
 fn end_at(at: u64) {
-    let gone = map().as_mut().and_then(|m| gone(m, at));
+    let gone = map().as_mut().and_then(|m| gone(m, at, "its memory given back"));
     C[if gone.is_some() { C_FREED } else { C_FREED_OTHER }].fetch_add(1, Ordering::Relaxed);
     ended(at, gone);
 }
@@ -1271,7 +1297,7 @@ pub(crate) fn released(at: usize, len: usize) {
         let mut m = map();
         let Some(m) = m.as_mut() else { return };
         let names: Vec<u64> = m.range(from..to).map(|(&a, _)| a).collect();
-        names.into_iter().filter_map(|a| gone(m, a).map(|s| (a, s))).collect()
+        names.into_iter().filter_map(|a| gone(m, a, "its block given back").map(|s| (a, s))).collect()
     };
     for (name, s) in ended_here {
         C[C_ENDED_WITH_MEMORY].fetch_add(1, Ordering::Relaxed);
@@ -1651,7 +1677,7 @@ pub(crate) fn freed(at: u64) -> bool {
             let mut m = map();
             m.as_mut().map_or_else(Vec::new, |m| {
                 let names: Vec<u64> = m.range(at..at + block.len).map(|(&a, _)| a).collect();
-                names.into_iter().filter_map(|a| gone(m, a).map(|s| (a, s))).collect()
+                names.into_iter().filter_map(|a| gone(m, a, "its block given back").map(|s| (a, s))).collect()
             })
         };
         for (name, s) in ended_here {
@@ -1716,7 +1742,12 @@ fn placed(dest: u64, need: u64, what: &'static str) -> Option<(ID3D12Resource, O
         if let Some(why) = why {
             C[why].fetch_add(1, Ordering::Relaxed);
         }
-        map().as_mut().and_then(|m| gone(m, dest));
+        let said = match why {
+            Some(C_LARGER) => "larger than its range",
+            Some(_) => "in no range of the title's",
+            None => "no memory for it",
+        };
+        map().as_mut().and_then(|m| gone(m, dest, said));
         None
     };
     match range_at(dest) {
@@ -1724,11 +1755,17 @@ fn placed(dest: u64, need: u64, what: &'static str) -> Option<(ID3D12Resource, O
         Some((_, range, _)) if need > range => {
             static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             if SAID.fetch_add(1, Ordering::Relaxed) < 8 {
+                let stands = map().as_ref().and_then(|m| m.get(&dest)).map(|s| (s.top, s.updatable, s.size));
+                let before = stands.map_or_else(
+                    || format!("none: {}", why_lost(dest)),
+                    |(top, updatable, size)| format!("stands: top {top}, takes updates {updatable}, size {size}"),
+                );
                 tracing::warn!(
                     at = format_args!("{dest:#x}"),
                     host = need,
                     range,
                     what,
+                    before,
                     "host ray tracing: a structure's host size is larger than the range the title gave it; refused \
                      (the first 8 are said)"
                 );
@@ -2270,7 +2307,7 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
 fn title_scratch(dest: u64, at: u64, all: &[u64]) -> Option<(u64, u64)> {
     let refuse = |why: usize| {
         C[why].fetch_add(1, Ordering::Relaxed);
-        map().as_mut().and_then(|m| gone(m, dest));
+        map().as_mut().and_then(|m| gone(m, dest, "its scratch refused"));
         None
     };
     if at == 0 {
@@ -2421,7 +2458,8 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
     });
     let Some((compact, size)) = sized else {
         C[C_COPY_WITHOUT].fetch_add(1, Ordering::Relaxed);
-        map().as_mut().and_then(|m| gone(m, dest));
+        map().as_mut().and_then(|m| gone(m, dest, ""));
+        lost(dest, "a copy of one with no record", source);
         return;
     };
     // At the destination, in its block, when it fits the range the title gave it.
@@ -2433,7 +2471,8 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         let m = m.get_or_insert_with(BTreeMap::new);
         let Some(from) = m.get(&source) else {
             C[C_COPY_WITHOUT].fetch_add(1, Ordering::Relaxed);
-            gone(m, dest);
+            gone(m, dest, "");
+            lost(dest, "a copy of one whose record ended meanwhile", source);
             return;
         };
         let (from_gpu, top, holds) = (from.gpu, from.top, from.holds.clone());
@@ -2464,7 +2503,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         });
         if top && from_range.is_some() && range.is_none() {
             // No room for the instance array: no host structure.
-            gone(m, dest);
+            gone(m, dest, "no room for its instances");
             return;
         }
         let how = if compact.is_some() {
@@ -2547,7 +2586,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
 fn job(dest: u64, inputs: u64, given: Option<[u32; 6]>, once: bool) -> Option<Job> {
     let refuse = |r: Refusal| -> Option<Job> {
         r.count();
-        map().as_mut().and_then(|m| gone(m, dest));
+        map().as_mut().and_then(|m| gone(m, dest, r.name()));
         None
     };
     let Header { top, flags, count, descs: at } = match header(inputs, given) {
@@ -3054,7 +3093,7 @@ fn place_transforms(l: &HostList, jobs: &mut Vec<Job>) {
             if j.transforms.is_empty() {
                 return true;
             }
-            m.as_mut().and_then(|m| gone(m, j.dest));
+            m.as_mut().and_then(|m| gone(m, j.dest, "no buffer for its transforms"));
             false
         });
         return;
@@ -3214,7 +3253,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             if j.decodes.is_empty() && j.positions.is_empty() {
                 return true;
             }
-            map().as_mut().and_then(|m| gone(m, j.dest));
+            map().as_mut().and_then(|m| gone(m, j.dest, "no buffer for its decoded inputs"));
             false
         });
     }
@@ -3344,12 +3383,12 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             let instances = tables.iter().find(|t| t.0 == k);
             if job.top && job.count > 0 && job.array.is_none() {
                 // No room for its instance array (counted).
-                map().as_mut().and_then(|m| gone(m, job.dest));
+                map().as_mut().and_then(|m| gone(m, job.dest, "no room for its instances"));
                 continue;
             }
             if job.top && job.count > 0 && instances.is_none() {
                 Refusal::NoCopy.count();
-                map().as_mut().and_then(|m| gone(m, job.dest));
+                map().as_mut().and_then(|m| gone(m, job.dest, Refusal::NoCopy.name()));
                 continue;
             }
             // The structure mapped there now (its level, whether it takes updates, its size,
@@ -3391,7 +3430,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             let mut m = map();
             let m = m.get_or_insert_with(BTreeMap::new);
             let Some((resource, gpu, lease)) = placed else {
-                gone(m, job.dest);
+                gone(m, job.dest, "no memory for it");
                 continue;
             };
             // In a reserved block the build writes only bytes its span was taken for at the call
@@ -3403,7 +3442,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 let writes = if updating { m.get(&job.dest).map_or(full, |s| s.size) } else { full };
                 if writes > *spanned {
                     C[C_LARGER].fetch_add(1, Ordering::Relaxed);
-                    gone(m, job.dest);
+                    gone(m, job.dest, "larger than the structure it was to update");
                     continue;
                 }
             }
@@ -3413,7 +3452,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 // than the title gave it)
                 Some((_, range)) if need > range => {
                     C[C_SCRATCH_SHORT].fetch_add(1, Ordering::Relaxed);
-                    gone(m, job.dest);
+                    gone(m, job.dest, "its scratch too short");
                     continue;
                 }
                 Some((at, _)) => scratch_at.push(Ok(at)),
@@ -3571,7 +3610,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             // The structures stay mapped but unbuilt this time: they are taken out.
             let mut m = map();
             for (_, k, _) in &descs {
-                m.as_mut().and_then(|m| gone(m, jobs[*k].dest));
+                m.as_mut().and_then(|m| gone(m, jobs[*k].dest, "no scratch of ours"));
             }
             return passes;
         };
@@ -3810,7 +3849,7 @@ fn instance_array(job: &Job) -> Option<Arc<Range>> {
             }
         }
         None => {
-            map().as_mut().and_then(|m| gone(m, job.dest));
+            map().as_mut().and_then(|m| gone(m, job.dest, "no room for its instances"));
         }
     }
     made
@@ -5331,5 +5370,24 @@ mod runs_tests {
         }
         assert!(runs.at == plain && refused > 0 && plain.len() > 100, "{} runs, {refused} refused", plain.len());
         assert_eq!(runs.sizes.iter().map(BTreeMap::len).sum::<usize>(), plain.len());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// CGBJ C3CH3: the line of a refused update names what ended the structure's record, and a copy's source's too.
+    #[test]
+    fn a_lost_structure_says_why() {
+        let (dest, source) = (0x23_b2b5_ee00u64, 0x23_b2b6_0000u64);
+        assert_eq!(why_lost(dest), "not noted");
+        gone(&mut BTreeMap::new(), source, Refusal::NoCopy.name());
+        lost(dest, "a copy of one with no record", source);
+        let said = why_lost(dest);
+        assert!(said.starts_with("a copy of one with no record 0.") && said.ends_with("s ago, from 0x23b2b60000 (no host copy)"), "{said}");
+        // Another name in the slot is not taken for this one.
+        lost(dest + ((LOST.len() as u64) << 8), "its scratch refused", 0);
+        assert_eq!(why_lost(dest), "not noted");
     }
 }

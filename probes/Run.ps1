@@ -95,6 +95,8 @@ $env:LARP_DLSS5_PATH = 'E:\CGBJ-deps\ngx-sdk-dlnr-2\lib\Windows_x86_64\rel'
 $env:LARP_XESS_PATH = 'E:\CGBJ-deps\xess-sdk-3.0.2\bin'
 # (The crash recorder, LARP_D3D12_DRED=1, only when asked for: it costs every frame; docs/topics/workflow.md.)
 Remove-Item Env:LARP_D3D12_DRED -ErrorAction SilentlyContinue
+# CGBJ C3SPOTIFY: no run takes the user's key and starts their player; one that needs Spotify asks (docs/topics/spotify.md).
+$env:LARP_SPOTIFY = '0'
 $env:VICTORY_NO_CRASH_DIALOG = '1'
 if ($NoFront) { $env:VICTORY_WINDOW_FRONT = '0' } else { $env:VICTORY_WINDOW_FRONT = '1' }
 foreach ($kv in ($Extra -split ';' | Where-Object { $_ -match '=' })) {

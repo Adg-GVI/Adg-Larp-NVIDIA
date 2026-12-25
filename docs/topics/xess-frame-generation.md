@@ -2,7 +2,12 @@
 
 - `frame_generator = xess` (menu: Picture, Frame generator; `LARP_FRAME_GENERATOR=xess`): Intel's
   XeSS-FG. Never chosen by itself: the default stays DLSS, else FSR. **At most 2x on this card**:
-  Intel's library offers one generated frame on cards not Intel's (measured, `xess_is_offered_on_the_card`).
+  Intel's library offers one generated frame on cards not Intel's (measured, `xess_is_offered_on_the_card`; its developer guide,
+  "Requirements": "On non-Intel GPUs the maximum number of generated frames is one"; 3.0.2 is its newest, 2026-12-25).
+- **The menu offers what the chosen generator makes** (the user, 2026-12-25; `settings/menu.rs` `offered`, by
+  `dlssfg::most_of`, the limit the generation itself keeps to): with XeSS, and with FSR, "Frame generation" goes round its default,
+  off and 2x; with DLSS all up to 4x. A generator picked and not applied yet counts. A 3x of the file's shows as "2x (XeSS's most)" and
+  stays in the file, so DLSS has it again. (test `with_xess_the_frame_generation_offers_off_and_2x`; run c3xe2xb)
 - **What it is made of.** Intel's `libxess_fg.dll` 1.3.1 and `libxell.dll` 1.3.2, signed and unmodified
   (`LARP_XESS_PATH`, `E:\CGBJ-deps\xess-sdk-3.0.2\bin`), called by function pointer from the
   layer. It began from github.com/sdli1995/dlssg_for_sm86, whose `Engine=XeSS` runs shaders and

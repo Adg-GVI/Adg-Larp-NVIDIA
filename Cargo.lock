@@ -219,6 +219,7 @@ dependencies = [
  "larp-loader",
  "larp-pe",
  "larp-shader",
+ "larp-spotify",
  "larp-tracy",
  "memchr",
  "mimalloc",
@@ -308,6 +309,7 @@ dependencies = [
  "larp-gpu",
  "larp-loader",
  "larp-pe",
+ "larp-spotify",
  "larp-tracy",
  "libdeflater",
  "opus-pure",
@@ -360,6 +362,17 @@ dependencies = [
  "windows",
  "windows-sys",
  "zlib-rs",
+]
+
+[[package]]
+name = "larp-spotify"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "larp-loader",
+ "tracing",
+ "windows",
+ "windows-sys",
 ]
 
 [[package]]

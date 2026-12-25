@@ -2323,6 +2323,26 @@ fn root_view(list: &HostList, memo: &mut Memo, address: u64, size: u64) -> Optio
     Some(gpu)
 }
 
+/// CGBJ C3RAW: the first bytes (256 at most) of the buffer `view` reads, for a pass of ours that
+/// takes them as constants: the title keeps its reflections' scales in a structured buffer
+/// (`crate::rrraw` `SCALES`). Copied on the card where the list stands, from the host copy a
+/// shader's view of it reads: what earlier dispatches of the list wrote is in it, and an element
+/// need not be on 256 bytes. None for a view of a texture, and where the GPU owns the memory and
+/// the copy found is not its holder.
+pub(crate) fn buffer_constants(list: &HostList, view: &View) -> Option<u64> {
+    let (copy, address, bytes) = crate::descriptor::host::buffer_copy(view)?;
+    let len = bytes.min(256).min(copy.left(address));
+    if len < 16 || !address.is_multiple_of(4) {
+        return None;
+    }
+    if crate::regions::touches_owned(address as usize, len as usize) && !copy.only_held() {
+        crate::regions::refused(crate::regions::Refused::Constants, address as usize, len as usize);
+        return None;
+    }
+    copy.refresh(list, address, len, Ask::sized(Who::TableSrv, len));
+    list.card_constants(&copy, address, len)
+}
+
 /// The user-data dword `USER_VIEW_BIAS` of the root view at `slot` of
 /// `roots`: the bytes it begins past 16 in the host copy `find` gives for
 /// its address (`State::root_uav`, `State::root_srv`), or in a block
@@ -3028,6 +3048,10 @@ impl State {
         self.targets.clear();
         let mut rtvs = std::mem::take(&mut self.scratch.rtvs);
         rtvs.clear();
+        // CGBJ C3RR: the G-buffer's targets are Ray Reconstruction's guides (`crate::gbuffer`).
+        if crate::gbuffer::watching() {
+            self.gbuffer_seen();
+        }
         for record in &self.target_views {
             let Some(texture) = crate::resource::host_resource(record.resource) else {
                 // A typed null view (or a target without a host copy) still
@@ -3070,6 +3094,59 @@ impl State {
             )
         };
         self.scratch.rtvs = rtvs;
+    }
+
+    /// CGBJ C3RR: the targets the title set, shown to `crate::gbuffer`.
+    fn gbuffer_seen(&self) {
+        let (mut formats, mut slots) = ([0u32; 9], [0usize; 8]);
+        for ((format, slot), record) in formats.iter_mut().zip(&mut slots).zip(&self.target_views) {
+            if !record.resource.is_null() {
+                *format = record.desc().map_or(0, |d| d.Format.0 as u32);
+                *slot = record.resource as usize;
+            }
+        }
+        let depth = self.depth_view.map_or(0, |record| record.resource as usize);
+        formats[8] = self.depth_view.and_then(|record| record.depth_desc()).map_or(0, |d| d.Format.0 as u32);
+        crate::gbuffer::targets_bound(&formats, &slots, depth);
+    }
+
+    /// CGBJ C3RR: the program of `p` is about to be dispatched: at the reflections' resolve the
+    /// distance their rays went is taken (`crate::rrhit`), as Ray Reconstruction is the upscaler.
+    fn reflections_seen(&self, list: &HostList, p: &crate::pipeline::host::HostPipeline) {
+        use crate::rrhit;
+        if !p.stages.first().is_some_and(|s| s.shader.hash.as_str() == rrhit::RESOLVE) {
+            return;
+        }
+        let view = |at| self.table_view(true, at);
+        let constants = |at| match view(at) {
+            Some(View::Constant(address, size)) => Some((address, size)),
+            _ => None,
+        };
+        if rrhit::wanted() {
+            let view = view(rrhit::VIEW).map(|v| crate::descriptor::host::placed_texture(&v).unwrap_or(v));
+            let source = if let Some(View::Shader(resource, _)) = view { resource } else { 0 };
+            rrhit::snapshot(list, source, constants(rrhit::SIZE_CONSTANTS));
+        }
+    }
+
+    /// CGBJ C3RR: the title's view `dwords` into the table bound at root `slot`.
+    fn table_view(&self, compute: bool, (slot, dwords): (usize, u64)) -> Option<View> {
+        let Some(Root::Table(table)) = self.roots_ref(compute).get(slot) else { return None };
+        let handle = table + dwords * 4;
+        self.heap_of(handle)?;
+        crate::descriptor::view(handle)
+    }
+
+    /// CGBJ C3RAW: a program of the title's reflections was dispatched (`compute`) or drawn right
+    /// before, while they are raw: what `crate::rrraw` records after it.
+    fn raw_reflections(&mut self, list: &HostList, part: crate::rrraw::Part, compute: bool, gate: crate::rrraw::Gate) {
+        let constants = part.role.constants().map(|slot| match self.table_view(compute, slot?)? {
+            View::Constant(address, size) => root_view(list, &mut self.memo, address, u64::from(size)),
+            view => buffer_constants(list, &view),
+        });
+        if crate::rrraw::after(list, part, gate, constants, &|slot| self.table_view(compute, slot)) {
+            self.after_foreign(list);
+        }
     }
 
     /// The bound targets for a zone's name (`crate::cardzones`): the size
@@ -4899,9 +4976,13 @@ impl State {
             once!("dispatch: dropped, with a graphics pipeline");
             return;
         }
+        let p = crate::rrraw::in_place(p); // CGBJ C3RAW
         if !self.bind(list, p, true) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             return;
+        }
+        if crate::gbuffer::watching() {
+            self.reflections_seen(list, p); // CGBJ C3RR
         }
         let asked = [x, y, z];
         let [x, y, z] = if threads { groups_of(p, asked) } else { asked };
@@ -4944,6 +5025,9 @@ impl State {
         self.note_views(list, true, None);
         bind_sum(BindSum::Dispatched, 1);
         crate::sixty::items::dispatched(); // CGBJ C3LMB
+        if let Some(part) = crate::rrraw::ran(p) {
+            self.raw_reflections(list, part, true, Default::default()); // CGBJ C3RAW
+        }
     }
 
     /// With the pass recorder on (`crate::passrec`), before an execution of
@@ -7339,6 +7423,12 @@ impl State {
             {
                 crate::dlss5::record(list, self, target);
             }
+            // CGBJ C3RAW: the draw that brings the reflections to the render's size.
+            if crate::rrraw::on()
+                && let Some(part) = crate::pipeline::host_pipeline(self.pipeline as This).and_then(|p| p.raw)
+            {
+                self.raw_reflections(list, part, false, Default::default());
+            }
         }
         self.queried(list, ran);
         if !ran {
@@ -7562,6 +7652,7 @@ impl State {
             crate::pipeline::note_drop(self.pipeline as This);
             return false;
         };
+        let p = crate::rrraw::in_place(p); // CGBJ C3RAW
         // Indirect rectangles (the title's tiled lighting, 256
         // indirect draws a frame, makes their corners from the vertex
         // number) are completed by the pipeline's geometry stage: the
@@ -7708,6 +7799,9 @@ impl State {
             why("prepare failed");
             return false;
         }
+        if kind == DISPATCH && crate::gbuffer::watching() {
+            self.reflections_seen(list, p); // CGBJ C3RR
+        }
         #[cfg(feature = "capture")]
         list.note_op(|| {
             self.op_text(format!("indirect kind {kind} max {max} at {arguments:#x}"), kind == DISPATCH)
@@ -7770,6 +7864,20 @@ impl State {
         } else {
             bind_sum(BindSum::Drawn, 1);
             crate::sixty::items::drew(); // CGBJ C3LMB
+        }
+        // CGBJ C3RAW: a pass after a dispatch runs where the title's own record has groups.
+        if let Some(part) = crate::rrraw::ran(p) {
+            let gate = if kind == DISPATCH {
+                // SAFETY: live buffers the list holds.
+                let gpu = |buffer: &ID3D12Resource, offset: u64| unsafe { buffer.GetGPUVirtualAddress() } + offset;
+                crate::rrraw::Gate {
+                    record: Some(gpu(&args.buffer, offset)),
+                    count: counter.as_ref().map(|(s, at)| gpu(&s.buffer, s.offset(*at))),
+                }
+            } else {
+                Default::default()
+            };
+            self.raw_reflections(list, part, kind == DISPATCH, gate);
         }
         true
     }

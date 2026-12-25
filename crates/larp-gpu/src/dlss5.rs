@@ -1221,7 +1221,7 @@ pub fn status() -> String {
         Some(a) if !a.available => return format!("Not available: {}.", a.line),
         Some(_) => {}
     }
-    if crate::dlss::upscaler() != crate::dlss::DLSS {
+    if !matches!(crate::dlss::upscaler(), crate::dlss::DLSS | crate::dlss::DLSS_RR) {
         return "Runs on DLSS's picture: choose DLSS as the upscaler.".to_owned();
     }
     let last = LAST.load(Relaxed);

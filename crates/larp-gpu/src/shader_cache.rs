@@ -106,6 +106,13 @@ pub(crate) fn host_shader_quad_masked(container: &[u8]) -> Result<HostShader, St
     translation(container, "shader-quad-mask.dxil", translate)
 }
 
+/// CGBJ C3RAW: a program of the title's reflections as raw ones want it
+/// (`larp_shader::emit::translate_rr_raw`), an entry of its own as well.
+pub(crate) fn host_shader_rr_raw(container: &[u8]) -> Result<HostShader, String> {
+    let translate = |c: &[u8]| larp_shader::emit::translate_rr_raw(c).map_err(|e| e.to_string());
+    translation(container, "shader-rr-raw.dxil", translate)
+}
+
 fn translation(
     container: &[u8],
     id: &'static str,

@@ -11,7 +11,7 @@ lock) and lays out `Work\release\Adg-Larp-NVIDIA-<date>-<commit>\` and its zip:
 |---|---|---|
 | `larp.exe` | the layer, the Z-ROX trainer, the replacement shaders (`build.rs` `carried`) | ours (GPL) |
 | `D3D12\D3D12Core.dll` | Microsoft's Agility SDK runtime 1.620.2 (nuget `Microsoft.Direct3D.D3D12`, in `E:\CGBJ-deps\agility-1.620.2`) | the D3D12 loader reads it from `.\D3D12\` beside the program (`agility.rs`); its licence allows the file as distributed, not as part of a program under a source-disclosing licence |
-| `streamline\` | Streamline 2.14.16's `sl.interposer`, `sl.common`, `sl.dlss_g`, `sl.reflex`, `sl.pcl`, `nvngx_dlssg.dll`, `nvngx_dlss.dll` | signed by NVIDIA and checked as files; NVIDIA's licences allow them distributed with an application |
+| `streamline\` | Streamline 2.14.16's `sl.interposer`, `sl.common`, `sl.dlss_g`, `sl.reflex`, `sl.pcl`, `nvngx_dlssg.dll`, `nvngx_dlss.dll`, `nvngx_dlssd.dll` (Ray Reconstruction, 46 MB) | signed by NVIDIA and checked as files; NVIDIA's licences allow them distributed with an application |
 | `xess\` | Intel's `libxess_fg.dll` and `libxell.dll` (XeSS SDK 3.0.2) | signed by Intel; its licence allows them distributed unmodified |
 | `licenses\`, `LICENSE.txt`, `README.txt` | each third party's licence, the GPL, `apps\larp\package\README.txt` | |
 

@@ -124,8 +124,24 @@ pub(crate) fn run() -> Result<()> {
         ask_owned(&folders);
     }
     prepare(&at, &folders)?;
+    // CGBJ C3SPOTIFY: once.
+    let (data, cache) = data_and_cache()?;
+    crate::spotify::first(&data, &cache);
     let game = PathBuf::from(std::env::var_os("LARP_GAME_DIR").unwrap_or(folders.game.into_os_string())).join(GAME_EXE);
     crate::run::run(&game, crate::Unimplemented::Trap, false, true, None, None, None, &[])
+}
+
+/// CGBJ C3SPOTIFY: the data and cache folders: the environment's, else `larp-folders.ini`'s, else
+/// larp's own defaults.
+pub(crate) fn data_and_cache() -> Result<(PathBuf, PathBuf)> {
+    let config = larp_core::Config::load()?;
+    let file = std::fs::read_to_string(exe_dir()?.join(FOLDERS_FILE)).ok().as_deref().and_then(Folders::parse);
+    let set = |key: &str| std::env::var_os(key).is_some_and(|v| !v.is_empty());
+    let pick = |key: &str, own: PathBuf, chosen: Option<PathBuf>| if set(key) { own } else { chosen.unwrap_or(own) };
+    Ok((
+        pick("LARP_DATA_DIR", config.data_dir, file.as_ref().map(|f| f.data.clone())),
+        pick("LARP_CACHE_DIR", config.cache_dir, file.map(|f| f.cache)),
+    ))
 }
 
 /// The environment for a play: the folders and the package's runtimes, each unless already set;

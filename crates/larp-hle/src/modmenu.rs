@@ -811,6 +811,64 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// CGBJ C3XEFG: with XeSS chosen (picked, or in the file) the frame generation goes round its default, off and 2x; a
+    /// 3x of the file's shows as the 2x that runs and stays in the file, for DLSS, which has all of them.
+    #[test]
+    fn with_xess_the_frame_generation_offers_off_and_2x() {
+        use crate::settings::menu_tests::{go_to, row_of};
+        use crate::settings::{APPLY, BACK, RIGHT, TOGGLE};
+        let _one = TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = std::env::temp_dir().join(format!("c3xe2x-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.ini");
+        std::fs::write(&path, "[picture]\nframe_generation = 3x\nframe_generator = dlss\n").unwrap();
+        crate::settings::load(path.clone());
+        let press = |held: u32| {
+            crate::settings::input(held, true);
+            crate::settings::input(0, false);
+        };
+        // Every value the option goes round, from the one it opens at.
+        let round = || {
+            go_to("frame_generation");
+            press(CONFIRM);
+            let mut seen = Vec::new();
+            while !seen.contains(&row_of("frame_generation")) {
+                seen.push(row_of("frame_generation"));
+                press(RIGHT);
+            }
+            press(BACK);
+            seen
+        };
+        press(TOGGLE); // The Picture page.
+        assert_eq!(row_of("frame_generation"), "3x");
+        assert_eq!(round(), ["< 3x >", "< 4x >", "< default (off) >", "< off >", "< 2x >"]);
+        // XeSS picked, not applied yet.
+        go_to("frame_generator");
+        press(CONFIRM);
+        press(RIGHT);
+        press(RIGHT);
+        press(CONFIRM);
+        assert_eq!(row_of("frame_generator"), "* xess");
+        assert_eq!(row_of("frame_generation"), "2x (XeSS's most)");
+        assert_eq!(round(), ["< 2x >", "< default (off) >", "< off >"]);
+        press(APPLY);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("frame_generation = 3x") && text.contains("frame_generator = xess"), "{text}");
+        assert_eq!(row_of("frame_generation"), "2x (XeSS's most)");
+        // Back to DLSS: the file's 3x again.
+        go_to("frame_generator");
+        press(CONFIRM);
+        press(crate::settings::LEFT);
+        press(crate::settings::LEFT);
+        press(CONFIRM);
+        assert_eq!(row_of("frame_generation"), "3x");
+        assert_eq!(round().len(), 5);
+        press(APPLY);
+        press(TOGGLE);
+        assert!(!crate::settings::menu_open());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// CGBJ C3RUMBLE and C3EXIT: the Game page's Controller rumble takes `settings.ini`'s value at
     /// the start, steps by ten with Left/Right (A up) and is written at once into `[game]`; Exit game
     /// asks once more, then ends the game.

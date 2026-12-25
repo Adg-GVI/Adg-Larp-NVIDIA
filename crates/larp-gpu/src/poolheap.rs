@@ -230,7 +230,27 @@ fn same(a: &D3D12_RESOURCE_DESC, b: &D3D12_RESOURCE_DESC) -> bool {
         == (b.Dimension, b.Width, b.Height, b.DepthOrArraySize, b.MipLevels, b.Format, b.SampleDesc.Count, b.SampleDesc.Quality, b.Flags)
 }
 
+/// CGBJ C3RR: whether `desc` is as the targets Ray Reconstruction's guides are read from
+/// (`crate::gbuffer`): RGBA8 of a scene's size, one level, layer and sample. In the pool's shared
+/// heap another of its textures is drawn over them before the upscaler runs: while Ray
+/// Reconstruction is taken they get memory of their own.
+fn guide(desc: &D3D12_RESOURCE_DESC) -> bool {
+    use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    use windows::Win32::Graphics::Dxgi::Common::{
+        DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+    };
+    desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        && desc.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)
+        && (desc.MipLevels, desc.DepthOrArraySize, desc.SampleDesc.Count) == (1, 1, 1)
+        && desc.Width >= 512
+        && desc.Height >= 288
+        && matches!(desc.Format, DXGI_FORMAT_R8G8B8A8_TYPELESS | DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
+}
+
 fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)> {
+    if crate::dlss::reconstructs() && guide(desc) {
+        return None;
+    }
     let range = crate::regions::pool_range_of(address)?;
     if !crate::cardmem::share_pool() {
         return None;
@@ -320,7 +340,12 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
         && options.ResourceHeapTier.0 >= D3D12_RESOURCE_HEAP_TIER_2.0;
     let mut ones: Vec<One> = Vec::new();
     let mut by_page: HashMap<[usize; 2], Vec<usize>> = HashMap::new();
+    let reconstructs = crate::dlss::reconstructs();
     for (&address, m) in members.range(range.0..range.1) {
+        // CGBJ C3RR: never placed ([`place`]).
+        if reconstructs && guide(&m.desc) {
+            continue;
+        }
         // One the title gave no pages has no memory of the pool's.
         let mut any = false;
         for page in under(address, m.end) {
@@ -578,6 +603,16 @@ mod tests {
             Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
             ..Default::default()
         }
+    }
+
+    /// CGBJ C3RR: the G-buffer's targets of a scene, and neither the smaller ones nor the light's.
+    #[test]
+    fn ray_reconstructions_guides_are_known_by_their_shape() {
+        assert!(guide(&target(2288, 960, DXGI_FORMAT_R8G8B8A8_UNORM)));
+        assert!(!guide(&target(2288, 960, DXGI_FORMAT_R16G16B16A16_FLOAT)));
+        assert!(!guide(&target(256, 256, DXGI_FORMAT_R8G8B8A8_UNORM)));
+        assert!(!guide(&D3D12_RESOURCE_DESC { MipLevels: 3, ..target(2288, 960, DXGI_FORMAT_R8G8B8A8_UNORM) }));
+        assert!(!guide(&buffer_desc(3 << 20)));
     }
 
     /// C3VRAM, on the card: render targets of a 3440x1440 view and two

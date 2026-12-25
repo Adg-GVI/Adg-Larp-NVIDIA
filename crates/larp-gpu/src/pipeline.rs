@@ -64,6 +64,9 @@ pub(crate) struct Shader {
     translated: OnceLock<Option<Translated>>,
     /// A pixel program's quad mask variant ([`Shader::quad_translated`]).
     quad: OnceLock<Option<Translated>>,
+    /// CGBJ C3RAW: a program of the title's reflections in its second translation
+    /// ([`raw_shader`]).
+    raw: bool,
 }
 
 impl std::fmt::Debug for Shader {
@@ -108,9 +111,23 @@ fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
                 container: bytes.to_vec(),
                 translated: OnceLock::new(),
                 quad: OnceLock::new(),
+                raw: false,
             })
         })
         .clone()
+}
+
+/// CGBJ C3RAW: `of`, a program of the title's reflections, as raw ones want it
+/// (`crate::rrraw`, `larp_shader::emit::translate_rr_raw`): the same bindings, code of its own.
+fn raw_shader(of: &Shader) -> Arc<Shader> {
+    Arc::new(Shader {
+        stage: of.stage,
+        hash: of.hash.clone(),
+        container: of.container.clone(),
+        translated: OnceLock::new(),
+        quad: OnceLock::new(),
+        raw: true,
+    })
 }
 
 /// CGBJ C3COLD: a container of its own, its translation not shared with earlier ones
@@ -123,6 +140,7 @@ fn fresh_shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
         container: bytes.to_vec(),
         translated: OnceLock::new(),
         quad: OnceLock::new(),
+        raw: false,
     })
 }
 
@@ -150,11 +168,14 @@ impl Shader {
     /// The translation, made on first use; a shader that does not
     /// translate is logged once.
     pub(crate) fn translated(&self) -> Option<&Translated> {
+        if self.raw {
+            return self.raw_translated(); // CGBJ C3RAW
+        }
         timed(
             &self.translated,
             || {
                 let zone = larp_tracy::zone!("shader translation", "{} {}", self.stage, self.hash);
-                let mut done = translate(&self.container, false);
+                let mut done = translate(&self.container, Variant::Plain);
                 drop(zone);
                 // A program that does not translate, with a replacement whose interface is made
                 // from the console layout (`shader_replace::without_translation`).
@@ -264,6 +285,22 @@ impl Shader {
         )
     }
 
+    /// CGBJ C3RAW: [`Shader::translated`] of a [`raw_shader`]. (No replacement stands for one of
+    /// these programs, and none is asked for.)
+    #[cold]
+    fn raw_translated(&self) -> Option<&Translated> {
+        timed(&self.translated, || match translate(&self.container, Variant::Raw) {
+            Ok(t) => {
+                tracing::debug!(hash = %self.hash, "raw reflections: a program of the title's is translated for them");
+                Some(t)
+            }
+            Err(e) => {
+                tracing::error!(hash = %self.hash, error = %e, "raw reflections: a program of the title's does not translate for them");
+                None
+            }
+        })
+    }
+
     /// A pixel program's quad mask variant, made on first use: its translation
     /// that begins by killing the pixels the draw's quad sample mask leaves out
     /// and is depth-tested after it runs
@@ -286,7 +323,7 @@ impl Shader {
                     return None;
                 }
                 let zone = larp_tracy::zone!("shader translation (quad mask variant)", "{}", self.hash);
-                let done = translate(&self.container, true);
+                let done = translate(&self.container, Variant::QuadMasked);
                 drop(zone);
                 match done {
                     Ok(t) => {
@@ -389,6 +426,7 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         container: Vec::new(),
         translated,
         quad: OnceLock::new(),
+        raw: false,
     }))
 }
 
@@ -405,9 +443,17 @@ fn untranslated(container: &[u8], hash: &str, stage: &str) -> Option<Translated>
     Some(native_half(host, programs))
 }
 
-/// The translation of `container`, or with `quad_masked` its quad mask variant
-/// (`larp_shader::emit::translate_quad_masked`).
-fn translate(container: &[u8], quad_masked: bool) -> Result<Translated, String> {
+/// Which translation of a program: its own, its quad mask variant
+/// (`larp_shader::emit::translate_quad_masked`), or CGBJ C3RAW the one raw reflections want.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Variant {
+    Plain,
+    QuadMasked,
+    Raw,
+}
+
+/// The translation of `container` named `variant`.
+fn translate(container: &[u8], variant: Variant) -> Result<Translated, String> {
     use larp_shader::{Container, FourCC};
     // The translation depends on it (a view index past a capped heap).
     crate::descriptor::host::probe_view_limit();
@@ -416,10 +462,10 @@ fn translate(container: &[u8], quad_masked: bool) -> Result<Translated, String> 
         Some(part) => larp_shader::native_programs(part.data).map_err(|e| e.to_string())?,
         None => Vec::new(),
     };
-    let host = if quad_masked {
-        crate::shader_cache::host_shader_quad_masked(container)?
-    } else {
-        crate::shader_cache::host_shader(container)?
+    let host = match variant {
+        Variant::Plain => crate::shader_cache::host_shader(container)?,
+        Variant::QuadMasked => crate::shader_cache::host_shader_quad_masked(container)?,
+        Variant::Raw => crate::shader_cache::host_shader_rr_raw(container)?,
     };
     Ok(native_half(host, programs))
 }
@@ -893,6 +939,7 @@ fn hand_out(
             record.shader(s);
         }
         created::note(host.key(), &record, &shaders);
+        crate::rrraw::created(&shaders); // CGBJ C3RAW
         make::created(host)
     };
     let quad = OnceLock::new();
@@ -1071,7 +1118,7 @@ mod coldbench;
 mod meshbench; // CGBJ C3DROPIT
 mod created;
 pub(crate) mod host;
-mod make;
+pub(crate) mod make;
 mod ready;
 pub(crate) mod samplers;
 mod seed;

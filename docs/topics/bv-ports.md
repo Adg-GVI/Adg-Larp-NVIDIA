@@ -20,7 +20,8 @@ in any state (`runlog.py dropit <tag> [name]`), whose `check=` must say ok.
 | `binder`, `plain`, `spans` | A bind names buffers and plain views from what the thread keeps | bandaid; bandaid; vodka | yes |
 | `diff` | Only the changed blocks of a buffer object go up | bandaid | yes |
 | `slots`, `held` | No lock for slots without a texture; no waiting for another thread's pass | vodka; bandaid | yes |
-| `xma`, `reverb`, `opus`, `scratch` | Sound decoding, the convolution reverb, Opus packets that come again, the storage workers' buffers | vodka; vodka; bandaid; both | yes |
+| `xma`, `reverb`, `scratch` | Sound decoding, the convolution reverb, the storage workers' buffers | vodka; vodka; both | yes |
+| `opus` | Opus packets that come again | bandaid | no since C3CH3: bursts of decoding inside the sound's mix |
 | `blocks`, `near`, `rtpool` | A lock for each global table; what a bind reads of a translation beside the stage; ray-tracing buffers used again | bandaid | yes |
 | `boost`, `still` | A thread raised for the longest item; the driver's background compiling stopped | bandaid | no gain |
 
@@ -219,7 +220,8 @@ butterflies four at a time (AVX2), the operations and their order as in `real.rs
 `larp-hle` `apu/repeat.rs`, after bandaid's `opus_cache`. A decoder's samples follow from the packets since its start and the thread's
 denormal bits; each stream keeps a 128-bit chain of those, and a packet that comes after a known chain with the same bytes is
 answered with the samples kept (256 MB at most). The decoder gets the answered packets late, in order, at most 32 behind. Saved are those still
-late at a reset (`spared`): 39.8 to 33.9 us a packet.
+late at a reset (`spared`): 39.8 to 33.9 us a packet. **Off by default since C3CH3**: a packet it cannot answer pays for up to 32
+at once inside one mix (about 1 ms of its 5.3), to spare 3.5 % of one core ([chapter3-play.md](chapter3-play.md)). Its line is in every run: `worst_us_old` is the longest packet.
 
 ### scratch
 

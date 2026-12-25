@@ -56,11 +56,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 pub use engine::{cursor_wanted, window_message};
-pub use glyphs::{on_icons_asked, set_ds4};
+pub use glyphs::{ds4, on_icons_asked, set_ds4};
 pub use host::os::set_held;
 
 static PAD_IN_USE: AtomicBool = AtomicBool::new(false);
 static KEYS_AWAY: AtomicBool = AtomicBool::new(false);
+static ARROWS_AWAY: AtomicBool = AtomicBool::new(false);
 static PROBLEMS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Puts the controls in the title mapped at `base`, before it runs. `data` is the folder of the
@@ -133,6 +134,16 @@ pub fn set_keys_away(away: bool) {
 /// CGBJ C3FPV: a menu of ours has the mouse as its pointer: the Windows cursor is out.
 pub fn set_pointer(out: bool) {
     engine::POINTER.store(out, Ordering::Relaxed);
+}
+
+/// CGBJ C3SPOTIFY: the arrow keys are another's (the phone's Spotify app), who keeps them out of the
+/// title's own table: the engine does not ask Windows for them either.
+pub fn set_arrows_away(away: bool) {
+    ARROWS_AWAY.store(away, Ordering::Release);
+}
+
+pub(crate) fn arrows_away() -> bool {
+    ARROWS_AWAY.load(Ordering::Acquire)
 }
 
 pub(crate) fn keys_away() -> bool {

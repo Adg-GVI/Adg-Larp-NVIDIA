@@ -1065,7 +1065,8 @@ fn tick(k: &mut Controls) {
             // Extended keys: also as the OS has them (some hosts give the game their scan codes
             // without the 0xE0, so the game's table has them as numpad keys).
             c @ (0x21..=0x28 | 0x2D | 0x2E) => {
-                table.0[usize::from(c)] & KEY_DOWN != 0 || (focus.is_some() && host::os::async_key_down(i32::from(c)))
+                table.0[usize::from(c)] & KEY_DOWN != 0
+                    || (focus.is_some() && !(matches!(c, 0x25..=0x28) && crate::arrows_away()) && host::os::async_key_down(i32::from(c)))
             }
             // The same hosts put an arrow / navigation key in the game's table as its numpad
             // twin too (Right arrow = Num6): a numpad key counts only when the OS doesn't have

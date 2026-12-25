@@ -84,6 +84,10 @@
 //!                                 then sees a set of the game's, freeze.rs)
 //! mission 0|1                     the game's own mission flag, by the command that sets it for a mission: on a copy
 //!                                 of the data only, and 0 after 1
+//! car                             a new car on the ground where the player stands, the player in it (CGBJ C3SPOTIFY)
+//! radio <part of a name>          only the stations so named stay on the radio wheel, to tune to one by a key, and the
+//!                                 vehicle's radio is on
+//!                                 (CGBJ C3SPOTIFY; the others come back with the next start)
 //! appearance cleanup blood|dirt|wet   one clean-up command on the played character (developer try; handler
 //!                                 bytes checked first; no menu row)
 //! joymap <1-3> | back | unload | status   World > Minigame maps as its rows do (1-3: the maps in row order),
@@ -210,6 +214,10 @@ pub(crate) enum Step {
     Clock(u32, u32),
     /// `mission 0|1`: the title's mission flag (CGBJ C3OPEN; chaos.rs `set_mission_flag`).
     Mission(bool),
+    /// `car`: a new car where the player stands (CGBJ C3SPOTIFY; probe.rs).
+    Car,
+    /// `radio <part of a name>`: every other station hidden from the wheel, the vehicle's radio on (CGBJ C3SPOTIFY).
+    Radio(String),
 }
 // --- attribution: KLVS and Z-ROX. Keep this line; derived work has to carry the same credit. ---
 
@@ -325,6 +333,11 @@ pub(crate) fn parse(line: &str) -> Option<Step> {
                 (Some("1"), None) => Some(Step::Mission(true)),
                 _ => None,
             };
+        }
+        "car" => return w.next().is_none().then_some(Step::Car),
+        "radio" => {
+            let name = w.collect::<alloc::vec::Vec<_>>().join(" ");
+            return (!name.is_empty()).then_some(Step::Radio(name));
         }
         "rigs" => return w.next().is_none().then_some(Step::Rigs),
         "genbones" => return w.next().is_none().then_some(Step::GenBones),
@@ -899,6 +912,24 @@ fn run(g: &Game<'_>, trainer: &Rc<RefCell<TrainerMenu>>, text: &str) {
                     Err(zrox::Error::Refused("the mission flag's command is not the expected one"))
                 }
             }
+            Step::Car => crate::probe::hook_car(g),
+            Step::Radio(ref name) => {
+                let stations: alloc::vec::Vec<_> =
+                    zrox::audio::radio_stations(g).into_iter().map(|s| (s, g.text(s.hash()).unwrap_or_default())).collect();
+                let is = |shown: &str| shown.to_lowercase().contains(&name.to_lowercase());
+                zrox::log!("test: {} stations: {stations:?}", stations.len());
+                if stations.iter().any(|(_, shown)| is(shown)) {
+                    for (station, _) in stations.iter().filter(|(_, shown)| !is(shown)) {
+                        station.set_locked(g, true);
+                    }
+                    // (A car may come with its radio off: run c3spot7.)
+                    let on = zrox::audio::turn_vehicle_radio_on(g);
+                    zrox::log!("test: left on the wheel: {:?}; the vehicle's radio on: {on}", zrox::audio::radio_stations(g));
+                    Ok(())
+                } else {
+                    Err(zrox::Error::Refused("no such station: none hidden"))
+                }
+            }
             Step::Props => crate::props::hook_census(g),
             Step::BindKey(vk) => {
                 crate::bindings::test_hold(vk, g.now_ms() + 600);
@@ -1145,6 +1176,9 @@ mod tests {
         assert_eq!(parse("clock 0 59"), Some(Step::Clock(0, 59)));
         assert_eq!(parse("mission 1"), Some(Step::Mission(true)));
         assert_eq!(parse("mission 0"), Some(Step::Mission(false)));
+        assert_eq!(parse("radio Vice City FM"), Some(Step::Radio("Vice City FM".into())));
+        assert_eq!(parse("radio"), None);
+        assert_eq!((parse("car"), parse("car 1")), (Some(Step::Car), None));
         for bad in ["clock", "clock 18", "clock 24 0", "clock 18 60", "clock 18 0 0", "clock 18:00", "mission", "mission 2", "mission 1 1"] {
             assert_eq!(parse(bad), None, "{bad}");
         }

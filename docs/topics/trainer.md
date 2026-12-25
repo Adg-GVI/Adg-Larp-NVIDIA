@@ -187,7 +187,8 @@ frames (`mods/trainer/src/probe.rs`; the GPU side: [core2-textures.md](core2-tex
   steps (`mods/trainer/src/testhook.rs`) at seconds after the trainer's start, the save's load; no file
   is read or written, and like the views it leaves the player's saved switches alone. `70:boom 0 0 5` is an
   explosion at the player's feet, `70:vitals` says his health, `100:select 7 1` plays Lucia,
-  `40:toggle 49 4 on` is Freeze time. Two such explosions in the house, at 30 s and 70 s, killed Jason both times
+  `40:toggle 49 4 on` is Freeze time, `90:car` a new car on the ground with the player in it, `100:radio spotify`
+  leaves only the station of that name on the wheel, so that the car's radio is on it. Two such explosions in the house, at 30 s and 70 s, killed Jason both times
   (c3xell2, c3xell3). (test testhook::tests)
 - A scripted run (these, the views or `VICTORY_BENCH`) writes nothing in the game's folder: neither `store.txt` nor, since
   C3OPEN, `Z-ROX settings.txt`. `VICTORY_PROBE_RESTORE=1` puts the saved switches back in one all the same, to test that.

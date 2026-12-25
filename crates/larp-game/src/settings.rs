@@ -56,7 +56,7 @@ pub enum Target {
     /// 2 on with boost.
     Reflex,
     /// What answers the title's upscaler (`larp_gpu::dlss`): 0 the
-    /// title's own, 1 DLSS, 2 FSR.
+    /// title's own, 1 DLSS, 2 FSR, 3 DLSS Ray Reconstruction.
     Upscaler,
     /// The upscaled picture's sharpening (`larp_gpu::sharpen`): 0 off
     /// to 1.
@@ -94,6 +94,9 @@ pub enum Target {
     /// 0 off (the replacement set without ray tracing). Read once, before the title starts
     /// (`apps/larp` `run`).
     RayTracing,
+    /// CGBJ C3RAW: what DLSS Ray Reconstruction is given of the title's reflections
+    /// (`larp_gpu::rrraw`): 0 as the title's own filters leave them, 1 as their rays found them.
+    Reflections,
 }
 
 /// CGBJ C3DLSS5: what a DLSS 5 option sets (`larp_gpu::dlss5::Knob`).
@@ -125,6 +128,7 @@ impl Target {
             Target::Hdr => Some("off"), // CGBJ C3HDR
             Target::Console => Some("Series X"), // CGBJ C3CONSOLE
             Target::RayTracing => Some("on"), // CGBJ C3NORT
+            Target::Reflections => Some("raw"), // CGBJ C3RAW
             Target::Upscaler => Some("DLSS where the card has it, else FSR"),
             Target::UpscalerScale => Some("quality under DLSS with 20 GB of card memory or more, else performance"),
             Target::Sharpening => Some("off"),
@@ -161,6 +165,7 @@ impl Target {
             | Target::WindowMode // CGBJ C3DISPLAY
             | Target::Hdr // CGBJ C3HDR
             | Target::Console // CGBJ C3CONSOLE
+            | Target::Reflections // CGBJ C3RAW
             | Target::RayTracing => false, // CGBJ C3NORT
         }
     }
@@ -428,11 +433,24 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler",
         page: Page::Picture,
         label: "Upscaler",
-        about: "What upscales the picture: NVIDIA DLSS, or AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), in place of the title's own, which renders at two thirds of the output size (off; frame generation brings DLSS, else FSR, while it is on).",
+        about: "What upscales the picture: NVIDIA DLSS, or AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), in place of the title's own, which renders at two thirds of the output size (off; frame generation brings DLSS, else FSR, while it is on). \
+                DLSS RR is DLSS with Ray Reconstruction, which also cleans and sharpens the ray-traced reflections and light, for about 2 ms more of the card a frame.",
         target: Target::Upscaler,
-        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0)],
+        // CGBJ C3RR: "dlss rr".
+        choices: &[c("off", 0.0), c("dlss", 1.0), c("dlss rr", 3.0), c("fsr", 2.0)],
         when: When::Reset,
         env: Some("LARP_UPSCALER"),
+    },
+    // CGBJ C3RAW.
+    Setting {
+        key: "rr_reflections",
+        page: Page::Picture,
+        label: "Reflections (DLSS RR)",
+        about: "What DLSS Ray Reconstruction is given of the ray-traced reflections, water and glass. Raw: as the rays found them, at the picture's full render size; Ray Reconstruction alone cleans them. Filtered: the title's own smoothing first. Nothing changes with another upscaler.",
+        target: Target::Reflections,
+        choices: &[c("filtered", 0.0), c("raw", 1.0)],
+        when: When::Reset,
+        env: Some("LARP_RR_REFLECTIONS"),
     },
     Setting {
         key: "upscaler_mode",
@@ -554,7 +572,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generation",
         page: Page::Picture,
         label: "Frame generation",
-        about: "Pictures generated between the title's frames: one, two or three to each (2x to 4x; FSR makes one). With the upscaler off, DLSS (else FSR) upscales while it is on, at the upscaler's render resolution: the title's own upscaler gives it no depth or motion vectors.",
+        about: "Pictures generated between the title's frames: one, two or three to each (2x to 4x). FSR makes one, and so does XeSS on cards not Intel's. With the upscaler off, DLSS (else FSR) upscales while it is on, at the upscaler's render resolution: the title's own upscaler gives it no depth or motion vectors.",
         target: Target::FrameGeneration,
         choices: &[c("off", 0.0), c("2x", 1.0), c("3x", 2.0), c("4x", 3.0)],
         when: When::Now,

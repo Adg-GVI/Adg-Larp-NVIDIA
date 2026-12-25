@@ -233,7 +233,7 @@ Unlocked is the default, in the benchmark (`probes\Run-Core2.ps1`) and in the us
   at most 4096 pixels a side: the title's tile lists hold column and row in 8 bits each
   (`CS_ShadowRenderTiledCascades` and 14 more). 4296x1800 native renders 4096x1712 and DLSS does the
   rest (F10 and the log say so); 3440x1440 and 3840x2160 stay native. Models (`PRESETS`): M, but L
-  for Ultra Performance ([lmb-ports.md](lmb-ports.md) "The model"); `LARP_DLSS_PRESET`.
+  for Ultra Performance ([lmb-ports.md](lmb-ports.md) "The model"); `LARP_DLSS_PRESET`. Ray Reconstruction: [ray-reconstruction.md](ray-reconstruction.md).
 - **Output.** The title takes no display mode from the system: it picks the largest of five 16:9
   modes of its own (`{w, h, 60, 1}` at image+0x615c0c0, read by image+0x5a38910);
   `widescreen` replaces that entry before the title starts (byte-checked). The HUD and menus are

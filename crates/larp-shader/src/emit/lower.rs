@@ -30,6 +30,9 @@ mod rayquery;
 /// Typed buffer accesses that move 16-bit halves, a child module likewise.
 #[path = "halves.rs"]
 mod halves;
+/// CGBJ C3RAW: the reflections' ray programs as Ray Reconstruction wants them, a child module likewise.
+#[path = "rr_raw.rs"]
+pub(super) mod rr_raw;
 
 type Why = &'static str;
 
@@ -471,6 +474,10 @@ struct Lower<'a> {
     quad_live_on: HashSet<Value>,
     /// [`quad_blocks`], made at the first kill.
     quad_whole: Option<Option<Vec<bool>>>,
+    /// CGBJ C3RAW: the edits of a reflection ray program ([`rr_raw`]).
+    raw: rr_raw::Edits,
+    /// CGBJ C3RAW: takes the dwords an instruction would write, in place of its registers.
+    capture: Option<Vec<V>>,
     /// A pixel lane's position in its quad, once asked ([`Self::quad_position`]).
     quad_pos: Option<V>,
     /// [`all_lane_blocks`], made at a compute program's first sample with derivatives
@@ -2826,6 +2833,8 @@ impl<'a> Lower<'a> {
             round16: round16(p),
             mode16: Some(0),
             ray_queries: HashMap::new(),
+            raw: rr_raw::Edits::current(),
+            capture: None,
         }
     }
 
@@ -3533,6 +3542,7 @@ impl<'a> Lower<'a> {
         {
             return Err(unsupported(0, "a join made after the joins were filled"));
         }
+        self.raw.verify()?; // CGBJ C3RAW
         if LANE_PAIRS.get() {
             self.s.pair_lanes(MEETING_MODE).map_err(|w| unsupported(0, w))?;
         }
@@ -5700,6 +5710,11 @@ impl<'a> Lower<'a> {
 
     /// [`Self::write`] of a dword already placed (SDWA applied).
     fn write_placed(&mut self, inst: &Inst, reg: Reg, x: V, guard: Option<V>) {
+        // CGBJ C3RAW
+        if let Some(values) = &mut self.capture {
+            values.push(x);
+            return;
+        }
         let Some(new) = inst.write(reg) else { return };
         // (the register's old value is the register's, not what the scalars made)
         let free = std::mem::replace(&mut self.free_on, false);
@@ -10067,6 +10082,7 @@ impl<'a> Lower<'a> {
                     Cast::UiToFp
                 };
                 let r = self.s.m.cast(c, op, a, self.s.t.f32);
+                let r = self.raw_byte(inst, r)?; // CGBJ C3RAW
                 float(self, r)
             }
             "v_fma_mix_f32" | "v_fma_mixlo_f16" | "v_fma_mixhi_f16" => {
@@ -10234,6 +10250,7 @@ impl<'a> Lower<'a> {
                 }
                 let (a, bb) = (s(self, 0)?, s(self, 1)?);
                 let r = self.s.m.select(c, cond, bb, a);
+                let r = self.raw_select(inst, cond, r)?; // CGBJ C3RAW
                 int(self, r)
             }
             "v_add_co_u32" | "v_sub_co_u32" | "v_subrev_co_u32" | "v_add_co_ci_u32"
@@ -10439,6 +10456,7 @@ impl<'a> Lower<'a> {
             }
             _ => {
                 let r = self.integer(inst, name)?;
+                let r = self.raw_integer(inst, r)?; // CGBJ C3RAW
                 int(self, r)
             }
         }
@@ -11775,6 +11793,7 @@ impl<'a> Lower<'a> {
             }
             _ => return Err(inst.name()),
         };
+        let r = self.raw_compare(inst, r)?; // CGBJ C3RAW
         self.lane_bits_for(inst, r);
         Ok(())
     }
@@ -12315,7 +12334,7 @@ impl<'a> Lower<'a> {
             let h = self.handle(site, src, false, props)?;
             let at = self.begin_guarded(guard);
             let mut args = vec![h];
-            args.extend(cs);
+            args.extend(&cs);
             args.extend(vals);
             args.push(self.s.m.i8(0xF));
             let void = self.s.t.void;
@@ -12327,6 +12346,7 @@ impl<'a> Lower<'a> {
                 67,
                 &args,
             );
+            self.raw_store(inst, &cs, props)?; // CGBJ C3RAW
             self.end_guarded(at, &[]);
             return Ok(());
         }

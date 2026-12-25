@@ -2907,6 +2907,10 @@ command!(
 command!(
     /// `(u32 name hash)`: puts a locked station back in the list.
     UNLOCK_RADIO_STATION, 0xEE3CB3E2D33ED8E3, 0x04BFA820, [0x56 0x57 0x48 0x83 0xec 0x28 0x83 0x79 0x10 0x00 0x48 0x89 0xce 0x78 0x27 0x48], 0x04BFA859, [0x48 0xb9 0xe3 0xd8 0x3e 0xd3 0xe2 0xb3 0x3c 0xee]);
+command!(
+    /// `(bool at once) -> bool`: turns the radio of the player's vehicle on, on its own station;
+    /// false on foot.
+    PLAYER_VEHICLE_RADIO_ON, 0x5F757FE3CEA9DC72, 0x04BFA6D0, [0x56 0x57 0x48 0x83 0xec 0x28 0x83 0x79 0x10 0x00 0x48 0x89 0xce 0x78 0x35 0x48], 0x04BFA717, [0x48 0xb9 0x72 0xdc 0xa9 0xce 0xe3 0x7f 0x75 0x5f]);
 
 
 // Stats, saving, ped config flags
@@ -3426,6 +3430,7 @@ pub const COMMANDS: &[Command] = &[
     UNLOCKED_RADIO_STATION_COUNT,
     LOCK_RADIO_STATION,
     UNLOCK_RADIO_STATION,
+    PLAYER_VEHICLE_RADIO_ON,
     STAT_IS_VALID,
     STAT_GET_INT,
     STAT_GET_FLOAT,
@@ -3873,6 +3878,8 @@ pub const SUPPORTED: Build = Build {
         LOCK_RADIO_STATION.id,
         UNLOCK_RADIO_STATION.handler,
         UNLOCK_RADIO_STATION.id,
+        PLAYER_VEHICLE_RADIO_ON.handler,
+        PLAYER_VEHICLE_RADIO_ON.id,
         STAT_IS_VALID.handler,
         STAT_IS_VALID.id,
         STAT_GET_INT.handler,

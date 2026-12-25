@@ -1396,6 +1396,19 @@ pub(crate) fn alias_of(this: This) -> Option<This> {
     same_shape(&resource(other).desc, &r.desc).then_some(other)
 }
 
+/// CGBJ C3RR: whether title textures `a` and `b` (addresses of objects that may be gone) are one
+/// memory with one shape: a target, and a view of it the title placed there.
+pub(crate) fn same_backing(a: This, b: This) -> bool {
+    let live = textures();
+    if !live.contains(&(a as usize)) || !live.contains(&(b as usize)) {
+        return false;
+    }
+    let (a, b) = (resource(a), resource(b));
+    let memory = |r: &Resource| (!matches!(r.backing, Backing::Handle(_))).then(|| r.data());
+    let shape = |d: &ResourceDesc| (d.dimension, d.width, d.height, d.mip_levels, d.depth_or_array_size);
+    memory(a).is_some_and(|at| memory(b) == Some(at)) && shape(&a.desc) == shape(&b.desc)
+}
+
 /// Whether `d` describes a texture of a counted level chain and layers
 /// and one sample (a level count of 0 asks for a full chain: not counted
 /// here).

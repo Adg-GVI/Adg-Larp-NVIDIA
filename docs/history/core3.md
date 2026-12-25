@@ -2,6 +2,102 @@
 
 Newest first. One entry per item. Grep before trying something.
 
+## 2026-12-25 C3XE2X: the menu offers only off and 2x with XeSS
+- The user: "Fix xess 3x framegen (still only works as 2x)". It cannot be: Intel's library makes one frame on cards not Intel's, its guide
+  says so, 3.0.2 is the newest, and its licence forbids changing how it runs. The user chose: with XeSS the menu offers off and 2x.
+- Before, 3x could be picked and ran as 2x; the status line's "Its most is 2x." lay past the panel's edge.
+- Runs c3xe2x and c3xe2xb (the user's settings with `xess` and 3x): one generated to each of 378 presents in 10 s, missed 0; the row
+  "2x (XeSS's most)", chosen from: 2x, default (off), off. FSR, which makes one too, goes by the same rule (not seen in a run).
+  [Topic](../topics/xess-frame-generation.md)
+
+## 2026-12-25 C3SPOTIFY: the play build of 18:38 checked; shuffle came on by itself
+- c3spotplay (that exe, a save copy with the user's own settings, FG 3x): the app, the volume, the pause menu, search, the library work;
+  "Not with these songs" for shuffle and for repeat, for the first time in the game. WARN 2, both Streamline's frame timer (as c3ch3run8).
+- Its log: shuffle off, a song chosen, shuffle on without a request. Round 3 had it that Soloist turns shuffle off for each new list;
+  tried list by list, Spotify remembers it for each. Ours only brought "on" back, so a list shuffled once was shuffled ever after.
+- Now both ways, and watched for 3 s, for it can be told after the list plays. The live test: the album came on shuffled and was off
+  0.25 s later. In the play build of 19:15, not run. [spotify.md](../topics/spotify.md)
+- The one of 19:05 carried no replacement shader (26 MB for 39): its build script was a deleted worktree's. `build.rs` asks cargo now.
+
+## 2026-12-25 C3SPOTIFY round 3: every function tried, 18 faults fixed
+- The user: a round of debugging, try all of it, fix the bugs. Read first, then tried on the account and in the game (runs c3spotpause0 to c3spotback).
+- Seen, then seen gone: the pause menu over the app had no buttons (c3spotpause0; c3spotkeys, c3spotpad2); Soloist turned shuffle and
+  repeat off with each new list, and changes neither for the songs after one played alone, where the button lied (live test); each start
+  was at volume 100, and "Connect your Spotify" showed at each (c3spotdies; c3spotback).
+- From the code, with tests: Enter before the answer picked the older text's song; "STARTING" stayed 8 s on what plays already; buttons
+  dead after a lost connection; AltGr counted as Back; names and covers never asked for again after a network fault; the app over a call.
+- Not a fault of ours: no HUD, wheel or phone in c3spotpad and c3spotcaron. The test's `car` came within 0.3 s of the world's start and
+  cut it short; at 0.6 s and later all is well, with Spotify on or off (c3spotcaroff, c3spotflash, c3spotcar).
+- Not tried: the launcher's question in a window, a call over the app, a network that is gone. [spotify.md](../topics/spotify.md)
+
+## 2026-12-25 C3RAW: raw reflections under Ray Reconstruction, after larp-more-better's (Beer's)
+- The user: "add raw reflections", no half solution. Opaque, water and glass, guides, distances; the title's filters off by its own bytes.
+- c3raw2: every pass refused (the constants come as buffer views only). c3raw5: stripes and coloured dots in the frames that were not raw:
+  whole textures read as half ones by the title's flag; it is now told so in every frame (c3raw6).
+- Too bright on rough floors, theirs too: the title fades reflections out over roughness by dropping rays, and their edit gives those
+  pixels the whole reflection. Pinned by turning single programs back to the title's (c3raw10: floor 254; 167 with its masks; 78 with its filters).
+- Dropping at random as the title does (c3raw12, 13): right in the mean, but the bathroom's tiles crawled (7.5) and the floor stayed at
+  182. Now the fade dims (c3raw14): tiles 3.1 (DLSS 3.5), floor 98 (filtered 89). The play build has it (c3rawplay). Not seen: wet roads. [Topic](../topics/ray-reconstruction.md)
+
+## 2026-12-25 C3SPOTIFY round 2: real music, and an app to choose it
+- The user: does it really play, skip, choose? Then: a search for pad and keyboard, Discover Weekly and Liked Songs, Spotify's look.
+- Soloist, asked on the account: artists play too, `spotify:collection` is refused, `spotify:user:<any name>:collection` is the
+  Liked Songs of whoever is signed in. It can neither search nor list: that takes the Web API and a Client ID of the user's own.
+- c3spot10-13: works by both; faults found and fixed: a press by two ways (pad and key) counted twice; the song page took 276 ms to
+  paint (12 layers of shadow under the cover; now one, only where it shows); a wrong server's error told in WinHTTP's number.
+- c3spot12's stand-in left its made-up sign-in in the user's data folder: the launcher would not have asked for a Client ID. Removed;
+  a run with a stand-in no longer touches that file (after the play build was made; it matters to tests only).
+- c3spotreal, with the user's Client ID: real search in 0.4-0.7 s, their 10 lists; Discover Weekly comes with the last songs heard only.
+- `cargo test -p larp-hle` failed once in `the_occluders_depths_are_the_titles_to_the_bit` (case 343, code not touched here), as in
+  C3CH3 round 3; not run again. [spotify.md](../topics/spotify.md)
+
+## 2026-12-25 C3SPOTIFY: the user's Spotify on WKTT and in an app on the phone
+- The user asked for what drkm9743's kyty-spotify-fm does, in our build. That repository has no licence: written anew, from the title's code.
+- c3spot1-3: the station silenced, but every radio on it counted, other cars' and shops' too; now only the one the player listens to.
+- c3spot5: the app drew 906 frames on a black screen (a texture put into the frame's list of screens does nothing). Now it draws as a
+  script does. The test car's radio could not be heard: its engine was off.
+- c3spot6: near-black came out grey: 8-bit sRGB values taken as light. Now 16 bits of linear light on an sRGB screen.
+- c3spot8, all of it with a stand-in for Spotify's player: tuned in: play; 1,873 blocks silenced and 26 songs asked in 10 s; left: pause;
+  icon, app, queue, volume, play. Its one WARN is a long frame at the world's start (two pipelines made), as in runs without it.
+- The real player takes the user's key and waits to be picked; a pick and real music are not tried: they need the user's Spotify app.
+- The play build (the user): f65e277 with C3CH3 and this, from the worktree. New Windows features changed eight crates' ids, so a new
+  profile (c3spotpgo), known to all twelve; c3spotplay ran the file itself. [spotify.md](../topics/spotify.md)
+
+## 2026-12-25 C3RR: DLSS Ray Reconstruction, from larp-more-better and DropIt
+- Compared from their sources: larp-more-better's is the fullest and the base, the hold is DropIt's; bandaid's is older,
+  LarpCeption publishes none, vodka asks for a login. Left out then: larp-more-better's raw reflections (C3RAW has them).
+- Their camera, read from the reflections' resolve, is wrong twice: its position with every sign turned (c3rr2), and the frame before's
+  (c3rr3: the record of the dispatch before, to the digit; the shader finds the last frame's pixel by it). Ours is the title's record.
+- c3rr1 (3.6 fps from the menu on, under DLSS too; the next run with the same exe was normal: cause not found), c3rr2 to c3rr4 clean of it.
+- +0.9 ms of card, softer in motion than DLSS: a choice in F10, not the default. The tests' camera counter (0 alike) found the fault.
+  [ray-reconstruction.md](../topics/ray-reconstruction.md)
+
+## 2026-12-25 C3CH3 round 3: seven runs; a second crash behind the first, found and fixed
+- c3ch3run2: the ring of 8 blocks has no silent period (4 would have had 6). c3ch3run3, object distance 4 to fill the pool: 23,699 in
+  use, then a crash of another kind: the title's list of all it draws (47,500, no end) written over its own end pointer. Now 64,000 and an end.
+- c3ch3run4-6 did not get there (47,385, 47,494, 46,572). 3x traffic changed nothing (the benchmark sets 1x at its start), nor did
+  height: the list follows what is loaded, not what is seen. c3ch3run7 at distance 8 did: 47,632, no crash.
+- c3ch3run8, the user's own settings: the pool at 21,930, over the title's 20,000; the list at 44,171; pictures clean.
+- `cargo test occlusion` crashes at times (`occlusion.rs`'s oracle: `[f32; 4]` handed to title code that loads them aligned) and Windows' crash
+  window then holds the lock: ten minutes here. Not fixed, left out of the filter.
+  [chapter3-play.md](../topics/chapter3-play.md)
+
+## 2026-12-25 C3CH3 round 2: the crackle's place found, the sound's ring doubled
+- c3ch3run1 (one run, asked for by the user): no crash, 17,541 of 40,000 instances at most; the pool's fix in place, not needed there.
+- Its sound counter read 0 of 0: it sat on an output path the title does not use here. `mixes_long=0` was not met (40; top 19.2 ms).
+- `xma_drained` says nothing (the title takes all there is at every read): removed.
+- The title keeps 4 blocks (21 ms) before the device; a mix of 10 ms can empty it, and the period is silent. Now 8. Tests only.
+  [chapter3-play.md](../topics/chapter3-play.md) "The sound"
+
+## 2026-12-24 C3CH3: the user's play of chapter 3: a crash, crackling sound, a stop of 18.5 s
+- Crash: the title's pool of 20,000 entries of instance data empty, its taker writes through null (title+0x4f3fc13); 23,798
+  entities alive. Now 40,000 in room the region had unused, and the default entry instead of null.
+- Sound: Opus packets of 5 to 20 ms in 63 windows of 5 s. The audio thread mixes itself, the XMA decoder goes first, the cut `opus`
+  is off; new counters at the output (`c3ch3 sound`: `out_short`).
+- The stop was the whole PC's (Windows' CPU starvation log), as in c3nort72play and eleven times before this repository. Now said (`stall.rs`).
+- Tests only: the user asked for no launch. None of the three is confirmed in a run.
+  [chapter3-play.md](../topics/chapter3-play.md)
+
 ## 2026-12-24 C3RELEASE: the fourth release, v2026.12.24
 - The user: "push to origins with the rules", "and make a new release on github". origin at main's head; source 33394b7 (main 97b6c62).
 - The whole outgoing diff read before it went out (two credits added to the zip's readme), the README and

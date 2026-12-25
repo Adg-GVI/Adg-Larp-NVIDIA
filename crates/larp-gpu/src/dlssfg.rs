@@ -234,7 +234,12 @@ fn turns(text: &str) -> Option<(u64, Vec<u32>)> {
 /// The generator [`ask_generator`] named; unless it named one, DLSS where it
 /// can generate, else FSR where it can.
 fn chosen() -> Generator {
-    match turn().unwrap_or_else(|| ASKED_GENERATOR.load(Relaxed)) {
+    named(turn().unwrap_or_else(|| ASKED_GENERATOR.load(Relaxed)))
+}
+
+/// The generator of a number ([`ask_generator`]'s; 0: the default).
+fn named(which: u32) -> Generator {
+    match which {
         1 => Generator::Dlss,
         2 => Generator::Fsr,
         3 => Generator::Xess,
@@ -258,6 +263,15 @@ pub fn offered() -> Result<(Generator, u32), String> {
             format!("{}: {why}", generator.name())
         }
     })
+}
+
+/// CGBJ C3XEFG: for the settings menu, which offers no more: the generator
+/// `which` names (as [`ask_generator`] takes it) and the most frames it
+/// generates to one of the title's here, the limit [`wanted`] keeps to.
+/// `None` where it is not there or has not said yet.
+pub fn most_of(which: Option<u32>) -> Option<(&'static str, u32)> {
+    let generator = named(which.unwrap_or(0));
+    offered_by(generator).ok().map(|most| (generator.name(), most))
 }
 
 /// Asks for `count` frames generated to each of the title's (0: off), from
@@ -795,6 +809,11 @@ impl View {
     /// one and at right angles, and its projection the one the dispatch
     /// names.
     fn of(camera: &Camera, inputs: &Inputs) -> Option<View> {
+        View::of_parts(camera, inputs.planes, inputs.fov, inputs.depth_inverted)
+    }
+
+    /// [`View::of`] by what a dispatch names: its planes, field of view and depth's sense.
+    fn of_parts(camera: &Camera, planes: [f32; 2], fov_named: f32, depth_inverted: bool) -> Option<View> {
         let m = camera.matrix;
         let axis = |i: usize| [f64::from(m[i][0]), f64::from(m[i][1]), f64::from(m[i][2])];
         let (right, up, back, at) = (axis(0), axis(1), axis(2), axis(3));
@@ -817,9 +836,9 @@ impl View {
             return None;
         }
         // The dispatch's planes and field of view come from this record.
-        let (least, most) = (f64::from(inputs.planes[0].min(inputs.planes[1])), f64::from(inputs.planes[0].max(inputs.planes[1])));
+        let (least, most) = (f64::from(planes[0].min(planes[1])), f64::from(planes[0].max(planes[1])));
         let close = |a: f64, b: f64| (a - b).abs() <= 1e-3 * a.abs().max(b.abs());
-        if !(close(near, least) && close(far, most) && close(fov, f64::from(inputs.fov))) {
+        if !(close(near, least) && close(far, most) && close(fov, f64::from(fov_named))) {
             return None;
         }
         let to_world = [
@@ -838,7 +857,7 @@ impl View {
         // The camera looks down its negative third axis; depth runs from 0
         // at the near plane to 1 at the far one, or the other way round.
         let (sx, sy) = (1.0 / ((fov / 2.0).tan() * aspect), 1.0 / (fov / 2.0).tan());
-        let (a, b) = if inputs.depth_inverted {
+        let (a, b) = if depth_inverted {
             (near / (far - near), near * far / (far - near))
         } else {
             (far / (near - far), near * far / (near - far))
@@ -853,12 +872,31 @@ impl View {
         mul(&mul(&mul(&self.from_clip, &self.to_world), &other.from_world), &other.to_clip)
     }
 
+    /// CGBJ C3RR: [`camera_matrices`] of this camera: its third axis turned round in both.
+    fn ahead(&self) -> [[[f32; 4]; 4]; 2] {
+        let (mut to_view, mut to_clip) = (single(&self.from_world), single(&self.to_clip));
+        for row in &mut to_view {
+            row[2] = -row[2];
+        }
+        to_clip[2] = to_clip[2].map(|v| -v);
+        [to_view, to_clip]
+    }
+
     /// The camera in the world: its right, up and forward axes and its
     /// position.
     fn axes(&self) -> [[f32; 3]; 4] {
         let row = |i: usize, sign: f64| [0, 1, 2].map(|j| (self.to_world[i][j] * sign) as f32);
         [row(0, 1.0), row(1, 1.0), row(2, -1.0), row(3, 1.0)]
     }
+}
+
+/// CGBJ C3RR: the title's camera now, for the dispatch of these planes, field of view and depth's
+/// sense: world space to the camera's and the camera's to clip space without jitter (rows, a
+/// vector stands to their left), with the camera looking along its positive third axis. None
+/// without a camera, or where the title's record is not the dispatch's.
+pub(crate) fn camera_matrices(planes: [f32; 2], fov: f32, depth_inverted: bool) -> Option<[[[f32; 4]; 4]; 2]> {
+    let camera = CAMERA_SOURCE.get().and_then(|read| read())?;
+    View::of_parts(&camera, planes, fov, depth_inverted).map(|view| view.ahead())
 }
 
 /// A list of ours and its allocator, and our fence's value behind its
@@ -2684,6 +2722,31 @@ pub(crate) fn report(frames: f64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_camera_for_ray_reconstruction_looks_along_its_third_axis() {
+        // CGBJ C3RR. It looks along the world's x, z up: right is -y.
+        use super::{Camera, View};
+        let camera = Camera {
+            matrix: [[0.0, -1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [10.0, 20.0, 30.0, 1.0]],
+            near: 0.1,
+            far: 1000.0,
+            fov_degrees: 50.0,
+            aspect: 16.0 / 9.0,
+        };
+        let [to_view, to_clip] =
+            View::of_parts(&camera, [1000.0, 0.1], 50f32.to_radians(), true).expect("the dispatch's camera").ahead();
+        let through = |v: [f32; 4], m: &[[f32; 4]; 4]| -> [f32; 4] { std::array::from_fn(|c| (0..4).map(|r| v[r] * m[r][c]).sum()) };
+        let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
+        assert!(near(through([15.0, 20.0, 30.0, 1.0], &to_view), [0.0, 0.0, 5.0, 1.0]));
+        assert!(near(through([10.0, 18.0, 31.0, 1.0], &to_view), [2.0, 1.0, 0.0, 1.0]));
+        // Inverted depth: 1 at the near plane, 0 at the far one; w is the distance ahead.
+        for (ahead, depth) in [(0.1f32, 1.0f32), (1000.0, 0.0)] {
+            let clip = through([0.0, 0.0, ahead, 1.0], &to_clip);
+            assert!((clip[3] - ahead).abs() < 1e-3 && (clip[2] / clip[3] - depth).abs() < 1e-3, "{clip:?}");
+        }
+        assert!(View::of_parts(&camera, [1000.0, 0.1], 60f32.to_radians(), true).is_none());
+    }
+
     #[test]
     fn turns_are_read_whole_or_not_at_all() {
         use super::turns;

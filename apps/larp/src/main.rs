@@ -28,6 +28,7 @@ mod run;
 mod shader;
 // CGBJ C3SIXTY: the frame throttle timed (`LARP_SIXTY`).
 mod sixty;
+mod spotify; // CGBJ C3SPOTIFY
 mod subrender;
 // CGBJ C3HANG: the title's entity map looked up without a hang.
 mod titlefix;
@@ -154,6 +155,17 @@ enum Command {
     /// Choose the game, data and cache folders again (`larp-folders.ini` beside the program),
     /// as at the first start of `larp` with no arguments, then play.
     Setup,
+    /// CGBJ C3SPOTIFY: your Spotify in the game (the radio station WKTT, an app on the phone):
+    /// asks for your Spotify Soloist API key, opens the page where you make one, fetches
+    /// Spotify's player and connects it.
+    Spotify {
+        /// Ask only if it was never asked, as at the first start of the game.
+        #[arg(long)]
+        first: bool,
+        /// Only the search and your own playlists: asks for a Client ID and signs you in.
+        #[arg(long)]
+        search: bool,
+    },
     /// CGBJ C3NORT: print the default adapter's DirectX ray-tracing tier (`rt-tier 11` for 1.1).
     /// The run asks it in a process of its own before the title starts (`run.rs` `card_tier`).
     #[command(hide = true)]
@@ -258,6 +270,17 @@ fn main() -> Result<()> {
         Command::Config => show_config(),
         Command::Nvprofile => std::process::exit(larp_hle::nvprofile::command()),
         Command::Setup => keep_window(play::setup().and_then(|_| play::run())),
+        Command::Spotify { first, search } => {
+            let (data, cache) = play::data_and_cache()?;
+            if search {
+                return spotify::search(&data, &cache);
+            }
+            if first {
+                spotify::first(&data, &cache);
+                return Ok(());
+            }
+            spotify::again(&data, &cache)
+        }
         Command::RtTier => match larp_hle::nort::probe_tier() {
             Ok(tier) => {
                 println!("{}{tier}", run::TIER_LINE);

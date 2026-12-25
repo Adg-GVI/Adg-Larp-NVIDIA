@@ -130,8 +130,10 @@ if ($Shots) {
   if (Test-Path $folder) { Get-ChildItem $folder -Filter 'bench-*.png' | ForEach-Object { [IO.File]::Delete($_.FullName) } }
   New-Item -ItemType Directory -Force $folder | Out-Null
   $game = 'larp'
-  $job = Start-Job -ArgumentList $log, $folder, ($wait + 7200), $game -ScriptBlock {
-    param($log, $folder, $most, $game)
+  # (Its path too: in c3raw2 another session's larp.exe ran while this run waited for the lock: 0 shots.)
+  $ours = Join-Path $(if ($TargetDir) { $TargetDir } else { 'E:\CGBJ\target' }) "$Flavor\larp.exe"
+  $job = Start-Job -ArgumentList $log, $folder, ($wait + 7200), $game, $ours -ScriptBlock {
+    param($log, $folder, $most, $game, $ours)
     Add-Type -AssemblyName System.Drawing
     Add-Type @'
 using System; using System.Runtime.InteropServices;
@@ -155,7 +157,7 @@ public static class BenchShot {
         if (-not $p) { break }
       } else {
         $p = Get-Process $game -ErrorAction SilentlyContinue | Where-Object {
-          try { $_.StartTime -ge $began.AddSeconds(-5) -and $_.MainWindowHandle -ne [IntPtr]::Zero } catch { $false }
+          try { $_.Path -ieq $ours -and $_.StartTime -ge $began.AddSeconds(-5) -and $_.MainWindowHandle -ne [IntPtr]::Zero } catch { $false }
         } | Select-Object -First 1
         if ($p) { $gameId = $p.Id }
       }

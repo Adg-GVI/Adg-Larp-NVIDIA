@@ -458,6 +458,28 @@ fn through_fpv(
     step
 }
 
+/// CGBJ C3SPOTIFY: the phone's Spotify app has its buttons and keys while it is open; the title does
+/// not see them (docs/topics/spotify.md "The phone").
+#[cfg(windows)]
+fn through_spotify(pads: &mut [Option<PadState>; PADS], keys: &mut Vec<KeyState>, stand_in: &mut PadState) {
+    use larp_spotify::input::{Device, Input};
+    static INPUT: Mutex<Input> = Mutex::new(Input::new());
+    let buttons = pads.iter().flatten().fold(stand_in.buttons, |all, p| all | p.buttons);
+    let vks: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
+    let device = match (larp_controls::pad_in_use(), larp_controls::ds4()) {
+        (false, _) => Device::Keyboard,
+        (true, false) => Device::Xbox,
+        (true, true) => Device::PlayStation,
+    };
+    let hidden = lock(&INPUT).poll(buttons, &vks, device);
+    larp_controls::set_arrows_away(larp_spotify::app_has_input() || hidden.keys.iter().any(|vk| (0x25..=0x28).contains(vk)));
+    for pad in pads.iter_mut().flatten() {
+        pad.buttons &= !hidden.buttons;
+    }
+    stand_in.buttons &= !hidden.buttons;
+    keys.retain(|k| !hidden.keys.contains(&k.virtual_key));
+}
+
 /// Esc held this long, with our window in front, asks a benchmark to stop.
 const ABORT_HOLD: Duration = Duration::from_secs(2);
 
@@ -653,6 +675,7 @@ impl Hub {
                 larp_fpv::input::close_menu();
                 larp_fpv::input::Step::default()
             } else {
+                through_spotify(&mut pads, &mut keys, &mut stand_in);
                 through_fpv(&mut pads, &mut keys, &mut stand_in, larp_controls::pad_in_use())
             }
         };
@@ -2346,7 +2369,11 @@ mod host {
             // a real pad connected the stand-in is not there, and a title
             // that listens to the pad (the title's start screen) saw nothing.
             if slot == 0 {
-                let keys: Vec<KeyState> = scripted()
+                let mut script = scripted();
+                if script.contains(&SCRIPT_KEYS) {
+                    script.clear();
+                }
+                let keys: Vec<KeyState> = script
                     .into_iter()
                     .filter(|&vk| vk != SCRIPT_PAD)
                     .map(|vk| KeyState {
@@ -2380,7 +2407,7 @@ mod host {
             }
             self.esc.step(false, Instant::now());
             let mut down = scripted();
-            down.retain(|&vk| vk != SCRIPT_PAD);
+            down.retain(|&vk| vk != SCRIPT_PAD && vk != SCRIPT_KEYS);
             if focused {
                 // Left/right modifier keys only, as devices report them; no
                 // mouse buttons (below 0x08).
@@ -2401,6 +2428,10 @@ mod host {
             // `Pad`: as if a pad were played with, the keys again after it.
             let pad_asked = script.contains(&SCRIPT_PAD);
             script.retain(|&vk| vk != SCRIPT_PAD);
+            // `Keys`: a keyboard's keys and nothing else, as a player's are.
+            if script.contains(&SCRIPT_KEYS) {
+                script.clear();
+            }
             let pad_over = std::mem::replace(&mut self.pad_asked, pad_asked) && !pad_asked;
             let has = |vk: u8| script.contains(&vk);
             let key = pad_over || keys.iter().any(|k| !has(k.virtual_key));
@@ -2448,19 +2479,28 @@ mod host {
     /// scan codes and virtual keys only.
     pub(super) fn key_state(vk: u8) -> KeyState {
         // SAFETY: plain query.
-        let scan_code = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) };
+        let mut scan_code = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) };
+        // Windows gives the arrows and the six keys above them the numpad's scan codes, without
+        // the 0xE0 their keyboards send; the title takes them for numpad keys then (its
+        // `0x43a1f60`), so the phone's home screen did not move by the arrows (run c3spot4).
+        if matches!(vk, 0x21..=0x28 | 0x2D | 0x2E) {
+            scan_code |= 0xE000;
+        }
         KeyState { scan_code, virtual_key: vk, ..Default::default() }
     }
 
     /// No key: [`scripted`]'s `Pad`.
     const SCRIPT_PAD: u8 = 0xFF;
+    /// No key either: [`scripted`]'s `Keys`.
+    const SCRIPT_KEYS: u8 = 0xFE;
 
     /// Debugging aid: `VICTORY_KEYS=<seconds>:<key>,...` holds each key for
     /// 0.2 s that long after input starts (`<from>-<to>:<key>`: all that
     /// time), with or without focus. A key is a
     /// letter, a digit, or `Enter`, `Esc`, `Tab`, `Back`, `Up`, `Down`,
     /// `Left`, `Right` (the stand-in pad's table maps them to buttons), or
-    /// `Pad`: a pad is played with meanwhile (the switch of device, without one).
+    /// `Pad`: a pad is played with meanwhile (the switch of device, without one), or `Keys`: the
+    /// keys meanwhile are a keyboard's alone, without the pad's buttons beside them (CGBJ C3SPOTIFY).
     ///
     /// `VICTORY_KEYS_FROM=load` (CGBJ C3NORT, with `VICTORY_CLOCK`): the seconds count from the
     /// load instead (when the save's clock record was applied, as `VICTORY_CLOCK_STEPS` counts), so
@@ -2481,6 +2521,7 @@ mod host {
                     "Left" => 0x25,
                     "Right" => 0x27,
                     "Pad" => SCRIPT_PAD,
+                    "Keys" => SCRIPT_KEYS,
                     // F1 to F12 (F6 the settings menu).
                     k if k.len() >= 2 && k.starts_with(['F', 'f']) && k[1..].parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)) => {
                         0x6F + k[1..].parse::<u8>().unwrap_or(1)
@@ -2543,6 +2584,17 @@ mod host {
         assert_eq!((other.spells, other.now), (1, None));
         other.step(console, at(20));
         assert_eq!((other.spells, other.now), (2, Some((at(20), 1))));
+    }
+
+    #[test]
+    fn arrows_are_not_numpad_keys() {
+        // As the title tells them apart: all of 0xE000 is set.
+        let extended = |vk: u8| key_state(vk).scan_code & 0xE000 == 0xE000;
+        // Page Up, Page Down, End, Home, the arrows, Insert, Delete.
+        assert!((0x21..=0x28).chain([0x2D, 0x2E]).all(extended));
+        assert_eq!(key_state(0x28).scan_code, 0xE050);
+        // Enter (the numpad's has it), W, numpad 2, left Ctrl.
+        assert!(![0x0D, b'W', 0x62, 0xA2].into_iter().any(extended));
     }
 
     #[test]

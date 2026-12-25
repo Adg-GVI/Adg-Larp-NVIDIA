@@ -170,7 +170,8 @@ pub fn run(
     larp_hle::modules::d3d12x::stacks_at_stall(larp_loader::stack_lines);
     #[cfg(feature = "diagnostics")]
     diagnostics();
-    // Before any hook: it aims the title's instructions at moved arrays, and a detour's copy of some would not follow.
+    // Before any hook: these aim the title's instructions at moved arrays, and a detour's copy of some would not follow.
+    larp_hle::drawnlist::install(&hash, image.base()); // CGBJ C3CH3
     crate::subrender::recording_threads(&hash, image.base());
     bvh_builder(&image, &hash)?;
     // C3EXTRAS (ours, CGBJ): the screen's shape (before `capacities` sizes the back buffers'
@@ -183,6 +184,8 @@ pub fn run(
     larp_hle::rtscene::install(image.base());
     // CGBJ C3NORT shadow77: and its last sun cascade by its own extension (LARP_LAST_CASCADE).
     larp_hle::lastcascade::install(image.base());
+    // CGBJ C3RAW: what the title is told for raw reflections under Ray Reconstruction.
+    larp_hle::rrtitle::install(image.base());
     // CGBJ C3NORT: and the openings of its rooms, for the replacements' daylight.
     larp_hle::openings::install(image.base());
     crate::hooks::constant_uploads(&hash, image.base());
@@ -211,6 +214,13 @@ pub fn run(
     // CGBJ C3FPV: first person, driving camera, mirrors, gauges, manual gears (docs/topics/fpv.md).
     // SAFETY: as above.
     unsafe { larp_hle::fpv::install(&hash, image.base()) };
+    // CGBJ C3SPOTIFY: the user's Spotify on a radio station and on the phone (docs/topics/spotify.md).
+    if &*hash == larp_hle::mouselook::BUILD {
+        // SAFETY: as above.
+        unsafe { larp_spotify::install(image.base(), &cfg.data_dir, &cfg.cache_dir) };
+    } else {
+        tracing::info!("spotify: not in this run: another build of the title");
+    }
     crate::titlefix::install(&hash, image.base()); // CGBJ C3HANG
     // CGBJ C3LMB: hair in the sun's tiled shadows, the water disturbers' order (docs/topics/lmb-ports.md).
     #[cfg(not(feature = "diagnostics"))]
@@ -223,6 +233,8 @@ pub fn run(
     larp_hle::bvpatch::frame_ring(&hash, image.base());
     larp_hle::bvpatch::audio_zero(&hash, image.base());
     larp_hle::bvpatch::frame_batches(&hash, image.base()); // CGBJ C3V9
+    // CGBJ C3CH3: a larger pool of instance data, the sound mixed on its own thread (docs/topics/chapter3-play.md).
+    larp_hle::ch3fix::install(&hash, image.base());
     // SAFETY: the mapped title image; no title code runs yet.
     unsafe { larp_hle::water_order::install(&hash, image.base(), image.info().size_of_image as usize) };
     crate::gtaplus::install(&hash, image.base()); // CGBJ C3OWNED

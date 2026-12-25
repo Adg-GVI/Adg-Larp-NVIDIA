@@ -25,6 +25,10 @@
 # Local launchers (they hold paths to YOUR files: the game's folder).
 /*.bat
 
+# The user's own Spotify Soloist key (docs/topics/spotify.md): personal, never committed.
+spotify.key
+*.key
+
 # Places people tend to drop game data into. The game stays outside the repo.
 /game/
 /games/

@@ -43,12 +43,19 @@ fn main() {
     }
 }
 
+/// The checkout that is built, as cargo names it now. (`env!` is where this script was compiled: a play
+/// build after a worktree's into the same folder ran the worktree's script, and carried no replacement
+/// once the worktree was gone.)
+fn repo() -> PathBuf {
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("set by cargo")).join("..").join("..")
+}
+
 /// (ours, C3RELEASE) `$OUT_DIR/<slice>`: the compiled replacements of
 /// `target/<folder>` whose source is in `shaders/<set>`, as a slice of
 /// (file name, `include_bytes!`) that `src/play.rs` carries and unpacks for a
 /// play started from the release package.
 fn carried(set: &str, folder: &str, slice: &str) {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let repo = repo();
     let sources = repo.join("shaders").join(set);
     let out = repo.join("target").join(folder);
     let mut names: Vec<String> = std::fs::read_dir(&sources)
@@ -155,16 +162,14 @@ fn counts(path: &Path) -> bool {
 }
 
 fn replacements(set: &str, folder: &str) {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let repo = repo();
     let shaders = repo.join("shaders");
     let sources = shaders.join(set);
     let out = repo.join("target").join(folder);
     println!("cargo:rerun-if-changed={}", shaders.display());
     println!("cargo:rerun-if-changed={}", out.display());
     println!("cargo:rerun-if-env-changed=DXC");
-    let Ok(entries) = std::fs::read_dir(&sources) else {
-        return;
-    };
+    let entries = std::fs::read_dir(&sources).unwrap_or_else(|e| panic!("{}: {e}", sources.display()));
     let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
     files.sort();
     std::fs::create_dir_all(&out).unwrap_or_else(|e| panic!("{}: {e}", out.display()));

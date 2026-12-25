@@ -88,6 +88,14 @@ pub fn player_radio_station(_: &Game<'_>) -> Option<RadioStation> {
     (h != 0).then_some(RadioStation(h))
 }
 
+/// Turns the radio of the player's vehicle on; `false` on foot.
+pub fn turn_vehicle_radio_on(_: &Game<'_>) -> bool {
+    let mut a = Args::new();
+    a.bool(true);
+    // SAFETY: (bool at once) -> bool.
+    unsafe { raw::call(&cmd::PLAYER_VEHICLE_RADIO_ON, &a, 1) }.bool()
+}
+
 /// The index of the player's station in [`radio_stations`] (`None` for none).
 pub fn player_radio_station_index(_: &Game<'_>) -> Option<u32> {
     // SAFETY: () -> i32.

@@ -40,7 +40,8 @@ How keys, mouse and pads reach the title, and what the button prompts show. Swit
   everything is let go (`start_tick`, `start_press`). Not with `VICTORY_START_MENU=0`, the
   auto-start or a benchmark. (tests `settings::menu::tests`, `modmenu::tests`, `glue::tests`)
 - `VICTORY_KEYS=<s>:<key>,...` presses keys at times for unattended runs (`90:F6`, `10-12:W`, `20:0xDB` by virtual key);
-  `<from>-<to>:Pad` is as if a pad were played with, then the keys again. The seconds count from
+  `<from>-<to>:Pad` is as if a pad were played with, then the keys again; `<from>-<to>:Keys` leaves out the stand-in
+  pad's buttons that go with the keys, as for a player at a keyboard. The seconds count from
   input's start; with `VICTORY_KEYS_FROM=load` (and `VICTORY_CLOCK`) from the save's load, so
   shader compiles at the start do not use them up.
 - Tests: `cargo test -p larp-controls` (its `tests/title.rs` puts every hook into the title's file,

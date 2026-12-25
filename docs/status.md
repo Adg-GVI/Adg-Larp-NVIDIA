@@ -1,4 +1,4 @@
-# Status (edited in place by the orchestrating session; last 2026-12-24)
+# Status (edited in place by the orchestrating session; last 2026-12-25)
 
 What is true now. History of how it got here: `docs/history/`. Runs: [runs.md](runs.md).
 Decisions in force: [decisions.md](decisions.md). Agents put status text in their reports; the
@@ -22,7 +22,7 @@ orchestrating session folds it in here. Figures name their run; anything else is
   no frame generation), job workers at normal (`level`, c3ready1 -1.75 ms); `defer`, `ready` off; crash
   recorder off ([dropit-ports.md](topics/dropit-ports.md)). Next: Streamline's frame-timer resets,
   frame generation's switch-offs.
-- **DLSS: Quality with model M by default (c3dlss2-3, [lmb-ports.md](topics/lmb-ports.md));** native (DLAA) whole, at most 4096 a side.
+- **DLSS: Quality with model M by default (c3dlss2-3, [lmb-ports.md](topics/lmb-ports.md));** native (DLAA) whole, at most 4096 a side. Ray Reconstruction is a choice in F10, with raw reflections (C3RR, C3RAW, 2026-12-25, in the play build of 16:59, c3rawplay, [ray-reconstruction.md](topics/ray-reconstruction.md)). Open: raw reflections on wet roads not seen; global illumination `ultra` without them probably has the stripes of c3raw5 (from the code, not flown).
 - **C3LMB (2026-12-21, [lmb-ports.md](topics/lmb-ports.md)):** larp-more-better's ports and ours; the benchmark's world follows its
   camera; lod_scale 2; the fast build from a profile. Against main (c3lmb37): the same
   frame (17.9 and 17.5 fps moving, lows within each other), detail 46-72 % up, nothing turning sharp along the way; at main's
@@ -36,9 +36,9 @@ orchestrating session folds it in here. Figures name their run; anything else is
 - **C3SHAD (2026-12-23), on main, in the play build:** the play's freeze fixed (C3FREEZE), lamp shadows held at Low (c3shad11, 12); **C3LAMP and C3D5 too (780c4f6):** they work at every level ([lamp-shadows.md](topics/lamp-shadows.md)), DLSS 5 behind the tone mapping (c3playcheck2). The start-up helper no longer freezes runs from a terminal (C3FRONT2, c3front4). XeLL's refused frames after a death are gone (C3XELL). Not released.
 - **C3OPEN (2026-12-24, [history](history/core3.md)), on main, in the play build; released with all since v2026.12.22 as v2026.12.24 (c3release4):** no dropped draws, no freezes or caught mouse by a console of larp's own, no long frame of XeSS's at the
   start (c3open3), Freeze time gives way to the story (c3open7, 9; a real scene not seen yet), no ERROR regions (c3open11), no first draw of new programs over 100 ms once the pass has made them (c3open8: 0 of 168, before 320 of 691). Open: the title's own 0.5 and 0.8 s frames at a respawn (c3open4), the world's first frame (0.3-1.8 s in c3open8, 9, c3release4).
+- **C3SPOTIFY (2026-12-25, [spotify.md](topics/spotify.md)), committed (66adab3, c284cb9, fda4879, 57ef57f), in the play build of 19:15:** the user's Spotify on WKTT (c3spot10, 11) and in an app on the phone with search, library and queue, by keyboard and by pad (c3spotfinal, that very exe), played for real on the user's account. Search, the user's own playlists and Discover Weekly work with their Client ID (c3spotreal). Round 3 (every function tried, 18 faults fixed: c3spotkeys, c3spotpad2, c3spotcar, c3spotback) works in the play build of 18:38 (c3spotplay). A list that was shuffled once no longer comes on shuffled with the button off (live test): in the one of 19:15, which has not been run yet. Open: the launcher's own question for it, not seen in a window; a call over the app. **C3CH3 (2026-12-25, [chapter3-play.md](topics/chapter3-play.md)), in the play build:** the crash of the user's chapter 3 play (the title's instance pool: 20,000 -> 40,000; 21,930 in use in c3ch3run8 at the user's settings), a second one behind it (the title's list of all it draws written past its end: 47,500 -> 64,000 with an end; 47,632 in c3ch3run7), the crackling sound (a ring of 4 blocks -> 8: no silent period in seven runs, 51 with the title's in c3ch3run8). Its short freezes were first draws of new effects, all made now. Open: chapter 3 itself not played since, nobody has listened; the stop of 18.5 s was the whole PC's, cause unknown; one ray-tracing structure without a record (the next line of it says why). **C3XE2X:** with XeSS the menu offers only off and 2x, all that Intel makes on this card (c3xe2xb).
 - The hang (c3bench5): a title lookup with no exit (C3HANG guard in; it caught the lookup 16 times in run c3lmb14, which went on). Open: pixel watch; frame recorder.
-- **Input (C3TRUEKEYS, 2026-12-10, [controls.md](topics/controls.md)):** truekeys' native keys and mouse, its
-  keybinds, F10 > Keys (truekeys3-6); driving, shooting and a real pad not seen in a run.
+- **Input (C3TRUEKEYS, 2026-12-10, [controls.md](topics/controls.md)):** truekeys' native keys and mouse, its keybinds, F10 > Keys (truekeys3-6); driving, shooting and a real pad not seen in a run.
 - **RT off (C3NORT, merged to main 2026-12-15 (a1b83e3), [ray-tracing-off.md](topics/ray-tracing-off.md)):** F10 switch, off by
   itself below tier 1.1. Default fixes `LARP_NORT_FLAGS` 0xeba9. The play exe does not have this merge until it is rebuilt.
   - Fixed, each shown by switching in one run: the glass, mirror and stove window flashing and the squares in the picture frame
