@@ -31,6 +31,10 @@
 // picture is checked against the run with ray tracing on (picture meters, FLIP).
 //
 // The rest is the first set's file unchanged (its comments: the file in shaders/replace).
+//
+// C3THIRDS: the place of a pixel's record of three dwords is made in whole numbers, as its readers make it. The title
+// makes it in floats, which hold no odd number past 2^24: from row 1456 of 3840 x 2160 on odd pixels' records were a
+// dword aside (docs/topics/ray-reconstruction.md "Whole numbers past 2^24").
 
 static uint _768;
 static bool _40282;
@@ -8016,8 +8020,7 @@ void comp_main()
                         }
                         uint _37174 = min((((_172 + 480u) >> 5u) << 2u), 2147483584u);
                         float _37178 = mad(asfloat(_37169), float(_432), float(_430));
-                        precise float _37179 = 3.0f * _37178;
-                        uint _37183 = uint((_37178 == 0.0f) ? 0.0f : _37179);
+                        uint _37183 = uint(_37178) * 3u;  // C3THIRDS: in whole numbers
                         bool _37184 = 0u == _37090;
                         uint _37315;
                         uint _37316;

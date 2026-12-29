@@ -2,6 +2,20 @@
 
 Newest first. One entry per item. Grep before trying something.
 
+## 2026-12-30 C3THIRDS: yellow-green reflections at native 4K
+
+- **Cause:** the title makes the place of a pixel's three dwords in floats, which hold no odd number past 2^24: row 1456 of 3840 x 2160. The trace wrote every odd pixel's
+  hit a dword aside; the readers, in whole numbers, read a mix. Pinned by changing that line alone while the game ran (c3rec1).
+- **Fix:** whole numbers, in the translator (`thirds.rs`) and in 25 replacements. [Topic](../topics/ray-reconstruction.md) "Whole numbers past 2^24"
+- **Wrong first idea:** something sized for 1440 rows. The line only happens to lie near there.
+- **Shown** in c3rec2: 0.0 % loud pixels, 13.0 with the title's line put back. `room_cone.rs` was missing in `sources()` since C3NIGHT: a change of it would have
+  been served from old translations.
+
+## 2026-12-29 The sixth release, v2026.12.29
+
+- The user: a line in the README that this build is not for launchers, push both origins, a release build on GitHub.
+- Source cbc4bdb (main 6886b5b). c3release6: the zip's files from a new folder to the end of a benchmark flight. [Topic](../topics/release.md)
+
 ## 2026-12-29 C3CRASH: animation records written over other memory
 
 - **The cause is the title's:** `FUN_144da2e30` counts a block's room in 32 bits and stores 16; the 1365th mark of a clip goes 65,296 bytes before the block. Four dumps hold it, one of them

@@ -15,6 +15,10 @@
 // no `has no replacement without ray tracing` line for it; the picture is compared with the run with it on.
 //
 // ---- the first set's header ----
+//
+// C3THIRDS: the place of a pixel's record of three dwords is made in whole numbers, as its readers make it. The title
+// makes it in floats, which hold no odd number past 2^24: from row 1456 of 3840 x 2160 on odd pixels' records were a
+// dword aside (docs/topics/ray-reconstruction.md "Whole numbers past 2^24").
 
 // 47c46db387f30d7e, compute: DeferredGather_Shared_Wave32. Per pixel one ray from the pixel's position, moved 1e-4
 // along the direction, along a direction decoded from the pixel's octahedral word; its closest hit (instance index,
@@ -1993,8 +1997,7 @@ void comp_main()
         float _5361 = asfloat(_5274);
         precise float _5362 = 2047.0f * _5361;
         float _5377 = mad(asfloat(heap_ByteAddressBuffer(_5290).Load<uint>((min((_5286 ? (_5284 << 4u) : 0u), 2147483584u) >> 2u) * 4 + 0)), _86, _85);
-        precise float _5378 = 3.0f * _5377;
-        uint _5387 = uint((_5377 == 0.0f) ? 0.0f : _5378);
+        uint _5387 = uint(_5377) * 3u;  // C3THIRDS: in whole numbers
         uint _5395 = min(asuint(asfloat(table_lists.Load<uint>((min((((_79 + 192u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 999999u);
         heap_RWBuffer_float4(_5395)[min(_5387, 134217727u)] = asfloat(((uint((_5361 == 0.0f) ? 0.0f : _5362) << 16u) | (32767u & ((_5271 & 4294901760u) | ((((_5308 > 2139095040u) ? (((_5308 >> 13u) & 1023u) | 32256u) : ((_5308 < 947912704u) ? (_5331 + (((_5330 >> _5332) & 1u) & (uint((_5330 & ((1u << _5332) - 1u)) != 0u) | (_5331 & 1u)))) : ((_5308 == 2139095040u) ? 31744u : ((_5315 >= 31744u) ? 31744u : _5315)))) | ((_5279 >> 16u) & 32768u)) & 65535u)))) | 4160749568u).xxxx;
         heap_RWBuffer_float4(_5395)[min((1u + _5387), 134217727u)] = asfloat((_5272 & 1023u) | (_5273 << 17u)).xxxx;

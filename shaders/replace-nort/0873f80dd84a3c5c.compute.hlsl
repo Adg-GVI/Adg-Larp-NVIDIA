@@ -78,6 +78,10 @@
 //   v7 (0x1c10). The committed pointer is v14. This walk writes registers the first
 //   one writes, among them v15; the lanes that hit at the first site skip this one
 //   and read the first site's v15 after it.
+//
+// C3THIRDS: the place of a pixel's record of three dwords is made in whole numbers, as its readers make it. The title
+// makes it in floats, which hold no odd number past 2^24: from row 1456 of 3840 x 2160 on odd pixels' records were a
+// dword aside (docs/topics/ray-reconstruction.md "Whole numbers past 2^24").
 
 static uint _1420;
 
@@ -268,7 +272,6 @@ void comp_main()
             precise float _583 = 1.0f - abs(_548);
             uint _585 = 76u + _517;
             uint _594 = 80u + _517;
-            precise float _602 = 3.0f * _552;
             uint _606 = 16u + _517;
             uint _614 = 20u + _517;
             uint _623 = 24u + _517;
@@ -295,7 +298,7 @@ void comp_main()
             float4 _758 = asfloat(uint4(heap_ByteAddressBuffer(_677).Load<uint>(_745 * 4 + 0), heap_ByteAddressBuffer(_677).Load<uint>((_745 + 1u) * 4 + 0), heap_ByteAddressBuffer(_677).Load<uint>((_745 + 2u) * 4 + 0), heap_ByteAddressBuffer(_677).Load<uint>((_745 + 3u) * 4 + 0)));
             precise float _763 = (-0.0f) - _658;
             float _771 = clamp(((asuint(_763) & 2147483647u) == 0u) ? _763 : max(_763, _763), 0.0f, 1.0f);
-            uint _772 = min(uint((_552 == 0.0f) ? 0.0f : _602), 134217727u);
+            uint _772 = min((uint(_552) * 3u), 134217727u);  // C3THIRDS: in whole numbers
             float4 _773 = heap_RWBuffer_float4(min(asuint(asfloat(table_lists.Load<uint>((_464 >> 2u) * 4 + 0))), 999999u))[_772].xxxx;
             uint _775 = asuint(_773.x);
             precise float _778 = (-0.0f) - _771;

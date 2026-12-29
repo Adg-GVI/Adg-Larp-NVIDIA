@@ -83,6 +83,10 @@
 // ## After X
 // The committed pointer only: `v_and_b32 4, vP` and `!= 0` into 0 none / 1 triangle / 2 other, tested against 0
 // (site 1's also `v_cmpx_eq_u32 0, v14` at 0x121c). No instance, t, barycentric or field read.
+//
+// C3THIRDS: the place of a pixel's record of three dwords is made in whole numbers, as its readers make it. The title
+// makes it in floats, which hold no odd number past 2^24: from row 1456 of 3840 x 2160 on odd pixels' records were a
+// dword aside (docs/topics/ray-reconstruction.md "Whole numbers past 2^24").
 
 static uint _1431;
 
@@ -272,7 +276,6 @@ void comp_main()
             precise float _579 = 1.0f - abs(_544);
             uint _581 = 76u + _513;
             uint _590 = 80u + _513;
-            precise float _598 = 3.0f * _548;
             uint _602 = 16u + _513;
             uint _610 = 20u + _513;
             uint _619 = 24u + _513;
@@ -299,7 +302,7 @@ void comp_main()
             float4 _754 = asfloat(uint4(heap_ByteAddressBuffer(_673).Load<uint>(_741 * 4 + 0), heap_ByteAddressBuffer(_673).Load<uint>((_741 + 1u) * 4 + 0), heap_ByteAddressBuffer(_673).Load<uint>((_741 + 2u) * 4 + 0), heap_ByteAddressBuffer(_673).Load<uint>((_741 + 3u) * 4 + 0)));
             precise float _759 = (-0.0f) - _654;
             float _767 = clamp(((asuint(_759) & 2147483647u) == 0u) ? _759 : max(_759, _759), 0.0f, 1.0f);
-            uint _768 = min(uint((_548 == 0.0f) ? 0.0f : _598), 134217727u);
+            uint _768 = min((uint(_548) * 3u), 134217727u);  // C3THIRDS: in whole numbers
             float4 _769 = heap_RWBuffer_float4(min(asuint(asfloat(table_lists.Load<uint>((_460 >> 2u) * 4 + 0))), 999999u))[_768].xxxx;
             uint _771 = asuint(_769.x);
             precise float _774 = (-0.0f) - _767;

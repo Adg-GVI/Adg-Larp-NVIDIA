@@ -62,7 +62,8 @@ program carries no personal path.
 - **Pushing:** git's own saved sign-in does not work there (403); push with gh's:
   `git -c credential.helper= -c "credential.helper=!gh auth git-credential" push github <commit>:refs/heads/main`.
   Pushed since: cb60476, 48f4e78 (2026-12-10), 2cb941a (2026-12-15), 1686d55 (main 2f2279f), 26f3cf8 (main 1a568ce),
-  33394b7 (main 97b6c62), 730cc46, f54e685 (main 500f514), d1f13aa (Spotify's setup: four files, no release).
+  33394b7 (main 97b6c62), 730cc46, f54e685 (main 500f514), d1f13aa (Spotify's setup: four files, no release),
+  cbc4bdb (main 6886b5b).
 - **The second release, v2026.12.17 on 1686d55:** the zip unpacked, played with no arguments (run
   c3release2), then published; SHA-256 63dfd0d6...86f5. A new larp.exe knows none of the stored
   pipelines (`known=0`), so its first start checks them all: 3 min 8 s at the menu, none compiled.
@@ -79,6 +80,14 @@ program carries no personal path.
   benchmark flight (c3release5): 193 s at the menu (`known=0`), no warning, no error. Spotify's setup is in the README
   ("Spotify") and the zip's readme, as the user asked. Open: setting Spotify up with the zip from start to end; unpacking over the
   release before; a long play of the zip.
+- **The sixth release, v2026.12.29 on cbc4bdb:** all since the fifth: C3CRASH's guard, C3LIGHT, C3NIGHT, the presets, C3PT as an option, C3DLAA,
+  C3HDR5, C3MENU3, C3TU, C3GTAP, C3CPU and C4NATIVE. 92 MB, SHA-256 8fb1d372...62d8 (GitHub's own the same). The files played from a new
+  folder with no arguments to the end of a benchmark flight (c3release6), one warning (`windowwatch`, 1.0 s at the start). The README asks that
+  the build is not added to launchers: a request, as the GPL allows no such condition. Three readers checked the tree for private data, the
+  facts and both readmes, a fourth the notes (nine sentences corrected). Open: unpacking over v2026.12.25, whose first start is estimated at
+  20 to 25 minutes; its frame rate against v2026.12.25; a long play of the zip.
+- **Only the newest release stays on GitHub** (the user, 2026-12-29): the four before v2026.12.29 were deleted there. Their zips and notes are in
+  `Work\release\` and `Work\release\old-notes\`; their tags still stand. Release notes give no frame rates and do not compare speed (the user, the same day).
 
 ## Tests
 

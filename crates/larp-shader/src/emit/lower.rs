@@ -35,6 +35,8 @@ mod halves;
 pub(super) mod rr_raw;
 #[path = "room_cone.rs"]
 mod room_cone; // C3NIGHT
+#[path = "thirds.rs"]
+mod thirds; // C3THIRDS
 /// What the two host waves of a console wave may do by themselves, and where they meet, a child module likewise.
 #[path = "meetings.rs"]
 mod meetings;
@@ -9045,7 +9047,12 @@ impl<'a> Lower<'a> {
                 .all(|r| inst.read(r).is_some_and(|x| self.free.contains_key(&x))),
             _ => false,
         };
-        let r = self.valu_op(inst, guard);
+        // C3THIRDS: the place of a pixel's three dwords, whole past 2^24.
+        let r = match self.third(b, i) {
+            Ok(Some(place)) => self.write_i(inst, place, guard),
+            Ok(None) => self.valu_op(inst, guard),
+            Err(why) => Err(why),
+        };
         self.free_on = false;
         self.src0 = None;
         r

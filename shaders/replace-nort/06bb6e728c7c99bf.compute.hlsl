@@ -30,6 +30,10 @@
 // space1) with the raw views' shifts (t253 space1); user data b0 space0 as the translation numbers it; the
 // immediate samplers; [WaveSize(32)] [numthreads(32, 1, 1)] as the translation's DXIL declares them. Every name
 // is a number of the decompile.
+//
+// C3THIRDS: the place of a pixel's record of three dwords is made in whole numbers, as its readers make it. The title
+// makes it in floats, which hold no odd number past 2^24: from row 1456 of 3840 x 2160 on odd pixels' records were a
+// dword aside (docs/topics/ray-reconstruction.md "Whole numbers past 2^24").
 
 static uint _113;
 
@@ -245,7 +249,6 @@ void comp_main()
             uint _628 = 32u + _591;
             uint _636 = 36u + _591;
             uint _645 = 40u + _591;
-            precise float _654 = 3.0f * _549;
             precise float _656 = asfloat(heap_ByteAddressBuffer(_496).Load<uint>((min((_498 + ((_511 + 4u) & 4294967292u)), 2147483584u) >> 2u) * 4)) * _541;
             uint _657 = 44u + _591;
             uint _666 = 48u + _591;
@@ -254,7 +257,7 @@ void comp_main()
             precise float _686 = asfloat(heap_ByteAddressBuffer(_496).Load<uint>((min((_498 + (_511 & 4294967292u)), 2147483584u) >> 2u) * 4)) * _547;
             float _688 = mad(_656, -2.0f, 1.0f);
             precise float _690 = (-0.0f) - _683;
-            uint _707 = asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_81 + 96u) >> 5u) << 2u), 2147483584u) >> 2u) * 4))), 999999u)).Load(min(uint(_654), 134217727u)).x);
+            uint _707 = asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_81 + 96u) >> 5u) << 2u), 2147483584u) >> 2u) * 4))), 999999u)).Load(min((uint(_549) * 3u), 134217727u)).x);  // C3THIRDS: in whole numbers
             float _709 = mad(_686, 2.0f, -1.0f);
             precise float _713 = ((0.0f <= _543) ? _690 : _683) + _543;
             precise float _719 = ((0.0f <= _535) ? _690 : _683) + _535;

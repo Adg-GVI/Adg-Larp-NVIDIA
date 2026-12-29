@@ -140,6 +140,27 @@ Left out: its token mode (raw in single dispatches of a frame), hot-swapping pro
 - The render targets are watched only while a Ray Reconstruction context exists (`gbuffer::watching`): with
   any other upscaler the cost is one relaxed load a bind.
 
+### Whole numbers past 2^24 (C3THIRDS; `thirds.rs`)
+
+What a reflection ray hit lies in a buffer of three dwords a pixel (`FUN_141eea9e0` makes it, width x height x 3 whole numbers). The programs that shade
+the hits find a pixel's three in whole numbers; the one that traces (`6d7fe7745ab9c6d8`, code `0xb3f8`) and 28 others make the place in
+floats, `u32(3.0 * (x + width * y))`. A float has every whole number up to 2^24 only. At 3840 x 2160 with a ray for every pixel the place passes that in
+row 1456, and from there every odd pixel's record lay a dword aside, over its neighbour's. The console never has that many rays, nor has any smaller
+picture here: 2880 x 1620 ends at 14.0 million.
+
+- **What it looked like:** car paint, chrome and bikes yellow-green and striped below a straight line, at native 3840 x 2160 with raw reflections alone.
+- **Fix:** the place is made in whole numbers. The translator does it for every program that makes it so (`thirds.rs`: the number the product has before it is rounded;
+  below 2^24 the title's own to the bit), and so do the replacements of the tracing and gathering programs, 12 in `shaders/replace` and 13 in
+  `shaders/replace-nort`, each marked.
+- **Pinned** (c3rec1, a parked car at 20:37, the world held, the trace program by turns with and without that one line changed): loud pixels (red or green over blue by more than 70 of 255) in rows 1460 to 1610 of
+  the car's part of the picture 20.6, 10.1 and 10.6 % with the title's line, 0.0 and 0.0 % without; rows 1300 to 1450 0.03 % either way. The two pictures part at
+  row 1456, and in the odd columns (23.4 % of their pixels against 2.5).
+- **Shown in the build** (c3rec2, the same view and measure): 0.0 % in every band; with the title's line put back 13.0 % in rows 1460 to 1610 and 15.6 at the limit; taken out
+  again 0.0. By day stripes one pixel wide: 2.4 below the row and 2.3 above it, 4.1 below it with the title's line; filtered reflections 2.3 and 2.0.
+- 17 of the title's programs are met by the translator's rule, taken by Microsoft's validator and made by the card (`LARP_CENSUS_DIR`,
+  `every_program_that_makes_the_place_in_floats_is_met`); six with three times a number held between 0 and 1 stay as they are. What the readers among them do for
+  the picture was not measured apart from the trace.
+
 ## When it cannot run
 
 - A dispatch without guides or camera (a menu, a load) runs on the last ones, up to 30 in a row; then Super
