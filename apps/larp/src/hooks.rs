@@ -916,7 +916,7 @@ pub fn reflex(blake3_hex: &str, base: usize) {
 static GLOBAL_TABLE_BINDS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 static GLOBAL_TABLE_WRITTEN: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 static GLOBAL_TABLE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-/// CGBJ C3BV (cut `blocks`, docs/topics/bv-ports.md "Global tables, a lock each"; bandaid's `LARP_LOCK_SHARD`,
+/// C3BV (cut `blocks`, docs/topics/bv-ports.md "Global tables, a lock each"; bandaid's `LARP_LOCK_SHARD`,
 /// GPL-3.0-or-later): a lock for each block, on lines of its own. A bind rewrites its own block's table alone, and
 /// the title rewrites different ones on several threads at once with no lock at all; one lock for all made them
 /// wait for each other. With the cut off the lock for all is held around the block's, so both ways keep each other
@@ -1023,7 +1023,7 @@ pub fn global_tables(blake3_hex: &str, base: usize) {
         tracing::warn!("hook: none for this build (global tables): {WITHOUT}");
         return;
     };
-    // CGBJ C3DROPIT: its first binds and waits, in the line of the cut `locks`.
+    // C3DROPIT: its first binds and waits, in the line of the cut `locks`.
     larp_hle::bindcount::global_tables(|| std::array::from_fn(|i| GLOBAL_TABLE_COUNTS[i].load(Ordering::Relaxed)));
     GLOBAL_TABLE_WRITTEN[0].store(base + tables.written, Ordering::Relaxed);
     GLOBAL_TABLE_WRITTEN[1].store(tables.blocks, Ordering::Relaxed);
@@ -1723,7 +1723,7 @@ pub fn view_pool_free(blake3_hex: &str, base: usize) {
     }
 }
 
-/// CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): gives the layer
+/// C3ERRORS (docs/topics/core3-additions.md "Errors"): gives the layer
 /// the title's view heap globals in the image at `base`, by which it knows
 /// the slots shaders may index (the pool and blocks) from the ring read
 /// through tables. Call before the title runs.
@@ -1949,6 +1949,9 @@ pub fn settings(blake3_hex: &str, base: usize) {
         }
     }
     larp_hle::settings::hooked(m, live);
+    let [white, peak] = m.hdr_levels.map(|rva| base + rva);
+    // SAFETY: two words of this exact image's data (its hash), mapped at `base` for good.
+    unsafe { larp_hle::settings::hdr_levels_at(white, peak) };
 }
 
 /// Mip streaming's decisions as they were, for the diagnostics counts

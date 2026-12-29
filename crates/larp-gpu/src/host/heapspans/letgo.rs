@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT (cut `quick`, docs/topics/dropit-ports.md "What is in"): the copies of a layer that
+//! C3DROPIT (cut `quick`, docs/topics/dropit-ports.md "What is in"): the copies of a layer that
 //! ended ([`super::Layer`]) are let go by a thread of their own.
 //!
 //! A layer is often the last to hold copies the views stopped reading, some thousand at once after a

@@ -61,7 +61,7 @@ is logged as "picture meters: alarm: a dark area appeared or grew in frame F, bo
   watches' "who" lines and the traces' lines.
 - **Saved samples.** `VICTORY_METERS_SAVE=<n>` saves the small image (RGB) and its detail map
   (16-bit) every n seconds. They go to `VICTORY_METERS_DIR`, by default
-  `E:\VictoryRecord\meters\run-<unix s>`, at most 30 MB a run.
+  `meters\run-<unix s>` in `LARP_DATA_DIR` (`Run.ps1`: `Logs\meters-<tag>`), at most 30 MB a run.
 - **Every frame** (core 3, tests). `VICTORY_METERS_FRAMES=1` samples every present, up to 8 on the card
   at once, for a fault of a single frame. A frame whose middle luma is at or below 16 gets a line
   ("picture meters: frame F is near black") and, with `VICTORY_METERS_SAVE` set, its small image
@@ -224,10 +224,10 @@ frame's working textures to the pass that wrote the fault.
   `check=ok` in both runs, read from the `bench: result` lines through runlog.py; `--all` keeps
   every pair.
 - **What it gives.** NVIDIA FLIP (pip `flip-evaluator`, LDR, 67 pixels a degree) for each pair:
-  the mean, and the share of pixels over 0.1 and over 0.3. They go into `probes\flip-<A>-<B>.csv`.
+  the mean, and the share of pixels over 0.1 and over 0.3. They go into `Logs\flip-<A>-<B>.csv`.
   Magma heat maps of the 3 most different pairs, 860 px wide, go to
-  `E:\VictoryRecord\flip\<A>-<B>`.
-- **Options.** `--dir` points at the main checkout's probes from a worktree. `--self-test <png>`
+  `Work\flip\<A>-<B>`.
+- **Options.** `--dir` points at the main checkout's `Logs` from a worktree. `--self-test <png>`
   checks that a shot against itself gives 0 and against a blurred copy more than 0.
 - **The floor between runs.** The shots are timed from the log to about 1 s, so the views differ
   between runs. p1fixa against p1fixb (the same build) gives FLIP means of 0.04-0.52 (median

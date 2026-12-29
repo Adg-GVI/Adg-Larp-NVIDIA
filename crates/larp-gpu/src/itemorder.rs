@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT: which of the title's recording items go first (the cut
+//! C3DROPIT: which of the title's recording items go first (the cut
 //! `order`, [`crate::sixty::CUT_ORDER`]): the heaviest of those that wait on
 //! nothing. From DropItLikeItsHot's `LARP_SUBRENDER_LPT`
 //! (github.com/RicerBoy/DropItLikeItsHot, `apps/larp/src/subrender/lpt.rs`),
@@ -24,7 +24,7 @@
 //! place: that one by its function, any other for [`STAYS`] of its runs
 //! after one in which its body waited [`WAITED_US`] ([`Waits::Inside`]).
 //!
-//! CGBJ C3READY: the cut `ready` ([`crate::sixty::CUT_READY`]) chooses again
+//! C3READY: the cut `ready` ([`crate::sixty::CUT_READY`]) chooses again
 //! each time a thread comes for an item ([`pop`]): one that still waits is
 //! passed over for the heaviest that does not. From LarpCeption's
 //! `lpt_worker_lock_and_pick` (`LARP_LPT_DYNAMIC_POP`, commit a521335,
@@ -196,7 +196,7 @@ fn ran(key: u64, us: u64, waited: u64) {
 }
 
 /// The processor time (us) the draw list `key` usually takes; 0 not known.
-fn weight(key: u64) -> u32 {
+pub(crate) fn weight(key: u64) -> u32 {
     places(key).find(|&i| KEY[i].load(Relaxed) == key).map_or(0, |i| US[i].load(Relaxed))
 }
 
@@ -289,7 +289,7 @@ fn heaviest_first(items: &mut [Item], weight: impl Fn(u64) -> u32) -> usize {
     most
 }
 
-/// CGBJ C3LMB (the part `group` of the cut `lmb`): of the items that take one
+/// C3LMB (the part `group` of the cut `lmb`): of the items that take one
 /// counter the heaviest, of [`HEAVY_US`] or more, takes the place of the first of
 /// them, and those between move one of their own places back; the others
 /// stay. All of them may run once a job of the title's has signalled the
@@ -387,7 +387,7 @@ pub fn order(items: &mut [Item]) {
     if crate::lmbparts::on(crate::lmbparts::GROUP) {
         GROUPED.fetch_add(heaviest_of_each_group(&mut items[chosen..], weight) as u64, Relaxed);
     }
-    // CGBJ C3READY: these run out of the ring's order too.
+    // C3READY: these run out of the ring's order too.
     for (i, first) in FIRST.iter().enumerate() {
         first.store(if i < chosen { items[i].at } else { 0 }, Relaxed);
     }
@@ -485,7 +485,7 @@ fn line() {
     );
 }
 
-// CGBJ C3READY: the choice made again each time a thread comes for an item.
+// C3READY: the choice made again each time a thread comes for an item.
 
 /// The threads that always take the ring's own next item, so that each item
 /// is begun in the end, whatever the others stand in. No item is known to
@@ -494,7 +494,7 @@ fn line() {
 const IN_ORDER: usize = 2;
 /// An item that waits on nothing goes before the next one, if that could run
 /// too, only when it takes this long and longer (the reference's 3 ms).
-const HEAVY_US: u32 = 3_000;
+pub(crate) const HEAVY_US: u32 = 3_000;
 /// Nothing goes out of order with less than this left of the command memory
 /// all items share. An item has segments of its own by how many unfinished
 /// ones are before it, none from the seventh on (`FUN_1455cc030`,
@@ -619,7 +619,7 @@ pub fn pop(items: &mut [Item], threads: usize, spare: usize, began: u64) -> usiz
     if j > 0 { j + 1 } else { 0 }
 }
 
-// CGBJ C3FREEZE: the earliest item is always begun, whatever the order.
+// C3FREEZE: the earliest item is always begun, whatever the order.
 
 /// The item each recording thread is in (its address in the title's array,
 /// which is in the phase list's order), 0 none; by [`SEAT`].

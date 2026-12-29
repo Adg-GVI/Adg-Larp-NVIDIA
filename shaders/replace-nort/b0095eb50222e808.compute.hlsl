@@ -1,4 +1,4 @@
-// b0095eb50222e808, compute: CS_ColorDownsample, the pass that ends at one texel, without ray tracing (CGBJ C3NORT;
+// b0095eb50222e808, compute: CS_ColorDownsample, the pass that ends at one texel, without ray tracing (C3NORT;
 // docs/topics/ray-tracing-off.md "Indoors").
 //
 // The title's white balance averages the picture down in steps of 16; its last step (one group, its constants' byte
@@ -42,7 +42,7 @@ Texture2DArray<float4> heap_Texture2DArray_float4(uint i) { Texture2DArray<float
 
 #include "roommap.hlsli"
 
-// CGBJ C3NORT: the camera's room for the other programs of the set, once a dispatch (its first group; this thread
+// C3NORT: the camera's room for the other programs of the set, once a dispatch (its first group; this thread
 // alone gets here), and three 64-bit sums at u252 0x768: such dispatches; the camera in a room; outside. The rest is
 // in an interior at no one room (camera_marks until r94, whose word, 0x780, is b48d's fills_unlearnt).
 void nort_camera(uint room, bool inside)

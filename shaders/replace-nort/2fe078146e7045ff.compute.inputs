@@ -1,4 +1,4 @@
-# CS_Primary_Shade without ray tracing (CGBJ C3NORT r86; r87 switch bit 14 closedprimary with bit 13 roomprimary,
+# CS_Primary_Shade without ray tracing (C3NORT r86; r87 switch bit 14 closedprimary with bit 13 roomprimary,
 # icroom.hlsli; docs/topics/ray-tracing-off.md "The primary probes' rooms"): the run's translation; its tables' entries
 # as the translation reads them (slots, bytes by place, twins).
 views as the translation

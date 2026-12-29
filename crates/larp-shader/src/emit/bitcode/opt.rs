@@ -37,6 +37,15 @@
 //!   writable view of memory its read-only views lie in (one of the whole
 //!   graphics heap, where its constants are).
 //!
+//! - [`RANGES`]: what an integer can be at most, and which of its bits can
+//!   be set, answers comparisons, masks and bounds that always go one way
+//!   (`reach.rs`): the clamp of an offset that cannot reach it, the guard
+//!   of a sum that cannot pass 2^32.
+//! - [`WIDE`]: reads of one buffer side by side in a block become one read
+//!   of up to four dwords (`reach.rs`).
+//! - [`LOOPS`] and [`STEPS`]: what is the same each time round a loop is made before it
+//!   (`loops.rs`).
+//!
 //! Which passes run is `emit::shader_opt()` (`LARP_SHADER_OPT`), part of
 //! the translation and so of the shader cache's key.
 
@@ -66,10 +75,58 @@ pub const FIXED: u32 = 64;
 /// half has a lane where every lane is in EXEC (`lower.rs`,
 /// `v_readfirstlane_b32`).
 pub const FIRST: u32 = 32;
+/// What an integer can be answers bounds that never act. Also how the
+/// lowering writes a buffer offset past a view's start, so that the bounds
+/// can be told (`lower.rs`, `shifted` and `in_heap`), and a lane's number
+/// counted from a whole mask.
+pub const RANGES: u32 = 128;
+/// Reads side by side become one.
+pub const WIDE: u32 = 256;
+/// Not a pass over the module: the lowering rounds a float to a half in
+/// half the instructions (`lower.rs`, `f16_bits`).
+pub const HALVES: u32 = 512;
+/// Not a pass over the module: a pixel program the host tests for depth after it runs anyway
+/// takes the quad sample mask itself, and has no second translation for it
+/// (`emit::masks_itself`).
+pub const MASKS: u32 = 1024;
+/// C4SECOND: what a loop makes anew each time round and is the same each time is made once before it (`loops.rs`).
+pub const LOOPS: u32 = 2048;
+/// C4SECOND. Not a pass over the module: the lists of view slots of the title's tables are root constant buffers
+/// (`emit::WHOLE_LIST`).
+pub const LISTS: u32 = 4096;
+/// C4SECOND. Not a pass over the module: a product by the zero rule (`0 x anything = 0`) as one multiply-add where
+/// neither factor can be infinite or no number (`lower.rs`, `legacy_mul`).
+pub const ZEROS: u32 = 8192;
+/// C4SECOND. Not a pass over the module: the constant views of the title's tables a program reads most are root
+/// constant buffers (`emit::HostShader::rooted`).
+pub const ROOTS: u32 = 16384;
+/// C4SECOND. Not a pass over the module: float sums, differences and products are written with LLVM's `fast` where their last
+/// bits do not matter (`fastfp.rs`). The numbers are not the same.
+pub const FAST: u32 = 32768;
+/// C4SECOND. Not a pass over the module: a float is rounded to a half by the card's own conversion in pixel and compute
+/// programs, a maximum is the card's, the median with two constants a clamp (`lower.rs`, `f16_bits`, `max_min`, `med3`).
+pub const SHORT: u32 = 65536;
+/// C4SECOND. Not a pass over the module: a mesh program whose counts are one pair for its whole group before it writes
+/// anything tells the host those, not the declared maxima (`meshexact.rs`).
+pub const COUNTS: u32 = 131072;
+/// C4MESH. Not a pass over the module: a mesh program is a vertex program where it can be one (`unmesh.rs`).
+pub const VERTEX: u32 = 262144;
+/// C4MESH. No pass: takes [`VERTEX`] back, for a run that holds the two forms against each other (`emit::second_pass`).
+pub const MESH: u32 = 524288;
+/// C4STEPS: [`LOOPS`], and the tables' views and what every step reads through them leave a loop too (`loops.rs`).
+pub const STEPS: u32 = 1048576;
+/// C4MEETS: the two halves of a console wave do not meet before a write of the constant they already write to group
+/// memory (`lower::meetings::lds_left_out`).
+pub const MEETS: u32 = 2097152;
+/// C4WHOLE: with [`SHORT`], a float rounded to a half and widened again is that float (`whole.rs`), and halves are picked out of
+/// two dwords as halves, not byte by byte (`lower.rs`, `v_perm_b32`).
+pub const WHOLE: u32 = 4194304;
 /// The passes over the module.
-pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED;
-/// Every pass.
-pub const ALL: u32 = MODULE | FIRST;
+pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | RANGES | WIDE | LOOPS | STEPS | WHOLE;
+/// Those a translation runs unless it is asked for others.
+pub const ALL: u32 = (MODULE & !(LOOPS | STEPS | WHOLE)) | FIRST | HALVES | MASKS;
+/// Every one there is.
+pub const KNOWN: u32 = ALL | LOOPS | LISTS | ZEROS | ROOTS | FAST | SHORT | COUNTS | VERTEX | MESH | STEPS | MEETS | WHOLE;
 
 /// What the instructions a module writes use, of the features a shader
 /// declares by flag (the validator's "flags must match usage").
@@ -104,11 +161,13 @@ enum Key {
 
 /// The blocks reached from the entry, each after the blocks that dominate
 /// it, and each block's children in the dominator tree.
-struct Tree {
-    order: Vec<usize>,
+pub(super) struct Tree {
+    pub(super) order: Vec<usize>,
     children: Vec<Vec<usize>>,
     /// Per block: the reached blocks that branch to it, once per edge.
-    preds: Vec<Vec<usize>>,
+    pub(super) preds: Vec<Vec<usize>>,
+    /// Per block: the one right above it in the tree (the entry's is itself, `usize::MAX` for one not reached).
+    pub(super) above: Vec<usize>,
 }
 
 /// The comparison that holds exactly when `p` does not (floats 0-15,
@@ -229,7 +288,7 @@ pub(super) fn effect(f: &Func) -> Effect {
 impl Module {
     /// Runs the clean-up passes named in `passes` ([`ALL`]: every one).
     pub(crate) fn optimise(&mut self, passes: u32) {
-        if passes & (FOLD | REUSE | FACTS | LOADS | FIXED) != 0 {
+        if passes & (FOLD | REUSE | FACTS | LOADS | FIXED | RANGES) != 0 {
             // Values merged in one round can make two joins the same in
             // the next (a loop's registers that only go round), and a
             // branch that goes one way leaves blocks with one way in.
@@ -242,6 +301,15 @@ impl Module {
                     break;
                 }
             }
+        }
+        // The offsets of the wide reads are made again where the first of
+        // each stood: one more walk leaves one of each.
+        if passes & WIDE != 0 && self.widen() {
+            self.merge(passes);
+        }
+        // C4SECOND: after the reads are as few as they get. What left two loops can be one value now.
+        if passes & (LOOPS | STEPS) != 0 && self.hoist(passes & STEPS != 0) {
+            self.merge(passes);
         }
         if passes & DEAD != 0 {
             self.drop_dead();
@@ -272,7 +340,7 @@ impl Module {
         seen
     }
 
-    fn dominator_tree(&self) -> Tree {
+    pub(super) fn dominator_tree(&self) -> Tree {
         let n = self.blocks.len();
         let succs = |b: usize| successors(self.blocks[b].term);
         // Reverse postorder, as `write` lays the blocks out.
@@ -348,6 +416,7 @@ impl Module {
             order,
             children,
             preds,
+            above: idom,
         }
     }
 
@@ -619,7 +688,7 @@ impl Module {
     }
 
     /// What kind of instruction `i` is for merging.
-    fn class(&self, effects: &[Effect], i: u32) -> Effect {
+    pub(super) fn class(&self, effects: &[Effect], i: u32) -> Effect {
         match &self.insts[i as usize].op {
             Op::Bin(..)
             | Op::Cast(..)
@@ -649,7 +718,7 @@ impl Module {
 
     /// Whether the program holds a store to a buffer or an atomic (texture
     /// stores change no buffer).
-    fn stores_to_buffers(&self) -> bool {
+    pub(super) fn stores_to_buffers(&self) -> bool {
         self.blocks.iter().flat_map(|blk| &blk.body).any(|&i| {
             let Op::Call(f, _) = &self.insts[i as usize].op else {
                 return false;
@@ -664,14 +733,7 @@ impl Module {
     /// any buffer read where the program stores to none (`every`), else a
     /// read of one of the host's own tables, which no view of the title's
     /// lies in.
-    fn fixed_read(&self, i: u32, every: bool) -> bool {
-        let call = |v: V, name: &str| -> Option<&[V]> {
-            let V::Inst(a) = v else { return None };
-            let Op::Call(f, args) = &self.insts[a as usize].op else {
-                return None;
-            };
-            (self.funcs[*f as usize].name == name).then_some(&args[..])
-        };
+    pub(super) fn fixed_read(&self, i: u32, every: bool) -> bool {
         let Op::Call(f, args) = &self.insts[i as usize].op else {
             return false;
         };
@@ -683,24 +745,10 @@ impl Module {
         if every {
             return true;
         }
-        // The handle's binding: (first, last, space, class), class 0 an SRV.
-        let binding = || -> Option<bool> {
-            let annotated = call(*args.get(1)?, "dx.op.annotateHandle")?;
-            let made = call(*annotated.get(1)?, "dx.op.createHandleFromBinding")?;
-            let V::Const(bind) = *made.get(1)? else {
-                return None;
-            };
-            let Const::Aggregate(fields) = &self.consts[bind as usize].1 else {
-                return None;
-            };
-            let field = |n: usize| match self.consts[*fields.get(n)? as usize].1 {
-                Const::Int(x) => Some(x as u64 & 0xffff_ffff),
-                _ => None,
-            };
+        args.get(1).and_then(|&h| self.binding(h)).is_some_and(|(first, space, class)| {
             let tables = [SLOT_TABLES, SLOT_SHIFTS, SLOT_STRIDES].map(u64::from);
-            Some(tables.contains(&field(0)?) && field(2)? == u64::from(ROOT_CBV_SPACE) && field(3)? == 0)
-        };
-        binding().unwrap_or(false)
+            tables.contains(&first) && space == u64::from(ROOT_CBV_SPACE) && class == 0
+        })
     }
 
     fn key(&self, i: u32) -> Option<Key> {
@@ -730,7 +778,7 @@ impl Module {
         })
     }
 
-    /// [`FOLD`], [`REUSE`], [`FACTS`], [`LOADS`] and [`FIXED`]: one walk over the
+    /// [`FOLD`], [`REUSE`], [`FACTS`], [`LOADS`], [`FIXED`] and [`RANGES`]: one walk over the
     /// dominator tree. Returns whether anything changed.
     fn merge(&mut self, passes: u32) -> bool {
         if self.blocks.is_empty() {
@@ -868,12 +916,27 @@ impl Module {
                     changed = true;
                     continue;
                 }
+                if passes & WHOLE != 0
+                    && let Some(v) = self.never_a_half(i)
+                {
+                    repl[i as usize] = Some(v);
+                    changed = true;
+                    continue;
+                }
                 if passes & FOLD != 0
                     && let Some(v) = self.simplify(i, &mut changed)
                 {
                     repl[i as usize] = Some(v);
                     changed = true;
                     continue;
+                }
+                if passes & RANGES != 0 {
+                    if let Some(v) = self.bounded(i) {
+                        repl[i as usize] = Some(v);
+                        changed = true;
+                        continue;
+                    }
+                    changed |= self.unclamp(i);
                 }
                 let class = self.class(&effects, i);
                 let unchanging = match class {
@@ -981,7 +1044,7 @@ impl Module {
     }
 
     /// Whether instruction `i` must stay whatever reads it.
-    fn has_effect(&self, effects: &[Effect], i: u32) -> bool {
+    pub(super) fn has_effect(&self, effects: &[Effect], i: u32) -> bool {
         match &self.insts[i as usize].op {
             Op::Store(..) | Op::AtomicRmw(..) | Op::CmpXchg(..) => true,
             Op::Call(f, _) => effects[*f as usize] == Effect::Writes,
@@ -1129,7 +1192,7 @@ impl Module {
             used[old - 1]
         });
         let renumber = |v: V| match v {
-            V::Global(g) if used[g as usize] => V::Global(new[g as usize]),
+            V::Global(g) if used.get(g as usize) == Some(&true) => V::Global(new[g as usize]),
             v => v,
         };
         for inst in &mut self.insts {
@@ -1177,11 +1240,11 @@ impl Module {
             .enumerate()
             .map(|(i, f)| (f.name.clone(), i as u32))
             .collect();
-        // Instructions that left their block keep a stale number: nothing
-        // reads them again.
+        // Instructions that left their block keep a stale number (one past
+        // the end, when a second round drops more): nothing reads them again.
         for inst in &mut self.insts {
             if let Op::Call(f, _) = &mut inst.op
-                && used[*f as usize]
+                && used.get(*f as usize) == Some(&true)
             {
                 *f = new[*f as usize];
             }

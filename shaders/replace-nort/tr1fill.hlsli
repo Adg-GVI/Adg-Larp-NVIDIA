@@ -1,5 +1,5 @@
-// tr1fill.hlsli: what CS_TemporalResolve1_Alpha 34992f2b65a789a5 without ray tracing adds to the title's code (CGBJ
-// C3NORT phone63, glass; docs/topics/ray-tracing-off.md "The phone's glass"): the light it stores where the title would
+// tr1fill.hlsli: what CS_TemporalResolve1_Alpha 34992f2b65a789a5 without ray tracing adds to the title's code
+// (C3NORT phone63, glass; docs/topics/ray-tracing-off.md "The phone's glass"): the light it stores where the title would
 // store black for a see-through layer, the title's RGB9E5 packing of the stored light, and the table words both read.
 // Include after table_lists, view_shifts, heap_ByteAddressBuffer and heap_Texture2D_float4 (the translation's bindings).
 

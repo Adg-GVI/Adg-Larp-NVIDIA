@@ -10,7 +10,7 @@ lock) and lays out `Work\release\Adg-Larp-NVIDIA-<date>-<commit>\` and its zip:
 | Path | What | Why it is a file of its own |
 |---|---|---|
 | `larp.exe` | the layer, the Z-ROX trainer, the replacement shaders (`build.rs` `carried`) | ours (GPL) |
-| `D3D12\D3D12Core.dll` | Microsoft's Agility SDK runtime 1.620.2 (nuget `Microsoft.Direct3D.D3D12`, in `E:\CGBJ-deps\agility-1.620.2`) | the D3D12 loader reads it from `.\D3D12\` beside the program (`agility.rs`); its licence allows the file as distributed, not as part of a program under a source-disclosing licence |
+| `D3D12\D3D12Core.dll` | Microsoft's Agility SDK runtime 1.620.2 (nuget `Microsoft.Direct3D.D3D12`, in `<deps>\agility-1.620.2`) | the D3D12 loader reads it from `.\D3D12\` beside the program (`agility.rs`); its licence allows the file as distributed, not as part of a program under a source-disclosing licence |
 | `streamline\` | Streamline 2.14.16's `sl.interposer`, `sl.common`, `sl.dlss_g`, `sl.reflex`, `sl.pcl`, `nvngx_dlssg.dll`, `nvngx_dlss.dll`, `nvngx_dlssd.dll` (Ray Reconstruction, 46 MB) | signed by NVIDIA and checked as files; NVIDIA's licences allow them distributed with an application |
 | `xess\` | Intel's `libxess_fg.dll` and `libxell.dll` (XeSS SDK 3.0.2) | signed by Intel; its licence allows them distributed unmodified |
 | `licenses\`, `LICENSE.txt`, `README.txt` | each third party's licence, the GPL, `apps\larp\package\README.txt` | |
@@ -31,10 +31,8 @@ program carries no personal path.
   (Cancel keeps the folder shown: the earlier choice, else `%LOCALAPPDATA%\larp\data|cache`),
   the game folder checked for `game_scarlett_master.exe`, data and cache apart from each other
   and from the game, then Enter to keep. `larp setup` asks again and plays.
-- Then it asks, for each of the title's two add-ons and GTA+, whether the user has it (`ask_owned`; No unless
-  the user says yes) and writes `owned_addons` into the title's `settings.ini`
-  ([ultimate.md](ultimate.md)). Also once when the folders are there but that line is not (chosen
-  with an earlier larp.exe), and again at `larp setup`; not while `LARP_OWNED` is set.
+- Nothing else is asked: what the player owns ([ultimate.md](ultimate.md)) and Spotify ([spotify.md](spotify.md)) are set up
+  in the running game, in the F10 menu's Addons tab.
 - Each variable already set wins: `LARP_GAME_DIR`, `LARP_DATA_DIR`, `LARP_CACHE_DIR`; then
   `LARP_STREAMLINE_DIR` and `LARP_DLSS_PATH` = `streamline\`, `LARP_DLSS5_PATH` = `dlss5\`,
   `LARP_FSR_PATH` = `fsr\` and `LARP_XESS_PATH` = `xess\` where those folders exist beside the program.
@@ -64,11 +62,10 @@ program carries no personal path.
 - **Pushing:** git's own saved sign-in does not work there (403); push with gh's:
   `git -c credential.helper= -c "credential.helper=!gh auth git-credential" push github <commit>:refs/heads/main`.
   Pushed since: cb60476, 48f4e78 (2026-12-10), 2cb941a (2026-12-15), 1686d55 (main 2f2279f), 26f3cf8 (main 1a568ce),
-  33394b7 (main 97b6c62).
+  33394b7 (main 97b6c62), 730cc46, f54e685 (main 500f514), d1f13aa (Spotify's setup: four files, no release).
 - **The second release, v2026.12.17 on 1686d55:** the zip unpacked, played with no arguments (run
   c3release2), then published; SHA-256 63dfd0d6...86f5. A new larp.exe knows none of the stored
   pipelines (`known=0`), so its first start checks them all: 3 min 8 s at the menu, none compiled.
-  v2026.12.08's larp.exe names the builder's Windows account in its libraries' paths; this one does not.
 - **The third release, v2026.12.22 on 26f3cf8:** first person, DLSS Quality with model M, bandaid's, vodka's and
   larp-more-better's frame time, XeSS, the exe built with `-Fast` (needs AVX2, as the title). SHA-256 067009f0...34ae. Published without a
   full start: run c3release3 was closed at the menu after half a minute, as the user asked (no warning or error until then), and the
@@ -77,9 +74,13 @@ program carries no personal path.
   The zip (the same larp.exe, an earlier readme) played from a new folder, a classic console, no arguments, to the end of a benchmark
   flight (c3release4): 233 s at the menu (`known=0`), no error. Uploaded with `gh release create --draft`, GitHub's own digest
   compared, then `gh release edit --draft=false --latest`. Open: unpacking over the release before, a long play of the zip.
+- **The fifth release, v2026.12.25 on f54e685:** C3SPOTIFY, C3CH3, C3RR with C3RAW, C3XE2X; 89 MB with Ray Reconstruction's model.
+  SHA-256 30baa687...08ad. The zip played from a new folder, in a classic console, its questions answered by keys, to the end of a
+  benchmark flight (c3release5): 193 s at the menu (`known=0`), no warning, no error. Spotify's setup is in the README
+  ("Spotify") and the zip's readme, as the user asked. Open: setting Spotify up with the zip from start to end; unpacking over the
+  release before; a long play of the zip.
 
 ## Tests
 
 `play::tests`: the folders file reads back what it wrote; data and cache apart, not in the game
-folder; the replacements carried (at least 80 compiled); only a yes makes an add-on owned, and the
-answer written to a new and to an older `settings.ini`.
+folder; the replacements carried (at least 80 compiled).

@@ -49,7 +49,7 @@ pub(crate) enum Doing {
     PipelineWait,
     /// Making a pipeline on this thread (a draw or dispatch waits for it).
     PipelineMake,
-    /// CGBJ C3ERRORS: a blocking wait of the title's (`WaitForSingleObject(Ex)`,
+    /// C3ERRORS: a blocking wait of the title's (`WaitForSingleObject(Ex)`,
     /// `WaitForMultipleObjects`, served by `larp-hle` `waits.rs` while
     /// `LARP_SIXTY` is on; argument: the handle, or the first of several).
     TitleWait,
@@ -210,7 +210,7 @@ pub(crate) fn doing(what: Doing, arg: u64) -> Noted {
     Noted { before: Some(before), zone }
 }
 
-/// CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): a title thread
+/// C3ERRORS (docs/topics/core3-additions.md "Errors"): a title thread
 /// is about to block in a wait of its own on `handle` for up to `ms`
 /// (`larp-hle` `waits.rs`); noted until what this returns is dropped, so a
 /// stall's report names the title's waits with their thread's role. Polls
@@ -259,11 +259,11 @@ fn after_s() -> u64 {
     *S.get_or_init(|| std::env::var("LARP_STALL_S").ok().and_then(|v| v.parse().ok()).unwrap_or(20))
 }
 
-/// CGBJ C3CH3: this thread's sleep of a tenth of a second from which on the
+/// C3CH3: this thread's sleep of a tenth of a second from which on the
 /// whole process counts as having stood still.
 const STOOD: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// CGBJ C3CH3: what is said when this thread's sleep of a tenth of a second
+/// C3CH3: what is said when this thread's sleep of a tenth of a second
 /// took `slept`: nothing below [`STOOD`]; else for how long, and what the
 /// PC's processors did meanwhile (`crate::sixty::system_times` before and
 /// after). Twice a play stood still for 18.5 s (2026-12-13 23:02,
@@ -304,7 +304,7 @@ pub(crate) fn start() {
             // Said at the time, and once more at three times it (what
             // moved between the two tells a slow wait from a stuck one).
             let mut said = 0;
-            // CGBJ C3ERRORS: the pipelines made by then (all, and on title threads).
+            // C3ERRORS: the pipelines made by then (all, and on title threads).
             let mut made_at = pipelines_made();
             let mut long = LongFrame::new(frame);
             loop {
@@ -319,13 +319,13 @@ pub(crate) fn start() {
                 COARSE.store(now_ms(), Relaxed);
                 crate::host::tick();
                 let now = crate::frame::current();
-                // CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): the
+                // C3ERRORS (docs/topics/core3-additions.md "Errors"): the
                 // title held by us at its render phases until every queued
                 // pipeline is made (a first run's batch; `crate::pipeline`,
                 // "the title's render phases are built" says how long) makes
                 // no frame and is no stall.
                 if now != frame || crate::pipeline::stall_counts().1 {
-                    // CGBJ C3ERRORS round 9: a long world frame said ends here.
+                    // C3ERRORS round 9: a long world frame said ends here.
                     long.ended(since.elapsed());
                     (frame, since, said) = (now, std::time::Instant::now(), 0);
                     made_at = pipelines_made();
@@ -334,14 +334,14 @@ pub(crate) fn start() {
                 }
                 long.check(frame, since.elapsed());
                 let s = since.elapsed().as_secs();
-                // CGBJ C3ERRORS: the sixty line on its own 5 s while no present
+                // C3ERRORS: the sixty line on its own 5 s while no present
                 // comes (c3bench5's last was 23 s before its stall line).
                 if s >= 5 && now_ms().saturating_sub(SIXTY_AT.load(Relaxed)) >= 5000 {
                     sixty_report();
                 }
                 if (said == 0 && s >= after_s()) || (said == 1 && s >= 3 * after_s()) {
                     said += 1;
-                    // CGBJ C3ERRORS: with the pipelines made meanwhile, which tell a
+                    // C3ERRORS: with the pipelines made meanwhile, which tell a
                     // title whose threads make pipelines (c3bench2's world start:
                     // five title threads "PipelineMake") from one that has stopped.
                     let (all, here) = pipelines_made();
@@ -352,7 +352,7 @@ pub(crate) fn start() {
                         all.saturating_sub(made_at.0),
                         here.saturating_sub(made_at.1)
                     ));
-                    // CGBJ C3ERRORS: at the first report, before the title's
+                    // C3ERRORS: at the first report, before the title's
                     // own watchdog (30 s) ends the process.
                     if said == 1 {
                         stacks("no frame");
@@ -363,7 +363,7 @@ pub(crate) fn start() {
     });
 }
 
-// CGBJ C3ERRORS round 9 (docs/topics/core3-additions.md "Errors (C3ERRORS)"):
+// C3ERRORS round 9 (docs/topics/core3-additions.md "Errors (C3ERRORS)"):
 // world frames over a bound. c3bench12 had a 2026.6 ms frame at ~257 s and
 // c3bench9 one of 960 ms; the sixty lines of their windows show host
 // pipelines created from their blobs on title threads for about as long
@@ -387,7 +387,7 @@ pub(crate) fn presented(drawn: u64) {
 /// The milliseconds after which a world frame is long (`LARP_LONG_FRAME_MS`,
 /// 150 by default; 0: never said).
 ///
-/// CGBJ C3HITCH 2: 150 from 500. The play of 2026-12-06 14:37 had two world frames over 500 ms
+/// C3HITCH 2: 150 from 500. The play of 2026-12-06 14:37 had two world frames over 500 ms
 /// (pipelines loaded by title threads: 2 in 534 ms, 59 in 908 ms) and present gaps of 100-456 ms in
 /// 19 more of its 5 s windows that nothing named; at 150 each is said with what was created in it,
 /// or every thread's stack when nothing was ([`LongFrame::check`]).
@@ -406,7 +406,7 @@ fn long_stacks() -> u64 {
 }
 const LONG_SAID: u64 = 64;
 
-/// CGBJ C3STALL: after the first `first` long frames' stacks, every [`STACKS_EVERY`]th one's
+/// C3STALL: after the first `first` long frames' stacks, every [`STACKS_EVERY`]th one's
 /// (`first` 0: none). The play of 2026-12-07 saved its four at 70-76 s, the start of a 10 min
 /// session; spaced ones show whether a later hitch has the same cause.
 const STACKS_EVERY: u64 = 16;
@@ -440,7 +440,7 @@ struct LongFrame {
 }
 
 /// [`crate::pipeline::sixty_counts`], then those of them made ahead of any draw, for which no frame
-/// waits, and their microseconds (CGBJ C3OPEN).
+/// waits, and their microseconds (C3OPEN).
 fn pipeline_counts() -> [u64; 7] {
     let [created, loaded, made, here, us] = crate::pipeline::sixty_counts();
     let [ahead, ahead_us] = crate::pipeline::host::HostPipeline::made_ahead();
@@ -467,7 +467,7 @@ impl LongFrame {
         self.times += 1;
         let draws = FRAME_DRAWS.load(Relaxed);
         let running = crate::pipeline::removal_note();
-        // CGBJ C3OPEN: (one made ahead of any draw holds no frame, and is not in this count.)
+        // C3OPEN: (one made ahead of any draw holds no frame, and is not in this count.)
         let creating = !running.ends_with("no creation running") && crate::pipeline::host_counts()[2] > 0;
         let why = format!(
             "long frame {}: no frame begun for {ms} ms in the world (frame {frame}, the one before drew {draws}); {running}",
@@ -519,8 +519,8 @@ impl LongFrame {
     }
 }
 
-/// CGBJ C3ERRORS: host pipelines made so far (compiled and loaded), and of
-/// them on title threads. Without those made ahead of any draw (CGBJ C3OPEN).
+/// C3ERRORS: host pipelines made so far (compiled and loaded), and of
+/// them on title threads. Without those made ahead of any draw (C3OPEN).
 fn pipelines_made() -> (u64, u64) {
     let [made, loaded, _, _] = crate::pipeline::host_counts();
     let [ahead, _] = crate::pipeline::host::HostPipeline::made_ahead();
@@ -538,7 +538,7 @@ pub(crate) fn stacks_with(dump: fn() -> Vec<String>) {
 
 /// Every thread's stack, once per run: where each thread waits during a
 /// stall (at a lock of ours, the title's, or in the system), as
-/// `module+rva` frames innermost first. CGBJ C3ERRORS: at the first report
+/// `module+rva` frames innermost first. C3ERRORS: at the first report
 /// of a stall (`LARP_STALL_S`, 20 s), into the log and `stalls.log`: at the
 /// second (60 s) the title's watchdog (30 s) had ended c3bench5 first, and
 /// its minidump could not walk the render, submit and Streamline threads.
@@ -556,12 +556,12 @@ fn stacks(why: &str) {
     }
 }
 
-/// CGBJ C3ERRORS: when the sixty report last began ([`now_ms`]), and whether
+/// C3ERRORS: when the sixty report last began ([`now_ms`]), and whether
 /// one runs now.
 static SIXTY_AT: AtomicU64 = AtomicU64::new(0);
 static SIXTY_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): the sixty report
+/// C3ERRORS (docs/topics/core3-additions.md "Errors"): the sixty report
 /// (`crate::sixty::report`) on a thread of its own, one at a time: every
 /// 5 s from the frames (`crate::host`), and from [`start`]'s loop while no
 /// frame comes. Off the present thread: its census took 90 ms there in
@@ -630,7 +630,7 @@ pub(crate) fn say(why: &str) {
     say_at(why, true);
 }
 
-/// [`say`], as warnings or (`warn` false: CGBJ C3ERRORS round 9, a long
+/// [`say`], as warnings or (`warn` false: C3ERRORS round 9, a long
 /// frame's details, whose one warning is said when it ends) as information.
 fn say_at(why: &str, warn: bool) {
     let now = now_ms();
@@ -649,7 +649,7 @@ fn say_at(why: &str, warn: bool) {
         }
         let thread = s.thread.load(Relaxed);
         let arg = s.arg.load(Relaxed);
-        // CGBJ C3ERRORS: a title wait's handle, and its thread's role and
+        // C3ERRORS: a title wait's handle, and its thread's role and
         // title function as `crate::sixty` was told (its place is in the
         // thread's stack, [`stacks`]).
         let at = match what {
@@ -698,12 +698,12 @@ fn say_at(why: &str, warn: bool) {
     }
 }
 
-/// CGBJ C3ERRORS round 9: when a long world frame is said.
+/// C3ERRORS round 9: when a long world frame is said.
 #[cfg(test)]
 mod long_frame_tests {
     use super::{LONG_SAID, long_due, stacks_due, stood};
 
-    /// CGBJ C3CH3: a sleep of 18.5 s is said with the processors' shares, a slow one of a loaded PC is not.
+    /// C3CH3: a sleep of 18.5 s is said with the processors' shares, a slow one of a loaded PC is not.
     #[test]
     fn a_process_that_stood_still_is_said_with_what_the_pc_did() {
         use std::time::Duration;

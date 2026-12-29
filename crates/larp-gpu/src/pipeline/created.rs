@@ -58,7 +58,7 @@ const SHADERS_FILE: &str = "created-shaders.bin";
 const SHADERS_TAG: &[u8; 8] = b"VICPSHD1";
 /// The keys of the pipelines a draw asked a quad mask variant of, a line each.
 const QUADS_FILE: &str = "quad-pipelines.txt";
-/// CGBJ C3ERRORS round 9: the keys of the graphics pipelines a draw of some
+/// C3ERRORS round 9: the keys of the graphics pipelines a draw of some
 /// run asked for, a line each (`super::make`'s kept drawn pipelines).
 const DRAWN_FILE: &str = "drawn-pipelines.txt";
 
@@ -193,7 +193,7 @@ pub(crate) fn note_quad(key: &str) {
     }
 }
 
-/// CGBJ C3ERRORS round 9: a draw asked for the graphics pipeline with `key`
+/// C3ERRORS round 9: a draw asked for the graphics pipeline with `key`
 /// for the first time in this run.
 pub(crate) fn note_drawn(key: &str) {
     if super::blobs::dir().is_none() {
@@ -280,7 +280,7 @@ pub(crate) fn save() -> Option<std::io::Result<(usize, usize)>> {
             drawn: drawn(),
         }
     });
-    // CGBJ C3ERRORS round 9: the drawn keys first, on their own (a failed
+    // C3ERRORS round 9: the drawn keys first, on their own (a failed
     // write puts them back).
     let new_drawn: Vec<String> = fresh_drawn.into_iter().filter(|key| !disk.drawn.contains(key)).collect();
     if !new_drawn.is_empty() {
@@ -376,7 +376,7 @@ pub(crate) fn quads() -> HashSet<String> {
     listed.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect()
 }
 
-/// CGBJ C3ERRORS round 9: the keys of the graphics pipelines a draw of some
+/// C3ERRORS round 9: the keys of the graphics pipelines a draw of some
 /// run asked for ([`note_drawn`]).
 pub(crate) fn drawn() -> HashSet<String> {
     let Some(dir) = super::blobs::dir() else { return HashSet::new() };
@@ -404,7 +404,13 @@ pub(crate) struct Listed {
 }
 
 impl Listed {
-    /// CGBJ C3COLD: its subobjects, type and data.
+    /// C3CPU: a pipeline of the seed as a list has it (`super::seed`).
+    #[cfg(test)]
+    pub(super) fn of(shaders: Vec<(&'static str, String)>, state: Option<Vec<(u32, Vec<u8>)>>) -> Self {
+        Self { shaders, state }
+    }
+
+    /// C3COLD: its subobjects, type and data.
     #[cfg(test)]
     pub(super) fn state(&self) -> Option<&[(u32, Vec<u8>)]> {
         self.state.as_deref()
@@ -551,7 +557,7 @@ pub(crate) fn list() -> Vec<Listed> {
     parse(&std::fs::read(dir.join(FILE)).unwrap_or_default()).0
 }
 
-/// CGBJ C3COLD: the creations and the containers of a cache's `pipelines` folder
+/// C3COLD: the creations and the containers of a cache's `pipelines` folder
 /// (`super::coldbench`).
 #[cfg(test)]
 pub(crate) fn list_of(dir: &Path) -> Vec<Listed> {
@@ -562,7 +568,7 @@ pub(crate) fn containers_of(dir: &Path) -> HashMap<String, Vec<u8>> {
     parse_shaders(&std::fs::read(dir.join(SHADERS_FILE)).unwrap_or_default()).0
 }
 
-/// CGBJ C3HITCH 2: which released pipelines share a shader with drawn ones, over the user's own
+/// C3HITCH 2: which released pipelines share a shader with drawn ones, over the user's own
 /// lists (`LARP_CENSUS_DIR`, the cache's `pipelines` folder); ignored, run by hand.
 #[cfg(test)]
 mod sibling_census {
@@ -637,7 +643,7 @@ mod sibling_census {
     }
 }
 
-/// CGBJ C3ERRORS round 9: the drawn list's file.
+/// C3ERRORS round 9: the drawn list's file.
 #[cfg(test)]
 mod drawn_tests {
     use super::{append_lines, read_lines};

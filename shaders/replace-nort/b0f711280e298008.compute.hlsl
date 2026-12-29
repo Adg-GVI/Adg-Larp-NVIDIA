@@ -1,4 +1,4 @@
-// b0f711280e298008, compute: RTDistantLODLightShadow, without ray tracing (CGBJ C3NORT, lightshadows family).
+// b0f711280e298008, compute: RTDistantLODLightShadow, without ray tracing (C3NORT, lightshadows family).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/b0f711280e298008.compute.hlsl with its 4 ray
 // queries taken out. Each query is a NortQuery (lightshadows.hlsli) that misses: the code around it is the first
@@ -98,7 +98,7 @@ static bool _16628;
 
 ByteAddressBuffer table_lists : register(t252, space1);
 ByteAddressBuffer view_shifts : register(t253, space1);
-// CGBJ C3NORT: the ray queries' stand-in (lightshadows.hlsli).
+// C3NORT: the ray queries' stand-in (lightshadows.hlsli).
 #define NORT_NO_MARCH
 #include "lightshadows.hlsli"
 cbuffer _48_50 : register(b0, space0)

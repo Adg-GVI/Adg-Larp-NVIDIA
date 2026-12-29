@@ -24,8 +24,12 @@
 //! texture from the layout the list's last use of it needs to the copy
 //! source layout and back (`crate::barriers::read_first`).
 //!
+//! Color targets before the execution (`LARP_RECORD_TARGETS=1`, default 0; C3LOOSE): copied as inputs named
+//! `target <n> before`, so that a record shows what the execution itself changed in each. A target's copies, before and
+//! after, are of the level and slice its view names (`target 0 level 1`; the first of both: `target 0`).
+//!
 //! Buffer views (`LARP_RECORD_BUFFERS=<most bytes a view>`, default 0: none,
-//! every record as before; CGBJ C3NORT, the light palette t0+30 of
+//! every record as before; C3NORT, the light palette t0+30 of
 //! 1cd9bc634417a981): every buffer view (shader resource and unordered
 //! access) an execution's tables name, each title range once
 //! (`crate::descriptor::host::buffer_range`), is copied byte for byte before
@@ -103,6 +107,8 @@ struct Config {
     crop: Option<[f32; 4]>,
     /// Depth textures are copied too.
     depth: bool,
+    /// C3LOOSE: the color targets are copied before the execution too.
+    targets: bool,
     pool: u64,
     chunk: u64,
     backlog: u64,
@@ -174,6 +180,7 @@ fn read_config() -> Option<Config> {
         flash: std::env::var_os("LARP_RECORD_FLASH").is_some_and(|v| v == "1"),
         crop,
         depth: var("LARP_RECORD_DEPTH", 1u32) != 0,
+        targets: var("LARP_RECORD_TARGETS", 0u32) != 0,
         pool: mb("LARP_RECORD_POOL_MB", 1024),
         chunk: mb("LARP_RECORD_CHUNK_MB", 128),
         backlog: mb("LARP_RECORD_BACKLOG_MB", 1536),
@@ -334,8 +341,8 @@ struct TexCopy {
     resource: usize,
     host: usize,
     format: u32,
-    /// The footprint's format, and the texture's size (w, h, depth or
-    /// slices).
+    /// The footprint's format, and the level's size (w, h, the depth of a
+    /// 3D one).
     footprint: u32,
     size: [u32; 3],
     /// The box copied, in texels: x, y, w, h.
@@ -499,8 +506,8 @@ struct Alloc {
     frame: u64,
     copies: u32,
     consts: u32,
-    /// Host textures copied as inputs this frame: the execution and place.
-    inputs: HashMap<usize, (u64, String)>,
+    /// Host textures (and the subresource) copied as inputs this frame: the execution and place.
+    inputs: HashMap<(usize, u32), (u64, String)>,
     ring: Option<Ring>,
     ring_failed: bool,
     frozen: bool,
@@ -510,8 +517,8 @@ struct Alloc {
     dropped_now: bool,
     /// Frames (at recording) whose toggle copies were dropped.
     dropped: Vec<u64>,
-    /// Asset textures copied this session: (resource, host texture).
-    assets: HashMap<(usize, usize), (u64, String)>,
+    /// Asset textures copied this session: (resource, host texture, subresource).
+    assets: HashMap<(usize, usize, u32), (u64, String)>,
 }
 
 static ALLOC: Mutex<Option<Alloc>> = Mutex::new(None);
@@ -740,12 +747,21 @@ pub(crate) struct Named {
     pub(crate) view: View,
 }
 
+/// A texture to copy: the host's, its place, the title's object, the level and slice.
+type Watched = (Arc<crate::resource::HostTexture>, String, usize, [u32; 2]);
+
+/// ` level <n>` and ` slice <n>` of a place's name, each where it is not the first.
+fn part_text([level, slice]: [u32; 2]) -> String {
+    let text = |name: &str, n: u32| if n == 0 { String::new() } else { format!(" {name} {n}") };
+    text("level", level) + &text("slice", slice)
+}
+
 /// What [`after`] copies of an execution [`before`] took.
 pub(crate) struct Token {
     list: u64,
     id: u64,
     record_frame: u64,
-    outputs: Vec<(Arc<crate::resource::HostTexture>, String, usize)>,
+    outputs: Vec<Watched>,
     /// The unordered buffer views copied before, copied again after.
     buf_outputs: Vec<BufOut>,
 }
@@ -811,7 +827,7 @@ pub(crate) fn before(
     p: &HostPipeline,
     what: impl FnOnce() -> String,
     views: impl FnOnce() -> Vec<Named>,
-    targets: &[usize],
+    targets: &[crate::descriptor::RtvRecord],
     depth: Option<(usize, bool)>,
 ) -> Option<Token> {
     let c = config()?;
@@ -851,7 +867,7 @@ pub(crate) fn before(
         consts: Vec::new(),
         bufs: Vec::new(),
     };
-    let mut outputs = Vec::new();
+    let mut outputs: Vec<Watched> = Vec::new();
     let mut buf_outputs = Vec::new();
     if full {
         add(at::FULL, 1);
@@ -875,8 +891,8 @@ pub(crate) fn before(
             crate::barriers::wait(list, crate::barriers::Wait::CopyAfter);
         }
         if textures {
-            let mut inputs: Vec<(Arc<crate::resource::HostTexture>, String, usize)> = Vec::new();
-            let named_twice = |list: &[(Arc<crate::resource::HostTexture>, String, usize)], tex: &Arc<crate::resource::HostTexture>| {
+            let mut inputs: Vec<Watched> = Vec::new();
+            let named_twice = |list: &[Watched], tex: &Arc<crate::resource::HostTexture>| {
                 list.iter().any(|t| Arc::ptr_eq(&t.0, tex))
             };
             for n in &named {
@@ -884,28 +900,33 @@ pub(crate) fn before(
                 let Some(tex) = host_texture(resource, uav) else { continue };
                 let place = format!("{} t{}+{} {}", n.stage, n.slot, n.entry, if uav { "uav" } else { "srv" });
                 if !named_twice(&inputs, &tex) {
-                    inputs.push((tex.clone(), place.clone(), resource));
+                    inputs.push((tex.clone(), place.clone(), resource, [0; 2]));
                 }
                 if uav && !named_twice(&outputs, &tex) {
-                    outputs.push((tex, place, resource));
+                    outputs.push((tex, place, resource, [0; 2]));
                 }
             }
-            for (i, &t) in targets.iter().enumerate().filter(|(_, t)| **t != 0) {
-                if let Some(tex) = crate::resource::host_copy_made(t as This) {
-                    outputs.push((tex, format!("target {i}"), t));
+            for (i, view) in targets.iter().enumerate() {
+                if let Some(tex) = crate::resource::host_copy_made(view.resource) {
+                    let (t, part) = (view.resource as usize, view.part());
+                    let named = part_text(part);
+                    if c.targets {
+                        inputs.push((tex.clone(), format!("target {i} before{named}"), t, part));
+                    }
+                    outputs.push((tex, format!("target {i}{named}"), t, part));
                 }
             }
             if let Some((d, written)) = depth.filter(|d| d.0 != 0)
                 && let Some(tex) = crate::resource::host_copy_made(d as This)
             {
                 if written {
-                    outputs.push((tex, "depth".to_owned(), d));
+                    outputs.push((tex, "depth".to_owned(), d, [0; 2]));
                 } else {
-                    inputs.push((tex, "depth (tested)".to_owned(), d));
+                    inputs.push((tex, "depth (tested)".to_owned(), d, [0; 2]));
                 }
             }
-            for (tex, place, resource) in inputs {
-                let copy = texture(list, c, &tex, "in", place, resource, id, record_frame);
+            for (tex, place, resource, part) in inputs {
+                let copy = texture(list, c, &tex, "in", place, resource, part, id, record_frame);
                 exec.copies.push(copy);
             }
         }
@@ -962,7 +983,9 @@ pub(crate) fn after(list: &HostList, token: Option<Token>) {
     let copies: Vec<TexCopy> = token
         .outputs
         .iter()
-        .map(|(tex, place, resource)| texture(list, c, tex, "out", place.clone(), *resource, token.id, token.record_frame))
+        .map(|(tex, place, resource, part)| {
+            texture(list, c, tex, "out", place.clone(), *resource, *part, token.id, token.record_frame)
+        })
         .collect();
     // The unordered buffer views again, as the execution left them (behind
     // a wait for it, in `buffer_copy`).
@@ -1145,7 +1168,7 @@ fn crop_box(c: &Config, w: u32, h: u32, block: bool, depth_stencil: bool) -> [u3
     [x, y, bw, bh]
 }
 
-/// Records a copy of subresource 0 of `tex` (in the layout the list's last
+/// Records a copy of the level and slice `part` of `tex` (in the layout the list's last
 /// use of it needs, `crate::barriers::read_first`) on `list`, into the
 /// ring or the pool.
 #[allow(clippy::too_many_arguments)]
@@ -1156,13 +1179,21 @@ fn texture(
     role: &'static str,
     place: String,
     resource: usize,
+    part: [u32; 2],
     exec: u64,
     record_frame: u64,
 ) -> TexCopy {
     let host = Arc::as_ptr(tex) as usize;
     // SAFETY: a live texture.
-    let d = unsafe { tex.texture.GetDesc() };
+    let mut d = unsafe { tex.texture.GetDesc() };
     let three = d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+    // C3LOOSE: the level's own size from here on. (A 3D texture's slices are parts of one subresource, copied whole.)
+    let [level, slice] = part;
+    let sub = level + if three { 0 } else { slice * u32::from(d.MipLevels) };
+    (d.Width, d.Height) = ((d.Width >> level).max(1), (d.Height >> level).max(1));
+    if three {
+        d.DepthOrArraySize = (d.DepthOrArraySize >> level).max(1);
+    }
     let depth = if three { u32::from(d.DepthOrArraySize) } else { 1 };
     let mut copy = TexCopy {
         role,
@@ -1171,7 +1202,7 @@ fn texture(
         host,
         format: d.Format.0 as u32,
         footprint: 0,
-        size: [d.Width as u32, d.Height, u32::from(d.DepthOrArraySize)],
+        size: [d.Width as u32, d.Height, depth],
         boxed: [0, 0, d.Width as u32, d.Height],
         pitch: 0,
         rows: 0,
@@ -1191,16 +1222,18 @@ fn texture(
     };
     copy.state = state;
     let toggle = TOGGLE.load(Relaxed);
+    // C3LOOSE: a target before the execution is what it writes over: always a copy of now, and none for later inputs.
+    let target = copy.place.starts_with("target ");
     // Copied once a frame as an input, once a session as an asset texture
     // (one the host neither renders to nor writes) in the toggle.
     let asset = toggle && tex.title_written();
     {
         let earlier = with_alloc(|a| {
             frame_turn(a, record_frame);
-            if asset && let Some(s) = a.assets.get(&(resource, host)) {
+            if asset && let Some(s) = a.assets.get(&(resource, host, sub)) {
                 return Some((s.clone(), true));
             }
-            if role == "in" && let Some(s) = a.inputs.get(&host) {
+            if role == "in" && !target && let Some(s) = a.inputs.get(&(host, sub)) {
                 return Some((s.clone(), false));
             }
             None
@@ -1267,13 +1300,13 @@ fn texture(
         })?;
         a.copies += 1;
         // An input is copied again after a watched execution wrote it.
-        if role == "in" {
-            a.inputs.insert(host, (exec, copy.place.clone()));
+        if role == "in" && !target {
+            a.inputs.insert((host, sub), (exec, copy.place.clone()));
         } else {
-            a.inputs.remove(&host);
+            a.inputs.remove(&(host, sub));
         }
         if asset {
-            a.assets.insert((resource, host), (exec, copy.place.clone()));
+            a.assets.insert((resource, host, sub), (exec, copy.place.clone()));
         }
         Ok(got)
     });
@@ -1294,7 +1327,7 @@ fn texture(
     let l = &list.list;
     // Where the title's use that is recorded has it in a layout a copy
     // does not read, there and back around the copy.
-    let moved = crate::barriers::read_first(&tex.texture, state, depth_stencil);
+    let moved = crate::barriers::read_first(&tex.texture, sub, state, depth_stencil);
     // SAFETY: an open list; live resources; the destination range is the
     // copy's own (`alloc`), the box inside the subresource.
     unsafe {
@@ -1309,7 +1342,7 @@ fn texture(
         let from = D3D12_TEXTURE_COPY_LOCATION {
             pResource: std::mem::transmute_copy(&tex.texture),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: sub },
         };
         let source_box = if whole { None } else { Some(&boxed as *const D3D12_BOX) };
         l.CopyTextureRegion(&to, 0, 0, 0, &from, source_box);
@@ -2543,7 +2576,15 @@ mod tests {
         assert!(commit_room(Some(u64::MAX), u64::MAX, 1));
     }
 
-    /// A buffer view's index line, as `term\bufread.py` (CGBJ C3NORT) reads
+    /// C3LOOSE: a target's place names the level and the slice of its view where they are not the first.
+    #[test]
+    fn a_target_names_its_level() {
+        assert_eq!(part_text([0, 0]), "");
+        assert_eq!(format!("target 4 before{}", part_text([2, 0])), "target 4 before level 2");
+        assert_eq!(part_text([1, 3]), " level 1 slice 3");
+    }
+
+    /// A buffer view's index line, as `term\bufread.py` (C3NORT) reads
     /// it: kept, refused and lost, and the pack name a copy gets.
     #[test]
     fn buffer_index_line() {

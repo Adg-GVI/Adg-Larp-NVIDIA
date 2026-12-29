@@ -1,4 +1,4 @@
-// CGBJ C3NORT icmarch.hlsli (docs/topics/ray-tracing-off.md "Irradiance-cache rays from the cascades"): a ray of an
+// C3NORT icmarch.hlsli (docs/topics/ray-tracing-off.md "Irradiance-cache rays from the cascades"): a ray of an
 // irradiance-cache probe (IrradianceCache_GatherVBuffer_WithFar b58eb3ca6ee46427) marched through the title's sun
 // cascades (cascade.hlsli: the atlas at t240 and the constants 191e copies), for a ray the gather has no structure
 // to trace. The atlas holds, per texel, the depth along the light of the nearest surface the sun meets; a point's

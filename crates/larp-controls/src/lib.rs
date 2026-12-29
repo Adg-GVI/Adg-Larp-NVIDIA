@@ -4,7 +4,7 @@
 //! larp maps the title itself, so this is called before the title runs ([`install`]).
 //!
 //! - [`bindings`] and [`config`]: which key does what (`bindings/default.txt`, the player's
-//!   `controls.txt` over it), and the Keys page's side of it.
+//!   `controls.txt` over it), and the Controls page's side of it.
 //! - `engine`: each frame, from the title's pad update, turns the keys and the mouse into the
 //!   title's actions; `hooks`, `camera`, `srclookup`, `menu`, `worldmap`, `weapons` and the rest are
 //!   the places it does that. `mapview` (ours): the map's cursor right at any picture size.
@@ -27,6 +27,7 @@ mod camera;
 mod caps;
 pub mod config;
 mod engine;
+mod closing; // C3NIGHT
 mod fishing;
 mod glyphs;
 mod hooks;
@@ -39,8 +40,8 @@ mod menu_confirm;
 mod meter;
 mod meter_font;
 pub mod mouse;
-pub mod peek; // (read by `larp-hle`, CGBJ C3NORT)
-pub mod pedals; // CGBJ C3FPV
+pub mod peek; // (read by `larp-hle`, C3NORT)
+pub mod pedals; // C3FPV
 mod phone_hud;
 mod phone_navigation;
 mod picker;
@@ -55,9 +56,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-pub use engine::{cursor_wanted, window_message};
+pub use closing::hide as hide_closing; // C3NIGHT
+pub use engine::{cursor_wanted, in_pause_menu, window_message, world};
 pub use glyphs::{ds4, on_icons_asked, set_ds4};
 pub use host::os::set_held;
+pub use menu::pause_menu_open; // C3MENU3
 
 static PAD_IN_USE: AtomicBool = AtomicBool::new(false);
 static KEYS_AWAY: AtomicBool = AtomicBool::new(false);
@@ -131,12 +134,12 @@ pub fn set_keys_away(away: bool) {
     KEYS_AWAY.store(away, Ordering::Release);
 }
 
-/// CGBJ C3FPV: a menu of ours has the mouse as its pointer: the Windows cursor is out.
+/// C3FPV: a menu of ours has the mouse as its pointer: the Windows cursor is out.
 pub fn set_pointer(out: bool) {
     engine::POINTER.store(out, Ordering::Relaxed);
 }
 
-/// CGBJ C3SPOTIFY: the arrow keys are another's (the phone's Spotify app), who keeps them out of the
+/// C3SPOTIFY: the arrow keys are another's (the phone's Spotify app), who keeps them out of the
 /// title's own table: the engine does not ask Windows for them either.
 pub fn set_arrows_away(away: bool) {
     ARROWS_AWAY.store(away, Ordering::Release);

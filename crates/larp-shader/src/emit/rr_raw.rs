@@ -1,4 +1,4 @@
-//! CGBJ C3RAW (docs/topics/ray-reconstruction.md "Raw reflections"): the title's five reflection
+//! C3RAW (docs/topics/ray-reconstruction.md "Raw reflections"): the title's five reflection
 //! ray programs as DLSS Ray Reconstruction wants their rays, by [`super::super::translate_rr_raw`]:
 //! a second translation of each beside its own, with the same bindings. A child module of the
 //! lowering, which asks it at the instructions named here:
@@ -119,7 +119,7 @@ impl Edits {
 
 impl Lower<'_> {
     /// The value register `reg` has for the instruction at `at`.
-    fn raw_read(&mut self, at: usize, reg: Reg) -> Result<V, Why> {
+    pub(super) fn raw_read(&mut self, at: usize, reg: Reg) -> Result<V, Why> {
         let value = self
             .x
             .p
@@ -132,8 +132,8 @@ impl Lower<'_> {
         self.i32_of(value)
     }
 
-    /// The dword `byte` bytes into the constants the one-dword load at `at` reads from.
-    fn raw_constant(&mut self, at: usize, byte: i32) -> Result<V, Why> {
+    /// The dword `byte` bytes into the constants the load at `at` reads from.
+    pub(super) fn raw_constant(&mut self, at: usize, byte: i32) -> Result<V, Why> {
         let (b, i, mut load) = self
             .x
             .p
@@ -154,8 +154,8 @@ impl Lower<'_> {
         let taken = std::mem::replace(&mut self.capture, before).unwrap_or_default();
         result?;
         match taken[..] {
-            [word] => Ok(word),
-            _ => Err("a raw reflection constant of more than a dword"),
+            [word, ..] => Ok(word),
+            _ => Err("a raw reflection constant of no dword"),
         }
     }
 

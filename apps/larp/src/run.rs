@@ -22,12 +22,13 @@ pub fn run(
     larp_hle::modules::lifecycle::wait_for_previous();
     let cfg = larp_core::Config::load()?;
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
-    // (ours, C3MENU) The Z-ROX trainer linked in when asked (src/zrox.rs: the
-    // environment, else settings.ini's mod_menu); the build is still known by the file's own hash.
-    let linked = crate::zrox::link(&original, &cfg.data_dir, exe);
+    // C3MENU3: the add-ons' switches, and what one links into the title's file (src/addons.rs); the
+    // build is still known by the file's own hash.
+    let original_hash = blake3::hash(&original);
+    let linked = crate::addons::start(&original, &original_hash.to_hex(), &cfg, exe);
     let mut prepared = larp_loader::prepare(linked.as_deref().unwrap_or(&original))?;
     drop(linked);
-    prepared.original_hash = blake3::hash(&original);
+    prepared.original_hash = original_hash;
     let hash = prepared.original_hash.to_hex();
     match larp_game::identify(&hash) {
         Some(build) => println!("build          {} ({hash})", build.label),
@@ -84,7 +85,7 @@ pub fn run(
     let temp = cfg.data_subdir(&format!("{:08X}/temp", title.id))?;
     larp_hle::modules::files::mount_at('T', &temp);
     larp_hle::runtime::set_title(larp_hle::runtime::Title { storage, ..title });
-    // The settings file before the console is chosen (CGBJ C3CONSOLE: its `console`, the F10
+    // The settings file before the console is chosen (C3CONSOLE: its `console`, the F10
     // menu's Console profile) and before the hooks that read it.
     larp_hle::settings::load(larp_hle::runtime::title().settings_file());
     let series_s = match console {
@@ -97,8 +98,9 @@ pub fn run(
     } else {
         larp_hle::console::Console::SeriesX
     });
+    larp_hle::settings::sun_shadows(); // C3LIGHT: by the console's own level where none is named
     println!("console        {}", larp_hle::console::current().name());
-    // CGBJ C3NORT: the title's ray tracing on or off for the run (the F10 menu's Ray tracing),
+    // C3NORT: the title's ray tracing on or off for the run (the F10 menu's Ray tracing),
     // before any program is translated or structure built. A card without ray tracing (below tier
     // 1.1) has the file's value written off (the user, 2026-12-10); the environment still wins.
     let tier = card_tier();
@@ -166,27 +168,30 @@ pub fn run(
     larp_hle::modules::kernel::report_host_aborts();
     larp_hle::runtime::use_console_timers();
     // Every thread's stack when the title stops (the stall observer, at its
-    // first report; CGBJ C3ERRORS).
+    // first report; C3ERRORS).
     larp_hle::modules::d3d12x::stacks_at_stall(larp_loader::stack_lines);
     #[cfg(feature = "diagnostics")]
     diagnostics();
     // Before any hook: these aim the title's instructions at moved arrays, and a detour's copy of some would not follow.
-    larp_hle::drawnlist::install(&hash, image.base()); // CGBJ C3CH3
+    larp_hle::drawnlist::install(&hash, image.base()); // C3CH3
     crate::subrender::recording_threads(&hash, image.base());
     bvh_builder(&image, &hash)?;
-    // C3EXTRAS (ours, CGBJ): the screen's shape (before `capacities` sizes the back buffers'
+    // C3EXTRAS (ours): the screen's shape (before `capacities` sizes the back buffers'
     // block from it), the world clock, the game step's ceiling and the game-speed meter.
     larp_hle::widescreen::patch(image.base());
     larp_hle::gameclock::install(image.base());
     larp_hle::gametime::install(image.base());
-    larp_hle::exposure::install(image.base()); // CGBJ C3NORT
-    // CGBJ C3NORT: with ray tracing off, the title's own passes without it.
+    larp_hle::exposure::install(image.base()); // C3NORT
+    // C3NORT: with ray tracing off, the title's own passes without it. C3LIGHT: with it, small static things stay in its scene farther out.
     larp_hle::rtscene::install(image.base());
-    // CGBJ C3NORT shadow77: and its last sun cascade by its own extension (LARP_LAST_CASCADE).
+    // C3NORT shadow77: and its last sun cascade by its own extension (LARP_LAST_CASCADE).
     larp_hle::lastcascade::install(image.base());
-    // CGBJ C3RAW: what the title is told for raw reflections under Ray Reconstruction.
+    // C3RAW: what the title is told for raw reflections under Ray Reconstruction.
     larp_hle::rrtitle::install(image.base());
-    // CGBJ C3NORT: and the openings of its rooms, for the replacements' daylight.
+    // C3FIDELITY: the black bars on request, the far corners of the near things' area (docs/topics/fidelity-ports.md).
+    larp_hle::bars::install(image.base());
+    larp_hle::nearcorners::install(image.base());
+    // C3NORT: and the openings of its rooms, for the replacements' daylight.
     larp_hle::openings::install(image.base());
     crate::hooks::constant_uploads(&hash, image.base());
     crate::hooks::capacities(&hash, image.base());
@@ -194,7 +199,7 @@ pub fn run(
     crate::hooks::stream_pager(&hash, image.base(), stream_budget.map(|mb| mb << 20)).map_err(anyhow::Error::msg)?;
     crate::mips::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     crate::hooks::streamed_final(&hash, image.base());
-    // CGBJ (C3INPUT): our input's hooks (keys, mouse, map, button prompts); larp's mouse
+    // C3INPUT: our input's hooks (keys, mouse, map, button prompts); larp's mouse
     // look only with VICTORY_INPUT=larp.
     if larp_hle::modules::vinput::ours() {
         larp_hle::modules::vinput::install(image.base());
@@ -204,58 +209,66 @@ pub fn run(
     crate::hooks::render_phases(&hash, image.base());
     crate::hooks::render_phases_create(&hash, image.base());
     crate::hooks::reflex(&hash, image.base());
-    crate::sixty::install(&hash, image.base()); // CGBJ C3SIXTY
-    // CGBJ C3DROPIT: the main thread's joins wake the job workers (the cut `join`).
+    crate::sixty::install(&hash, image.base()); // C3SIXTY
+    // C3DROPIT: the main thread's joins wake the job workers (the cut `join`).
     // SAFETY: the mapped title image; no title code runs yet.
     unsafe { larp_hle::joinwake::install(&hash, image.base()) };
-    // CGBJ C3LMB: textures for the output's size, no darker edges while aiming (docs/topics/lmb-ports.md).
+    // C3LMB: textures for the output's size, no darker edges while aiming (docs/topics/lmb-ports.md).
     // SAFETY: as above.
     unsafe { larp_hle::lmb::install(&hash, image.base()) };
-    // CGBJ C3FPV: first person, driving camera, mirrors, gauges, manual gears (docs/topics/fpv.md).
+    // C3LIGHT: the player's headlights may take the sharp shadow maps (docs/topics/lamp-shadows.md "The player's headlights").
     // SAFETY: as above.
-    unsafe { larp_hle::fpv::install(&hash, image.base()) };
-    // CGBJ C3SPOTIFY: the user's Spotify on a radio station and on the phone (docs/topics/spotify.md).
-    if &*hash == larp_hle::mouselook::BUILD {
-        // SAFETY: as above.
-        unsafe { larp_spotify::install(image.base(), &cfg.data_dir, &cfg.cache_dir) };
-    } else {
-        tracing::info!("spotify: not in this run: another build of the title");
-    }
-    crate::titlefix::install(&hash, image.base()); // CGBJ C3HANG
-    // CGBJ C3LMB: hair in the sun's tiled shadows, the water disturbers' order (docs/topics/lmb-ports.md).
+    unsafe { larp_hle::headlights::install(&hash, image.base()) };
+    // C3LIGHT: how often the title halves the sun's drawn maps, and whole ones on request (its "The sun's drawn maps in motion").
+    // SAFETY: as above.
+    unsafe { larp_hle::sunmaps::install(&hash, image.base()) };
+    // C3LIGHT: the screen probes' grid is the level's own.
+    // SAFETY: as above.
+    unsafe { larp_hle::probegrid::install(&hash, image.base()) };
+    // SAFETY: as above.
+    unsafe { larp_hle::keylight::install(&hash, image.base()) }; // C3PT
+    crate::titlefix::install(&hash, image.base()); // C3HANG
+    crate::water_glass::install(&hash, image.base()); // C3LIGHT
+    crate::phone_exposure::install(&hash, image.base()); // C3LIGHT
+    crate::own_size::install(&hash, image.base()); // C3LIGHT
+    crate::no_model::install(&hash, image.base()); // C3LIGHT
+    larp_hle::titletune::start(image.base()); // C3GAMECPU
+    // C3LMB: hair in the sun's tiled shadows, the water disturbers' order (docs/topics/lmb-ports.md).
     #[cfg(not(feature = "diagnostics"))]
     {
         let kept = crate::heap::keep(larp_hle::lmb::ram());
         tracing::info!("heap: our allocations go to {}, freed pages {}", crate::heap::name(), if kept { "kept" } else { "given back" });
     }
     crate::hair::install(image.base(), image.info().size_of_image as usize);
-    // CGBJ C3BV: more pages for the per-frame ring, the mix buffers zeroed in the caches (docs/topics/bv-ports.md).
+    crate::hair::install_rays(image.base(), image.info().size_of_image as usize); // C3LIGHT
+    // C3BV: more pages for the per-frame ring, the mix buffers zeroed in the caches (docs/topics/bv-ports.md).
     larp_hle::bvpatch::frame_ring(&hash, image.base());
     larp_hle::bvpatch::audio_zero(&hash, image.base());
-    larp_hle::bvpatch::frame_batches(&hash, image.base()); // CGBJ C3V9
-    // CGBJ C3CH3: a larger pool of instance data, the sound mixed on its own thread (docs/topics/chapter3-play.md).
+    larp_hle::bvpatch::frame_batches(&hash, image.base()); // C3V9
+    larp_hle::listcuts::install(&hash, image.base()); // C4STEPS
+    larp_hle::listcuts::draw_roots(&hash, image.base());
+    larp_hle::jobpools::install(&hash, image.base()); // C4STEPS
+    // C3CH3: a larger pool of instance data, the sound mixed on its own thread (docs/topics/chapter3-play.md).
     larp_hle::ch3fix::install(&hash, image.base());
+    // C3CRASH: a character's animation records that nobody takes no longer write over other memory.
+    // SAFETY: the mapped title image; no title code runs yet.
+    unsafe { larp_hle::animblock::install(&hash, image.base(), image.info().size_of_image as usize) };
+    // C3TU: faults of the scripts and the weather that later updates name (docs/topics/title-update.md).
+    // SAFETY: the mapped title image; no title code runs yet.
+    unsafe { larp_hle::titleupdate::install(&hash, image.base(), image.info().size_of_image as usize) };
+    // C3MENU3: our menu and the exit in the title's pause menu (docs/topics/ui.md "The pause menu's two entries").
+    larp_hle::pausemenu::install(&hash, image.base());
     // SAFETY: the mapped title image; no title code runs yet.
     unsafe { larp_hle::water_order::install(&hash, image.base(), image.info().size_of_image as usize) };
-    crate::gtaplus::install(&hash, image.base()); // CGBJ C3OWNED
-    // CGBJ C3BENCHMOD: the built-in benchmark, in every run (before or in front of the mod menu's hook).
+    // C3MENU3: the add-ons, after every hook of our own (docs/topics/addons.md).
     // SAFETY: the title's mapped image, none of whose code runs yet.
-    match unsafe { benchmark::install(image.base(), larp_hle::bench::benchmark_says) } {
-        Ok(()) => {
-            larp_hle::bench::set_available();
-            println!("benchmark      ready (F10, page Benchmark)");
-        }
-        Err(e) => {
-            println!("benchmark      not available: {e}");
-            tracing::warn!("bench: not available in this run: {e}");
-        }
-    }
+    unsafe { crate::addons::install(&hash, image.base(), image.info().size_of_image as usize, &cfg, exe) };
     crate::hooks::global_tables(&hash, image.base());
     crate::hooks::descriptor_tables(&hash, image.base());
     crate::hooks::wcheap_final(&hash, image.base());
     dlss(&hash, &image)?;
     crate::hooks::view_pool_free(&hash, image.base());
-    crate::hooks::view_heap_split(&hash, image.base()); // CGBJ C3ERRORS
+    crate::hooks::view_heap_split(&hash, image.base()); // C3ERRORS
     crate::hooks::stream_band_choice(&hash, image.base());
     crate::hooks::settings(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());
@@ -525,10 +538,10 @@ impl LoaderLock {
     }
 }
 
-/// CGBJ C3NORT: what `larp rt-tier` prints before the tier.
+/// C3NORT: what `larp rt-tier` prints before the tier.
 pub(crate) const TIER_LINE: &str = "rt-tier ";
 
-/// CGBJ C3NORT: the card's ray-tracing tier in tenths, asked of `larp rt-tier` in a process of its
+/// C3NORT: the card's ray-tracing tier in tenths, asked of `larp rt-tier` in a process of its
 /// own (`larp_hle::nort::probe_tier` says why); `None` if it gave none in 20 s.
 fn card_tier() -> Option<u32> {
     use std::os::windows::process::CommandExt;

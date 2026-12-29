@@ -2,7 +2,7 @@
 //! own address (nothing of it runs), and the controls put in it as larp does.
 
 use std::ffi::c_void;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc};
 
@@ -34,16 +34,15 @@ fn map(file: &Path) -> Option<usize> {
 
 #[test]
 fn every_hook_finds_its_place_in_the_title() {
-    let game = PathBuf::from(std::env::var_os("VICTORY_GAME_DIR").unwrap_or_else(|| "E:\\GTA 6".into()));
-    let exe = game.join("game_scarlett_master.exe");
-    if !exe.exists() {
+    let Some(exe) = larp_testkit::title() else {
+        println!("skipped: no title here");
         return;
-    }
+    };
     let base = map(&exe).expect("the title's own address is free in a test");
     let data = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("larp-controls-{}", std::process::id()));
     std::fs::create_dir_all(&data).unwrap();
     // SAFETY: the image is mapped as the title's and never run.
-    unsafe { larp_controls::install(base, &data, Some(&game)) };
+    unsafe { larp_controls::install(base, &data, exe.parent()) };
     assert!(larp_controls::start_engine(), "the engine starts");
     let problems = larp_controls::problems();
     std::fs::remove_dir_all(&data).unwrap();

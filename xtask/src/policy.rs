@@ -4,6 +4,8 @@
 //! This is an allowlist, not a blocklist: a file passes only if its name is
 //! on the list, it is not too big, it is text, and it does not smuggle data
 //! inside text (long hex/base64 runs).
+//!
+//! And no full path of anybody's PC stands in it (the user, 2026-12-27): [`full_path`].
 
 use std::path::Path;
 use std::process::Command;
@@ -16,7 +18,7 @@ const MAX_ENCODED_RUN: usize = 512;
 
 const ALLOWED_EXTENSIONS: &[&str] = &[
     "rs", "toml", "md", "txt", "lock", "yml", "yaml", "json", "hlsl", "hlsli", "ps1", "cmd", "sh",
-    // The Z-ROX menu's sources (mods/zrox/crates/zrox/menu): Haxe and the movie's converter.
+    // The Z-ROX menu's sources (Addons/zrox/game/crates/zrox/menu): Haxe and the movie's converter.
     "hx", "py",
 ];
 const ALLOWED_NAMES: &[&str] = &[
@@ -30,13 +32,20 @@ const ALLOWED_NAMES: &[&str] = &[
     "LICENSE-APACHE",
 ];
 
-/// D3D12 Memory Allocator and NIS (C++, their licences beside them) and the replacement
+/// D3D12 Memory Allocator (C++, its licence beside it) and the replacement
 /// shaders' interface and view files (text).
 const EXTRA_EXTENSIONS: &[&str] = &["cpp", "h", "interface", "views", "inputs"];
-/// The replacement shaders (`shaders/replace`, and CGBJ C3NORT's set without ray tracing,
+/// The replacement shaders (`shaders/replace`, and C3NORT's set without ray tracing,
 /// `shaders/replace-nort`, whose prefix this is too): rewritten title programs, up to 3 MB each.
 const SHADERS: &str = "shaders/replace";
 const SHADER_MAX: usize = 4 * 1024 * 1024;
+
+/// Made-up folders (and a file) that tests and comments may name after a drive letter, beside those of one or two characters
+/// (`C:\\a`). Everything else after a drive letter is a full path of somebody's PC ([`full_path`]).
+const EXAMPLE_FOLDERS: &[&str] = &[
+    "Games", "Larp Cache", "Larp Data", "Music", "Musik", "My Music", "My stuff", "Songs", "a b", "a*b", "b.xml", "cache", "data",
+    "dlss", "dlss5", "home", "larp", "mods", "no such game", "run", "somewhere",
+];
 
 /// Paths explicitly exempted, with a reason. Keep this empty if at all possible.
 const EXCEPTIONS: &[(&str, &str)] = &[
@@ -45,43 +54,43 @@ const EXCEPTIONS: &[(&str, &str)] = &[
         "the BCPack format's constant tables: nothing decodes without them and they cannot be derived (owner's decision, 2026-11-23; docs/topics/asset-policy.md)",
     ),
     (
-        "mods/zrox/crates/zrox/menu/menu.gfx",
+        "Addons/zrox/game/crates/zrox/menu/menu.gfx",
         "the Z-ROX mod menu's movie (GPL, compiled by Z-ROX from its own Haxe sources, nothing of the game's): the trainer is built with it (owner's decision, 2026-11-30; docs/topics/asset-policy.md)",
     ),
     (
-        "mods/zrox/crates/zrox/menu/DejaVuSans.ttf",
+        "Addons/zrox/game/crates/zrox/menu/DejaVuSans.ttf",
         "DejaVu Sans, the font the Z-ROX menu's movie embeds; needed to rebuild it (free licence beside it; owner's decision, 2026-11-30; docs/topics/asset-policy.md)",
     ),
     (
-        "mods/zrox/crates/zrox/src/lang_tables.bin",
+        "Addons/zrox/game/crates/zrox/src/lang_tables.bin",
         "the Z-ROX menu's translation tables, made by Z-ROX's own lang tools from its texts; Z-ROX plus5 (GPL, KLVS and Z-ROX): the trainer is built with it as Z-ROX ships it (owner's decision, 2026-12-06: their whole tree in the repository with exceptions; docs/topics/asset-policy.md)",
     ),
     (
-        "mods/zrox/mods/trainer/src/esp/esp.gfx",
+        "Addons/zrox/game/mods/trainer/src/esp/esp.gfx",
         "the trainer's ESP overlay movie (642 bytes), compiled by Z-ROX; Z-ROX plus5 (GPL, KLVS and Z-ROX): the trainer is built with it as Z-ROX ships it (owner's decision, 2026-12-06: their whole tree in the repository with exceptions; docs/topics/asset-policy.md)",
     ),
     (
-        "mods/zrox/mods/trainer/src/vignette.xml",
+        "Addons/zrox/game/mods/trainer/src/vignette.xml",
         "the trainer's vignette description (XML text); Z-ROX plus5 (GPL, KLVS and Z-ROX): the trainer is built with it as Z-ROX ships it (owner's decision, 2026-12-06: their whole tree in the repository with exceptions; docs/topics/asset-policy.md)",
     ),
     (
-        "mods/zrox/mods/trainer/src/props_data.rs",
+        "Addons/zrox/game/mods/trainer/src/props_data.rs",
         "the trainer's prop tables (1.6 MB: prop names recovered from the levels archive index, with their hashes); Z-ROX plus5 (GPL, KLVS and Z-ROX): the trainer is built with it as Z-ROX ships it (owner's decision, 2026-12-06: their whole tree in the repository with exceptions; docs/topics/asset-policy.md)",
     ),
     (
-        "mods/zrox/mods/trainer/src/appearance_data.rs",
+        "Addons/zrox/game/mods/trainer/src/appearance_data.rs",
         "the trainer's appearance tables (hashes of the game's wardrobe data); Z-ROX plus5 (GPL, KLVS and Z-ROX): the trainer is built with it as Z-ROX ships it (owner's decision, 2026-12-06: their whole tree in the repository with exceptions; docs/topics/asset-policy.md)",
     ),
     (
-        "mods/zrox/mods/trainer/src/people_data.rs",
+        "Addons/zrox/game/mods/trainer/src/people_data.rs",
         "the trainer's people tables (hashes of the game's wardrobe data); Z-ROX plus5 (GPL, KLVS and Z-ROX): the trainer is built with it as Z-ROX ships it (owner's decision, 2026-12-06: their whole tree in the repository with exceptions; docs/topics/asset-policy.md)",
     ),
     (
-        "mods/zrox/mods/trainer/src/wardrobe_data.rs",
+        "Addons/zrox/game/mods/trainer/src/wardrobe_data.rs",
         "the trainer's wardrobe tables (hashes of the game's wardrobe data); Z-ROX plus5 (GPL, KLVS and Z-ROX): the trainer is built with it as Z-ROX ships it (owner's decision, 2026-12-06: their whole tree in the repository with exceptions; docs/topics/asset-policy.md)",
     ),
     (
-        "mods/zrox/crates/zrox/menu/DejaVuSans-Bold.ttf",
+        "Addons/zrox/game/crates/zrox/menu/DejaVuSans-Bold.ttf",
         "DejaVu Sans Bold, the font the Z-ROX menu's movie embeds; needed to rebuild it (free licence beside it; owner's decision, 2026-11-30; docs/topics/asset-policy.md)",
     ),
 ];
@@ -135,7 +144,7 @@ pub fn run(root: &Path, staged: bool) -> Result<()> {
         eprintln!("POLICY: {v}");
     }
     bail!(
-        "{} asset-policy violation(s). Nothing from the game may be committed; \
+        "{} asset-policy violation(s). Nothing from the game and no full path may be committed; \
          see docs/topics/asset-policy.md",
         violations.len()
     )
@@ -216,6 +225,12 @@ pub fn check(path: &str, content: &[u8]) -> Vec<String> {
             problems.push(format!("looks like a {what}"));
         }
     }
+    if let Some((line, found)) = full_path(content) {
+        problems.push(format!(
+            "line {line}: the full path {found}: name it from the main checkout, <deps> or a variable (CLAUDE.md \"No full paths\"); \
+             a made-up one for a test takes a folder of EXAMPLE_FOLDERS"
+        ));
+    }
     if content.contains(&0) {
         problems.push("binary content (NUL bytes)".to_owned());
     } else if let Some(run) = longest_encoded_run(content)
@@ -231,6 +246,40 @@ pub fn check(path: &str, content: &[u8]) -> Vec<String> {
         }
     }
     problems
+}
+
+/// The first full path in a text, and its line: a drive letter and a folder that is not made up ([`EXAMPLE_FOLDERS`]),
+/// as Windows writes it (`C:` and a slash) or Git Bash (`/c/`).
+fn full_path(content: &[u8]) -> Option<(usize, String)> {
+    let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let is_slash = |b: &u8| matches!(b, b'\\' | b'/');
+    let is_end = |b: &u8| is_slash(b) || matches!(b, b'"' | b'\'' | b'`' | b'<' | b'>' | b'|' | b',' | b';' | b'(' | b')' | b'\r' | b'\n');
+    // Whether the text at `at` is a folder's name, and one somebody has.
+    let real = |at: usize| {
+        let rest = &content[at..];
+        let folder = String::from_utf8_lossy(&rest[..rest.iter().position(is_end).unwrap_or(rest.len())]);
+        let name = folder.trim_end();
+        name.chars().count() > 2 && name.starts_with(char::is_alphanumeric) && !EXAMPLE_FOLDERS.contains(&name)
+    };
+    let at = (0..content.len().saturating_sub(2)).find(|&at| {
+        let before = at.checked_sub(1).map(|b| content[b]);
+        match content[at] {
+            b'/' => {
+                let alone = before.is_none_or(|b| !is_word(b) && !matches!(b, b'.' | b':' | b'/' | b'\\' | b'>' | b'}' | b'*'));
+                alone && content[at + 1].is_ascii_alphabetic() && content[at + 2] == b'/' && real(at + 3)
+            }
+            c if c.is_ascii_alphabetic() && content[at + 1] == b':' && is_slash(&content[at + 2]) => {
+                // (The `n` of a line's end in a string, `\n`, is no letter before it.)
+                let escape = at > 1 && content[at - 2] == b'\\' && matches!(content[at - 1], b'n' | b'r' | b't');
+                let slashes = content[at + 2..].iter().take_while(|b| is_slash(b)).count();
+                (escape || !before.is_some_and(is_word)) && real(at + 2 + slashes)
+            }
+            _ => false,
+        }
+    })?;
+    let line = content[..at].iter().filter(|&&b| b == b'\n').count() + 1;
+    let text = content[at..].split(|&b| matches!(b, b'\r' | b'\n' | b'"' | b'`')).next().unwrap_or_default();
+    Some((line, String::from_utf8_lossy(text).chars().take(60).collect()))
 }
 
 /// Longest run of characters that could be hex or base64 payload.
@@ -309,6 +358,25 @@ mod tests {
     fn rejects_data_smuggled_into_text() {
         let blob = format!("const DATA: &str = \"{}\";", "A1".repeat(400));
         assert!(!check("src/blob.rs", blob.as_bytes()).is_empty());
+    }
+
+    #[test]
+    fn rejects_full_paths() {
+        // (Put together here: this file is checked too.)
+        let on = |drive: char, rest: &str| format!("first\nsee \"{drive}:{rest}\" for it\n");
+        for path in ["\\Somebody\\Work", "\\\\Somebody\\\\Work", "/Somebody/Work", "\\Program Files\\x", "\\Some Game 6"] {
+            let problems = check("notes/a.md", on('E', path).as_bytes());
+            assert!(problems.len() == 1 && problems[0].starts_with("line 2: the full path E:"), "{path}: {problems:?}");
+        }
+        for text in [["cd /e", "/Somebody/Work"], ["python \"/c", "/Users/somebody/a.py\""], ["one\\nE:", "\\\\Somebody\\\\Work"]] {
+            assert_eq!(check("probes/a.ps1", text.concat().as_bytes()).len(), 1, "{text:?}");
+        }
+        for path in ["\\a\\b", "\\\\My Music\\\\Song.mp3", "/x", "\\..", "\\", " and so on", "\\{name}"] {
+            assert_eq!(check("src/a.rs", on('D', path).as_bytes()), Vec::<String>::new(), "{path}");
+        }
+        for text in ["https://github.com/somebody", "std::path::Path", "Work\\tmp and <deps>\\pgo", "x/y/zzz", "/a/b.xml", "/c/ and /d"] {
+            assert_eq!(check("notes/a.md", text.as_bytes()), Vec::<String>::new(), "{text}");
+        }
     }
 
     /// Synthetic bytes, never game data.

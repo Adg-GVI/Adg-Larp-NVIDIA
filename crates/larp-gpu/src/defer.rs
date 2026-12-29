@@ -1,4 +1,4 @@
-//! CGBJ C3DEFER: the title's list calls translated off its recording
+//! C3DEFER: the title's list calls translated off its recording
 //! threads ([docs/topics/core3-sixty.md] "Translation off the title's
 //! threads").
 //!
@@ -28,7 +28,7 @@
 //!   hold the list (a list handed between threads), the cut switched off.
 //!   So one thread at a time records a list, in call order, and a list is
 //!   whole when it is submitted.
-//! - CGBJ C3HELP: a drain past its spins runs the companion's queue itself,
+//! - C3HELP: a drain past its spins runs the companion's queue itself,
 //!   in order, until its list's calls have run ([`help`]): it waits only for
 //!   the call the companion runs now, not for a companion the processor
 //!   took away (c3defer6: drains of 30-130 ms behind backlogs of 7,000-37,000
@@ -64,7 +64,7 @@ pub(crate) struct Deferral {
 #[inline]
 pub(crate) fn on() -> bool {
     use crate::sixty::{CUT_DEFER, CUT_LONG, cut, defer_item};
-    // CGBJ C3LONG: or the item this thread runs now ran long before.
+    // C3LONG: or the item this thread runs now ran long before.
     cut(CUT_DEFER) || cut(CUT_LONG) && defer_item()
 }
 
@@ -136,10 +136,10 @@ pub(crate) fn drain(d: &Deferral, why: &'static str) {
             return;
         }
     }
-    // Past the spins (CGBJ C3DEFER hitches): what the owning companion did
+    // Past the spins (C3DEFER hitches): what the owning companion did
     // meanwhile ([`Slow`]).
     let seen = Seen::at(d);
-    // CGBJ C3HELP: run its queue here.
+    // C3HELP: run its queue here.
     if let Some(c) = seen.companion.clone() {
         help(&c, d, 0);
     }
@@ -214,17 +214,17 @@ unsafe fn run_once<F: FnOnce()>(at: *mut u8) {
 
 struct Companion {
     number: u32,
-    /// CGBJ C3DROPIT: the title thread whose calls it runs ([`companions`]).
+    /// C3DROPIT: the title thread whose calls it runs ([`companions`]).
     owner: u32,
     thread: OnceLock<std::thread::Thread>,
     sleeping: AtomicBool,
-    /// CGBJ C3HELP: where its queue is read, held by whoever runs it, and
+    /// C3HELP: where its queue is read, held by whoever runs it, and
     /// the threads that wait to run it ([`help`]).
     consumer: Mutex<Consumer>,
     want: AtomicU32,
     /// Chunks read through, for the writer to use again.
     spare: Mutex<Vec<usize>>,
-    /// Measurement (CGBJ C3DEFER hitches): its thread's handle (for its
+    /// Measurement (C3DEFER hitches): its thread's handle (for its
     /// cycles), calls queued to it and run by it, the call it runs now (its
     /// name, the TSC at its start; 0 between calls).
     handle: AtomicUsize,
@@ -246,7 +246,7 @@ impl Companion {
     }
 }
 
-/// CGBJ C3HELP: where a companion's queue is read: the chunk (as a
+/// C3HELP: where a companion's queue is read: the chunk (as a
 /// number) and the offset of the next entry, and the fill note the calls
 /// run so far left for the next ones (`crate::tablefill`). Its runner holds
 /// it: the companion, or a draining thread ([`help`]).
@@ -261,7 +261,7 @@ static COMPANIONS: AtomicU32 = AtomicU32::new(0);
 /// Every companion, by number (for a drain's measurement).
 static ALL: Mutex<Vec<Arc<Companion>>> = Mutex::new(Vec::new());
 
-/// CGBJ C3DROPIT: of every companion its thread (0 until it runs), the title
+/// C3DROPIT: of every companion its thread (0 until it runs), the title
 /// thread whose calls it runs, and how many it has been given
 /// (`crate::threadset`).
 pub(crate) fn companions() -> Vec<(u32, u32, u64)> {
@@ -389,7 +389,7 @@ fn companion_main(c: &Companion) {
     let mut idle = 0u32;
     loop {
         let ran = run_held(c, &|| c.want.load(Ordering::SeqCst) != 0);
-        // CGBJ C3HELP: a draining thread waits to run the queue: it takes
+        // C3HELP: a draining thread waits to run the queue: it takes
         // the queue once this thread has let it go.
         if c.want.load(Ordering::SeqCst) != 0 {
             while c.want.load(Ordering::SeqCst) != 0 {
@@ -497,7 +497,7 @@ fn run_queue(c: &Companion, g: &mut Consumer, stop: &dyn Fn() -> bool) -> bool {
     }
 }
 
-/// CGBJ C3TRIM: the title thread closing the list `d`: when more than `keep`
+/// C3TRIM: the title thread closing the list `d`: when more than `keep`
 /// of its calls are still queued, this thread runs its companion's queue
 /// ([`help`]) until `keep` are left; the companion runs those while the
 /// thread records its next list. So no list reaches its submission with
@@ -557,7 +557,7 @@ fn close_size(pending: u32) -> usize {
     }
 }
 
-/// CGBJ C3HELP: a drain of the list `d`, whose calls `c` holds, past its
+/// C3HELP: a drain of the list `d`, whose calls `c` holds, past its
 /// spins: this thread takes `c`'s queue (once the call `c` runs now has
 /// ended) and runs it in order until no more than `keep` of `d`'s calls are
 /// left (none for a drain, [`trim`]'s for a close), as a companion (calls it
@@ -584,7 +584,7 @@ fn help(c: &Companion, d: &Deferral, keep: u32) {
     HELP[3].fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
 }
 
-/// CGBJ C3HELP: drains that ran the queue themselves, the calls they ran,
+/// C3HELP: drains that ran the queue themselves, the calls they ran,
 /// microseconds waiting for the queue and in all.
 static HELP: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
@@ -631,7 +631,7 @@ fn short(name: &str) -> String {
 }
 
 /// A call that took over [`SLOW_ENTRY_US`] on its companion: summed by
-/// name for the line (CGBJ C3DEFER hitches).
+/// name for the line (C3DEFER hitches).
 const SLOW_ENTRY_US: f64 = 2000.0;
 static SLOW_ENTRIES: Mutex<Vec<(usize, usize, u64, u64, u64)>> = Mutex::new(Vec::new());
 
@@ -835,17 +835,17 @@ pub(crate) fn line(frames: f64) {
         .take(4)
         .map(|&(name, len, n, us, most)| format!("{}:{:.2}ms/{}/most {:.1}", short(name_of(name, len)), us as f64 / 1e3 / frames, n, most as f64 / 1e3))
         .collect();
-    // CGBJ C3HELP: drains that ran the queue, the calls they ran, ms
+    // C3HELP: drains that ran the queue, the calls they ran, ms
     // waiting for it and in all, a frame.
     let help: [u64; 4] = std::array::from_fn(|i| HELP[i].swap(0, Ordering::Relaxed));
-    // CGBJ C3TRIM: closes a frame by the calls still queued, and those
+    // C3TRIM: closes a frame by the calls still queued, and those
     // that ran the queue down to the kept tail.
     let closes: Vec<String> = CLOSES
         .iter()
         .zip(CLOSE_SIZES)
         .map(|(n, name)| format!("{name}:{:.1}", n.swap(0, Ordering::Relaxed) as f64 / frames))
         .collect();
-    // CGBJ C3LONG: items queued a frame, and the keys marked long.
+    // C3LONG: items queued a frame, and the keys marked long.
     let (long_items, long_keys) = crate::sixty::long_line();
     tracing::info!(
         "defer: long_items={:.2} long_keys={long_keys} helped={:.2} helped_calls={:.0} help_wait_ms={:.2} help_ms={:.2} trims={:.2} closes={}",

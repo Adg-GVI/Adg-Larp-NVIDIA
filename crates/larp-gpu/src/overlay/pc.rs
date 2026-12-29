@@ -1,6 +1,6 @@
-//! (ours, C3PCINFO) What the performance panel's first rows name: this build, and the PC it runs on.
-//! Everything is asked of the running PC: the card of the adapter the layer's device is on
-//! (`Host::adapter`), the processor's own name and the memory installed, from Windows.
+//! (ours, C3PCINFO) What the F3 stats name: this build, and the PC it runs on. Everything is asked of
+//! the running PC: the card of the adapter the layer's device is on (`Host::adapter`) with its driver,
+//! and the processor's own name, from Windows.
 
 use std::sync::OnceLock;
 
@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Dxgi::IDXGIAdapter3;
 /// The build's name, as the window's title bar has it.
 pub(super) const BUILD: &str = "Adg-Larp-NVIDIA";
 
-/// The names as the panel shows them: without the maker, trademark signs and what follows the model
+/// The names as the stats show them: without the maker, trademark signs and what follows the model
 /// ("12th Gen Intel(R) Core(TM) i7-12700K" is "Core i7-12700K", "AMD Ryzen 7 5800X3D 8-Core
 /// Processor" "Ryzen 7 5800X3D", "NVIDIA GeForce RTX 5090" "GeForce RTX 5090"). A name nothing
 /// would be left of stays as it is.
@@ -59,17 +59,13 @@ pub(super) fn processor() -> &'static str {
     })
 }
 
-/// The memory installed ("64 GB RAM"): the modules' sizes where the firmware gives them, else what
-/// Windows has of it, to the nearest GB.
-pub(super) fn memory() -> &'static str {
-    static NAME: OnceLock<String> = OnceLock::new();
-    NAME.get_or_init(|| {
-        let mut kb = 0u64;
-        // SAFETY: one out value.
-        let known = unsafe { windows_sys::Win32::System::SystemInformation::GetPhysicallyInstalledSystemMemory(&mut kb) } != 0;
-        let bytes = if known { kb << 10 } else { crate::host::physical_ram().map_or(0, |(total, _)| total) };
-        if bytes == 0 { "RAM".to_owned() } else { format!("{} GB RAM", (bytes + (1 << 29)) >> 30) }
-    })
+/// The version of the card's driver as Windows counts it ("32.0.15.6603").
+pub(super) fn driver(adapter: &IDXGIAdapter3) -> Option<String> {
+    use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+    use windows::core::Interface;
+    // SAFETY: a plain query.
+    let v = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }.ok()?;
+    Some([48, 32, 16, 0].map(|by| (v >> by & 0xffff).to_string()).join("."))
 }
 
 /// The day this program was linked (UTC, "2026-12-10"), from its own header: what tells two builds
@@ -113,7 +109,7 @@ fn day(seconds: u32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{adapter_name, built, day, memory, processor, short};
+    use super::{adapter_name, built, day, driver, processor, short};
 
     /// The names Windows gives for PCs of all kinds.
     #[test]
@@ -145,7 +141,7 @@ mod tests {
         assert_eq!(day(1_735_689_600), "2025-01-01");
     }
 
-    /// This PC answers each question with something of its own (the card's as the panel asks it, by
+    /// This PC answers each question with something of its own (the card's as the stats ask it, by
     /// the device's adapter).
     #[test]
     fn this_pc_is_named() {
@@ -156,8 +152,9 @@ mod tests {
             CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0)).unwrap().EnumAdapterByLuid(card.device.GetAdapterLuid()).unwrap()
         };
         let gpu = adapter_name(&adapter).unwrap();
-        println!("{gpu} | {} | {} | built {}", processor(), memory(), built());
-        assert!(!gpu.is_empty() && processor() != "CPU" && memory() != "RAM");
+        let version = driver(&adapter).unwrap();
+        println!("{gpu}, driver {version} | {} | built {}", processor(), built());
+        assert!(!gpu.is_empty() && processor() != "CPU" && version.split('.').count() == 4);
         assert!(built() >= "2026-01-01" && built() < "2100", "{}", built());
     }
 }

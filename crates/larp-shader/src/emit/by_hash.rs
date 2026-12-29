@@ -33,6 +33,10 @@
 use crate::dxbc::{Container, FourCC};
 use crate::ir::Reg;
 
+pub(in crate::emit) mod farcut; // C3LIGHT
+pub(in crate::emit) mod leafcut; // C3LIGHT
+pub(in crate::emit) mod sway; // C3LIGHT
+
 /// A stretch of one program's code replaced by other code.
 pub(crate) struct Code {
     /// The key: the length in bytes and the FNV-1a (64-bit) of the program's GFX10 code as
@@ -58,24 +62,61 @@ const DEFRAG_SCAN: &[u32] = include!("by_hash/defrag_scan.rs");
 
 const S_NOP: u32 = 0xBF80_0000;
 
-/// The rules of [`CODE`] for a program's GFX10 code as stored, on this host, in the table's
-/// order: a program may have several, each a stretch of its own.
+/// C3LIGHT: the two passes that sort the screen's tiles for the sun's shadow by rays (0x67353810417f6c19 counts those of each
+/// class, 0x4e9b58cc637d9272 writes them into the classes' lists; from LMB-Smoove 1.0.0 by way of Fidelity).
+///
+/// - A tile to trace has the class 22 + a level of 0 to 2, fewer rays the higher: `v_add_nc_u32 v, 22, v` becomes `v_mov_b32 v, 22`,
+///   all rays always. A tile left to one ray for two, four or eight pixels keeps the others' old answers, and those stand still while
+///   the leaves that cast the shadow move. `LARP_SUN_FULL_RATE=0`: the title's levels.
+/// - A tile the rays shadow goes on to one of the title's further programs, near hair to one that draws the shadow maps over
+///   the whole tile, as its rays meet no hair. Ours do (`apps/larp` `hair`): `v_and_b32 v, 0x8000, tile` takes no bit.
+///   `LARP_HAIR_SUN_SHADOWS=off`: the title's choice, and no hair for the rays.
+const SUN_TILES: [&[Code]; 2] = [
+    &[
+        Code { len: 4800, fnv: 0xf674_d57a_15df_1e2c, from: 0x248, to: 0x24c, words: &[0x7E06_0296], every_host: true },
+        Code { len: 4544, fnv: 0x4fdb_e2f0_c8d3_ea21, from: 0x244, to: 0x248, words: &[0x7E0A_0296], every_host: true },
+    ],
+    &[
+        Code { len: 4800, fnv: 0xf674_d57a_15df_1e2c, from: 0x17c, to: 0x184, words: &[0x3604_02FF, 0], every_host: true },
+        Code { len: 4544, fnv: 0x4fdb_e2f0_c8d3_ea21, from: 0x178, to: 0x180, words: &[0x3608_06FF, 0], every_host: true },
+    ],
+];
+
+/// [`SUN_TILES`] with those a switch leaves out empty.
+fn sun_tiles() -> [&'static [Code]; 2] {
+    static OFF: std::sync::OnceLock<[bool; 2]> = std::sync::OnceLock::new();
+    let off = OFF.get_or_init(|| {
+        ["LARP_SUN_FULL_RATE", "LARP_HAIR_SUN_SHADOWS"].map(|name| std::env::var(name).is_ok_and(|v| matches!(v.trim(), "0" | "off")))
+    });
+    std::array::from_fn(|i| if off[i] { &[][..] } else { SUN_TILES[i] })
+}
+
+/// The rules of [`CODE`] and [`SUN_TILES`] for a program's GFX10 code as stored, on this host, in the
+/// tables' order: a program may have several, each a stretch of its own.
 fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
-    let (len, fnv) = (code.len(), code_key(code));
+    rules_of(code.len(), code_key(code), sun_tiles())
+}
+
+fn rules_of<const N: usize>(len: usize, fnv: u64, more: [&'static [Code]; N]) -> impl Iterator<Item = &'static Code> {
     CODE.iter()
+        .chain(more.into_iter().flatten())
         .filter(|r| r.every_host || super::host_uses_wave32())
         .filter(move |r| r.len == len && r.fnv == fnv)
 }
 
-/// `code` (a program's GFX10 code as stored) with what [`CODE`] replaces in that program on
-/// this host.
+/// `code` (a program's GFX10 code as stored) with what [`CODE`] and [`SUN_TILES`] replace in that
+/// program on this host.
 pub(crate) fn replace_code(code: &mut [u8]) {
     let rules: Vec<&Code> = code_rules(code).collect();
     for rule in rules {
-        let words = rule.words.iter().copied().chain(std::iter::repeat(S_NOP));
-        for (at, word) in (rule.from..rule.to).step_by(4).zip(words) {
-            code[at..at + 4].copy_from_slice(&word.to_le_bytes());
-        }
+        put(code, rule);
+    }
+}
+
+fn put(code: &mut [u8], rule: &Code) {
+    let words = rule.words.iter().copied().chain(std::iter::repeat(S_NOP));
+    for (at, word) in (rule.from..rule.to).step_by(4).zip(words) {
+        code[at..at + 4].copy_from_slice(&word.to_le_bytes());
     }
 }
 
@@ -356,7 +397,7 @@ pub(super) fn lowering(c: &Container) -> Lowering {
     lowering_of(hash(c))
 }
 
-/// CGBJ C3LMB, the three lists from larp-more-better v0.8.1 (GPL-3.0-or-later).
+/// C3LMB, the three lists from larp-more-better v0.8.1 (GPL-3.0-or-later).
 /// Programs whose samples of the console's 2D array dimension read a cube array (`lower`, `array_kind`): the code
 /// works out a face and adds 8 times the slice. Read as a 2D array the sample gets nothing (black).
 const CUBE_ARRAYS: &[u64] = include!("by_hash/cube_arrays.rs");
@@ -367,9 +408,29 @@ const ROUNDED_POINT_SAMPLES: &[u64] = include!("by_hash/rounded_point_samples.rs
 /// alone, so D3D12 gives zero past the view, as the console's range check does.
 const BOUNDED_SCALAR_READS: &[u64] = include!("by_hash/bounded_scalar_reads.rs");
 
+/// C4NAMED: programs that are translated with these passes ([`super::bitcode::opt`]) on top of the regular ones, as the card
+/// has less work with them. Every pass of theirs is exact. `LARP_MORE_PASSES=0`: none.
+const MORE_PASSES: &[(u64, u32)] = {
+    use super::bitcode::opt::{MEETS, SHORT, STEPS, WHOLE};
+    const MORE: u32 = MEETS | SHORT | STEPS | WHOLE;
+    include!("by_hash/more_passes.rs")
+};
+
+/// The passes program `h` has on top of the regular ones.
+pub(super) fn more_passes(h: u64) -> u32 {
+    MORE_PASSES.iter().find(|e| e.0 == h && listed_on("LARP_MORE_PASSES")).map_or(0, |e| e.1)
+}
+
 /// A list's switch: `0` leaves the list out; the listed programs' keys take it ([`rules_for`]), no other's.
 fn listed_on(name: &str) -> bool {
     std::env::var(name).ok().as_deref().map(str::trim) != Some("0")
+}
+
+/// C3LOOSE: color exports go to the declared targets in order (`super::color_output`); `LARP_TARGET_ORDER=0`: to
+/// the target of the export's own number, as before. Only the programs with a gap among their targets differ, and
+/// only their keys take it ([`rules_for`]).
+pub(super) fn target_order() -> bool {
+    listed_on("LARP_TARGET_ORDER")
 }
 
 fn lowering_of(h: u64) -> Lowering {
@@ -447,6 +508,13 @@ fn stripped_gone_of(h: u64) -> bool {
     STRIPPED_GONE.contains(&h)
 }
 
+/// C4SECOND: whether program `h` reads its tables' constants only through the tables' lists
+/// ([`super::HostShader::rooted`]): the sun's two tile programs, whose tiles went dark with their constants bound as root
+/// constant buffers (PandaChanMan's report in Vodka, by way of Darner's 075bf172).
+pub(super) fn reads_lists(h: u64) -> bool {
+    matches!(h, 0x2f03_a2df_1050_3cef | 0x9991_e29f_eaa2_6e3e)
+}
+
 /// The hash `c` is known by, as a number (its 16 hex digits).
 pub(super) fn hash(c: &Container) -> u64 {
     let h = blake3::hash(c.raw);
@@ -481,7 +549,7 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
     let h = hash(&c);
     let mut f = Feed(blake3::Hasher::new());
     let mut any = false;
-    // [`CODE`], by the code of the program `translate` builds from
+    // [`CODE`] and [`SUN_TILES`], by the code of the program `translate` builds from
     // (`NativeProgram::patched_code`), on this host
     let program = super::translated_program(&c).ok();
     for rule in program.iter().flat_map(|p| code_rules(&p.code)) {
@@ -570,6 +638,37 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         f.u64(6);
         any = true;
     }
+    // [`target_order`], where it changes the program
+    if target_order() && super::targets_with_a_gap(&c) {
+        f.u64(41);
+        any = true;
+    }
+    let more = more_passes(h);
+    if more != 0 {
+        f.u64(42);
+        f.u32(more);
+        any = true;
+    }
+    // C3LIGHT: [`sway`], by the code it makes
+    if let Some(p) = program.as_ref().filter(|p| sway::applied(p)) {
+        f.u64(43);
+        f.u64(p.vgprs.into());
+        f.list(&p.code, |f, &b| f.u8(b));
+        any = true;
+    }
+    // C3LIGHT: [`farcut`]
+    let cuts = farcut::cuts(h);
+    if !cuts.is_empty() {
+        f.u64(44);
+        f.list(cuts, |f, c| f.list(c, |f, &o| f.u64(o.into())));
+        any = true;
+    }
+    // C3LIGHT: [`leafcut`]
+    if let Some(at) = leafcut::product(h) {
+        f.u64(45);
+        f.u64(at.into());
+        any = true;
+    }
     // (tag 7)
     any |= super::sites::feed(h, &mut f);
     if any { *f.0.finalize().as_bytes() } else { NO_RULES }
@@ -636,5 +735,81 @@ mod lmb_tests {
         assert!(BOUNDED_SCALAR_READS.iter().all(|&h| lowering_of(h).bounded_scalar_reads));
         let none = lowering_of(0);
         assert!(!none.cube_arrays && !none.rounded_points && !none.bounded_scalar_reads);
+    }
+
+    /// Both passes change together, each word is of the instruction it stands for, and only the class and the hair's bit change.
+    #[test]
+    fn c3light_the_sun_s_tiles_are_all_of_the_full_rate() {
+        use crate::gfx10::decode;
+        for (len, fnv, title) in [
+            (4800, 0xf674_d57a_15df_1e2c, [(0x248, &[0x4A06_0696u32][..]), (0x17c, &[0x3604_02FF, 0x8000][..])]),
+            (4544, 0x4fdb_e2f0_c8d3_ea21, [(0x244, &[0x4A0A_0A96][..]), (0x178, &[0x3608_06FF, 0x8000][..])]),
+        ] {
+            let mut code: Vec<u8> = S_NOP.to_le_bytes().repeat(len / 4);
+            code[len - 4..].copy_from_slice(&0xBF81_0000u32.to_le_bytes()); // s_endpgm
+            for (at, words) in title {
+                code[at..at + words.len() * 4].copy_from_slice(&words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>());
+            }
+            let names = |code: &[u8]| {
+                decode(code).unwrap().iter().filter_map(|i| i.name().filter(|n| n.starts_with("v_")).map(|n| (i.offset, n.to_owned()))).collect::<Vec<_>>()
+            };
+            let at = |name: &str, i: usize| (title[i].0, name.to_owned());
+            assert_eq!(names(&code), [at("v_and_b32", 1), at("v_add_nc_u32", 0)]);
+            let rules: Vec<_> = rules_of(len, fnv, SUN_TILES).collect();
+            assert_eq!(rules.len(), 2);
+            for rule in rules {
+                put(&mut code, rule);
+            }
+            assert_eq!(names(&code), [at("v_and_b32", 1), at("v_mov_b32", 0)]);
+        }
+    }
+
+    /// CS_Visibility's counts are bounded in the place of waits alone: the title's two instructions move up, nothing else goes.
+    #[test]
+    fn c3light_the_particles_visibility_has_bounded_loops() {
+        use crate::gfx10::decode;
+        let (len, fnv) = (1792, 0xab7f_5616_e2ee_8cca);
+        let title = [
+            (0x98, &[0xBF8C_C07F, 0x8102_BF25, 0x905E_8602][..]),
+            (0x3a0, &[0xBF8C_3F73][..]),
+            (0x418, &[0xBF8C_3F72][..]),
+            (0x55c, &[0xBF8C_3F71][..]),
+        ];
+        let mut code: Vec<u8> = S_NOP.to_le_bytes().repeat(len / 4);
+        code[len - 4..].copy_from_slice(&0xBF81_0000u32.to_le_bytes()); // s_endpgm
+        for (at, words) in title {
+            code[at..at + words.len() * 4].copy_from_slice(&words.iter().flat_map(|w: &u32| w.to_le_bytes()).collect::<Vec<_>>());
+        }
+        let rules: Vec<_> = rules_of(len, fnv, []).collect();
+        assert_eq!(rules.len(), 5);
+        for rule in rules {
+            put(&mut code, rule);
+        }
+        let names: Vec<_> = decode(&code)
+            .unwrap()
+            .iter()
+            .filter_map(|i| i.name().filter(|n| !matches!(*n, "s_nop" | "s_endpgm")).map(|n| (i.offset, n.to_owned())))
+            .collect();
+        let named = |at: usize, name: &str| (at, name.to_owned());
+        assert_eq!(
+            names,
+            [
+                named(0x98, "s_add_i32"),
+                named(0x9c, "s_lshr_b32"),
+                named(0xa0, "s_min_u32"),
+                named(0x114, "s_min_u32"),
+                named(0x3a0, "v_max_i32"),
+                named(0x418, "v_max_i32"),
+                named(0x55c, "v_max_i32"),
+            ]
+        );
+    }
+
+    #[test]
+    fn c4named_more_passes_are_the_listed_programs_alone() {
+        use crate::emit::bitcode::opt::{ALL, KNOWN};
+        assert!(MORE_PASSES.is_sorted_by(|a, b| a.0 < b.0), "one entry a program, in order");
+        assert!(MORE_PASSES.iter().all(|e| more_passes(e.0) == e.1 && e.1 & !KNOWN == 0 && e.1 & ALL == 0));
+        assert_eq!((MORE_PASSES.len(), more_passes(0)), (13, 0));
     }
 }

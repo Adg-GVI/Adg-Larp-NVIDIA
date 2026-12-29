@@ -294,7 +294,7 @@ pub extern "system" fn AcpHalAllocateShapeContexts(contexts: *mut ShapeContexts)
     }
     *allocated = Some(arrays.map(|p| p as usize));
     dropit_cpu::start(); // C3DROPIT
-    bv_cpu::start(); // CGBJ C3BV
+    bv_cpu::start(); // C3BV
     let mut xma = XMA.write().unwrap_or_else(|e| e.into_inner());
     xma.array = arrays[4] as usize;
     xma.slots = (0..counts[4]).map(|_| Slot { voice: Mutex::new(None), ring: Mutex::new(Taken::default()) }).collect();
@@ -373,7 +373,7 @@ struct Voice {
     frame: Vec<i16>,
     /// The bits of that frame, gathered out of its packets.
     encoded: Vec<u8>,
-    /// CGBJ C3BV (`xma`): where the next frame is expected.
+    /// C3BV (`xma`): where the next frame is expected.
     walk: xma::Walk,
     /// Samples per channel still to drop (start or loop subframe skips).
     skip: usize,
@@ -420,7 +420,7 @@ struct Xma {
     /// One entry per context.
     slots: Vec<Slot>,
     /// A bit per context, set while it is enabled: the contexts a decoder
-    /// pass visits. CGBJ C3SIXTY round 10: a pass went over every context,
+    /// pass visits. C3SIXTY round 10: a pass went over every context,
     /// locking each, and the title's read commands wake it hundreds of
     /// times a second; the decoder thread was larp's busiest (c3bench13
     /// `host_top`). Set after the voice is in place and cleared after it is
@@ -469,7 +469,7 @@ fn lock_for_command<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     guard
 }
 
-/// What the decoder's rings went through since the last line (CGBJ C3CH3:
+/// What the decoder's rings went through since the last line (C3CH3:
 /// in every build; `crate::ch3fix` writes them).
 pub(crate) struct Counts {
     pub(crate) reads: u64,
@@ -749,7 +749,7 @@ fn step(index: u32, context: Context, voice: &mut Voice, ring: &Mutex<Taken>) ->
     let Some(out) = heap_bytes(address as u32, BLOCK_BYTES) else {
         return false;
     };
-    // CGBJ C3BV (`xma`): the block copied whole.
+    // C3BV (`xma`): the block copied whole.
     let loudest = if bv_cpu::xma() {
         bv_cpu::add(bv_cpu::Count::XmaBlocks, 1);
         take_block(&mut voice.pcm, out)
@@ -780,7 +780,7 @@ fn pop_block(pcm: &mut VecDeque<i16>, out: &mut [u8]) -> i16 {
     loudest
 }
 
-/// CGBJ C3BV (`xma`): [`pop_block`] from the ring's two parts, as slices.
+/// C3BV (`xma`): [`pop_block`] from the ring's two parts, as slices.
 /// After vodka's `fill_block` (`crates/larp-hle/src/modules/audio.rs`),
 /// GPL-3.0-or-later.
 fn take_block(pcm: &mut VecDeque<i16>, out: &mut [u8]) -> i16 {
@@ -845,7 +845,7 @@ fn decode(context: Context, voice: &mut Voice) -> bool {
     // C3DROPIT (`cpu`): the decoder's quicker ways, the same samples.
     let fast = dropit_cpu::audio();
     let since = dropit_cpu::clock();
-    // CGBJ C3BV (`xma`): the frame's place from the one before it, its bits
+    // C3BV (`xma`): the frame's place from the one before it, its bits
     // read and its samples made in vectors, the same samples.
     let wide = bv_cpu::xma();
     let began = bv_cpu::clock();
@@ -924,7 +924,7 @@ fn decode(context: Context, voice: &mut Voice) -> bool {
     true
 }
 
-/// CGBJ C3CH3: the decoding thread goes before every other, like the
+/// C3CH3: the decoding thread goes before every other, like the
 /// title's mixer that takes its samples (time-critical). On the console
 /// the decoder is a chip and waits for no thread; at normal priority this
 /// one waited behind the 17 threads the cut `side` raises, and a ring that
@@ -957,7 +957,7 @@ fn wake_decoder() {
                     decode_first();
                     let mut busy = Vec::new();
                     loop {
-                        // CGBJ C3DROPIT: a fading voice decodes to denormal floats (the cut `denorm`).
+                        // C3DROPIT: a fading voice decodes to denormal floats (the cut `denorm`).
                         larp_gpu::threadset::float_mode(larp_gpu::threadset::FTZ_DAZ);
                         let active = xma().pump(&mut busy);
                         let rested = Instant::now();
@@ -1251,7 +1251,7 @@ mod tests {
         assert_eq!(out, [0, 63, 64, 130, 191]);
     }
 
-    /// CGBJ C3BV: a block copied whole is the block popped sample by sample,
+    /// C3BV: a block copied whole is the block popped sample by sample,
     /// wherever the samples lie in their ring, a short tail, an empty ring and
     /// the loudest sample among them, whichever took the blocks before.
     #[test]

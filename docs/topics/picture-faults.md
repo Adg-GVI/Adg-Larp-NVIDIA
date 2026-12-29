@@ -8,7 +8,7 @@ first: `benchmark.md` "Program census and turns".
 
 Target: the Series X picture, not core 1. Reference frames (4K source of a Series X video, paused,
 with 2x crops: swamp water and debris, dirt yard, trailer park, suburb street) are in
-`E:\CGBJ-deps\xbox-ref` (outside the repo). Ranked by screen share (by eye, 2026-12-05, p1off and
+`<deps>\xbox-ref` (outside the repo). Ranked by screen share (by eye, 2026-12-05, p1off and
 fg2; the user saw them in p1fixa/b too). Shots are not evidence: each fault gets a meter and a
 pixel watch naming its draws (decisions.md 2026-12-05 "Picture faults are measured").
 

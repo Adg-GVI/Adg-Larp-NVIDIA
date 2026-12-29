@@ -1,4 +1,4 @@
-//! CGBJ C3BV: which title slots may show a texture of the registry, asked
+//! C3BV: which title slots may show a texture of the registry, asked
 //! without its lock (cut `slots`, `crate::sixty::CUT_SLOTS`). After vodka's
 //! `texevents::shown` (github.com/skuza-oss/vodka, GPL-3.0-or-later).
 //! docs/topics/bv-ports.md.

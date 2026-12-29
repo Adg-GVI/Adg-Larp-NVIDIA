@@ -1,4 +1,4 @@
-// CGBJ C3BV. SPDX-License-Identifier: GPL-3.0-or-later
+// C3BV. SPDX-License-Identifier: GPL-3.0-or-later
 //! The buffers of a build call that one list uses once: the decoded inputs, the
 //! host's instance descriptions and the layer's scratch (cut `rtpool`,
 //! `crate::sixty::CUT_RTPOOL`; docs/topics/bv-ports.md "Ray-tracing builds").

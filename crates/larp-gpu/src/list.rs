@@ -131,7 +131,7 @@ struct List {
     /// The title's waits for earlier work (pipeline sync 0x420) recorded
     /// since its last reset ([`sync_wait`]).
     syncs: std::sync::atomic::AtomicU32,
-    /// CGBJ C3DEFER: its calls queued for a companion and not run yet
+    /// C3DEFER: its calls queued for a companion and not run yet
     /// (`crate::defer`).
     deferral: crate::defer::Deferral,
 }
@@ -159,7 +159,7 @@ pub(crate) fn with_state(this: This, f: impl FnOnce(&crate::host::HostList, &mut
     crate::copystat::recorded(started);
 }
 
-/// CGBJ C3DEFER: the calls of the title's list `this` queued for a
+/// C3DEFER: the calls of the title's list `this` queued for a
 /// companion (`crate::defer`).
 fn deferral(this: This) -> Option<&'static crate::defer::Deferral> {
     if this.is_null() {
@@ -170,7 +170,7 @@ fn deferral(this: This) -> Option<&'static crate::defer::Deferral> {
     Some(unsafe { &(*this.cast::<List>()).deferral })
 }
 
-/// CGBJ C3DEFER: waits until the queued calls of the title's list `this`
+/// C3DEFER: waits until the queued calls of the title's list `this`
 /// have run (nothing on a companion); `why` names the wait in the line.
 pub(crate) fn drain(this: This, why: &'static str) {
     if let Some(d) = deferral(this) {
@@ -192,7 +192,7 @@ impl Sent {
     }
 }
 
-/// CGBJ C3DEFER: the rest of a title call on its list `this`, `f` on the
+/// C3DEFER: the rest of a title call on its list `this`, `f` on the
 /// list's host list and draw state: queued for this thread's companion with
 /// the cut `defer` on, else now ([`with_state`]).
 fn defer_state(this: This, f: impl FnOnce(&crate::host::HostList, &mut crate::draw::State) + Send + 'static) {
@@ -201,7 +201,7 @@ fn defer_state(this: This, f: impl FnOnce(&crate::host::HostList, &mut crate::dr
     crate::defer::call(d, move || with_state(at.get(), f));
 }
 
-/// CGBJ C3DEFER: the rest of a title call on its list `this`, as
+/// C3DEFER: the rest of a title call on its list `this`, as
 /// [`defer_state`], for a method that records through [`host_list`].
 fn defer_call(this: This, f: impl FnOnce(This) + Send + 'static) {
     let Some(d) = deferral(this) else { return };
@@ -209,7 +209,7 @@ fn defer_call(this: This, f: impl FnOnce(This) + Send + 'static) {
     crate::defer::call(d, move || f(at.get()));
 }
 
-/// CGBJ C3DEFER: a call's argument copied at the call that holds title
+/// C3DEFER: a call's argument copied at the call that holds title
 /// object pointers (a copy location): the objects outlive the list's
 /// queued calls, as the list does ([`Sent`]).
 #[derive(Clone, Copy)]
@@ -225,7 +225,7 @@ impl<T> Moved<T> {
     }
 }
 
-/// CGBJ C3DEFER: up to `N` items of a call's arguments copied in place,
+/// C3DEFER: up to `N` items of a call's arguments copied in place,
 /// more on the heap: what the title passed by pointer, for a call run later.
 pub(crate) struct Few<T: Copy + Default, const N: usize> {
     len: usize,
@@ -306,6 +306,15 @@ pub(crate) fn host_lists_of<'a>(this: This) -> Vec<&'a crate::host::HostList> {
     list.earlier.iter().map(|p| &p.host).chain(list.host.as_ref()).collect()
 }
 
+/// C4STEPS: whether the title's list `this`, not null, is one of ours (by its function table) with a host list.
+pub(crate) fn records(this: This) -> bool {
+    // SAFETY: the title's command list, ours or not: its first field is its function table.
+    let table = unsafe { this.cast::<*const ()>().read() };
+    (table == LIST_FUNCTIONS.0.as_ptr().cast() || table == NEWER_LIST_FUNCTIONS.0.as_ptr().cast())
+        // SAFETY: one of our lists, by its table.
+        && unsafe { (*this.cast::<List>()).host.is_some() }
+}
+
 /// Runs `f` on the host list and draw state of the title's list `this`, if it is one of
 /// ours (its function table is ours) and has a host list: for work of the layer's that a
 /// hooked call of the title records in the middle of the list (`crate::rt`).
@@ -347,7 +356,7 @@ impl Detached {
         &self.host
     }
 
-    /// CGBJ C3DROPIT: a host list of the layer's own (`crate::passahead`), for [`recycle`].
+    /// C3DROPIT: a host list of the layer's own (`crate::passahead`), for [`recycle`].
     pub(crate) fn own(host: crate::host::HostList) -> Detached {
         Detached { host, _uploads: Vec::new(), _state: None }
     }
@@ -394,23 +403,25 @@ fn spare_state() -> crate::draw::State {
     SPARE_STATES.lock().unwrap_or_else(|e| e.into_inner()).pop().unwrap_or_default()
 }
 
-/// A host list that has run and was given back ([`IDLE`]), if one is kept.
-fn idle_list() -> Option<crate::host::HostList> {
+/// A host list of `kind` (`crate::allocators`) that has run and was given back ([`IDLE`]), if one is kept.
+fn idle_list(kind: usize) -> Option<crate::host::HostList> {
     let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
-    let Idle(list, bytes) = idle.0.pop()?;
+    // (The last one, but where a true compute queue has lists of its own.)
+    let at = idle.0.iter().rposition(|Idle(list, _)| list.kind() == kind)?;
+    let Idle(list, bytes) = idle.0.swap_remove(at);
     idle.1 -= bytes;
     Some(list)
 }
 
 /// A host list open for recording on one of this thread's allocators (for
 /// the part after a cut): one that has run, or a new one.
-fn fresh_list() -> Option<crate::host::HostList> {
-    match idle_list() {
+fn fresh_list(kind: usize) -> Option<crate::host::HostList> {
+    match idle_list(kind) {
         Some(list) => {
             list.open();
             Some(list)
         }
-        None => crate::host::host().and_then(|h| h.new_list().ok()),
+        None => crate::host::host().and_then(|h| h.new_list_of(kind, true).ok()),
     }
 }
 
@@ -419,7 +430,19 @@ fn fresh_list() -> Option<crate::host::HostList> {
 /// opens it on the thread that records ([`reset`]). One that has run, or a
 /// new one.
 pub(crate) fn spare_list() -> Option<crate::host::HostList> {
-    idle_list().or_else(|| crate::host::host().and_then(|h| h.new_closed_list().ok()))
+    spare_list_of(crate::allocators::DIRECT)
+}
+
+/// [`spare_list`] of `kind`.
+fn spare_list_of(kind: usize) -> Option<crate::host::HostList> {
+    idle_list(kind).or_else(|| crate::host::host().and_then(|h| h.new_list_of(kind, false).ok()))
+}
+
+/// The kind of the host list the title's list `this` has, or is to have.
+fn host_kind(this: This) -> usize {
+    // SAFETY: one of our lists, not null.
+    let list = unsafe { &*this.cast::<List>() };
+    list.host.as_ref().map_or_else(|| crate::queues::lists_on(crate::queues::for_kind(list.kind)), crate::host::HostList::kind)
 }
 
 /// The host sides of lists whose submission has run (submissions are
@@ -501,7 +524,7 @@ fn cut(this: This, wait: ValueWait) {
         list.gate.push(wait);
         return;
     }
-    let Some(fresh) = fresh_list() else {
+    let Some(fresh) = fresh_list(current.kind()) else {
         // shortcut: without a new host list the wait stands before the part
         // it was recorded in.
         static ONCE: std::sync::Once = std::sync::Once::new();
@@ -596,7 +619,7 @@ fn end_at_write(this: This, address: u64, what: Written, bytes: usize) {
         return;
     }
     defer_write_on(current, address, what, bytes);
-    let Some(fresh) = fresh_list() else {
+    let Some(fresh) = fresh_list(current.kind()) else {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             tracing::warn!(
@@ -694,7 +717,7 @@ pub(crate) fn detach_parts(lists: &[This]) -> Parts {
             }
             continue;
         }
-        let Some(fresh) = spare_list() else {
+        let Some(fresh) = spare_list_of(host_kind(this)) else {
             continue;
         };
         // SAFETY: one of our lists, closed and submitted: nothing records
@@ -792,7 +815,7 @@ pub(crate) fn detach(lists: &[This]) -> (Vec<Detached>, Vec<usize>) {
             order.extend_from_slice(places);
             continue;
         }
-        let Some(fresh) = spare_list() else {
+        let Some(fresh) = spare_list_of(host_kind(this)) else {
             continue;
         };
         // SAFETY: one of our lists, closed and submitted: nothing records
@@ -833,7 +856,7 @@ pub(crate) extern "system" fn create_allocator(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
-    let _api = api!("list::create_allocator"); // CGBJ C3MAP
+    let _api = api!("list::create_allocator"); // C3MAP
     let allocator = Box::new(Allocator {
         object: Object::new(&ALLOCATOR_FUNCTIONS),
         kind,
@@ -851,7 +874,7 @@ pub(crate) extern "system" fn create_list(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
-    let _api = api!("list::create_list"); // CGBJ C3MAP
+    let _api = api!("list::create_list"); // C3MAP
     new_list(kind, allocator, pipeline, iid, out)
 }
 
@@ -874,7 +897,7 @@ pub(crate) extern "system" fn create_list_x(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
-    let _api = api!("list::create_list_x"); // CGBJ C3MAP
+    let _api = api!("list::create_list_x"); // C3MAP
     // SAFETY: the title passes a description (null is tolerated).
     let Some(desc) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;
@@ -910,7 +933,7 @@ fn new_list(
         pipeline_shadow: [0; 8],
         newer: [0; 256],
         uploads: Default::default(),
-        host: crate::host::host().and_then(|h| match h.new_list() {
+        host: crate::host::host().and_then(|h| match h.new_list_of(crate::queues::lists_on(crate::queues::for_kind(kind)), true) {
             Ok(list) => Some(list),
             Err(e) => {
                 tracing::warn!(error = %e, "command lists: no host command list");
@@ -933,43 +956,43 @@ fn new_list(
 }
 
 extern "system" fn allocator_query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {
-    let _api = api!("list::allocator_query"); // CGBJ C3MAP
+    let _api = api!("list::allocator_query"); // C3MAP
     let found = object::is(iid, &ALLOCATOR_IIDS).then_some(this);
     object::answer(ALLOCATOR, iid, found, out)
 }
 extern "system" fn allocator_release(this: This) -> u32 {
-    let _api = api!("list::allocator_release"); // CGBJ C3MAP
+    let _api = api!("list::allocator_release"); // C3MAP
     object::release_boxed::<Allocator>(this)
 }
 /// Nothing is recorded, so there is nothing to free.
 extern "system" fn allocator_reset(_: This) -> HRESULT {
-    let _api = api!("list::allocator_reset"); // CGBJ C3MAP
+    let _api = api!("list::allocator_reset"); // C3MAP
     S_OK
 }
 
 extern "system" fn list_query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {
-    let _api = api!("list::list_query"); // CGBJ C3MAP
+    let _api = api!("list::list_query"); // C3MAP
     object::answer(LIST, iid, object::is(iid, &LIST_IIDS).then_some(this), out)
 }
 extern "system" fn list_release(this: This) -> u32 {
-    let _api = api!("list::list_release"); // CGBJ C3MAP
+    let _api = api!("list::list_release"); // C3MAP
     drain(this, "release");
     object::release_boxed::<List>(this)
 }
 extern "system" fn list_type(this: This) -> u32 {
-    let _api = api!("list::list_type"); // CGBJ C3MAP
+    let _api = api!("list::list_type"); // C3MAP
     // SAFETY: `this` is one of our lists.
     unsafe { (*this.cast::<List>()).kind }
 }
 extern "system" fn close(this: This) -> HRESULT {
-    let _api = api!("list::close"); // CGBJ C3MAP
+    let _api = api!("list::close"); // C3MAP
     let _zone = larp_tracy::zone!("list: close");
     defer_call(this, |this| {
         if let Some(host) = host_list(this) {
             host.close();
         }
     });
-    // CGBJ C3TRIM: the list's queued calls past the kept tail run here,
+    // C3TRIM: the list's queued calls past the kept tail run here,
     // beside the other recording threads' (`crate::sixty::CUT_CLOSE`,
     // `crate::defer::trim`).
     if crate::defer::on() && crate::sixty::cut(crate::sixty::CUT_CLOSE) {
@@ -980,7 +1003,7 @@ extern "system" fn close(this: This) -> HRESULT {
     S_OK
 }
 extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT {
-    let _api = api!("list::reset"); // CGBJ C3MAP
+    let _api = api!("list::reset"); // C3MAP
     if allocator.is_null() {
         return E_INVALIDARG;
     }
@@ -1102,7 +1125,7 @@ const UAV_BARRIER: Barrier = Barrier {
 
 /// Returns the console's barrier "actions" (none).
 extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> u32 {
-    let _api = api!("list::barrier"); // CGBJ C3MAP
+    let _api = api!("list::barrier"); // C3MAP
     let _zone = larp_tracy::zone_fine!("list: barrier");
     if barriers.is_null() {
         return 0;
@@ -1116,6 +1139,7 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
 /// [`barrier`] on its list, its barriers copied.
 fn barrier_now(this: This, barriers: &[Barrier]) {
     if let Some(list) = host_list(this) {
+        crate::rt::join::before_barrier(list); // C4RTJOIN
         let mut host: Vec<Barrier> = barriers
             .iter()
             .filter_map(|b| host_barrier(list, b))
@@ -1277,7 +1301,7 @@ extern "system" fn copy_buffer_region(
     src_offset: u64,
     len: u64,
 ) {
-    let _api = api!("list::copy_buffer_region"); // CGBJ C3MAP
+    let _api = api!("list::copy_buffer_region"); // C3MAP
     // Queued (C3DEFER): the bytes are copied at submission either way.
     let (to, from) = (Sent::of(dst), Sent::of(src));
     defer_call(this, move |this| copy_buffer_region_now(this, to.get(), dst_offset, from.get(), src_offset, len));
@@ -1310,7 +1334,7 @@ fn unlike(dst: This, src: This) -> bool {
 }
 
 extern "system" fn copy_resource(this: This, dst: This, src: This) {
-    let _api = api!("list::copy_resource"); // CGBJ C3MAP
+    let _api = api!("list::copy_resource"); // C3MAP
     let (to, from) = (Sent::of(dst), Sent::of(src));
     defer_call(this, move |this| copy_resource_now(this, to.get(), from.get()));
 }
@@ -1350,7 +1374,7 @@ fn copy_resource_now(this: This, dst: This, src: This) {
 }
 
 extern "system" fn copy_resource_x(this: This, dst: This, src: This, _flags: u32) {
-    let _api = api!("list::copy_resource_x"); // CGBJ C3MAP
+    let _api = api!("list::copy_resource_x"); // C3MAP
     copy_resource(this, dst, src);
 }
 
@@ -1376,7 +1400,7 @@ extern "system" fn copy_texture_region(
     src: *const CopyLocation,
     source_box: *const [u32; 6],
 ) {
-    let _api = api!("list::copy_texture_region"); // CGBJ C3MAP
+    let _api = api!("list::copy_texture_region"); // C3MAP
     // The locations and the box are the title's, copied at the call
     // (C3DEFER); a buffer source's bytes are read at submission either way.
     // SAFETY: the title passes them or null.
@@ -1739,7 +1763,7 @@ extern "system" fn copy_texture_region_x(
     source_box: *const [u32; 6],
     _flags: u32,
 ) {
-    let _api = api!("list::copy_texture_region_x"); // CGBJ C3MAP
+    let _api = api!("list::copy_texture_region_x"); // C3MAP
     copy_texture_region(this, dst, x, y, z, src, source_box);
 }
 
@@ -1751,7 +1775,7 @@ extern "system" fn resolve(
     src_sub: u32,
     format: u32,
 ) {
-    let _api = api!("list::resolve"); // CGBJ C3MAP
+    let _api = api!("list::resolve"); // C3MAP
     drain(this, "resolve");
     let _zone = larp_tracy::zone_fine!("list: resolve");
     if let Some(list) = host_list(this)
@@ -1788,7 +1812,7 @@ extern "system" fn resolve(
                     right: a.Width.min(b.Width) as i32,
                     bottom: a.Height.min(b.Height) as i32,
                 };
-                // (CGBJ C3DROPIT: as cast once at the list's making.)
+                // (C3DROPIT: as cast once at the list's making.)
                 list.list.seven().ResolveSubresourceRegion(
                     to,
                     dst_sub,
@@ -1821,7 +1845,7 @@ extern "system" fn clear_rtv(
     count: u32,
     rects: *const Rect,
 ) {
-    let _api = api!("list::clear_rtv"); // CGBJ C3MAP
+    let _api = api!("list::clear_rtv"); // C3MAP
     let _zone = larp_tracy::zone_fine!("list: clear");
     // The view's record is read now: the title may write the handle's slot
     // again before the call runs (C3DEFER).
@@ -1864,7 +1888,10 @@ fn clear_rtv_now(this: This, record: crate::descriptor::RtvRecord, color: &[f32;
         )
     });
     #[cfg(feature = "diagnostics")]
-    crate::passrec::clear(list, record.resource as usize, || format!("colour to {color:?}, {count} rectangles"));
+    crate::passrec::clear(list, record.resource as usize, || {
+        let [level, slice] = record.part();
+        format!("colour to {color:?}, {count} rectangles, level {level} slice {slice}")
+    });
     const RENDER_TARGET: u32 = 0x4;
     let rtv = host.rtv(0, Some(texture), record.desc().as_ref());
     // SAFETY: an open list, a fresh view of a live texture.
@@ -1885,7 +1912,7 @@ extern "system" fn clear_dsv(
     count: u32,
     rects: *const Rect,
 ) {
-    let _api = api!("list::clear_dsv"); // CGBJ C3MAP
+    let _api = api!("list::clear_dsv"); // C3MAP
     let _zone = larp_tracy::zone_fine!("list: clear");
     // The view's record is read now (as [`clear_rtv`]).
     let Some(record) = crate::descriptor::dsv_record(handle) else {
@@ -1950,7 +1977,7 @@ fn clear_dsv_now(
 /// `CopyMemoryToMemoryX(destination, source, size, flags)`: GPU addresses
 /// are title memory, copied at submission like buffer copies (if mapped).
 extern "system" fn copy_memory(this: This, dst: u64, src: u64, len: u64, _flags: u32) {
-    let _api = api!("list::copy_memory"); // CGBJ C3MAP
+    let _api = api!("list::copy_memory"); // C3MAP
     defer_call(this, move |this| copy_memory_now(this, dst, src, len));
 }
 
@@ -1975,7 +2002,7 @@ fn copy_memory_now(this: This, dst: u64, src: u64, len: u64) {
 
 /// `DriverHintX(feature, value)`: no hints for the host.
 extern "system" fn driver_hint(_: This, _feature: u64, _value: u64) -> u64 {
-    let _api = api!("list::driver_hint"); // CGBJ C3MAP
+    let _api = api!("list::driver_hint"); // C3MAP
     0
 }
 
@@ -2024,7 +2051,7 @@ const USE_THREAD_DIMENSIONS: u32 = 1 << 5;
 /// dispatches this way). Of them [`USE_THREAD_DIMENSIONS`] is followed;
 /// bit 15, waves of 32 lanes, is the program's own.
 extern "system" fn dispatch_x(this: This, x: u32, y: u32, z: u32, flags: u32) {
-    let _api = api!("list::dispatch_x"); // CGBJ C3MAP
+    let _api = api!("list::dispatch_x"); // C3MAP
     let _zone = larp_tracy::zone_fine!("list: dispatch");
     #[cfg(feature = "diagnostics")]
     {
@@ -2036,7 +2063,7 @@ extern "system" fn dispatch_x(this: This, x: u32, y: u32, z: u32, flags: u32) {
 /// `BeginQuery(heap, type, index)`: an occlusion query runs on the host
 /// (`crate::query`).
 extern "system" fn begin_query(this: This, heap: This, kind: u32, index: u32) {
-    let _api = api!("list::begin_query"); // CGBJ C3MAP
+    let _api = api!("list::begin_query"); // C3MAP
     // Queued (C3DEFER): a heap's answers are its own slots, counted when
     // the lists have run and read when the resolving list has.
     let heap = Sent::of(heap);
@@ -2049,7 +2076,7 @@ extern "system" fn begin_query(this: This, heap: This, kind: u32, index: u32) {
 
 /// `EndQuery(heap, type, index)`, likewise.
 extern "system" fn end_query(this: This, heap: This, kind: u32, index: u32) {
-    let _api = api!("list::end_query"); // CGBJ C3MAP
+    let _api = api!("list::end_query"); // C3MAP
     let heap = Sent::of(heap);
     defer_call(this, move |this| {
         if let Some(host) = host_list(this) {
@@ -2079,7 +2106,7 @@ extern "system" fn resolve_queries(
     buffer: This,
     offset: u64,
 ) {
-    let _api = api!("list::resolve_queries"); // CGBJ C3MAP
+    let _api = api!("list::resolve_queries"); // C3MAP
     let (heap, buffer) = (Sent::of(heap), Sent::of(buffer));
     defer_call(this, move |this| resolve_queries_now(this, heap.get(), kind, first, count, buffer.get(), offset));
 }
@@ -2137,7 +2164,7 @@ static ALLOCATOR_FUNCTIONS: Table<24> = {
 };
 
 extern "system" fn set_pipeline(this: This, pipeline: This) {
-    let _api = api!("list::set_pipeline"); // CGBJ C3MAP
+    let _api = api!("list::set_pipeline"); // C3MAP
     let _zone = larp_tracy::zone_fine!("list: set pipeline");
     crate::pipeline::bound(pipeline);
     let pipeline = Sent::of(pipeline);
@@ -2152,7 +2179,7 @@ extern "system" fn set_pipeline(this: This, pipeline: This) {
 /// uses barriers). The cache action records nothing (the host's barriers
 /// make memory visible).
 extern "system" fn sync_cache(this: This, flags: u32, control: u32, _address: u64, _size: u64) {
-    let _api = api!("list::sync_cache"); // CGBJ C3MAP
+    let _api = api!("list::sync_cache"); // C3MAP
     #[cfg(feature = "diagnostics")]
     if let Some(list) = host_list(this) {
         crate::barriers::sync_seen(list, true, flags, control, "nothing recorded");
@@ -2163,7 +2190,7 @@ extern "system" fn sync_cache(this: This, flags: u32, control: u32, _address: u6
 /// The wait for earlier work of the pipeline syncs ([`sync_cache`]): a
 /// global barrier ALL / COMMON to ALL / COMMON (`crate::barriers::sync_wait`).
 extern "system" fn sync_wait(this: This, flags: u32, control: u32, _address: u64, _size: u64) {
-    let _api = api!("list::sync_wait"); // CGBJ C3MAP
+    let _api = api!("list::sync_wait"); // C3MAP
     if !this.is_null() {
         // SAFETY: the title passes one of our lists.
         unsafe { &*this.cast::<List>() }.syncs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -2183,7 +2210,7 @@ extern "system" fn sync_wait(this: This, flags: u32, control: u32, _address: u64
 /// Reset with console flags `(allocator, pipeline, flags)`; the flags only
 /// tune the console's command memory.
 extern "system" fn reset_x(this: This, allocator: This, pipeline: This, _flags: u32) -> HRESULT {
-    let _api = api!("list::reset_x"); // CGBJ C3MAP
+    let _api = api!("list::reset_x"); // C3MAP
     reset(this, allocator, pipeline)
 }
 
@@ -2196,7 +2223,7 @@ extern "system" fn reset_x(this: This, allocator: This, pipeline: This, _flags: 
 /// its range, and a root view bound inside it takes the block's bytes
 /// (`crate::draw::State::upload_block`).
 extern "system" fn allocate_upload(this: This, size: u32, alignment: u32) -> *mut u8 {
-    let _api = api!("list::allocate_upload"); // CGBJ C3MAP
+    let _api = api!("list::allocate_upload"); // C3MAP
     let _zone = larp_tracy::zone_fine!("list: allocate upload");
     // (both 32 bits wide: the upper halves of their registers are not the title's)
     let (size, align) = (u64::from(size), (alignment as usize).max(16));
@@ -2223,7 +2250,7 @@ extern "system" fn allocate_upload(this: This, size: u32, alignment: u32) -> *mu
 /// the pipeline; depth order and shading rate hints): any arguments,
 /// nothing returned.
 extern "system" fn ignored_state(_: This) {
-    let _api = api!("list::ignored_state"); // CGBJ C3MAP
+    let _api = api!("list::ignored_state"); // C3MAP
 }
 
 /// The title's draw state (decision 0007, step 3), kept for its draws or
@@ -2244,7 +2271,7 @@ mod state {
     }
 
     pub(super) extern "system" fn topology(this: This, topology: u32) {
-        let _api = api!("list::topology"); // CGBJ C3MAP
+        let _api = api!("list::topology"); // C3MAP
         defer_state(this, move |list, s| s.set_topology(list, topology));
     }
     pub(super) extern "system" fn viewports(
@@ -2252,37 +2279,37 @@ mod state {
         count: u32,
         viewports: *const D3D12_VIEWPORT,
     ) {
-        let _api = api!("list::viewports"); // CGBJ C3MAP
+        let _api = api!("list::viewports"); // C3MAP
         // (Through the draw state, which keeps them for the host list
         // that continues this one after a cut: `State::replay`.)
         let viewports = Few::<D3D12_VIEWPORT, 4>::of(items(viewports, count));
         defer_state(this, move |list, s| s.set_viewports(list, viewports.as_slice()));
     }
     pub(super) extern "system" fn scissors(this: This, count: u32, rects: *const RECT) {
-        let _api = api!("list::scissors"); // CGBJ C3MAP
+        let _api = api!("list::scissors"); // C3MAP
         let rects = Few::<RECT, 4>::of(items(rects, count));
         defer_state(this, move |list, s| s.set_scissors(list, rects.as_slice()));
     }
     pub(super) extern "system" fn blend_factor(this: This, factor: *const [f32; 4]) {
-        let _api = api!("list::blend_factor"); // CGBJ C3MAP
+        let _api = api!("list::blend_factor"); // C3MAP
         // SAFETY: the title passes four floats or null.
         let factor = unsafe { factor.as_ref() }.copied();
         defer_state(this, move |list, s| s.set_blend_factor(list, factor.as_ref()));
     }
     pub(super) extern "system" fn stencil_ref(this: This, reference: u32) {
-        let _api = api!("list::stencil_ref"); // CGBJ C3MAP
+        let _api = api!("list::stencil_ref"); // C3MAP
         defer_state(this, move |list, s| s.set_stencil_ref(list, reference));
     }
     pub(super) extern "system" fn depth_bounds(this: This, min: f32, max: f32) {
-        let _api = api!("list::depth_bounds"); // CGBJ C3MAP
+        let _api = api!("list::depth_bounds"); // C3MAP
         defer_state(this, move |list, s| s.set_depth_bounds(list, min, max));
     }
     pub(super) extern "system" fn quad_mask(this: This, mask: u64) {
-        let _api = api!("list::quad_mask"); // CGBJ C3MAP
+        let _api = api!("list::quad_mask"); // C3MAP
         defer_state(this, move |_, s| s.set_quad_mask(mask));
     }
     pub(super) extern "system" fn heaps(this: This, count: u32, heaps: *const This) {
-        let _api = api!("list::heaps"); // CGBJ C3MAP
+        let _api = api!("list::heaps"); // C3MAP
         let heaps: Vec<Sent> = items(heaps, count).iter().map(|&h| Sent::of(h)).collect();
         defer_state(this, move |_, s| {
             let heaps: Vec<This> = heaps.iter().map(|h| h.get()).collect();
@@ -2290,17 +2317,17 @@ mod state {
         });
     }
     pub(super) extern "system" fn compute_table(this: This, slot: u32, handle: u64) {
-        let _api = api!("list::compute_table"); // CGBJ C3MAP
+        let _api = api!("list::compute_table"); // C3MAP
         let _zone = larp_tracy::zone_fine!("list: table");
         defer_state(this, move |_, s| s.set_table(true, slot, handle));
     }
     pub(super) extern "system" fn graphics_table(this: This, slot: u32, handle: u64) {
-        let _api = api!("list::graphics_table"); // CGBJ C3MAP
+        let _api = api!("list::graphics_table"); // C3MAP
         let _zone = larp_tracy::zone_fine!("list: table");
         defer_state(this, move |_, s| s.set_table(false, slot, handle));
     }
     pub(super) extern "system" fn compute_constant(this: This, slot: u32, value: u32, offset: u32) {
-        let _api = api!("list::compute_constant"); // CGBJ C3MAP
+        let _api = api!("list::compute_constant"); // C3MAP
         defer_state(this, move |_, s| s.set_constants(true, slot, &[value], offset));
     }
     pub(super) extern "system" fn graphics_constant(
@@ -2309,7 +2336,7 @@ mod state {
         value: u32,
         offset: u32,
     ) {
-        let _api = api!("list::graphics_constant"); // CGBJ C3MAP
+        let _api = api!("list::graphics_constant"); // C3MAP
         defer_state(this, move |_, s| s.set_constants(false, slot, &[value], offset));
     }
     pub(super) extern "system" fn compute_constants(
@@ -2319,7 +2346,7 @@ mod state {
         values: *const u32,
         offset: u32,
     ) {
-        let _api = api!("list::compute_constants"); // CGBJ C3MAP
+        let _api = api!("list::compute_constants"); // C3MAP
         let _zone = larp_tracy::zone_fine!("list: constants");
         let values = Few::<u32, 16>::of(items(values, count));
         defer_state(this, move |_, s| s.set_constants(true, slot, values.as_slice(), offset));
@@ -2331,21 +2358,21 @@ mod state {
         values: *const u32,
         offset: u32,
     ) {
-        let _api = api!("list::graphics_constants"); // CGBJ C3MAP
+        let _api = api!("list::graphics_constants"); // C3MAP
         let _zone = larp_tracy::zone_fine!("list: constants");
         let values = Few::<u32, 16>::of(items(values, count));
         defer_state(this, move |_, s| s.set_constants(false, slot, values.as_slice(), offset));
     }
     /// Root constant buffer, shader resource and unordered access views.
     pub(super) extern "system" fn compute_view(this: This, slot: u32, address: u64) {
-        let _api = api!("list::compute_view"); // CGBJ C3MAP
+        let _api = api!("list::compute_view"); // C3MAP
         let _zone = larp_tracy::zone_fine!("list: root view");
         #[cfg(feature = "diagnostics")]
         crate::writers::view(true, slot, address, false);
         defer_state(this, move |_, s| s.set_view(true, slot, address, 0));
     }
     pub(super) extern "system" fn graphics_view(this: This, slot: u32, address: u64) {
-        let _api = api!("list::graphics_view"); // CGBJ C3MAP
+        let _api = api!("list::graphics_view"); // C3MAP
         let _zone = larp_tracy::zone_fine!("list: root view");
         #[cfg(feature = "diagnostics")]
         crate::writers::view(false, slot, address, false);
@@ -2370,31 +2397,31 @@ mod state {
     /// their own: bound as the views above, with the size the engine has
     /// for a shader resource view (`crate::rootsize`).
     pub(super) extern "system" fn compute_srv(this: This, slot: u32, address: u64) {
-        let _api = api!("list::compute_srv"); // CGBJ C3MAP
+        let _api = api!("list::compute_srv"); // C3MAP
         let _zone = larp_tracy::zone_fine!("list: root view");
         let size = root_size(true, false, slot, address);
         defer_state(this, move |_, s| s.set_view(true, slot, address, size));
     }
     pub(super) extern "system" fn graphics_srv(this: This, slot: u32, address: u64) {
-        let _api = api!("list::graphics_srv"); // CGBJ C3MAP
+        let _api = api!("list::graphics_srv"); // C3MAP
         let _zone = larp_tracy::zone_fine!("list: root view");
         let size = root_size(false, false, slot, address);
         defer_state(this, move |_, s| s.set_view(false, slot, address, size));
     }
     pub(super) extern "system" fn compute_uav(this: This, slot: u32, address: u64) {
-        let _api = api!("list::compute_uav"); // CGBJ C3MAP
+        let _api = api!("list::compute_uav"); // C3MAP
         let _zone = larp_tracy::zone_fine!("list: root view");
         let size = root_size(true, true, slot, address);
         defer_state(this, move |_, s| s.set_view(true, slot, address, size));
     }
     pub(super) extern "system" fn graphics_uav(this: This, slot: u32, address: u64) {
-        let _api = api!("list::graphics_uav"); // CGBJ C3MAP
+        let _api = api!("list::graphics_uav"); // C3MAP
         let _zone = larp_tracy::zone_fine!("list: root view");
         let size = root_size(false, true, slot, address);
         defer_state(this, move |_, s| s.set_view(false, slot, address, size));
     }
     pub(super) extern "system" fn index_buffer(this: This, view: *const IndexView) {
-        let _api = api!("list::index_buffer"); // CGBJ C3MAP
+        let _api = api!("list::index_buffer"); // C3MAP
         let _zone = larp_tracy::zone_fine!("list: index buffer");
         // SAFETY: the title passes a view or null.
         let view = unsafe { view.as_ref() }.copied();
@@ -2406,7 +2433,7 @@ mod state {
         count: u32,
         views: *const VertexView,
     ) {
-        let _api = api!("list::vertex_buffers"); // CGBJ C3MAP
+        let _api = api!("list::vertex_buffers"); // C3MAP
         let _zone = larp_tracy::zone_fine!("list: vertex buffers");
         let views = (!views.is_null()).then(|| Few::<VertexView, 4>::of(items(views, count)));
         defer_state(this, move |_, s| match &views {
@@ -2423,7 +2450,7 @@ mod state {
         one_range: i32,
         depth: *const u64,
     ) {
-        let _api = api!("list::targets"); // CGBJ C3MAP
+        let _api = api!("list::targets"); // C3MAP
         let _zone = larp_tracy::zone_fine!("list: targets");
         // A copy of the handles, on the stack up to the eight targets a
         // list sets at most.
@@ -2474,7 +2501,7 @@ mod state {
         first: u32,
         first_instance: u32,
     ) {
-        let _api = api!("list::draw"); // CGBJ C3MAP
+        let _api = api!("list::draw"); // C3MAP
         let _zone = larp_tracy::zone_fine!("list: draw");
         super::count_draw();
         defer_state(this, move |list, s| {
@@ -2482,7 +2509,7 @@ mod state {
         });
     }
     pub(super) extern "system" fn dispatch(this: This, x: u32, y: u32, z: u32) {
-        let _api = api!("list::dispatch"); // CGBJ C3MAP
+        let _api = api!("list::dispatch"); // C3MAP
         let _zone = larp_tracy::zone_fine!("list: dispatch");
         super::count_dispatch();
         defer_state(this, move |list, s| s.dispatch(list, x, y, z, false));
@@ -2495,7 +2522,7 @@ mod state {
     /// `DispatchMesh(x, y, z)` (the PC method of List6); the title's mesh
     /// programs take `x` groups only.
     pub(super) extern "system" fn dispatch_mesh(this: This, x: u32, y: u32, z: u32) {
-        let _api = api!("list::dispatch_mesh"); // CGBJ C3MAP
+        let _api = api!("list::dispatch_mesh"); // C3MAP
         let _zone = larp_tracy::zone_fine!("list: mesh dispatch");
         super::count_draw();
         if y * z != 1 {
@@ -2514,7 +2541,7 @@ mod state {
         indirect: u64,
         _payload: u64,
     ) {
-        let _api = api!("list::dispatch_mesh_x"); // CGBJ C3MAP
+        let _api = api!("list::dispatch_mesh_x"); // C3MAP
         let _zone = larp_tracy::zone_fine!("list: mesh dispatch");
         super::count_draw();
         if indirect != 0 {
@@ -2532,7 +2559,7 @@ mod state {
         base: i32,
         first_instance: u32,
     ) {
-        let _api = api!("list::draw_indexed"); // CGBJ C3MAP
+        let _api = api!("list::draw_indexed"); // C3MAP
         let _zone = larp_tracy::zone_fine!("list: draw");
         super::count_draw();
         defer_state(this, move |list, s| {
@@ -2564,7 +2591,7 @@ extern "system" fn execute_indirect(
     count: This,
     count_offset: u64,
 ) {
-    let _api = api!("list::execute_indirect"); // CGBJ C3MAP
+    let _api = api!("list::execute_indirect"); // C3MAP
     let _zone = larp_tracy::zone_fine!("list: ExecuteIndirect");
     count_draw();
     let (signature, arguments, count) = (Sent::of(signature), Sent::of(arguments), Sent::of(count));
@@ -2614,13 +2641,13 @@ fn execute_indirect_now(
     if ran {
         return;
     }
-    // CGBJ C3OPEN: what `LARP_SKIP_PIPELINES` asks to leave out is no drop: a drop is a fault to look for.
+    // C3OPEN: what `LARP_SKIP_PIPELINES` asks to leave out is no drop: a drop is a fault to look for.
     if crate::pipeline::host::HostPipeline::skipped_as_asked(pipeline) {
         note_skipped(pipeline);
         return;
     }
     INDIRECT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // CGBJ C3SHAD: once per signature and pipeline, with the programs and the reason: a warning that named neither said
+    // C3SHAD: once per signature and pipeline, with the programs and the reason: a warning that named neither said
     // "dropped" of two calls a frame for a whole play, and nobody could tell which.
     static SEEN: std::sync::Mutex<Vec<(usize, usize)>> = std::sync::Mutex::new(Vec::new());
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
@@ -2642,7 +2669,7 @@ fn execute_indirect_now(
 }
 
 thread_local! {
-    /// CGBJ C3SHAD: why this thread's last indirect execution did not run ([`crate::draw`]'s own reasons).
+    /// C3SHAD: why this thread's last indirect execution did not run ([`crate::draw`]'s own reasons).
     static INDIRECT_WHY: std::cell::Cell<&'static str> = const { std::cell::Cell::new("not said") };
 }
 
@@ -2656,7 +2683,7 @@ pub(crate) fn take_indirect() -> u64 {
 }
 static INDIRECT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// CGBJ C3OPEN: a draw, dispatch or indirect execution of `pipeline` was left out as `LARP_SKIP_PIPELINES` asks: counted
+/// C3OPEN: a draw, dispatch or indirect execution of `pipeline` was left out as `LARP_SKIP_PIPELINES` asks: counted
 /// apart from the drops ([`take_indirect`], [`crate::draw::take_dropped`]), its programs said once
 /// (docs/topics/pipelines.md "Programs left out").
 pub(crate) fn note_skipped(pipeline: This) {
@@ -2694,7 +2721,7 @@ pub(crate) struct ValueWait {
 }
 
 impl ValueWait {
-    /// A wait as a list records it (CGBJ C3ERRORS: `crate::queue`'s tests).
+    /// A wait as a list records it (C3ERRORS: `crate::queue`'s tests).
     #[cfg(test)]
     pub(crate) fn for_tests(address: u64, comparison: u32, reference: u64, wide: bool) -> Self {
         Self { address, comparison, reference, wide }
@@ -2809,12 +2836,12 @@ fn wait_for(this: This, address: u64, comparison: u32, reference: u64, wide: boo
     cut(this, wait);
 }
 extern "system" fn wait_value(this: This, address: u64, comparison: u32, reference: u64) {
-    let _api = api!("list::wait_value"); // CGBJ C3MAP
+    let _api = api!("list::wait_value"); // C3MAP
     drain(this, "value wait");
     wait_for(this, address, comparison, reference, false);
 }
 extern "system" fn wait_value64(this: This, address: u64, comparison: u32, reference: u64) {
-    let _api = api!("list::wait_value64"); // CGBJ C3MAP
+    let _api = api!("list::wait_value64"); // C3MAP
     drain(this, "value wait");
     wait_for(this, address, comparison, reference, true);
 }
@@ -2825,7 +2852,7 @@ extern "system" fn wait_value64(this: This, address: u64, comparison: u32, refer
 /// syncs and accesses, the texture barriers on the textures' host copies,
 /// which are in the layouts the title states (`crate::barriers`).
 extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
-    let _api = api!("list::barrier_groups"); // CGBJ C3MAP
+    let _api = api!("list::barrier_groups"); // C3MAP
     let _zone = larp_tracy::zone_fine!("list: barrier groups");
     // Diagnostics: counted.
     #[cfg(feature = "diagnostics")]
@@ -2863,13 +2890,13 @@ extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
 /// (the clocks a few frames later for its frame statistics, the
 /// watchdog's location markers at a crash).
 extern "system" fn write32(this: This, address: u64, value: u32, _flush: u32, _flags: u32) {
-    let _api = api!("list::write32"); // CGBJ C3MAP
+    let _api = api!("list::write32"); // C3MAP
     crate::queues::write(crate::queues::WRITE_VALUE32);
     value_written(this, address, u64::from(value), 4);
     write_value(this, address, Written::Value(u64::from(value)), 4);
 }
 extern "system" fn write64(this: This, address: u64, value: u64, _flush: u32, flags: u32) {
-    let _api = api!("list::write64"); // CGBJ C3MAP
+    let _api = api!("list::write64"); // C3MAP
     const GPU_TIMESTAMP: u32 = 1;
     const SYSTEM_TIMESTAMP: u32 = 2;
     let what = match flags {
@@ -2913,7 +2940,7 @@ fn write_value(this: This, address: u64, what: Written, bytes: usize) {
 /// The memory (8-byte words) recorded lists have written values into at the
 /// bottom of the pipe, at most [`LIST_WRITTEN_MOST`] words: a wait for a
 /// value in memory no list writes and no queue signals waits for the
-/// title's CPU to store it (`crate::queue`'s present). CGBJ C3ERRORS.
+/// title's CPU to store it (`crate::queue`'s present). C3ERRORS.
 static LIST_WRITTEN: std::sync::Mutex<Option<std::collections::HashSet<u64>>> = std::sync::Mutex::new(None);
 const LIST_WRITTEN_MOST: usize = 1 << 16;
 

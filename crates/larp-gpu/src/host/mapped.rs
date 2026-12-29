@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT, cut `place` (`crate::sixty::CUT_PLACE`): a heap in the
+//! C3DROPIT, cut `place` (`crate::sixty::CUT_PLACE`): a heap in the
 //! card's memory that the CPU maps, with a buffer over it, for the fed
 //! graphics heap (`crate::heapfeed::place`). After `uav_buffer_in_mapped_heap`
 //! of DropItLikeItsHot (by Nipeno, its pull request #289; GPL-3.0-or-later).
@@ -88,7 +88,7 @@ impl Host {
     /// is: the heap is new and made zeroed. The heap is counted in `pool`
     /// (`crate::hostmem`).
     ///
-    /// CGBJ C3ERRORS: with `front` bytes of the heap (a multiple of 64 KiB)
+    /// C3ERRORS: with `front` bytes of the heap (a multiple of 64 KiB)
     /// before the buffer, room for buffers placed to begin before it
     /// (`crate::shadow` `front_lines`; 0: the whole heap, as larp had it).
     #[track_caller]

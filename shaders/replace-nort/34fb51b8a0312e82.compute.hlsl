@@ -1,4 +1,4 @@
-// 34fb51b8a0312e82, compute: CS_ScreenProbes_TemporalResolve (_ReflectiveCaustics), without ray tracing (CGBJ C3NORT,
+// 34fb51b8a0312e82, compute: CS_ScreenProbes_TemporalResolve (_ReflectiveCaustics), without ray tracing (C3NORT,
 // docs/topics/ray-tracing-off.md "The last frame's light").
 //
 // The title's temporal resolve of the screen probes' bounce light: per pixel the light the probes gathered this frame
@@ -15,7 +15,7 @@
 // gi_guide, history 1-2 frames) were darker than settled ones beside them (0.41-0.82, c3nort50off), and a model of the
 // run's rays gives neither the trail's height nor its flat first frames nor its grain.
 //
-// The one change (CGBJ C3NORT ghost51): with the flag on, the camera in a room and the pixel's tile of the room map a
+// The one change (C3NORT ghost51): with the flag on, the camera in a room and the pixel's tile of the room map a
 // room's (roommap.hlsli; refl77: by the pixel's own depth where the room's is kept, nort_room_at; "the pixel's tile"
 // below means the same), history and new light are blended in linear light: the two square roots and the square of
 // each channel are taken out, nothing else; outdoors and on tiles of no room the title's blend stays. The flag is the
@@ -28,7 +28,7 @@
 // With NORT_RESOLVE_TITLE defined the file is the translation alone (no flag, no counters); the build never compiles
 // it so.
 //
-// The second change (CGBJ C3NORT ghost57, ghost58: the shadow images behind Jason): with the same flag, the camera in a
+// The second change (C3NORT ghost57, ghost58: the shadow images behind Jason): with the same flag, the camera in a
 // room and the pixel's tile a room's, a pixel whose history is NORT_SEED_YOUNG frames or fewer and below its class's
 // most, growing or reset (not one its trust holds young for good), takes as its new light (prior * mean + new) /
 // (prior + 1): mean the history of the places beside it (16-128 pixels to the sides, below, above, where none is of use
@@ -61,7 +61,7 @@
 // title's first frame. Counters: the young pixels, those seeded and the share their new light lay off the mean
 // (|n - m| / (n + m), x1024) (06bb's `more` line at 0xdd0).
 //
-// The fourth change (CGBJ C3NORT settle73, the user after c3nort72play: after a fast turn the light on walls and floors
+// The fourth change (C3NORT settle73, the user after c3nort72play: after a fast turn the light on walls and floors
 // is wrong and settles over a moment; "render correctly instantly"): a pixel the title gives no history (its place off
 // the last screen, the strip a turn shows, or no history kept: it stores the new light as it came, one frame) and a young
 // one as above take as their new light this frame's mean of their own and that of the places 16-128 pixels off in eight
@@ -71,13 +71,13 @@
 // A young pixel's seed (the places' history, nort_seed) is held within NORT_NOW_BAND of that mean's luma: a mean of
 // another surface or of older light no longer stands in for 14/15 of its first frame.
 //
-// The switch (CGBJ C3NORT fx78, bit 2 `seed34fb` of flags.hlsli; docs/topics/ray-tracing-off.md "The fixes' switch"): a pin
+// The switch (C3NORT fx78, bit 2 `seed34fb` of flags.hlsli; docs/topics/ray-tracing-off.md "The fixes' switch"): a pin
 // switch, not a fix. With the bit on, every pixel the third and fourth changes would take (no history, or young, with the
 // flag, the camera in a room and the pixel's tile a room's) takes neither `nort_now` nor `nort_seed`: it keeps the
 // title's own new light and the title's 1/N weight (the linear blend of the first change stays). With the bit clear the
 // code is as before (its DXIL without LARP_COUNTS is the same, byte for byte).
 //
-// The trail's fix (CGBJ C3NORT trail79, bit 6 `trail34fb`; docs/topics/ray-tracing-off.md "The fixes' switch"): the title
+// The trail's fix (C3NORT trail79, bit 6 `trail34fb`; docs/topics/ray-tracing-off.md "The fixes' switch"): the title
 // refuses the history of a floor pixel Jason just uncovered (its tap held his class) and starts it at N 1 from this
 // frame's light; the seed put its neighbours' history in its place, (k + 1) / 30 of its own light at k frames, half at
 // 15, then fading at 1/15 a frame: the light the place around him had as he left, held about a second (c3nort79walk:
@@ -144,7 +144,7 @@ static float nort_day = 0.0f;
 #include "roommap.hlsli"
 
 #ifndef NORT_RESOLVE_TITLE
-// CGBJ C3NORT fx78: the run's switch (flags.hlsli, docs/topics/ray-tracing-off.md "The fixes' switch"), after roommap.hlsli
+// C3NORT fx78: the run's switch (flags.hlsli, docs/topics/ray-tracing-off.md "The fixes' switch"), after roommap.hlsli
 // (its gi_counts holds the word). This file's view at t245 above has been called nort_flag since ghost51 (the card tests
 // pin that text) and the switch's function has the same name: the function is taken in as nort_switch_flag and asked
 // through a macro with an argument, so `nort_flag(bit)` asks the switch and `nort_flag` alone is still the view.
@@ -157,7 +157,7 @@ static float nort_day = 0.0f;
 #define NORT_SEED_SKIPPED_AT 0x120u
 #endif
 
-// CGBJ C3NORT refl77: whether the pixel at uv (linear depth z), the camera in a room (the callers' nort_room), is the
+// C3NORT refl77: whether the pixel at uv (linear depth z), the camera in a room (the callers' nort_room), is the
 // room's: by its own depth against the room's farthest pixel of its facade tile where that is kept (roommap.hlsli
 // room_by_depth), else by its tile of the room map. A tile of the map is b48d's last probe's surface there, so one
 // showing the floor before the glass door and the deck behind it flipped as the probes moved, and with it the blend
@@ -676,7 +676,7 @@ void comp_main()
                 uint _2546;
                 uint _2547;
                 uint _2548;
-                // CGBJ C3NORT settle73: a pixel of no history (none kept, or its place off the last screen: the strip a
+                // C3NORT settle73: a pixel of no history (none kept, or its place off the last screen: the strip a
                 // turn shows) stores this frame's mean of its surface (nort_now), not its own new light as it came; with
                 // the flag on, the camera in a room and the pixel's tile a room's. The title's own new light elsewhere.
                 uint nort_first_r = _631;
@@ -1411,10 +1411,10 @@ void comp_main()
                         uint _2460 = (_2365 ? (_823 ? (_821 ? true : _706) : _706) : _706) ? asuint(_1107.z) : asuint(_1107.y);
                         precise float _2477 = 1.0f / float(int((int(_2460) < int(_2454)) ? _2460 : _2454));
                         precise float _2488 = 1.0f - _2477;
-                        // CGBJ C3NORT ghost51: the title blends in square roots where the history is on the screen
+                        // C3NORT ghost51: the title blends in square roots where the history is on the screen
                         // (_2082); with the flag on, the camera in a room and the pixel's tile a room's, in linear light.
                         bool nort_roots = _2082 && !(nort_linear && nort_room && nort_room_at(float2(_292, _298), _676));
-                        // CGBJ C3NORT ghost57: with the flag on, the camera in a room and the pixel's tile a room's, a young
+                        // C3NORT ghost57: with the flag on, the camera in a room and the pixel's tile a room's, a young
                         // pixel's new light seeded by its settled neighbours' (nort_seed); the title's new light elsewhere.
                         float3 nort_new = float3(_630, _625, _700);
 #ifndef NORT_RESOLVE_TITLE

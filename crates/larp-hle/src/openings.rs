@@ -1,4 +1,4 @@
-//! CGBJ C3NORT: with the title's ray tracing off, the openings of its rooms to the outside, read
+//! C3NORT: with the title's ray tracing off, the openings of its rooms to the outside, read
 //! from the title while it runs and handed to the replacements (`larp_gpu::openings`,
 //! `docs/topics/ray-tracing-off.md` "Indoors"). Only read: every copy of the title's objects goes
 //! through `ReadProcessMemory`, so one freed meanwhile reads as nothing.

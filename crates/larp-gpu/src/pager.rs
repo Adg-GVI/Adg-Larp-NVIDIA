@@ -235,7 +235,7 @@ pub fn open(base: usize, len: usize) {
     ARENA[1].store(pages as usize * PAGE, Relaxed);
     *state() = Some(State::new(base, pages));
     lower_budget();
-    crate::poolroom::opened(pages as u64 * PAGE as u64, ASKED.load(Relaxed) != 0); // CGBJ C3LMB
+    crate::poolroom::opened(pages as u64 * PAGE as u64, ASKED.load(Relaxed) != 0); // C3LMB
     tracing::debug!(
         base = format_args!("{base:#x}"),
         len = format_args!("{:#x}", pages as usize * PAGE),
@@ -255,13 +255,13 @@ pub fn not_reserved(len: usize) {
     );
 }
 
-/// CGBJ C3LMB: the title's streaming pool, in use and its budget; `None` before [`install`].
+/// C3LMB: the title's streaming pool, in use and its budget; `None` before [`install`].
 pub(crate) fn pool() -> Option<[u64; 2]> {
     // SAFETY: the title's counters, eight aligned bytes each in its image ([`install`]).
     TITLE.get().map(|t| unsafe { [(t.used as *const u64).read_volatile(), (t.budget as *const u64).read_volatile()] })
 }
 
-/// CGBJ C3LMB: where the budgets are: the pool's, then each category's.
+/// C3LMB: where the budgets are: the pool's, then each category's.
 pub(crate) fn budgets_at() -> Option<[usize; CATEGORIES + 1]> {
     TITLE.get().map(|t| std::array::from_fn(|i| if i == 0 { t.budget } else { t.categories + (i - 1) * 8 }))
 }
@@ -336,7 +336,7 @@ struct Block {
     kind: Kind,
     /// Its first pages that are committed: its chunk's.
     committed: u32,
-    /// How many of them its chunk did not ask for (CGBJ C3V9: a kept block's).
+    /// How many of them its chunk did not ask for (C3V9: a kept block's).
     over: u32,
 }
 
@@ -431,7 +431,7 @@ fn round64k(bytes: u64) -> u64 {
     bytes.wrapping_add(0xFFFF) & !0xFFFF
 }
 
-/// CGBJ C3V9: the freed blocks that stay committed (cut `warm`), after vodka's warm pool (`pager.rs`,
+/// C3V9: the freed blocks that stay committed (cut `warm`), after vodka's warm pool (`pager.rs`,
 /// `LARP_STREAM_KEEP_COMMIT`), GPL-3.0-or-later, written anew for this allocator. While the city streams in, each
 /// block given back was a decommit and each handed out a commit, 27 and 30 a frame and 1.7 ms of the title's streaming
 /// thread under the lock it shares, up to 21 ms in a frame (nightwin1-4, this module's own line), then a page fault for
@@ -667,7 +667,7 @@ struct State {
     /// page, order and committed pages): free again once it does not
     /// ([`State::settle`]).
     resting: Vec<(u32, usize, u32)>,
-    /// CGBJ C3V9: freed blocks that stay committed, for the next of their order.
+    /// C3V9: freed blocks that stay committed, for the next of their order.
     warm: Warm,
     /// Committed pages of live blocks past what was asked for them ([`Block::over`]).
     over: usize,
@@ -698,7 +698,7 @@ impl State {
         }
     }
 
-    /// CGBJ C3V9: a block nothing holds and no read writes is free again, its first `committed` pages committed: kept
+    /// C3V9: a block nothing holds and no read writes is free again, its first `committed` pages committed: kept
     /// so for the next of its order (cut `warm`), the oldest kept going past [`warm_most`]; else its pages go back to
     /// the system and it to the free ones.
     fn free(&mut self, page: u32, order: usize, committed: u32) {
@@ -838,7 +838,7 @@ impl State {
         // SAFETY: inside the arena's reservation, which is ours.
         let done = unsafe { VirtualAlloc(at as *const _, len, MEM_COMMIT, PAGE_READWRITE) };
         add(SYSTEM_NS, started.elapsed().as_nanos() as u64);
-        crate::v09::arena_call(true, started.elapsed()); // CGBJ C3V9
+        crate::v09::arena_call(true, started.elapsed()); // C3V9
         if done.is_null() {
             if !again {
                 tracing::error!(
@@ -868,7 +868,7 @@ impl State {
         // out in and no storage read writes (`give`, `settle`).
         let done = unsafe { VirtualFree(at as *mut _, len, MEM_DECOMMIT) } != 0;
         add(SYSTEM_NS, started.elapsed().as_nanos() as u64);
-        crate::v09::arena_call(false, started.elapsed()); // CGBJ C3V9
+        crate::v09::arena_call(false, started.elapsed()); // C3V9
         if !done {
             tracing::error!(
                 at = format_args!("{at:#x}"),

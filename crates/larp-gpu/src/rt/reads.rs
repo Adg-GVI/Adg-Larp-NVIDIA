@@ -1,4 +1,4 @@
-// CGBJ C3BV. SPDX-License-Identifier: GPL-3.0-or-later
+// C3BV. SPDX-License-Identifier: GPL-3.0-or-later
 //! What a build call of the title's reads and asks, once each (cut `rtread`,
 //! `crate::sixty::CUT_RTREAD`; docs/topics/bv-ports.md "Ray-tracing builds").
 //! After bandaid's `rt/opt.rs` (the descriptions read whole, the prebuild's
@@ -388,7 +388,7 @@ fn line() {
         target: "larp_gpu::dropit",
         "c3bv rtread: cut={on} calls={:.1} structures={:.1} geometries={:.1} whole={:.0} fields={:.0} sizes_kept={:.1} \
          sizes_asked={:.1} places_kept={:.1} places_asked={:.1} ms={:.2} (a frame) | us a call: all={:.1} {} \
-         longest={:.0} | sizes: shapes={} checked={} differed={} | {} | check={}",
+         longest={:.0} | sizes: shapes={} checked={} differed={} | {} | {} | {} | {} | check={}",
         a_frame(N::Calls),
         a_frame(N::Structures),
         a_frame(N::Geometries),
@@ -406,6 +406,9 @@ fn line() {
         n[N::SizesChecked as usize],
         n[N::SizesDiffered as usize],
         super::spares::said(frames),
+        super::join::said(frames), // C4RTJOIN (and the next)
+        super::join::asks_said(frames),
+        super::upkeep_said(), // C3LIGHT
         // (a thread moved between two processors may read a counter a few cycles behind)
         if sum.abs_diff(all) <= all / 1000 { "ok" } else { "bad" },
     );

@@ -1,4 +1,4 @@
-// 9701445db7a7e2f9, compute: RTShadowTrace32TemporalHQ_OneOver4RPPFarOnly, without ray tracing (CGBJ C3NORT, sunshadows).
+// 9701445db7a7e2f9, compute: RTShadowTrace32TemporalHQ_OneOver4RPPFarOnly, without ray tracing (C3NORT, sunshadows).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/9701445db7a7e2f9.compute.hlsl, made by a
 // script from it, with each of its 2 query sites' RayQuery (its trace, candidate loop and committed reads)

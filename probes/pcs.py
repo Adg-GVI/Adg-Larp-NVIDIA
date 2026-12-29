@@ -3,7 +3,7 @@
 <file> is what a run with LARP_SIXTY=1 or 2 and LARP_PCS=<file> wrote (docs/topics/core3-sixty-line.md "Places").
 <larp.exe> is the build that ran, its .pdb beside it. Without kinds: the kinds of threads and the modules in each.
 kinds: jobs, rec, comp, submit, dstorage, ... joined by commas, or `all`; rec:<function>/<int>/<slot> is one draw list,
-its waits among its places.
+its waits among its places; job:0x<function> is one job of the workers (its function as an offset in the title).
 --by function (default): the innermost function (the title's and the drivers' by the unwind tables), line: file and
 line of the layer's code, from: with the title's or the layer's function that called it, a text: the innermost
 inlined frame whose function holds it (`--by draw::`).
@@ -19,7 +19,9 @@ import struct
 import sys
 from ctypes import wintypes
 
-TITLE = r"E:\GTA 6\game_scarlett_master.exe"
+from roots import title
+
+TITLE = str(title())
 
 
 class Names:
@@ -111,7 +113,7 @@ class Stubs:
         if module not in ("ntdll", "win32u"):
             return False
         if module not in self.files:
-            with open(rf"C:\Windows\System32\{module}.dll", "rb") as f:
+            with open(os.path.join(os.environ["SystemRoot"], "System32", f"{module}.dll"), "rb") as f:
                 b = f.read()
             pe = struct.unpack_from("<I", b, 60)[0]
             n, o = struct.unpack_from("<H12xH", b, pe + 6)
@@ -144,15 +146,17 @@ def main() -> None:
     rows = [r.rsplit(" ", 5) for r in lines if not r.startswith("= ")]
     stubs = Stubs()
     # (upd:<place> is the job threads' time while the update thread waits there, by looks. A draw list's own kind, rec:<list>, is its whole time, waits and all, beside the threads' kinds.)
-    left = lambda r: not r[0].startswith(("rec:", "upd:")) and stubs.at(r[1], int(r[2], 16))
+    left = lambda r: not r[0].startswith(("rec:", "upd:", "job:")) and stubs.at(r[1], int(r[2], 16))
     waits = sum(int(r[5]) for r in rows if left(r))
     rows = [r for r in rows if not left(r)]
     # A place's weight is its share of its kind; what the kind took, by its threads' own cycles, is `took`.
+    # (C3CPU: a job's places, job:<function>, are the job threads' looks by the job under way: their scale.)
     weight: collections.Counter = collections.Counter()
     for r in rows:
         weight[r[0]] += int(r[5])
     for r in rows:
-        r[5] = int(int(r[5]) * took.get(r[0], weight[r[0]]) / max(weight[r[0]], 1))
+        of = "jobs" if r[0].startswith("job:") else r[0]
+        r[5] = int(int(r[5]) * took.get(of, weight[of]) / max(weight[of], 1))
     unplaced = sum(c for k, c in took.items() if not weight[k])
     print(" ".join(head), f"(kinds seen at no place: {unplaced * 1e3 / hz / frames:.1f} ms a frame) (left out, after a system call: {waits * 1e3 / hz / frames:.0f} ms a frame)")
 
@@ -165,7 +169,7 @@ def main() -> None:
         kinds[kind] += int(c)
         modules[kind][module] += int(c)
     if len(args) < 3:
-        print(f"all threads: {ms(sum(c for k, c in kinds.items() if not k.startswith(('rec:', 'upd:')))):.1f} ms a frame")
+        print(f"all threads: {ms(sum(c for k, c in kinds.items() if not k.startswith(('rec:', 'upd:', 'job:')))):.1f} ms a frame")
         for k, c in kinds.most_common(top):
             print(f"  {ms(c):7.2f}  {k:28}", " ".join(f"{m}:{ms(x):.1f}" for m, x in modules[k].most_common(8)))
         return

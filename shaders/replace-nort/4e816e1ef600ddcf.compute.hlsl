@@ -1,4 +1,4 @@
-// 4e816e1ef600ddcf, compute: TraceShadowRays_Fullres, without ray tracing (CGBJ C3NORT, sunshadows).
+// 4e816e1ef600ddcf, compute: TraceShadowRays_Fullres, without ray tracing (C3NORT, sunshadows).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/4e816e1ef600ddcf.compute.hlsl with
 // its one query (site 1) replaced; the rest is that file's code, its comments below unchanged (they describe the

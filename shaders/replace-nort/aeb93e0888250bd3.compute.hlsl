@@ -1,4 +1,4 @@
-// aeb93e0888250bd3, compute: Primary_GatherVBuffer, without ray tracing (CGBJ C3NORT, gi family).
+// aeb93e0888250bd3, compute: Primary_GatherVBuffer, without ray tracing (C3NORT, gi family).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/aeb93e0888250bd3.compute.hlsl with its
 // 3 ray queries (structure views t248, t249 space1) taken out: each query is a NoRayQuery below, a miss.

@@ -104,7 +104,7 @@ pub fn allocated(allocator: usize, at: usize, len: usize) {
     let len = len.max(1);
     let (from, to) = (at & !(PAGE - 1), (at + len).next_multiple_of(PAGE));
     let mut live = live();
-    let keep = crate::wckeep::keeps(heap(), give_back); // CGBJ C3DROPIT
+    let keep = crate::wckeep::keeps(heap(), give_back); // C3DROPIT
     live.insert(at, len);
     if keep && crate::wckeep::taken(from, to) {
         let now = COUNTS[0].fetch_add((to - from) as u64, Relaxed) + (to - from) as u64;
@@ -152,7 +152,7 @@ pub fn freeing(allocator: usize, at: usize) {
         return;
     }
     let mut live = live();
-    let keep = crate::wckeep::keeps(heap(), give_back); // CGBJ C3DROPIT
+    let keep = crate::wckeep::keeps(heap(), give_back); // C3DROPIT
     let Some(len) = live.remove(&at) else {
         return;
     };
@@ -240,7 +240,7 @@ mod tests {
     use super::*;
     use windows_sys::Win32::System::Memory::{MEM_RELEASE, MEM_RESERVE, MEMORY_BASIC_INFORMATION, PAGE_READWRITE, VirtualQuery};
 
-    /// CGBJ C3DROPIT: on a reservation of the test's own, what a free leaves committed serves the next
+    /// C3DROPIT: on a reservation of the test's own, what a free leaves committed serves the next
     /// allocation there with what was in it; with the cut off it is given back, kept pages too.
     #[test]
     fn a_frees_pages_serve_the_next_allocation_with_the_cut_on() {

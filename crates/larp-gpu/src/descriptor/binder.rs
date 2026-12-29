@@ -1,4 +1,4 @@
-//! CGBJ C3BV: the views of buffers the title's binder makes, named from the
+//! C3BV: the views of buffers the title's binder makes, named from the
 //! few of their words that vary ([`crate::sixty::CUT_BINDER`]).
 //! `docs/topics/bv-ports.md`.
 //!

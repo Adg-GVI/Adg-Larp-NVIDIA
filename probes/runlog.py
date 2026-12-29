@@ -24,7 +24,9 @@
   python probes\\runlog.py sixty <tag> [--after S] [--exe larp.exe]
                                                        core 3's "sixty" lines: medians per switch state, checks,
                                                        bound, submit split, wait places, sampler (C3SIXTY)
-  python probes\\runlog.py windows <tag> [lead]        a bench whose cuts change every 5 s (Run-Bench -Cuts -Windows):
+  python probes\\runlog.py cpu <tag> [--limit N]         all of larp's processor time: every group of threads and every
+                                                       job of the title's workers, by exact counters (C3CPU)
+  python probes\\runlog.py windows <tag> [lead [settle ms]]  a bench whose cuts change every 5 s (Run-Bench -Cuts -Windows):
                                                        the states compared at the same places, with their error (C3READY)
   python probes\\runlog.py tail <tag> [--after S]        the longest frames: what they have above the median frame (C3LMB)
   python probes\\runlog.py dropit <tag> [name]         the ports' lines (`c3dropit <name>:`, `c3bv <name>:`, `c3v9 <name>:`, `c3ch3 <name>:`), medians per bench pass
@@ -37,6 +39,9 @@
   python probes\\runlog.py light <tag>                C3NORT: the exposure (on unless VICTORY_EXPOSURE_LOG=0), the room's mean
                                                        light, the light on the screen and the rooms' openings, by
                                                        seconds after the load (docs/topics/ray-tracing-off.md)
+  python probes\\runlog.py where <tag> [HH:MM:SS ...]  C3LIGHT: the place, view and world clock of a picture or film of a play,
+                                                       by this PC's time of it, as VICTORY_PROBE_VIEW takes it; no
+                                                       time: where the camera stood, by stops
   python probes\\runlog.py counters <tag> <byte|hash> [--after S]
                                                        C3NORT: a replacement's counter lines (`replacement counters`)
                                                        whole: each sum, its growth since the line before, the ratios
@@ -49,6 +54,7 @@ window of 50 fps or more, else at 60 s; --after S sets it (seconds from the log'
 """
 from __future__ import annotations
 
+import datetime
 import os
 import re
 import statistics
@@ -56,7 +62,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Every run's log, bench CSV and shot folder (the repository's Logs folder, gitignored).
-LOGS = os.path.join(os.path.dirname(HERE), "Logs")
+# (A worktree's copy reads the main checkout's.)
+LOGS = os.path.join(os.path.dirname(HERE).split(os.path.join("", ".claude", ""))[0], "Logs")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 STAMP = re.compile(r"^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?Z\s+(\w+)\s+(\S+?):?\s(.*)$")
 NUM = r"([\d.]+)"
@@ -2657,7 +2664,7 @@ def bench(tag: str) -> str:
                f"{'gpu':>5} {'draws':>6} {'drops':>6} {'vram':>5} {'ram':>5} {'build':>7} plan/check")
     for r in rows:
         flag = r.get("plan", "-") + ("" if r.get("check") == "ok" else f" CHECK {r.get('check', '-')}")
-        # (C3BENCH round 2, mods/benchmark stand.rs: the drawn camera inside a vehicle at the segment's first check
+        # (C3BENCH round 2, Addons/benchmark stand.rs: the drawn camera inside a vehicle at the segment's first check
         # or at some checks, and the vehicles removed from its path; '-' or absent before them.)
         inside_checks = r.get("in_vehicle_checks", "-").split("/")[0]
         if r.get("in_vehicle_start") == "1" or inside_checks not in ("-", "0"):
@@ -2798,13 +2805,68 @@ def _sum_parts(rows: list[dict], key: str) -> list[tuple[str, float]]:
     return sorted(((k, v / n) for k, v in sums.items()), key=lambda kv: -kv[1])
 
 
+def cpu(tag: str, after: int | None = None, top: int = 40) -> str:
+    """C3CPU: where all of larp's processor time goes, by its own counters alone (docs/topics/core3-sixty-line.md "Jobs"):
+    every group of threads and every job of the title's workers, ms a frame, over the lines flown in the benchmark (or all
+    of the world without one)."""
+    run = Run(tag)
+    w = run.world_start(after)
+    flown, rows, flying, ends = [], [], False, 0
+    for t, _lvl, _tgt, msg in run.lines:
+        if t < w:
+            continue
+        m = re.match(r"bench: segment \d+ \d+ \S+ (\S+) ([\d.]+)", msg)
+        if m:
+            flying, ends = m.group(1) != "travel", t
+        elif msg.startswith("sixty threads: ") or msg.startswith("sixty jobs: functions="):
+            kind, _, text = msg.partition(": ")
+            # (by_cpu is the last and whole to the line's end: a thread's name may hold a space.)
+            head, _, tail = re.sub(r"by_cpu\([^)]*\)=", "by_cpu=", text).partition(" by_cpu=")
+            rows.append((kind, dict(re.findall(r"(\w+)=(\S+)", head), by_cpu=tail), flying and t - ends > 5))
+    flown = [r for r in rows if r[2]] or rows
+    threads, jobs = [[r[1] for r in flown if r[0] == k] for k in ("sixty threads", "sixty jobs")]
+    if not threads:
+        return "no \"sixty threads\" lines (LARP_SIXTY=1 or 2, C3CPU's build)"
+    med = lambda g, k: statistics.median(fnum(d, k) or 0.0 for d in g)
+    bad = sum(d.get("check") != "ok" for d in threads + jobs)
+    out = [f"{tag}: {len(threads)} lines, frame {med(threads, 'frame_ms'):.1f} ms; larp's processor time {med(threads, 'process'):.1f} ms a frame, "
+           f"in groups {med(threads, 'groups'):.1f}, left {med(threads, 'left'):.1f}; checks {'all ok' if not bad else f'{bad} OFF'}; "
+           f"samplers' looks (LARP_SIXTY=2, LARP_PCS) {threads[-1].get('looks', '-')}", "", "threads (mean ms a frame x threads):"]
+    sums: dict[str, list[float]] = {}
+    for d in threads:
+        for part in d.get("by_cpu", "").split(","):
+            name, _, v = part.rpartition(":")
+            ms, _, n = v.partition("x")
+            s = sums.setdefault(name, [0.0, 0.0])
+            s[0] += float(ms) / len(threads)
+            s[1] = max(s[1], float(n))
+    out += [f"  {ms:8.2f} x{n:<3.0f} {name}" for name, (ms, n) in sorted(sums.items(), key=lambda kv: -kv[1][0]) if ms >= 0.02]
+    if jobs:
+        out += ["", f"jobs: {med(jobs, 'runs'):.0f} a frame of {med(jobs, 'functions'):.0f} functions, {med(jobs, 'cpu'):.1f} ms of processor, "
+                f"{med(jobs, 'wall'):.1f} under way; the workers' loop beside them {med(jobs, 'loop'):.1f}", "   cpu/frame  wall/frame  runs/frame  longest ms"]
+        by: dict[str, list[float]] = {}
+        for d in jobs:
+            for part in d["by_cpu"].split(","):
+                name, _, v = part.rpartition(":")
+                x = [float(y) for y in v.split("/")] if v.count("/") == 3 else None
+                if x:
+                    s = by.setdefault(name, [0.0, 0.0, 0.0, 0.0])
+                    for i in range(3):
+                        s[i] += x[i] / len(jobs)
+                    s[3] = max(s[3], x[3])
+        listed = sorted(by.items(), key=lambda kv: -kv[1][0])
+        out += [f"  {c:10.2f} {wl:11.2f} {n:11.1f} {most:11.1f}  {name}" for name, (c, wl, n, most) in listed[:top]]
+        out.append(f"  {med(jobs, 'cpu') - sum(v[0] for _, v in listed[:top]):10.2f}  all others")
+    return "\n".join(out)
+
+
 def larp_names(exe: str, rvas: list[int], lines: bool = False) -> dict[int, str]:
     """Names of offsets in larp.exe from its PDB (dbghelp, beside the exe); {} if it cannot. With
     `lines`, each name is followed by its source file and line ("name (file.rs:123)")."""
     import ctypes
     from ctypes import wintypes
     try:
-        dbg = ctypes.WinDLL(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "dbghelp.dll"))
+        dbg = ctypes.WinDLL(os.path.join(os.environ["SystemRoot"], "System32", "dbghelp.dll"))
     except OSError:
         return {}
     proc = wintypes.HANDLE(0x5157)
@@ -3377,6 +3439,55 @@ def light(tag: str) -> str:
     return "\n".join(out)
 
 
+PLACE = re.compile(r"^exposure: .*world clock (\d\d:\d\d).*; camera (\S+) fov (\S+)")
+
+
+def where(tag: str, times: list[str], offset: int | None = None) -> str:
+    """The camera's place a second (the exposure lines' last words, C3LIGHT). `times` are this PC's local ones, as a
+    picture's file name has them; `offset` (seconds local time is ahead of UTC) is for the tests."""
+    run = Run(tag)
+    start = None
+    with open(run.path, encoding="utf-8", errors="replace") as f:
+        for raw in f:
+            m = STAMP.match(ANSI.sub("", raw))
+            if m:
+                start = datetime.datetime(*(int(m.group(i)) for i in range(1, 7)), tzinfo=datetime.timezone.utc)
+                break
+    rows = [(t, m.group(1), m.group(2), m.group(3)) for t, _l, _g, msg in run.lines if (m := PLACE.match(msg))]
+    if not rows or start is None:
+        return "no camera place in this log (builds before C3LIGHT, or the exposure lines are off)"
+    zone = datetime.timezone(datetime.timedelta(seconds=offset)) if offset is not None else None
+
+    def local(t: int) -> str:
+        return (start + datetime.timedelta(seconds=t)).astimezone(zone).strftime("%H:%M:%S")
+
+    def say(r) -> str:
+        return f"{local(r[0])} ({r[0]} s) VICTORY_PROBE_VIEW={r[2]} fov {r[3]}, world clock {r[1]}"
+
+    if times:
+        out = []
+        for want in times:
+            h, m, sec = (int(x) for x in want.replace("-", ":").split(":"))
+            first = (start.astimezone(zone).hour * 60 + start.astimezone(zone).minute) * 60 + start.astimezone(zone).second
+            at = (h * 3600 + m * 60 + sec - first) % 86400
+            near = min(rows, key=lambda r: abs(r[0] - at))
+            off = near[0] - at
+            out.append(f"{want}: {say(near)}" + (f" ({off:+d} s off: no line nearer)" if abs(off) > 2 else ""))
+        return "\n".join(out)
+    stops, held = [], [rows[0]]
+    for r in rows[1:]:
+        a, b = ([float(v) for v in x[2].split(",")] for x in (held[0], r))
+        if sum((p - q) ** 2 for p, q in zip(a[:3], b[:3])) <= 1.0:
+            held.append(r)
+            continue
+        if held[-1][0] - held[0][0] >= 4:
+            stops.append(held)
+        held = [r]
+    if held[-1][0] - held[0][0] >= 4:
+        stops.append(held)
+    return f"{len(rows)} places, {len(stops)} stops of 4 s or more:\n" + "\n".join(f"{h[-1][0] - h[0][0]:>4} s from {say(h[0])}" for h in stops)
+
+
 def _fit(rows: list[tuple[tuple, float, float]]) -> list[dict]:
     """Least squares of `value = mean + the levels' effects` over rows of (levels, value, weight), by
     turns (each factor's effects the weighted means of what the others leave); each factor's effects."""
@@ -3394,16 +3505,21 @@ def _fit(rows: list[tuple[tuple, float, float]]) -> list[dict]:
 
 
 WINDOW_FIELDS = ("frame_ms", "rec_active", "rec_even", "rec_long_start", "rec_tail", "wait_rec", "tick", "jobs_sum",
-                 "rec_off", "submit", "card_busy", "card_idle", "sys_busy", "sys_other", "marks")
+                 "rec_off", "submit", "card_busy", "card_idle", "q_compute", "q_both", "q_wait_graphics", "q_wait_compute",
+                 "sys_busy", "sys_other", "marks")
 
 
-def windows(tag: str, lead: int = 1) -> str:
+def windows(tag: str, lead: int = 1, settle: int = 0, only: int | None = None) -> str:
     """C3READY: a bench whose cuts changed every 5 s (`Run-Bench -Windows`): the frames (the frame
-    table's `cuts`, travel and the first `lead` passes left out, and 0.3 s after each change) by state,
+    table's `cuts`, travel and the first `lead` passes left out, and `settle` ms, 300 if 0, after each change) by state,
     compared at the same place of the path: interval = state + place (2.5 s of the flight) + pass, each
     piece of one state in one place weighed by its time. `+-` is twice the standard error, from what is
-    left of each 5 s stretch. Then the sixty line's fields and the `ready` line by the state held."""
+    left of each 5 s stretch. Then the sixty line's fields and the `ready` line by the state held.
+    A run whose title numbers change by pass too (LARP_TITLE_TUNE) gives one such table for each of their states (`only`)."""
     import csv
+    tuned = 1 + max((int(m.group(1)) for *_, msg in Run(tag).lines if (m := re.match(r"title tune: state (\d+)", msg))), default=0)
+    if tuned > 1 and only is None:
+        return "\n\n".join(f"== the title's numbers in state {s} ==\n{windows(tag, lead, settle, s)}" for s in range(tuned))
     path = os.path.join(LOGS, f"bench-{tag}-frames.csv")
     if not os.path.exists(path):
         return f"no {path}"
@@ -3420,10 +3536,10 @@ def windows(tag: str, lead: int = 1) -> str:
             if (p, bits) != last:
                 last, stretch, since = (p, bits), stretch + 1, 0.0
             since += ms
-            if r["phase"] == "travel" or p <= lead:
+            if r["phase"] == "travel" or p <= lead or (only is not None and (p - 1) % tuned != only):
                 continue
             front.setdefault(p, []).append(1 if r.get("front") == "1" else 0)
-            if since > 300:
+            if since - ms > (settle or 300):
                 cells.setdefault((bits, (r["phase"], int(at // 2500)), p, stretch), []).append(ms)
     if not cells:
         return f"{tag}: no frames with their cuts"
@@ -3475,6 +3591,8 @@ def windows(tag: str, lead: int = 1) -> str:
     start = began.get(lead + 1, 0)
     held: dict[str, list[dict]] = {}
     for d in sixty_lines(run, start + 10):
+        if only is not None and (max((p for p, t in began.items() if t <= d["_t"]), default=1) - 1) % tuned != only:
+            continue
         held.setdefault(d.get("cuts", "?"), []).append(d)
     held.pop("mixed", None)
     short = {w: w if len(w) < 24 else "+".join(x for x in w.split("+") if not all(x in o.split("+") for o in held)) or "(common)" for w in held}
@@ -3649,7 +3767,7 @@ def mcp_main() -> None:
     from mcp.server.fastmcp import FastMCP
 
     app = FastMCP("runlog", instructions=(
-        "Victory's game-run logs (E:\\CGBJ\\Logs\\probe-<tag>.log) in a few hundred bytes: use these "
+        "Victory's game-run logs (Logs\\probe-<tag>.log) in a few hundred bytes: use these "
         "instead of reading or grepping the 3-4 MB logs. 'The world' = after the loading screens; "
         "pass after_s to set it."))
 
@@ -3744,16 +3862,22 @@ def mcp_main() -> None:
         return _fresh().sixty_passes(tag)
 
     @app.tool()
+    def run_where(tag: str, times: list[str] | None = None) -> str:
+        """C3LIGHT: where the camera stood (x,y,z,yaw,pitch as VICTORY_PROBE_VIEW takes them, and the world clock) at this
+        PC's local times HH:MM:SS, as a picture's or film's file name has them; without times, the camera's stops."""
+        return _fresh().where(tag, times or [])
+
+    @app.tool()
     def run_light(tag: str) -> str:
         """C3NORT: by 5 s after the load the title's exposure (on unless VICTORY_EXPOSURE_LOG=0; a higher EV is a
         brighter picture; the seconds its EV held its bits), the room's mean light and the light on the screen before
         the exposure (rooms', the outside's, the sky's), the camera's cuts (far: over 4 m), then the clock's steps, the rooms' openings and the checks that failed."""
         return _fresh().light(tag)
-    def run_windows(tag: str, lead: int = 1) -> str:
+    def run_windows(tag: str, lead: int = 1, settle: int = 0) -> str:
         """A bench whose cuts change every 5 s inside each pass (Run-Bench -Cuts a,b,c -Windows): the
         states' frame times compared at the same places of the path with their error, then the sixty
         line's fields and the `ready` line by state. `lead`: passes at the start left out."""
-        return _fresh().windows(tag, lead)
+        return _fresh().windows(tag, lead, settle)
 
     @app.tool()
     def run_counters(tag: str, which: str, after_s: int | None = None) -> str:
@@ -3762,6 +3886,12 @@ def mcp_main() -> None:
         since the line before, the windows' ratios of sums sharing a stem (resolve_seeded/resolve_young),
         and every failed check."""
         return _fresh().counters(tag, which, after_s)
+
+    @app.tool()
+    def run_cpu(tag: str, after_s: int | None = None, top: int = 40) -> str:
+        """C3CPU: where all of larp's processor time goes, ms a frame, by exact counters: every group of threads, and
+        every job of the title's workers by function (cpu, wall, runs, longest). Runs with LARP_SIXTY=1 or 2."""
+        return _fresh().cpu(tag, after_s, top)
 
     @app.tool()
     def run_dropit(tag: str, only: str | None = None) -> str:
@@ -3821,12 +3951,16 @@ def main(argv: list[str]) -> int:
             exe = args[i + 1]
             del args[i:i + 2]
         print(sixty(args[0], after, exe))
+    elif op == "cpu":
+        print(cpu(args[0], after, limit if "--limit" in argv else 40))
     elif op == "sixty-passes":
         print(sixty_passes(args[0]))
     elif op == "light":
         print(light(args[0]))
+    elif op == "where":
+        print(where(args[0], args[1:]))
     elif op == "windows":
-        print(windows(args[0], int(args[1]) if len(args) > 1 else 1))
+        print(windows(args[0], *(int(a) for a in args[1:3])))
     elif op == "dropit":
         print(dropit(args[0], args[1] if len(args) > 1 else None))
     elif op == "tail":

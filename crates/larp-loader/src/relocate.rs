@@ -75,7 +75,7 @@ pub enum MoveError {
     Protect(u32),
 }
 
-/// CGBJ C3SIXTY: the name of the section the Z-ROX trainer is linked in
+/// C3SIXTY: the name of the section the Z-ROX trainer is linked in
 /// (`zrox_layout::SECTION_NAME`, not a dependency of this crate).
 const ZROX_SECTION: &[u8; 8] = b".zrox\0\0\0";
 
@@ -111,7 +111,7 @@ unsafe fn layout(base: usize) -> Option<Layout> {
         let mut code = Vec::new();
         for s in 0..sections {
             let at = first + 40 * s;
-            // CGBJ C3SIXTY: the Z-ROX trainer's section, linked behind the
+            // C3SIXTY: the Z-ROX trainer's section, linked behind the
             // title's (`victory_zrox`, `zrox_layout::SECTION_NAME`), is no
             // code of the title's: its instructions never address the
             // title's data by an offset from the image base, and a field of

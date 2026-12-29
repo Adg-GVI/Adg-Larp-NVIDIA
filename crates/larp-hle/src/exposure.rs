@@ -1,4 +1,4 @@
-//! CGBJ C3NORT: the title's exposure once a second, for a run's log (on unless `VICTORY_EXPOSURE_LOG=0`,
+//! C3NORT: the title's exposure once a second, for a run's log (on unless `VICTORY_EXPOSURE_LOG=0`,
 //! docs/topics/workflow.md "The exposure's log"), with ray tracing on and off. Only read, each time
 //! as one copy through `ReadProcessMemory`: nothing of the title is written, and an address that
 //! does not check out gives one WARN and ends the reading.
@@ -14,7 +14,7 @@
 //! override, and every reading is checked against it. The three scene-light words (image+0x7659814,
 //! 0x765981c, 0x7659824) are given as read: what each is has not been shown.
 //!
-//! CGBJ C3NORT errors76: a slot is written in two steps of different frames. FUN_140b96aa0 puts the
+//! C3NORT errors76: a slot is written in two steps of different frames. FUN_140b96aa0 puts the
 //! read-back EV into the slot at the index; FUN_140428180 (a frame's start) turns the index, so that
 //! slot is the one to read; only later in that frame's update FUN_14162ddb0 calls FUN_1428f8850,
 //! which makes the slot's multiplier from it. Between the turn and the multiplier the slot to read
@@ -42,7 +42,7 @@ const HEAD: [u8; 8] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0xc5];
 const WHITE: f32 = 11.2;
 /// How far it may differ from that, as a share.
 const NEAR: f32 = 0.02;
-/// CGBJ C3NORT errors76: the override's two weights; FUN_1428ebe20 takes the override's white points
+/// C3NORT errors76: the override's two weights; FUN_1428ebe20 takes the override's white points
 /// where either is over 0, else the settings' (11.2 both).
 const OVERRIDE: [usize; 2] = [0xab4_9a50, 0xab4_9a74];
 /// Looks at one reading, 3 ms apart, before a failed check counts: while neither slot holds a complete
@@ -67,7 +67,7 @@ impl Reading {
         Self::slot(block, 1)
     }
 
-    /// CGBJ C3NORT errors76: the other slot, the one the index names: the frame before's pair until
+    /// C3NORT errors76: the other slot, the one the index names: the frame before's pair until
     /// the read-back EV is put into it anew.
     fn other(block: &[u8]) -> Reading {
         Self::slot(block, 0)
@@ -122,13 +122,13 @@ enum Verdict {
     Other,
     /// Neither, or a scene word is no number.
     Failed,
-    /// CGBJ C3NORT errors77: no frame measured yet ([`unmeasured`]): nothing to check.
+    /// C3NORT errors77: no frame measured yet ([`unmeasured`]): nothing to check.
     Unmeasured,
     /// These are not the title's exposure: why.
     Wrong(&'static str),
 }
 
-/// CGBJ C3NORT errors76: which slot's pair a verdict is of.
+/// C3NORT errors76: which slot's pair a verdict is of.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Pair {
     /// The slot to read.
@@ -137,7 +137,7 @@ enum Pair {
     Before,
 }
 
-/// CGBJ C3NORT errors77: whether neither slot holds a measured frame: the EV and the three scene
+/// C3NORT errors77: whether neither slot holds a measured frame: the EV and the three scene
 /// words 0 in both. Before larp's copy of the title's exposure targets brings its first frame
 /// (`larp-gpu` copyback.rs `mapped`), the EV the title reads back is 0 (phone59), and FUN_1428f8850
 /// makes the multiplier 2^-0 times the tonemapping state's white point (+0x1c8): until the title has
@@ -150,7 +150,7 @@ fn unmeasured(r: &Reading, before: &Reading) -> bool {
     [r, before].iter().all(|p| p.ev == 0.0 && p.scene.iter().all(|v| *v == 0.0))
 }
 
-/// CGBJ C3NORT errors77-check: whether an [`unmeasured`] pair is judged as any other: once a
+/// C3NORT errors77-check: whether an [`unmeasured`] pair is judged as any other: once a
 /// measured frame was read, once the settings' white point was seen (`settled`: then a white point
 /// other than 11.2 is no longer the one before the visual settings; c3nort76play from 52 s), or
 /// [`LATE`] after the load. The load's clock needs `VICTORY_CLOCK`: without it `settled` is what
@@ -221,7 +221,7 @@ fn line(r: &Reading, since: Option<Duration>, clock: (u32, u32), verdict: Verdic
     )
 }
 
-/// CGBJ C3NORT errors76: what the line adds: whose pair, the override's weights, and where the check
+/// C3NORT errors76: what the line adds: whose pair, the override's weights, and where the check
 /// failed the other slot's figure.
 fn tail(pair: Pair, weights: [f32; 2], verdict: Verdict, before: &Reading) -> String {
     let whose = match pair {
@@ -231,6 +231,15 @@ fn tail(pair: Pair, weights: [f32; 2], verdict: Verdict, before: &Reading) -> St
     let other =
         if verdict == Verdict::Failed { format!("; the other slot: EV {:.3}, times 2^EV {:.4}", before.ev, before.factor()) } else { String::new() };
     format!("{whose}; the override's weights {} {}{other}", weights[0], weights[1])
+}
+
+/// C3LIGHT: where the picture is taken from, in the words of `VICTORY_PROBE_VIEW` (metres; yaw 0 north, 90 west; pitch up),
+/// so that a picture or a film of a play names its place by its time (`runlog.py where`). The matrix's rows are right,
+/// up, back and position.
+fn place(m: &[[f32; 4]; 4], fov: f32) -> String {
+    let ahead = [-m[2][0], -m[2][1], -m[2][2]];
+    let (yaw, pitch) = ((-ahead[0]).atan2(ahead[1]).to_degrees(), ahead[2].clamp(-1.0, 1.0).asin().to_degrees());
+    format!("; camera {:.2},{:.2},{:.2},{yaw:.1},{pitch:.1} fov {fov:.1}", m[3][0], m[3][1], m[3][2])
 }
 
 /// Unless switched off: starts the reader, before the title runs.
@@ -303,7 +312,10 @@ fn watch(base: usize) {
             Some(read) => read,
             None => return stop("its memory cannot be read"),
         };
-        let more = tail(whose, weights, verdict, &before);
+        let mut more = tail(whose, weights, verdict, &before);
+        if let Some(c) = larp_gpu::dlssfg::camera_seen() {
+            more.push_str(&place(&c.matrix, c.fov_degrees));
+        }
         let clock = (peek::r32(base + crate::gametime::WORLD_HOUR), peek::r32(base + crate::gametime::WORLD_HOUR + 4));
         let held_since = match same {
             Some((p, t)) if p == pair => t,
@@ -334,6 +346,20 @@ mod tests {
 
     fn reading(ev: f32, multiplier: f32) -> Reading {
         Reading { index: 0, ev, multiplier, scene: [1.0, 2.0, 3.0] }
+    }
+
+    /// The words of the probe's views: north is 0, west 90, south 180, east -90; up is positive.
+    #[test]
+    fn a_picture_s_place_is_said_in_the_probe_view_s_words() {
+        let at = [-473.0, 1208.0, 4.5, 1.0];
+        let up = [0.0, 0.0, 1.0, 0.0];
+        for (ahead, yaw) in [([0.0f32, 1.0], "0.0"), ([-1.0, 0.0], "90.0"), ([1.0, 0.0], "-90.0")] {
+            let right = [ahead[1], -ahead[0], 0.0, 0.0];
+            let m = [right, up, [-ahead[0], -ahead[1], 0.0, 0.0], at];
+            assert_eq!(place(&m, 50.0).replace("-0.0", "0.0"), format!("; camera -473.00,1208.00,4.50,{yaw},0.0 fov 50.0"));
+        }
+        let down = [[1.0, 0.0, 0.0, 0.0], [0.0, 0.5, 0.866_025_4, 0.0], [0.0, -0.866_025_4, 0.5, 0.0], at];
+        assert!(place(&down, 60.0).ends_with(",-30.0 fov 60.0"), "{}", place(&down, 60.0));
     }
 
     #[test]
@@ -389,7 +415,7 @@ mod tests {
         assert_eq!(alone(&Reading { scene: [1.0, f32::NAN, 1.0], ..a }, false, Some(&a)), Verdict::Failed);
     }
 
-    /// CGBJ C3NORT errors76: between the index's turn (FUN_140428180) and the multiplier the update makes
+    /// C3NORT errors76: between the index's turn (FUN_140428180) and the multiplier the update makes
     /// (FUN_1428f8850) the slot to read holds this frame's EV beside the multiplier of two frames before;
     /// the other slot still holds the frame before's pair, which is what is judged and shown.
     /// c3nort74play 689 s: EV -9.138, multiplier 5906.8 (times 2^EV 10.48), no override: FAILED until now.
@@ -422,7 +448,7 @@ mod tests {
         assert!(said.contains("the override's weights 0 0; the other slot: EV -9.090"), "{said}");
     }
 
-    /// CGBJ C3NORT errors77: c3nort76play 8 s: EV 0, scene light 0 0 0, multiplier 1.0 in both slots
+    /// C3NORT errors77: c3nort76play 8 s: EV 0, scene light 0 0 0, multiplier 1.0 in both slots
     /// (no frame measured, the title's white point before its visual settings) was "checks FAILED"
     /// and a WARN; it is not judged until a measured frame was read, and judged as any other after.
     #[test]

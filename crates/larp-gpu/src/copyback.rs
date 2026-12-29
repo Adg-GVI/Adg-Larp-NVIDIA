@@ -230,7 +230,7 @@ pub(crate) fn behind(
     let kept = buffers::written(runs);
     // The readback objects the runs' lists wrote, and the check's compares.
     let buffer_copies = readbacks::copies(host, runs, number);
-    // CGBJ C3NORT: a copy of the replacements' counters asked for (once a second), behind the
+    // C3NORT: a copy of the replacements' counters asked for (once a second), behind the
     // same lists (`docs/topics/ray-tracing-off.md` "Counters").
     let counts = crate::shader_replace::counts_copy();
     if kept.is_empty() && buffer_copies.is_empty() && counts.is_none() {

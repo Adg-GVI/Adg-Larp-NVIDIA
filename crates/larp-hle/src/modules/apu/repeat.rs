@@ -1,4 +1,4 @@
-//! CGBJ C3BV (`sixty::CUT_OPUS`): the samples of Opus packets, kept for when
+//! C3BV (`sixty::CUT_OPUS`): the samples of Opus packets, kept for when
 //! the same sound plays again. A decoder's samples are a function of the
 //! packets it was given since it was made or reset (which are the same start:
 //! `opus-pure`'s test `a_reset_decoder_decodes_like_a_new_one`) and of the

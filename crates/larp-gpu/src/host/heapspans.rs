@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT (docs/topics/dropit-ports.md, the heap pass): what a list takes from the heap
+//! C3DROPIT (docs/topics/dropit-ports.md, the heap pass): what a list takes from the heap
 //! pass over buffer views picked by index: its asks under one lock with the copies only held as one
 //! shared set (`CUT_QUICK`, `crate::draw`'s `heapquick`), and the whole of a pass made ahead
 //! (`CUT_PASS_AHEAD`, `crate::passahead`). A child module of `host` for its private parts.
@@ -298,7 +298,7 @@ mod tests {
             for i in 0..40 {
                 assert_eq!(a.names(key(i)), pa.names(key(i)));
             }
-            let (with, plain) = (super::super::meet(a, b), super::super::meet(pa, pb));
+            let (with, plain) = (super::super::meet(a, b, true), super::super::meet(pa, pb, true));
             assert_eq!((with.held, with.order), (plain.held, plain.order));
             if with.held { met += 1 } else { apart += 1 }
         }

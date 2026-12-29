@@ -249,7 +249,7 @@ thread_local! {
 /// its image; 0: from below it), and `sleep` makes the call.
 pub fn title_sleep(at: usize, ms: u32, sleep: impl FnOnce()) {
     if !crate::cardzones::times() {
-        // CGBJ C3SIXTY: the Sleep loops by thread role (`crate::sixty`).
+        // C3SIXTY: the Sleep loops by thread role (`crate::sixty`).
         return crate::sixty::title_sleep(at, sleep);
     }
     let key = at + 1;
@@ -265,7 +265,7 @@ pub fn title_sleep(at: usize, ms: u32, sleep: impl FnOnce()) {
     }
     sleep();
     let returned = Instant::now();
-    crate::sixty::slept(began, returned); // CGBJ C3SIXTY
+    crate::sixty::slept(began, returned); // C3SIXTY
     sums[0].fetch_add(1, Relaxed);
     sums[1].fetch_add(returned.duration_since(began).as_nanos() as u64, Relaxed);
     sums[3].fetch_max(u64::from(ms), Relaxed);

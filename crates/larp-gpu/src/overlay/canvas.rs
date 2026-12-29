@@ -1,6 +1,6 @@
-//! CGBJ C3FPV: a picture with transparency laid over the frame at each present (docs/topics/fpv.md
-//! "Drawing"): the gauges and the menu of `larp-fpv`, which draws them on the CPU. The panels
-//! beside this module are opaque and copied; this one is blended by a draw.
+//! C3FPV: a picture with transparency laid over the frame at each present (docs/topics/fpv.md
+//! "Drawing"): the gauges of `larp-fpv`, which draws them on the CPU. The panels
+//! beside this module are lists of shapes (`super::ui`); this one is ready pixels.
 //!
 //! The pixels go in an upload buffer the pixel shader reads by a root descriptor: no texture, no
 //! descriptor heap, no copy. Colours are sRGB with straight alpha, turned into the back buffer's

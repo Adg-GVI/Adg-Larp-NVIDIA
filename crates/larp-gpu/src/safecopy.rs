@@ -291,7 +291,7 @@ pub fn named_counts() -> [u64; 2] {
     NAMED.each_ref().map(|n| n.swap(0, std::sync::atomic::Ordering::Relaxed))
 }
 
-/// CGBJ C3LMB (the part `direct` of the cut `lmb`): reads bytes that a call of
+/// C3LMB (the part `direct` of the cut `lmb`): reads bytes that a call of
 /// the title's names, in place: the descriptions of a ray-tracing structure and
 /// what they point to, which the console's own library reads there as the call
 /// is made. A geometry is some 14 such reads, a few bytes each, 15,000 a

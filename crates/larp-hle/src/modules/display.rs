@@ -57,11 +57,11 @@ pub const INTERFACES: &[Interface] = &[
 
 type This = *const Object;
 
-/// `XDisplayTryEnableHdrMode(preference, info)`. CGBJ C3HDR: 1 (enabled),
+/// `XDisplayTryEnableHdrMode(preference, info)`. C3HDR: 1 (enabled),
 /// with the display's luminances in `info`, when the settings' `hdr` asks
 /// for it and the display is in HDR; else 2 (disabled), as before: the
-/// title then renders SDR (`larp_gpu::hdr`, docs/topics/display.md "HDR
-/// output").
+/// title then renders SDR (`larp_gpu::hdr`, docs/topics/hdr.md
+/// "HDR output").
 extern "system" fn try_enable_hdr(_: This, preference: u32, info: *mut c_void) -> u32 {
     // SAFETY: the title passes room for an `XDisplayHdrModeInfo`, or null.
     let info = unsafe { info.cast::<larp_gpu::hdr::ModeInfo>().as_mut() };

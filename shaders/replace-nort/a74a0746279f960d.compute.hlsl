@@ -1,4 +1,4 @@
-// a74a0746279f960d, compute: IrradianceCache_GatherVBuffer, without ray tracing (CGBJ C3NORT, gi family).
+// a74a0746279f960d, compute: IrradianceCache_GatherVBuffer, without ray tracing (C3NORT, gi family).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/a74a0746279f960d.compute.hlsl with its
 // 3 ray queries (structure views t248, t249 space1) taken out: each query is a NoRayQuery below, a miss.

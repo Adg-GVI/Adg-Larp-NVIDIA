@@ -85,7 +85,7 @@ const DEVICES: usize = 2;
 const HISTORY: usize = 32;
 const POLL: Duration = Duration::from_millis(8);
 
-/// The keyboard's stand-in gamepad (virtual key, button); README lists it.
+/// The keyboard's stand-in gamepad (virtual key, button).
 /// Sticks: W/A/S/D left, I/J/K/L right; triggers Z and C.
 const FALLBACK_BUTTONS: [(u8, u32); 14] = [
     (0x1B, MENU), // Esc
@@ -271,14 +271,14 @@ fn with_keys(pad: PadState, keys: &PadState) -> PadState {
     }
 }
 
-/// The performance panel's key, F9 (`larp_gpu::overlay::perf`): each
-/// press shows or hides the panel. The title is not given the key.
+/// The stats' key, F9 (`larp_gpu::overlay::stats`): each press shows the
+/// next of their states. The title is not given the key.
 fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     const F9: u8 = 0x78;
     static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let held = keys.iter().any(|k| k.virtual_key == F9);
     if HELD.swap(held, Ordering::Relaxed) != held && held {
-        larp_gpu::overlay::perf::toggle();
+        larp_gpu::overlay::stats::toggle(); // C3MENU3
     }
     keys.retain(|k| k.virtual_key != F9);
     keys
@@ -322,7 +322,7 @@ fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
 fn menu_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
     use crate::settings as menu;
     // Virtual keys: F10, the arrows, Enter, Escape, Tab, Page Up, Page Down.
-    const KEYS: [(u8, u32); 10] = [
+    const KEYS: [(u8, u32); 14] = [
         (0x79, menu::TOGGLE),
         (0x26, menu::UP),
         (0x28, menu::DOWN),
@@ -331,10 +331,14 @@ fn menu_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
         (0x0D, menu::CONFIRM),
         (0x1B, menu::BACK),
         (0x09, menu::NEXT_PAGE),
-        (0x21, menu::PREV_PAGE),
-        (0x22, menu::NEXT_PAGE),
+        (0x21, menu::PAGE_UP),
+        (0x22, menu::PAGE_DOWN),
+        (b'F', menu::APPLY),
+        (b'R', menu::RESTART),
+        (b'Z', menu::UNDO),
+        (b'M', menu::BUTTON),
     ];
-    const BUTTONS: [(u32, u32); 8] = [
+    const BUTTONS: [(u32, u32); 12] = [
         (UP, menu::UP),
         (DOWN, menu::DOWN),
         (LEFT, menu::LEFT),
@@ -343,6 +347,10 @@ fn menu_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
         (B, menu::BACK),
         (LEFT_SHOULDER, menu::PREV_PAGE),
         (RIGHT_SHOULDER, menu::NEXT_PAGE),
+        (X, menu::APPLY),
+        (Y, menu::RESTART),
+        (VIEW, menu::UNDO),
+        (MENU, menu::BUTTON),
     ];
     let mut held = KEYS
         .iter()

@@ -1,4 +1,4 @@
-# CS_ColorDownsample's last step without ray tracing (CGBJ C3NORT, docs/topics/ray-tracing-off.md "Indoors"): the
+# CS_ColorDownsample's last step without ray tracing (C3NORT, docs/topics/ray-tracing-off.md "Indoors"): the
 # translation's code; its tables' entries as the translation reads them.
 views as the translation
 # One a dispatch of the last step: the camera in one of the title's rooms, or outside; the rest, dispatches - camera_room -

@@ -1,4 +1,4 @@
-//! CGBJ C3HDR: HDR output (docs/topics/display.md "HDR output").
+//! C3HDR: HDR output (docs/topics/hdr.md).
 //!
 //! The title asks for HDR once, at its start: its display object
 //! (image+0x5a38870, made by a static initialiser) calls
@@ -24,8 +24,12 @@
 //!   which is DXGI's default.
 //!
 //! With the switch off nothing here runs past the setting's check.
+//!
+//! `LARP_HDR_FORCE=1` (C3HDR5, for tests, with the setting on): the title is told so whatever
+//! Windows says of the display, which then shows the HDR10 picture as Windows maps it. What the
+//! title renders and what is done to it can be read so on a display in SDR; how it looks cannot.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -91,7 +95,69 @@ pub fn on() -> bool {
 /// output (the first output if none is marked primary).
 pub fn display() -> Option<&'static Display> {
     static DISPLAY: OnceLock<Option<Display>> = OnceLock::new();
-    DISPLAY.get_or_init(probe).as_ref()
+    DISPLAY
+        .get_or_init(|| {
+            let forced = std::env::var("LARP_HDR_FORCE").is_ok_and(|v| v.trim() == "1");
+            if forced { Some(taken_for_hdr(probe())) } else { probe() }
+        })
+        .as_ref()
+}
+
+/// `LARP_HDR_FORCE`: the display as one in HDR with HDR10's common 1000 nits, and named so; as it
+/// is where it is in HDR.
+fn taken_for_hdr(found: Option<Display>) -> Display {
+    match found {
+        Some(d) if d.in_hdr() => d,
+        d => Display {
+            name: format!("{} (taken for a display in HDR: LARP_HDR_FORCE)", d.map(|d| d.name).unwrap_or_default()),
+            colour_space: DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020.0,
+            bits: 10,
+            min: 0.0,
+            max: 1000.0,
+            full_frame: 1000.0,
+        },
+    }
+}
+
+/// The title's HDR levels, in its nits: the unit of the light its composite pass makes (run c3hdr5b: 968 at most under a
+/// peak of 1000), of which its last pass put 0.644 on the display there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Levels {
+    /// Its paper white, which it works out from its settings' `hdrIntensity` and
+    /// `hdrPeakBrightness` (image+0x29128f0).
+    pub white: f32,
+    /// Its peak (`hdrPeakBrightness`).
+    pub peak: f32,
+}
+
+/// Where the title keeps its two levels, each a `u32`; 0: not known for this build.
+static LEVELS_AT: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+
+/// The addresses of the title's paper white and peak, once, before the title runs.
+///
+/// # Safety
+/// Each is 0 or a `u32` of the title's image, mapped for the life of the process.
+pub unsafe fn levels_at(white: usize, peak: usize) {
+    LEVELS_AT[0].store(white, Ordering::Release);
+    LEVELS_AT[1].store(peak, Ordering::Release);
+}
+
+/// The title's levels as they are now.
+pub(crate) fn levels() -> Levels {
+    let [white, peak] = [0, 1].map(|i| match LEVELS_AT[i].load(Ordering::Acquire) {
+        0 => 0,
+        // SAFETY: a `u32` of the title's image (`levels_at`); the title writes it whole.
+        at => unsafe { (at as *const u32).read_volatile() },
+    });
+    levels_of(white, peak)
+}
+
+/// The levels the title's two words mean: what is outside its own ranges (70 to 1200 nits of paper
+/// white, up to 10000 of peak) is taken as what it starts with, 300 and 1000.
+fn levels_of(white: u32, peak: u32) -> Levels {
+    let white = if (70..=1200).contains(&white) { white } else { 300 };
+    let peak = if (1..=10000).contains(&peak) { peak } else { 1000 };
+    Levels { white: white as f32, peak: peak.max(white) as f32 }
 }
 
 fn probe() -> Option<Display> {
@@ -319,6 +385,28 @@ mod tests {
         // No luminances reported: HDR10's 1000 nits, the full frame no brighter than the peak.
         let bare = display(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, 0.0, 0.0);
         assert_eq!(answer(true, Some(&bare)).unwrap().max_full_frame_tone_map_luminance, 1000.0);
+    }
+
+    /// `LARP_HDR_FORCE` makes an SDR display, or none, one the title is told is in HDR; one that is
+    /// in HDR keeps its own luminances.
+    #[test]
+    fn a_display_taken_for_hdr_is_answered_as_one() {
+        let sdr = display(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, 400.0, 400.0);
+        for found in [Some(sdr), None] {
+            let mode = answer(true, Some(&taken_for_hdr(found))).expect("enabled");
+            assert_eq!(mode.max_tone_map_luminance, 1000.0);
+        }
+        let hdr = display(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, 1015.0, 650.0);
+        assert_eq!(taken_for_hdr(Some(hdr.clone())), hdr);
+    }
+
+    /// The title's levels are its two words, or its own starting values where a word is none.
+    #[test]
+    fn the_titles_levels_are_read_within_its_ranges() {
+        assert_eq!(levels_of(203, 600), Levels { white: 203.0, peak: 600.0 });
+        assert_eq!(levels_of(0, 0), Levels { white: 300.0, peak: 1000.0 });
+        assert_eq!(levels_of(u32::MAX, u32::MAX), Levels { white: 300.0, peak: 1000.0 });
+        assert_eq!(levels_of(800, 400), Levels { white: 800.0, peak: 800.0 });
     }
 
     #[test]

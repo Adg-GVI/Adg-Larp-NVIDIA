@@ -72,6 +72,8 @@ const ONLY_VALID_NOW: u32 = 0;
 
 /// `DLSSGFlags::eRetainResourcesWhenOff`.
 const RETAIN_RESOURCES_WHEN_OFF: u32 = 1 << 3;
+/// `DLSSGFlags::eShowOnlyInterpolatedFrame` (`crate::dlssfg::only_generated`).
+const SHOW_ONLY_GENERATED: u32 = 1 << 0;
 
 const INVALID_FLOAT: f32 = f32::MAX;
 
@@ -376,7 +378,7 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
     let text = text.trim_end();
     match kind {
         2 => tracing::error!("Streamline: {text}"),
-        // CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): Streamline's
+        // C3ERRORS (docs/topics/core3-additions.md "Errors"): Streamline's
         // clone check (`sl.chi` d3d12.cpp, `cloneResource`) warns for any
         // source whose `GetDesc` alignment is not 0, and D3D12 reports the
         // placement alignment of every resource it made, 64 KiB for a
@@ -386,7 +388,7 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
         1 if alignment_note(text) => tracing::info!("Streamline (its clone check, any texture): {text}"),
         1 => {
             let pacing = pacing_note(text);
-            // CGBJ C3NORT errors77: the driver's NO_IFLIP while a window is shown over
+            // C3NORT errors77: the driver's NO_IFLIP while a window is shown over
             // ours ([`composed_over_ours`]) is the desktop composing it, said as such; else a WARN.
             let composed = matches!(pacing, Some(PacingKind::FlipFeedback))
                 .then(crate::windowwatch::foreign_over_ours)
@@ -395,7 +397,7 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
                 Some(window) => tracing::info!("Streamline: {text}; {}", composed_over_ours(window)),
                 None => tracing::warn!("Streamline: {text}"),
             }
-            // CGBJ C3NORT errors77: what a present over 100 ms and a skipped sync present came with.
+            // C3NORT errors77: what a present over 100 ms and a skipped sync present came with.
             if matches!(pacing, Some(PacingKind::TimerReset)) || text.contains("Couldn't lock the mutex") {
                 tracing::info!(
                     "Streamline's {}: {}; {}; the picture's window: {}",
@@ -405,7 +407,7 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
                     crate::windowwatch::over_ours()
                 );
             }
-            // CGBJ C3NORT fg73: "FC feedback: 1" is the driver's NO_IFLIP: what composes the window.
+            // C3NORT fg73: "FC feedback: 1" is the driver's NO_IFLIP: what composes the window.
             if matches!(pacing, Some(PacingKind::FlipFeedback)) && composed.is_none() {
                 tracing::info!(
                     "Streamline's flip feedback: the presents are not in independent flip (c3nort72play: each first \
@@ -413,12 +415,12 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
                     crate::windowwatch::over_ours()
                 );
             }
-            // CGBJ C3ERRORS: what our presents gave DLSS-G before its skip.
+            // C3ERRORS: what our presents gave DLSS-G before its skip.
             if text.contains("Out of order frame") {
                 tracing::info!("Streamline skipped a present as out of order; {}", crate::dlssfg::recent_presents());
             }
         }
-        // CGBJ C3NORT fg73: sl.dlss_g's information "Achieved 'good' FC feedback state" (30 good
+        // C3NORT fg73: sl.dlss_g's information "Achieved 'good' FC feedback state" (30 good
         // answers of the driver since the last bad one): the end of a spell out of independent flip.
         0 if matches!(pacing_kind(text), Some(PacingKind::FlipGood)) => {
             let spell = no_iflip_for();
@@ -429,10 +431,10 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
                 crate::windowwatch::over_ours()
             );
         }
-        // CGBJ C3NORT errors77: DLSS-G's focus rule and its interpolation's state changes, every one
+        // C3NORT errors77: DLSS-G's focus rule and its interpolation's state changes, every one
         // (c3nort76play: the first 32 of each line were told, the last at 194 s of 1128).
         0 if focus_note(text) => tracing::info!("Streamline: {text} (DLSS-G's focus: {})", focus_words()),
-        // CGBJ C3NORT errors76: DLSS-G's presenting and pacing information, the first of each line.
+        // C3NORT errors76: DLSS-G's presenting and pacing information, the first of each line.
         0 if pacer_source(text).is_some() => match pacer_told(text) {
             Some(n) if n == PACER_INFO_MOST => {
                 tracing::info!("Streamline: {text} (the {n}th of this line; later ones are not told)")
@@ -444,10 +446,10 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
     }
 }
 
-/// CGBJ C3NORT errors76: how many of each of DLSS-G's presenting and pacing information lines are told.
+/// C3NORT errors76: how many of each of DLSS-G's presenting and pacing information lines are told.
 const PACER_INFO_MOST: u32 = 32;
 
-/// CGBJ C3NORT errors76: the source line ("rsync.cpp:250[notifyFrameFlipped]") of a Streamline message
+/// C3NORT errors76: the source line ("rsync.cpp:250[notifyFrameFlipped]") of a Streamline message
 /// of sl.dlss_g's presenting and pacing: `rsync.cpp` (the flip queue and its warm-up, VSync and RSync's
 /// state, flushes), `dlfgPresent.cpp`, `flipMetering.cpp`. c3nort74play: its 3 ERRORs "RSYNC: Flip queue is
 /// empty!!!" (sl.dlss_g 2.14.16 `FUN_180063c00`, `notifyFrameFlipped`: a flip the driver reported with no
@@ -479,7 +481,7 @@ fn pacer_told(text: &str) -> Option<u32> {
     (n <= PACER_INFO_MOST).then_some(n)
 }
 
-/// CGBJ C3NORT errors77: what an "FC feedback: 1" with a window shown over ours says.
+/// C3NORT errors77: what an "FC feedback: 1" with a window shown over ours says.
 /// c3nort76play (measured): all 45 had one: 33 ShareX's region capture (its 3440x2520 overlay over
 /// both monitors, each to the second of a "Hotkey triggered" in ShareX's log), 1 ShareX's notice
 /// (430x197 at 3019,1204 over ours, 312 s), 11 the Start menu (SearchHost.exe's CoreWindow at 0,502
@@ -492,7 +494,7 @@ fn composed_over_ours(window: &str) -> String {
     )
 }
 
-/// CGBJ C3NORT errors77: when DLSS-G last said the window is not focused, and last changed its
+/// C3NORT errors77: when DLSS-G last said the window is not focused, and last changed its
 /// interpolation's state (ms on [`pacing_clock`], 0: not yet), and that change's direction.
 static FOCUS_LOST_MS: AtomicU64 = AtomicU64::new(0);
 static INTERPOLATION_MS: AtomicU64 = AtomicU64::new(0);
@@ -529,7 +531,7 @@ fn focus_words() -> String {
     )
 }
 
-/// CGBJ C3NORT errors71: Streamline's pacing warnings since the start, by
+/// C3NORT errors71: Streamline's pacing warnings since the start, by
 /// kind ([`PacingKind`]): how many, and when the last came (ms from
 /// [`pacing_clock`]'s start, 0: none yet).
 static PACING: [[AtomicU64; 2]; 4] = [const { [const { AtomicU64::new(0) }; 2] }; 4];
@@ -540,7 +542,7 @@ static PACING: [[AtomicU64; 2]; 4] = [const { [const { AtomicU64::new(0) }; 2] }
 /// `dlfgPresent.cpp` "Frame rate over 100.00ms, reseting frame timer" and
 /// "Out of order frame - will skip the present".
 ///
-/// CGBJ C3NORT fg73: n is `NV_FLIP_CONFIG::flipConfigFeedbackMask` of
+/// C3NORT fg73: n is `NV_FLIP_CONFIG::flipConfigFeedbackMask` of
 /// `NvAPI_D3D12_SetFlipConfig` (Streamline's `external\nvapi\nvapi.h`): 1 is
 /// `NVAPI_FLIP_CONFIG_FEEDBACK_NO_IFLIP`, the presents composed by the
 /// desktop, 2 `MIRRORING_DETECTED`. `setFlipConfig` warns at the first bad
@@ -583,7 +585,7 @@ fn pacing_note(text: &str) -> Option<PacingKind> {
     Some(kind)
 }
 
-/// CGBJ C3NORT fg73: how long the driver's flip feedback has said the
+/// C3NORT fg73: how long the driver's flip feedback has said the
 /// presents are not in independent flip (the last "FC feedback" after the
 /// last "Achieved 'good'"), none while it says they are.
 pub(crate) fn no_iflip_for() -> Option<std::time::Duration> {
@@ -600,7 +602,7 @@ fn no_iflip_since(bad_ms: u64, good_ms: u64, now: std::time::Duration) -> Option
     (bad_ms != 0 && bad_ms > good_ms).then(|| now.saturating_sub(std::time::Duration::from_millis(bad_ms)))
 }
 
-/// CGBJ C3NORT errors71: Streamline's pacing warnings of `kind` since the
+/// C3NORT errors71: Streamline's pacing warnings of `kind` since the
 /// start, and how long ago the last came (none: none yet).
 pub(crate) fn pacing(kind: PacingKind) -> (u64, Option<std::time::Duration>) {
     let [count, at] = &PACING[kind as usize];
@@ -609,13 +611,13 @@ pub(crate) fn pacing(kind: PacingKind) -> (u64, Option<std::time::Duration>) {
     (count.load(Relaxed), ago)
 }
 
-/// CGBJ C3ERRORS: Streamline's note that a clone's source has an alignment
+/// C3ERRORS: Streamline's note that a clone's source has an alignment
 /// (`log_message`).
 fn alignment_note(text: &str) -> bool {
     text.contains("[cloneResource]") && text.contains("use an unsupported alignment that is being overridden to 0")
 }
 
-/// CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): a folder holding
+/// C3ERRORS (docs/topics/core3-additions.md "Errors"): a folder holding
 /// Streamline's files from `dir` without the plugins not asked for, to be
 /// Streamline's first plugin folder. Streamline loads every `sl.*.dll` of the
 /// first plugin folder that has one (`pluginManager.cpp` `findPlugins`) and
@@ -738,7 +740,7 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
     };
     // Kept for the run: Streamline may read the preferences' strings later.
     // Its own folder first, then DLSS's (the module's comment).
-    // CGBJ C3ERRORS: its own folder as one holding only the plugins asked for
+    // C3ERRORS: its own folder as one holding only the plugins asked for
     // ([`plugin_folder`]), where that can be made.
     let plugins = plugin_folder(&dir).unwrap_or_else(|| dir.clone());
     let paths: &'static [*const u16] = Box::leak(
@@ -1065,7 +1067,7 @@ pub(crate) fn tag(frame: u64, list: &ID3D12GraphicsCommandList, depth: Tag, vect
     result == 0
 }
 
-/// CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): frame `frame`'s
+/// C3ERRORS (docs/topics/core3-additions.md "Errors"): frame `frame`'s
 /// back buffer extent, `width` by `height` from the top left: a tag with no
 /// resource, which Streamline takes without a list (DLSS-G's guide, "final
 /// color subrect"; `resourceTaggingForFrame.cpp` copies nothing for it).
@@ -1092,7 +1094,7 @@ pub(crate) fn tag_backbuffer(frame: u64, width: u32, height: u32) -> bool {
 /// frames generated.
 static GIVEN: AtomicU32 = AtomicU32::new(0);
 
-/// CGBJ C3ERRORS: whether DLSS-G was last told on ([`dlssg`]).
+/// C3ERRORS: whether DLSS-G was last told on ([`dlssg`]).
 pub(crate) fn dlssg_on() -> bool {
     let key = GIVEN.load(Relaxed);
     key != 0 && (key - 1) / 8 == 1
@@ -1111,7 +1113,7 @@ pub(crate) fn dlssg(on: bool, count: u32) -> bool {
         base: Base::new(Guid(0xfac5f1cb, 0x2dfd, 0x4f36, [0xa1, 0xe6, 0x3a, 0x9e, 0x86, 0x52, 0x56, 0xc5]), 5),
         mode: u32::from(on),
         num_frames_to_generate: count.max(1),
-        flags: RETAIN_RESOURCES_WHEN_OFF,
+        flags: RETAIN_RESOURCES_WHEN_OFF | if crate::dlssfg::only_generated() { SHOW_ONLY_GENERATED } else { 0 },
         dynamic_res_width: 0,
         dynamic_res_height: 0,
         num_back_buffers: 0,
@@ -1166,7 +1168,7 @@ pub(crate) fn dlssg_state() -> Option<(u32, u32, u32)> {
     (result == 0).then_some((state.status, state.num_frames_actually_presented, state.num_frames_to_generate_max))
 }
 
-/// CGBJ C3ERRORS.
+/// C3ERRORS.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1220,7 +1222,7 @@ mod tests {
         assert!(!alignment_note("dlfgPresent.cpp:1323[presentCommon] Frame rate over 100.00ms, reseting frame timer"));
     }
 
-    /// CGBJ C3NORT errors71: c3nort70play's pacing warnings, each of its kind.
+    /// C3NORT errors71: c3nort70play's pacing warnings, each of its kind.
     #[test]
     fn pacing_warnings_are_told_apart() {
         let line = |s: &str| format!("[21-24-02][streamline][warn][tid:15240][577s:712ms:773us]{s}");
@@ -1235,7 +1237,7 @@ mod tests {
             Some(PacingKind::OutOfOrder as usize)
         );
         assert_eq!(kind("d3d12.cpp:2502[cloneResource] One or more tagged resources use unsupported clone flags"), None);
-        // CGBJ C3NORT fg73: sl.dlss_g 2.14.16's information at line 173 (0xad) of `setFlipConfig`.
+        // C3NORT fg73: sl.dlss_g 2.14.16's information at line 173 (0xad) of `setFlipConfig`.
         assert_eq!(
             kind("flipMetering.cpp:173[setFlipConfig] Achieved 'good' FC feedback state"),
             Some(PacingKind::FlipGood as usize)
@@ -1248,7 +1250,7 @@ mod tests {
         assert!(ago.is_some_and(|d| d.as_secs() < 5), "{ago:?}");
     }
 
-    /// CGBJ C3NORT fg73: out of independent flip from the last bad flip
+    /// C3NORT fg73: out of independent flip from the last bad flip
     /// feedback until the next "Achieved 'good'"; never before a bad one.
     #[test]
     fn independent_flip_is_lost_from_a_bad_answer_to_the_next_good_state() {
@@ -1263,7 +1265,7 @@ mod tests {
         assert_eq!(no_iflip_since(138_400, 141_000, at(142_000)), None);
     }
 
-    /// CGBJ C3NORT errors76: DLSS-G's presenting and pacing information is told, the first
+    /// C3NORT errors76: DLSS-G's presenting and pacing information is told, the first
     /// [`PACER_INFO_MOST`] of each source line; others stay at the debug level.
     #[test]
     fn dlss_g_s_pacing_information_is_told_by_its_line() {
@@ -1281,7 +1283,7 @@ mod tests {
         assert_eq!(pacer_told(&toggled), Some(1));
     }
 
-    /// CGBJ C3NORT errors77: sl.dlss_g's focus rule and its interpolation's state changes are noted
+    /// C3NORT errors77: sl.dlss_g's focus rule and its interpolation's state changes are noted
     /// (each told, past the pacer's most); other lines are not. c3nort76play's own texts.
     #[test]
     fn dlss_g_s_focus_rule_and_interpolation_changes_are_noted() {

@@ -1,4 +1,4 @@
-// fb351395fc26d2d8, compute: CS_Primary_InsideGeometryCheck, without ray tracing (CGBJ C3NORT r85; switch bit 13
+// fb351395fc26d2d8, compute: CS_Primary_InsideGeometryCheck, without ray tracing (C3NORT r85; switch bit 13
 // roomprimary, iproom.hlsli; docs/topics/ray-tracing-off.md "The primary probes' rooms").
 //
 // The set without ray tracing (README.md beside this file): no ray query; the translation's code (larp translate of the

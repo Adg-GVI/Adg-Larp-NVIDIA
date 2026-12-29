@@ -1,4 +1,4 @@
-//! CGBJ C3LMB: the cut `lmb`: parts after larp-more-better's processor work
+//! C3LMB: the cut `lmb`: parts after larp-more-better's processor work
 //! (<https://git.gtahub.st/larp-more-better/larp-more-better>,
 //! GPL-3.0-or-later) and the picture's detail.
 //! `docs/topics/lmb-ports.md` "The cut `lmb`".
@@ -9,7 +9,6 @@
 //! - `keep`: blocks a zlib request made are kept and copied when asked for
 //!   again (`modules::dstorage::again`);
 //! - `mips`: the samplers take the title's second level bias;
-//! - `whole`: and whole where nothing is upscaled ([`larp_gpu::whole_bias`]);
 //! - `aniso`: surfaces seen at a slant are read sixteen times along it, not as few as the console's card could spare
 //!   ([`larp_gpu::slants`]);
 //! - `point`: a sampler the title means as a point is one ([`larp_gpu::sampler_points`]);
@@ -91,7 +90,6 @@ pub(crate) enum Part {
     Mips = 32,
     Aniso = 524288,
     Point = 1048576,
-    Whole = 2097152,
     Occl = 64,
     /// (In larp-gpu: `larp_gpu::lmbparts`.)
     Fed = larp_gpu::lmbparts::FED,
@@ -104,10 +102,9 @@ pub(crate) enum Part {
     Direct = larp_gpu::lmbparts::DIRECT,
     Table = larp_gpu::lmbparts::TABLE,
 }
-const WORDS: [(&str, Part); 15] = [
+const WORDS: [(&str, Part); 14] = [
     ("keep", Part::Keep),
     ("mips", Part::Mips),
-    ("whole", Part::Whole),
     ("aniso", Part::Aniso),
     ("point", Part::Point),
     ("occl", Part::Occl),
@@ -121,7 +118,7 @@ const WORDS: [(&str, Part); 15] = [
     ("direct", Part::Direct),
     ("table", Part::Table),
 ];
-const ALL: u32 = 3800034;
+const ALL: u32 = 1702882;
 /// The title's own making again of its samplers, 128 at most, when their level bias changes (`FUN_142475f80`), and that
 /// bias (`FUN_1413f4500` writes it, for its upscaler: log2(render / output) - 1).
 const SAMPLERS_AGAIN: usize = 0x0247_5F80;
@@ -142,7 +139,7 @@ fn parts() -> u32 {
     *PARTS.get_or_init(|| {
         let text = std::env::var("LARP_LMB").ok();
         parse(text.as_deref()).unwrap_or_else(|| {
-            tracing::warn!("LARP_LMB={}: parts are keep, mips, whole, aniso, point, occl, fed, look, meter, hold, wide, awake, group, direct, table joined by '+', or none; all are on", text.unwrap_or_default());
+            tracing::warn!("LARP_LMB={}: parts are keep, mips, aniso, point, occl, fed, look, meter, hold, wide, awake, group, direct, table joined by '+', or none; all are on", text.unwrap_or_default());
             ALL
         })
     })
@@ -180,14 +177,23 @@ pub(crate) fn on(part: Part) -> bool {
 /// cuts' own turns (a benchmark's) do not run.
 static TURN: AtomicBool = AtomicBool::new(true);
 fn turns() {
-    static EVERY: OnceLock<Option<(f64, std::time::Instant)>> = OnceLock::new();
-    let every = EVERY.get_or_init(|| {
-        let s = std::env::var("LARP_LMB_EVERY").ok()?.trim().parse::<f64>().ok()?;
-        (s >= 1.0).then(|| (s, std::time::Instant::now()))
-    });
-    if let Some((s, from)) = every {
+    if let Some((s, from)) = every() {
         TURN.store((from.elapsed().as_secs_f64() / s) as u64 % 2 == 1, Relaxed);
     }
+}
+
+/// The seconds of `LARP_LMB_EVERY`, and since when they count.
+fn every() -> Option<(f64, std::time::Instant)> {
+    static EVERY: OnceLock<Option<(f64, std::time::Instant)>> = OnceLock::new();
+    *EVERY.get_or_init(|| {
+        let s = std::env::var("LARP_LMB_EVERY").ok()?.trim().parse::<f64>().ok()?;
+        (s >= 1.0).then(|| (s, std::time::Instant::now()))
+    })
+}
+
+/// C3LIGHT: whether this run's parts turn by time (`LARP_LMB_EVERY`).
+pub(crate) fn by_time() -> bool {
+    every().is_some()
 }
 
 /// The PC's memory in bytes, 0 if Windows does not say.
@@ -211,6 +217,11 @@ pub(crate) fn applied(lod: Option<f64>) {
 /// Every frame, from the condition of the title's settings manager's update.
 pub(crate) fn frame() {
     turns();
+    // C3LIGHT: a trial's states, and what follows them.
+    larp_gpu::trial::frame();
+    larp_gpu::sway::frame();
+    larp_gpu::farcut::frame();
+    crate::headlights::frame();
     larp_gpu::lmbparts::set(now());
     larp_gpu::poolroom::frame(on(Part::Wide), crate::texkeep::levels());
     crate::loads::frame(on(Part::Awake));
@@ -234,14 +245,14 @@ pub(crate) fn frame() {
     // The samplers' secondary level bias, how often they read along a slant, and points: when one of these changes the
     // title makes its samplers again, as it does when its upscaler's bias changes.
     // (Those made before the first frame took them all.)
-    static SAMPLERS: AtomicU32 = AtomicU32::new(15);
-    let (mips, slants, points, whole) = (on(Part::Mips), on(Part::Aniso), on(Part::Point), on(Part::Whole));
-    let now = [mips, slants, points, whole].into_iter().zip(0..).fold(0, |all, (on, i)| all | u32::from(on) << i);
-    if SAMPLERS.swap(now, Relaxed) != now {
+    static SAMPLERS: AtomicU32 = AtomicU32::new(7);
+    let (mips, slants, points) = (on(Part::Mips), on(Part::Aniso), on(Part::Point));
+    let now = [mips, slants, points].into_iter().zip(0..).fold(0, |all, (on, i)| all | u32::from(on) << i);
+    let finer = larp_gpu::sampler_finer(); // C3LIGHT
+    if SAMPLERS.swap(now, Relaxed) != now || finer {
         larp_gpu::sampler_second_bias(mips);
         larp_gpu::slants(slants);
         larp_gpu::sampler_points(points);
-        larp_gpu::whole_bias(whole);
         // SAFETY: the title's own function of the build checked in [`install`], without arguments or result, on the
         // thread of its settings; it writes sampler descriptors only.
         unsafe { std::mem::transmute::<usize, unsafe extern "C" fn()>(base + SAMPLERS_AGAIN)() };

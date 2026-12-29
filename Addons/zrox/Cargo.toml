@@ -1,0 +1,28 @@
+[package]
+name = "victory-zrox"
+description = "The Z-ROX mod menu: its trainer (game/, GPL-3.0-or-later), built for the title by the build script and linked into the title's image at load."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The game's layout tables and the runtime's config and key parsing, used on the host.
+zrox-layout = { path = "game/crates/zrox-layout" }
+zrox-rt = { path = "game/crates/zrox-rt" }
+larp-addon.workspace = true
+larp-hle.workspace = true
+tracing.workspace = true
+
+[features]
+# C3LIVE: the commands a program on this PC gives the running game (game/mods/trainer/src/live.rs), for a dev build of
+# larp alone: the build script passes it on to the trainer.
+live = []
+
+[dev-dependencies]
+# C3MENU3: whose letters the menu is drawn with.
+larp-ui.workspace = true
+
+[lints]
+workspace = true

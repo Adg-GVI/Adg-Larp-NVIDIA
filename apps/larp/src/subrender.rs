@@ -48,8 +48,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use larp_game::subrender::{Act, By, Fill, Subrender, Table};
 
-mod cells; // CGBJ C3DROPIT
-mod order; // CGBJ C3DROPIT
+mod cells; // C3DROPIT
+mod order; // C3DROPIT
 
 /// The build's recording threads, and the elements it has by slot.
 const BUILT: usize = 5;
@@ -117,7 +117,7 @@ type Cells = &'static [std::sync::atomic::AtomicU64; 6];
 /// (5 to 7).
 extern "C" fn track_cell(entry: usize, slot: usize, kind: usize) -> *const std::sync::atomic::AtomicU64 {
     let at = ((slot - BUILT) * 2 + kind).min(5);
-    // CGBJ C3DROPIT: from this thread's own table first (the cut `locks`).
+    // C3DROPIT: from this thread's own table first (the cut `locks`).
     let cells = if larp_hle::sixty::cut(larp_hle::sixty::CUT_LOCKS) { cells::record(entry, cells_of) } else { cells_of(entry) };
     &cells[at]
 }
@@ -158,7 +158,7 @@ static SHADOW_VIEWS: std::sync::RwLock<Option<std::collections::HashMap<(usize, 
 /// again at every use so that it follows the title's making the views anew.
 extern "C" fn shadow_view(row: usize, scaled: usize, index: usize) -> usize {
     let key = (row, scaled >> 4, index);
-    // CGBJ C3DROPIT: from this thread's own table first (the cut `locks`).
+    // C3DROPIT: from this thread's own table first (the cut `locks`).
     let view = if larp_hle::sixty::cut(larp_hle::sixty::CUT_LOCKS) { cells::view(key, view_of) } else { view_of(key) };
     unsafe {
         let first = *((*(row as *const usize) + index * 8) as *const usize);
@@ -454,9 +454,9 @@ extern "system" fn run_phases(list: usize, b: usize, c: usize, d: usize) -> u64 
     });
     // SAFETY: the address the detour stored, of the function's moved start.
     let original: extern "system" fn(usize, usize, usize, usize) -> u64 = unsafe { std::mem::transmute(RUN_PHASES.load(Ordering::Acquire)) };
-    order::begin(list); // CGBJ C3DROPIT
+    order::begin(list); // C3DROPIT
     let result = original(list, b, c, d);
-    // CGBJ C3DROPIT: a wake still held (the cut `order`) goes on now: nothing stays asleep.
+    // C3DROPIT: a wake still held (the cut `order`) goes on now: nothing stays asleep.
     order::flush(true);
     result
 }
@@ -706,7 +706,7 @@ pub fn recording_threads(blake3_hex: &str, base: usize) {
             tracing::info!(
                 "recording threads: {threads} (index bytes {added:?} for the added ones), {replayed} setters reach each; async compute off"
             );
-            // CGBJ C3DROPIT: the cuts `order` and `locks`, where the run asks for them.
+            // C3DROPIT: the cuts `order` and `locks`, where the run asks for them.
             order::install(s, base, threads);
             cells::start();
         }

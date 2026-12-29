@@ -1,5 +1,5 @@
 > **Archived 2026-12-06.** How cores 1 and 2 were built, run and debugged (`victory.exe`, the
-> `probes\` harness of then, `E:\VictoryRecord`). Their code left the tree that day. Core 3's
+> `probes\` harness of then, a folder for outputs outside the tree). Their code left the tree that day. Core 3's
 > workflow: [topics/workflow.md](../topics/workflow.md).
 
 # Tools and workflow: build, tests, the lock, runs, logs, debugging
@@ -10,7 +10,7 @@ The rules themselves are in `CLAUDE.md`; this file says how. Replay and captures
 ## Building and the lock
 
 - Release: `cargo build --release --locked -p victory`; diagnostics: `--features diagnostics` (or
-  `--profile diag`). Agents build into `E:\VictoryRecord\target-agent-<name>` (`--target-dir`,
+  `--profile diag`). Agents build into `target-agent-<name>` (`--target-dir`,
   xtask too) and delete it when done; never into a worktree's own `target`. Two worktrees in one
   target dir overwrite same-named test executables (cargo then runs a stale one as fresh). (code)
 - The lock: create `probes\build.lock` with `New-Item -ErrorAction Stop`, write who and why in it
@@ -123,14 +123,14 @@ deferred: load them with ToolSearch (`select:mcp__ghidra__decompile,...`) before
 - **ghidra** (the title's executable only; [title.md](../topics/title.md)): `decompile`, `disassemble`,
   `xrefs_to`, `function_info`, `search_functions`, `read_bytes`, `symbol`, `scan_operands` (`disp`
   a structure field's users, `call` calls through a table slot, `imm` an immediate; from an index of
-  23.4M instructions in `E:\CGBJ-deps\ghidra-mcp\index\operands.sqlite`), `find_strings`. (unverified)
-  - CLI: `python E:\CGBJ-deps\ghidra-mcp\gq.py decompile|disasm|xrefs|function|search|bytes|symbol|strings <arg>`
+  23.4M instructions in `<deps>\ghidra-mcp\index\operands.sqlite`), `find_strings`. (unverified)
+  - CLI: `python <deps>\ghidra-mcp\gq.py decompile|disasm|xrefs|function|search|bytes|symbol|strings <arg>`
     and `gq.py scan disp|call|imm <value> [limit]`; `gq.py stop` ends the service.
   - The service (pyghidra, a private read-only copy of the project in `ghidra-mcp\proj`) answers
     on 127.0.0.1:9095, starts hidden on first use (~10 s), ~1 s an answer; no lock, writes nothing;
-    log `E:\CGBJ-deps\ghidra-mcp\service.log`. Leave it running: sessions share it.
+    log `<deps>\ghidra-mcp\service.log`. Leave it running: sessions share it.
   - Addresses as `0x1423cf683`, `1423cf683` or `title+<offset>`.
-  - The headless scripts in `E:\CGBJ-deps\ghidra-scripts` are no longer needed; a Java script of
+  - The headless scripts in `<deps>\ghidra-scripts` are no longer needed; a Java script of
     your own still runs headless (`-noanalysis -readOnly`, `-scriptPath`, through `cmd /c`), under
     the lock (16 GB heap).
 - **runlog** (game-run logs, [runs.md](../runs.md)): `run_summary` (the world's medians, frame
@@ -147,12 +147,12 @@ deferred: load them with ToolSearch (`select:mcp__ghidra__decompile,...`) before
   (`table_slot`, `function_table`), samples, texture layouts (`xg`), BVH tools (`bvh`), PIX
   captures (`pixtool`); runtime binaries for REA via `list_tools('gameKit/symbols',
   exe_only=False)`. GDK text never goes into the repository (NDA). (unverified)
-- **x64dbg** (`C:\Tools\x64dbg` + plugin; a bridge starts headless x64dbg on 127.0.0.1:9094): live
+- **x64dbg** (with a plugin; a bridge starts headless x64dbg on 127.0.0.1:9094): live
   questions about processes you started yourself. (unverified)
 
 ## Diagnostics builds and their tools
 
-- Build with `--features diagnostics` into your own target dir (`E:\VictoryRecord\target-agent-<name>`);
+- Build with `--features diagnostics` into your own target dir (`target-agent-<name>`);
   run it with `VICTORY_RUNNER=<exe>` (the launcher and probe scripts honour it).
 - **Problem journal** `VICTORY_PROBLEMS=1`: JSON lines (`kind`, `key`, `count`, `frame`, `detail`)
   in `problems.jsonl` in the working folder (`crates/victory-core/src/journal.rs`); move it aside

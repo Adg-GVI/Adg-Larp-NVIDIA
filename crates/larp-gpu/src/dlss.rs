@@ -59,7 +59,7 @@ pub fn wanted() -> bool {
     *ON.get_or_init(|| std::env::var("LARP_UPSCALER").map_or(true, |v| !v.trim().eq_ignore_ascii_case("off")))
 }
 
-/// The upscalers: the title's own (TAA2), DLSS, FSR, and (CGBJ C3RR) DLSS with Ray Reconstruction
+/// The upscalers: the title's own (TAA2), DLSS, FSR, and (C3RR) DLSS with Ray Reconstruction
 /// ([`crate::rr`]), which is DLSS wherever Ray Reconstruction cannot run.
 pub const OWN: u32 = 0;
 pub const DLSS: u32 = 1;
@@ -73,7 +73,7 @@ const DEFAULT: u32 = u32::MAX;
 static ASKED_UPSCALER: AtomicU32 = AtomicU32::new(DEFAULT);
 static ASKED_SCALE: AtomicU32 = AtomicU32::new(0);
 
-/// CGBJ C3LMB, C3BV: the render size where the settings name none, as a part of the output's: on a card with 20 GB or more
+/// C3LMB, C3BV: the render size where the settings name none, as a part of the output's: on a card with 20 GB or more
 /// two thirds of each side under DLSS (its Quality) and all of it under FSR (not compared there), half of it on another card
 /// (docs/topics/lmb-ports.md "The render's size").
 pub fn default_scale() -> f64 {
@@ -107,7 +107,7 @@ fn card_memory() -> u64 {
 static TAKEN: AtomicU64 = AtomicU64::new(NOT_TAKEN);
 const NOT_TAKEN: u64 = u64::MAX;
 const UPSCALER_SHIFT: u32 = 32;
-/// CGBJ C3RAW: Ray Reconstruction with raw reflections (`crate::rrraw`): their size is the title's
+/// C3RAW: Ray Reconstruction with raw reflections (`crate::rrraw`): their size is the title's
 /// targets', made at its frame reset.
 const RAW: u64 = 1 << 40;
 
@@ -118,6 +118,9 @@ static MISSING: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
 /// byte), as an address; 0 where the reset is not hooked, and what is asked
 /// later than the start is then for the next start.
 static RESET_REQUEST: AtomicUsize = AtomicUsize::new(0);
+
+/// C3LIGHT: a frame reset is asked for whatever the upscaler ([`ask_reset`]), until the title begins one.
+static RESET_ASKED: AtomicBool = AtomicBool::new(false);
 
 /// The title's render thread tells its frames' begins
 /// ([`render_frame_begins`]); without them the request is not raised.
@@ -178,7 +181,7 @@ fn upscaler_of(taken: u64) -> u32 {
 
 /// The upscaler asked for, as it can answer: the default is DLSS where it
 /// is ready, else FSR where it is, else the title's own; one asked that is
-/// not ready leaves the title's own ([`status`] says why). CGBJ C3NORT fg
+/// not ready leaves the title's own ([`status`] says why). C3NORT fg
 /// (docs/topics/core3-additions.md "Frame generation waits for steady
 /// frames"): while frame generation is asked for
 /// (`crate::dlssfg::needs_upscaler`), the title's own is answered by the
@@ -204,7 +207,7 @@ fn upscaler_for(asked: u32, ready: impl Fn(u32) -> bool, generating: bool) -> u3
     let chosen = match asked {
         DEFAULT => default(),
         u if ready(u) => u,
-        // CGBJ C3RR: DLSS alone is the nearest to it.
+        // C3RR: DLSS alone is the nearest to it.
         DLSS_RR if ready(DLSS) => DLSS,
         _ => OWN,
     };
@@ -221,13 +224,13 @@ fn asked_for() -> u64 {
     packed(scale, upscaler) | if raw { RAW } else { 0 }
 }
 
-/// CGBJ C3RAW: the title was last told of Ray Reconstruction with raw reflections.
+/// C3RAW: the title was last told of Ray Reconstruction with raw reflections.
 pub(crate) fn raw_taken() -> bool {
     let taken = TAKEN.load(Relaxed);
     taken != NOT_TAKEN && taken & RAW != 0
 }
 
-/// CGBJ C3RAW: the jitter is handed on negated (`LARP_DLSS_JITTER=negate`).
+/// C3RAW: the jitter is handed on negated (`LARP_DLSS_JITTER=negate`).
 pub(crate) fn jitter_negated() -> bool {
     NGX.get().is_some_and(|ngx| ngx.negate_jitter)
 }
@@ -283,6 +286,17 @@ pub fn not_used(why: &str) {
     let _ = NOT_USED.set(why.to_owned());
 }
 
+/// C3LIGHT: the layer can have the title reset its frame ([`ask_reset`]).
+pub fn can_reset() -> bool {
+    RESET_REQUEST.load(Relaxed) != 0 && RENDER_THREAD.load(Relaxed)
+}
+
+/// C3LIGHT: has the title reset its frame once, for an option it reads only then
+/// (`larp_game::settings::READ_AT_RESET`); nothing where it cannot ([`can_reset`]). From any thread.
+pub fn ask_reset() {
+    RESET_ASKED.store(can_reset(), Relaxed);
+}
+
 /// What is asked for is taken while the title runs.
 pub fn live() -> bool {
     NOT_USED.get().is_none() && RESET_REQUEST.load(Relaxed) != 0 && RENDER_THREAD.load(Relaxed)
@@ -309,12 +323,12 @@ pub fn status() -> String {
         }
         taken => match upscaler_of(if taken == NOT_TAKEN { asked_for() } else { taken }) {
             DLSS => said.push("DLSS answers.".to_owned()),
-            DLSS_RR => said.push(crate::rr::status()), // CGBJ C3RR
+            DLSS_RR => said.push(crate::rr::status()), // C3RR
             FSR => said.push(crate::fsr::version().map_or("FSR answers.".to_owned(), |v| format!("FSR {v} answers."))),
             _ => {}
         },
     }
-    // CGBJ C3NORT fg: answering where the settings have the title's own.
+    // C3NORT fg: answering where the settings have the title's own.
     if upscaler() != OWN && settings_upscaler() == OWN {
         said.push(
             "For frame generation while it is on: the title's own upscaler gives it no depth or motion vectors."
@@ -324,7 +338,13 @@ pub fn status() -> String {
     let [width, height, out_width, out_height] = told();
     let scale = f64::from(f32::from_bits(TAKEN.load(Relaxed) as u32));
     if out_width > 0 && on() && (width, height) != size_at(scale, out_width, out_height) {
-        said.push(format!("The title renders at most {MOST_SIDE} pixels a side: {width}x{height}."));
+        // C3DLAA: NVIDIA's DLAA is the output's own size.
+        let not = if scale >= 1.0 && upscaler() != FSR && perf_quality(width as f32 / out_width as f32) != 5 {
+            format!(" That is upscaled, not DLAA: for DLAA take a display resolution of at most {MOST_SIDE} pixels a side.")
+        } else {
+            String::new()
+        };
+        said.push(format!("The title renders at most {MOST_SIDE} pixels a side: {width}x{height}.{not}"));
     }
     said.join(" ")
 }
@@ -341,7 +361,7 @@ fn taken() -> u64 {
     let asked = asked_for();
     match TAKEN.compare_exchange(NOT_TAKEN, asked, Relaxed, Relaxed) {
         Ok(_) => {
-            crate::rrraw::taken(asked & RAW != 0); // CGBJ C3RAW
+            crate::rrraw::taken(asked & RAW != 0); // C3RAW
             asked
         }
         Err(taken) => taken,
@@ -355,7 +375,7 @@ fn taken() -> u64 {
 /// taken it.
 pub fn render_frame_begins() {
     let request = RESET_REQUEST.load(Relaxed);
-    if request != 0 && reset_wanted(TAKEN.load(Relaxed), asked_for()) {
+    if request != 0 && (reset_wanted(TAKEN.load(Relaxed), asked_for()) || RESET_ASKED.load(Relaxed)) {
         // SAFETY: the title's global in its mapped image, a byte its own
         // code sets to 1 (`frame_reset_request`) and reads on its update
         // and render threads.
@@ -379,13 +399,23 @@ pub(crate) fn on() -> bool {
     upscaler() != OWN
 }
 
-/// CGBJ C3RR: Ray Reconstruction is taken, or asked before the title was told anything: the
+/// C3RR: Ray Reconstruction is taken, or asked before the title was told anything: the
 /// targets its guides are read from get memory of their own (`crate::poolheap`).
 pub(crate) fn reconstructs() -> bool {
     upscaler() == DLSS_RR
 }
 
-/// CGBJ C3RR: the render size the title was last told.
+/// C3LIGHT: DLSS answers, or Ray Reconstruction with its newest model: a net is cut by waves (`crate::farcut`). The models D and E show
+/// the waves as dark bands that move (c3light37).
+pub(crate) fn evens() -> bool {
+    match upscaler() {
+        DLSS => true,
+        DLSS_RR => crate::rr::newest_model(),
+        _ => false,
+    }
+}
+
+/// C3RR: the render size the title was last told.
 pub(crate) fn render_told() -> [u32; 2] {
     let [width, height, ..] = told();
     [width as u32, height as u32]
@@ -395,16 +425,19 @@ pub(crate) fn render_told() -> [u32; 2] {
 /// first thing it makes again: what is asked is taken from here on.
 pub fn resetting() {
     crate::slotfree::frame_reset();
-    crate::windowwatch::frame_reset(); // CGBJ C3OPEN
+    crate::windowwatch::frame_reset(); // C3OPEN
+    if RESET_ASKED.swap(false, Relaxed) {
+        tracing::info!("settings: the title resets its frame for an option it reads only then"); // C3LIGHT
+    }
     let asked = asked_for();
     let was = TAKEN.swap(asked, Relaxed);
-    crate::rr::forget(); // CGBJ C3RR
-    crate::rrraw::taken(asked & RAW != 0); // CGBJ C3RAW
+    crate::rr::forget(); // C3RR
+    crate::rrraw::taken(asked & RAW != 0); // C3RAW
     if was != asked {
         tracing::info!(
             upscaler = name(upscaler_of(asked)),
             scale = f32::from_bits(asked as u32),
-            // CGBJ C3NORT fg: the layer's upscaler where the settings have the title's own.
+            // C3NORT fg: the layer's upscaler where the settings have the title's own.
             for_frame_generation = upscaler_of(asked) != settings_upscaler(),
             raw_reflections = asked & RAW != 0,
             "upscaler: the settings' choice taken at the title's frame reset"
@@ -431,7 +464,46 @@ pub(crate) fn in_use() -> String {
     }
 }
 
-/// CGBJ C3NORT fg: [`in_use`] for a log line from any present, without
+/// C3MENU3: [`in_use`] for the F3 stats: "DLSS Quality · from 2560 × 1440". It asks nothing of the title's answer.
+pub(crate) fn for_stats() -> String {
+    let u = upscaler();
+    let [render, height, output, _] = told();
+    if u == OWN || output == 0 {
+        return if u == OWN { "the title's own upscaler".to_owned() } else { family(u).to_owned() };
+    }
+    let mode = match perf_quality(render as f32 / output as f32) {
+        5 if u == FSR => "Native AA",
+        quality => mode_name(quality),
+    };
+    stats_text(family(u), mode, [render, height, output])
+}
+
+/// C3DLAA: "DLAA" by itself; every other mode behind whose upscaler it is.
+fn stats_text(family: &str, mode: &str, [render, height, output]: [i32; 3]) -> String {
+    let from = if render == output { String::new() } else { format!(" · from {render} × {height}") };
+    if mode == mode_name(5) { format!("{mode}{from}") } else { format!("{family} {mode}{from}") }
+}
+
+/// C3DLAA: what the settings menu calls a render at the output's own size: NVIDIA's DLAA, FSR's Native AA, or neither
+/// with the title's own upscaler.
+pub fn native_name() -> &'static str {
+    native_name_of(asked_upscaler())
+}
+
+fn native_name_of(upscaler: u32) -> &'static str {
+    match upscaler {
+        DLSS | DLSS_RR => "native (DLAA)",
+        FSR => "native (FSR Native AA)",
+        _ => "native",
+    }
+}
+
+/// Whose upscaler it is (Ray Reconstruction is DLSS's).
+fn family(upscaler: u32) -> &'static str {
+    if upscaler == FSR { "FSR" } else { "DLSS" }
+}
+
+/// C3NORT fg: [`in_use`] for a log line from any present, without
 /// fixing what the title is answered with before its first question
 /// ([`taken`] would): then the upscaler asked for, so marked.
 pub(crate) fn in_use_said() -> String {
@@ -503,7 +575,7 @@ const DLSS_DEPTH_INVERTED: i32 = 1 << 3;
 const DLSS_AUTO_EXPOSURE: i32 = 1 << 6;
 /// Each mode's model (`NVSDK_NGX_DLSS_Hint_Render_Preset_*`), named here so
 /// that a driver's update does not change it: M, but L for Ultra
-/// Performance. NVIDIA's default for DLAA, Quality and Balanced is K. CGBJ
+/// Performance. NVIDIA's default for DLAA, Quality and Balanced is K.
 /// C3BV: K smears the road's grain into blotches while the camera moves, at
 /// the output's own size too; M keeps it, and L does no better at the same
 /// cost (runs c3dlss1 to c3dlss3;
@@ -652,7 +724,7 @@ impl Map {
         unsafe { f(self.params, name.as_ptr().cast(), value) };
     }
 
-    /// CGBJ C3RR: a pointer to values NGX reads as the feature is evaluated (it keeps the address
+    /// C3RR: a pointer to values NGX reads as the feature is evaluated (it keeps the address
     /// alone: what is there must live as long as the map).
     pub(crate) fn set_pointer(&self, name: &std::ffi::CStr, value: *mut c_void) {
         // SAFETY: as `set_u32`.
@@ -694,7 +766,7 @@ pub(crate) struct Ngx {
     /// One model for every mode (`LARP_DLSS_PRESET`); none: [`PRESETS`].
     preset: Option<u32>,
     negate_jitter: bool,
-    /// CGBJ C3RR: Ray Reconstruction is there.
+    /// C3RR: Ray Reconstruction is there.
     pub(crate) rr: bool,
 }
 
@@ -705,7 +777,7 @@ unsafe impl Sync for Ngx {}
 
 static NGX: OnceLock<Ngx> = OnceLock::new();
 
-/// CGBJ C3DLSS5: the core's functions, for DLSS 5 (`crate::dlss5`).
+/// C3DLSS5: the core's functions, for DLSS 5 (`crate::dlss5`).
 pub(crate) fn ngx() -> Option<&'static Ngx> {
     NGX.get()
 }
@@ -834,7 +906,7 @@ fn preset() -> Option<u32> {
     })
 }
 
-/// CGBJ C3BV, for a run that compares: `LARP_DLSS_TURNS=<scale>:<model>,...`, a render size (a part of the output's)
+/// C3BV, for a run that compares: `LARP_DLSS_TURNS=<scale>:<model>,...`, a render size (a part of the output's)
 /// and a model for each bench pass in turn (`docs/topics/lmb-ports.md` "The render's size").
 fn turns_of(text: &str) -> Vec<(f64, u32)> {
     text.split([',', ';'])
@@ -855,7 +927,7 @@ static TURN_MODEL: AtomicU32 = AtomicU32::new(0);
 /// A segment of bench pass `pass` (from 1) begins (`crate::benchrun`): the pass's size and model are asked for at its
 /// first mark, its travel.
 pub(crate) fn bench_pass(pass: u32) {
-    crate::rr::bench_pass(pass); // CGBJ C3RR
+    crate::rr::bench_pass(pass); // C3RR
     static TURNS: OnceLock<Vec<(f64, u32)>> = OnceLock::new();
     static PASS: AtomicU32 = AtomicU32::new(0);
     let turns = TURNS.get_or_init(|| {
@@ -876,9 +948,10 @@ pub(crate) fn bench_pass(pass: u32) {
     tracing::info!("DLSS: bench pass {pass}: scale {scale} model {}", preset_name(model));
 }
 
-/// The model asked for every mode now: the bench pass's, else [`preset`]'s.
+/// The model asked for every mode now: the trial's (`srmodel`), the bench pass's, else [`preset`]'s.
 fn asked_model(ngx: &Ngx) -> Option<u32> {
-    Some(TURN_MODEL.load(Relaxed)).filter(|&model| model != 0).or(ngx.preset)
+    let trial = crate::trial::value(crate::trial::Name::SrModel).map(|v| v as u32).filter(|model| (1..=15).contains(model));
+    trial.or(Some(TURN_MODEL.load(Relaxed)).filter(|&model| model != 0)).or(ngx.preset)
 }
 
 /// The preset of a feature of perf-quality `quality` ([`perf_quality`]).
@@ -934,7 +1007,7 @@ pub fn prepare() -> Result<String, String> {
     // The model's folder, searched after the program's own.
     let model = std::env::var("LARP_DLSS_PATH").ok().filter(|p| !p.trim().is_empty());
     // Kept for the run: NGX may look in the folder after init returns.
-    // CGBJ C3DLSS5: and DLSS 5's runtime folder (`LARP_DLSS5_PATH`).
+    // C3DLSS5: and DLSS 5's runtime folder (`LARP_DLSS5_PATH`).
     let paths: &'static [*const u16] = Box::leak(
         model
             .iter()
@@ -983,9 +1056,9 @@ pub fn prepare() -> Result<String, String> {
     let available = map.get_i32(c"SuperSampling.Available");
     let old_driver = map.get_i32(c"SuperSampling.NeedsUpdatedDriver");
     let init_result = map.get_i32(c"SuperSampling.FeatureInitResult");
-    // CGBJ C3DLSS5: what the same map says of DLSS 5.
+    // C3DLSS5: what the same map says of DLSS 5.
     crate::dlss5::capabilities(&map, get_capability, destroy);
-    // CGBJ C3RR: and of Ray Reconstruction.
+    // C3RR: and of Ray Reconstruction.
     let rr = crate::rr::capability(&map, model.as_deref());
     // SAFETY: a map from `get_capability`, which the caller destroys.
     unsafe { destroy(caps) };
@@ -1080,7 +1153,7 @@ struct Context {
     refused: Mutex<Option<([u32; 2], [u32; 2], bool)>>,
     /// Made for FSR: the runtime's side ([`crate::fsr`]); none, for DLSS.
     fsr: Option<crate::fsr::Context>,
-    /// CGBJ C3RR: made for DLSS with Ray Reconstruction: its side ([`crate::rr`]). `feature` is then
+    /// C3RR: made for DLSS with Ray Reconstruction: its side ([`crate::rr`]). `feature` is then
     /// Super Resolution's, for the dispatches it leaves.
     rr: Option<crate::rr::Context>,
 }
@@ -1184,7 +1257,7 @@ fn read<T: Copy>(desc: *const u8, offset: usize) -> T {
 /// A context is written whatever the runtime answered: the title does not
 /// test the result (`gctx_ffx_fsr_create_context_q`).
 pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8, _alloc: *const c_void) -> u32 {
-    let _api = api!("dlss::create_context"); // CGBJ C3MAP
+    let _api = api!("dlss::create_context"); // C3MAP
     let _zone = larp_tracy::zone!("upscaler: create context");
     if context.is_null() || desc.is_null() {
         return FFX_PARAMETER;
@@ -1223,7 +1296,7 @@ pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8
         max_upscale = format_args!("{}x{}", ctx.max_upscale[0], ctx.max_upscale[1]),
         "upscaler: the title made its FidelityFX context"
     );
-    // CGBJ C3OPEN: XeSS frame generation's swap chain is made for these, behind the loading picture.
+    // C3OPEN: XeSS frame generation's swap chain is made for these, behind the loading picture.
     crate::dlssfg::inputs_named(
         ctx.flags & FFX_DEPTH_INVERTED != 0,
         ctx.flags & FFX_MV_JITTERED != 0,
@@ -1236,7 +1309,7 @@ pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8
 
 /// `ffxDestroyContext(context, allocator)`.
 pub extern "system" fn destroy_context(context: *mut *mut c_void, _alloc: *const c_void) -> u32 {
-    let _api = api!("dlss::destroy_context"); // CGBJ C3MAP
+    let _api = api!("dlss::destroy_context"); // C3MAP
     if context.is_null() {
         return FFX_PARAMETER;
     }
@@ -1268,7 +1341,7 @@ fn halton(index: i32, base: i32) -> f32 {
 /// `ffxQuery(context, description)`: on an FSR context the runtime's
 /// answer ([`crate::fsr::query`]), else answered here.
 pub extern "system" fn query(context: *mut *mut c_void, desc: *mut u8) -> u32 {
-    let _api = api!("dlss::query"); // CGBJ C3MAP
+    let _api = api!("dlss::query"); // C3MAP
     if desc.is_null() {
         return FFX_PARAMETER;
     }
@@ -1302,7 +1375,7 @@ pub extern "system" fn query(context: *mut *mut c_void, desc: *mut u8) -> u32 {
             }
             // As FSR: 8 times the ratio of pixel areas.
             let count = (8.0f32 * (display as f32 / render as f32).powf(2.0)) as i32;
-            // CGBJ C3RR: more under Ray Reconstruction.
+            // C3RR: more under Ray Reconstruction.
             let count = if reconstructs() { count.max(crate::rr::LEAST_PHASES) } else { count };
             // SAFETY: the title's out pointer.
             unsafe { out.write(count) };
@@ -1316,7 +1389,7 @@ pub extern "system" fn query(context: *mut *mut c_void, desc: *mut u8) -> u32 {
             if count <= 0 || x.is_null() || y.is_null() {
                 return FFX_PARAMETER;
             }
-            let i = index.rem_euclid(count) + 1;
+            let i = crate::jitter::taken(index, count) + 1; // C3LIGHT
             // SAFETY: the title's out pointers.
             unsafe {
                 x.write(halton(i, 2) - 0.5);
@@ -1639,7 +1712,7 @@ fn super_resolution(
 /// dispatch ([`crate::fsr::dispatch`]), else DLSS evaluated where the
 /// title's list stands.
 pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u32 {
-    let _api = api!("dlss::dispatch"); // CGBJ C3MAP
+    let _api = api!("dlss::dispatch"); // C3MAP
     let _zone = larp_tracy::zone!("upscaler: evaluate");
     if context.is_null() || desc.is_null() {
         return FFX_PARAMETER;
@@ -1744,7 +1817,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
         }
         let depth = depth_texture.as_raw();
         let mut frame = Frame { color, depth, vectors, exposure, out, jitter, scale, render, pre_exposure, frame_ms, reset };
-        // CGBJ C3RR: Ray Reconstruction's, or Super Resolution's where it does not run.
+        // C3RR: Ray Reconstruction's, or Super Resolution's where it does not run.
         let reconstructed = ctx.rr.as_ref().is_some_and(|rr| {
             let asked = crate::rr::Asked {
                 frame: &frame,
@@ -1772,7 +1845,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             EVALUATED.fetch_add(1, Relaxed);
             RESETS.fetch_add(u64::from(reset), Relaxed);
             code = FFX_OK;
-            // CGBJ C3DLSS5: DLSS 5, behind the title's tone mapping, takes these.
+            // C3DLSS5: DLSS 5, behind the title's tone mapping, takes these.
             crate::dlss5::given(
                 list,
                 &crate::dlss5::Taken {
@@ -1871,8 +1944,23 @@ pub(crate) fn report(frames: f64) {
 }
 
 #[cfg(test)]
+mod tensorbench; // C3DLAA
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// C3DLAA: a render at the output's size is named after the upscaler that has it, and F3 says DLAA plainly.
+    #[test]
+    fn a_native_render_is_called_by_its_name() {
+        assert_eq!([DLSS, DLSS_RR, FSR, OWN].map(native_name_of), ["native (DLAA)", "native (DLAA)", "native (FSR Native AA)", "native"]);
+        let mode = |render: i32, output: i32| mode_name(perf_quality(render as f32 / output as f32));
+        assert_eq!(stats_text("DLSS", mode(3440, 3440), [3440, 1440, 3440]), "DLAA");
+        assert_eq!(stats_text("DLSS", mode(2288, 3440), [2288, 960, 3440]), "DLSS Quality · from 2288 × 960");
+        // (4296x1800 is past the title's 4096 pixels a side: upscaled.)
+        assert_eq!(stats_text("DLSS", mode(4096, 4296), [4096, 1712, 4296]), "DLSS Quality · from 4096 × 1712");
+        assert_eq!(stats_text("FSR", "Native AA", [3440, 1440, 3440]), "FSR Native AA");
+    }
 
     /// The render's size where none is asked for goes by the card's memory (this PC's card is asked for it too).
     #[test]
@@ -1887,7 +1975,7 @@ mod tests {
         assert_eq!(default_scale(), scale_on(card, asked_upscaler()));
     }
 
-    /// CGBJ C3BV: what names no size or no model is left out.
+    /// C3BV: what names no size or no model is left out.
     #[test]
     fn bench_passes_take_a_size_and_a_model_in_turn() {
         assert_eq!(turns_of("1:K, 0.667:l;0.5:M"), [(1.0, 11), (0.667, 12), (0.5, 13)]);
@@ -1916,7 +2004,7 @@ mod tests {
         }
     }
 
-    /// CGBJ C3NORT fg: frame generation asked for with the title's own upscaler brings the layer's
+    /// C3NORT fg: frame generation asked for with the title's own upscaler brings the layer's
     /// default (its inputs come from the layer's answer); an upscaler asked by name stays, and
     /// nothing changes without frame generation or with neither ready.
     #[test]
@@ -1935,7 +2023,7 @@ mod tests {
         assert_eq!(upscaler_for(DEFAULT, neither, true), OWN);
     }
 
-    /// CGBJ C3RR: Ray Reconstruction is only what is asked by name; where it is not there, DLSS
+    /// C3RR: Ray Reconstruction is only what is asked by name; where it is not there, DLSS
     /// answers, and with neither the title's own (or, for frame generation, FSR).
     #[test]
     fn ray_reconstruction_falls_back_to_dlss() {
@@ -1949,7 +2037,7 @@ mod tests {
         assert_eq!(upscaler_for(DLSS_RR, amd, true), FSR);
     }
 
-    /// CGBJ C3NORT fg: with the settings at the title's own, frame generation switched on asks
+    /// C3NORT fg: with the settings at the title's own, frame generation switched on asks
     /// the title's frame reset, which takes DLSS at the scale asked; switched off it asks it
     /// again, which gives the title its own back (the settings' choice), at the same scale.
     /// Nothing is asked before the title's first question.

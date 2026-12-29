@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT: the cut `join`: when the title's main thread enters a
+//! C3DROPIT: the cut `join`: when the title's main thread enters a
 //! task-graph join whose graph is not done, sleeping job workers are woken
 //! for the work queued. From DropItLikeItsHot's `LARP_JOIN_WAKE=1`
 //! (github.com/RicerBoy/DropItLikeItsHot, `crates/larp-hle/src/joinwake.rs`),

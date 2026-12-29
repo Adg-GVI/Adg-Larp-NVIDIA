@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT: a title buffer's copy made before its first use (cut
+//! C3DROPIT: a title buffer's copy made before its first use (cut
 //! `ahead`): what `crate::bufahead`'s worker makes, and how [`lookup`] takes
 //! it up.
 //!

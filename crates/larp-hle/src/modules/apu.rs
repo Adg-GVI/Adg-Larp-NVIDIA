@@ -22,7 +22,7 @@ use super::xasync::E_INVALIDARG;
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleModule, hle_export};
 
-mod repeat; // CGBJ C3BV
+mod repeat; // C3BV
 
 use repeat::{Stream, Way};
 
@@ -160,7 +160,7 @@ pub extern "system" fn XApuConnect(
         return E_INVALIDARG;
     }
     dropit_cpu::start(); // C3DROPIT
-    bv_cpu::start(); // CGBJ C3BV
+    bv_cpu::start(); // C3BV
     // SAFETY: checked non-null.
     let input = unsafe { &*input };
     if !(1..=500).contains(&input.streams)
@@ -313,7 +313,7 @@ pub extern "system" fn XApuEnqueueCommand(
                     let pcm = if pooled { &mut state.scratch } else { &mut own };
                     dropit_cpu::add(Count::Opus, 1);
                     let since = dropit_cpu::clock();
-                    // CGBJ C3BV: the same samples whichever way.
+                    // C3BV: the same samples whichever way.
                     let way = Way::now();
                     // (What answers left to decode is the cut's, also once it is off.)
                     let new = way == Way::Kept || d.owes();
@@ -467,7 +467,7 @@ mod tests {
 
     /// Packets decoded into one room kept for all, mono and stereo in turn and
     /// a damaged one among them, give the results and samples of a room each;
-    /// and so they do when their samples are kept (CGBJ C3BV), the first time
+    /// and so they do when their samples are kept (C3BV), the first time
     /// and when they come again.
     #[test]
     fn a_room_kept_gives_the_same_samples() {

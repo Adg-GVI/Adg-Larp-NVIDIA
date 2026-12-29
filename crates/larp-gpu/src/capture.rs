@@ -21,10 +21,22 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 
 /// The folder frames go to, if capturing.
 pub(crate) fn folder() -> Option<&'static PathBuf> {
+    #[cfg(feature = "monitors")] // C3LIVE
+    if let Some(folder) = NAMED.get() {
+        return Some(folder);
+    }
     static FOLDER: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     FOLDER
         .get_or_init(|| std::env::var_os("LARP_CAPTURE").map(PathBuf::from))
         .as_ref()
+}
+
+/// C3LIVE: the folder a dev build was told while it runs (`crate::ask::dump`): the first one, for the whole run.
+#[cfg(feature = "monitors")]
+static NAMED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+#[cfg(feature = "monitors")]
+pub(crate) fn folder_now(folder: PathBuf) {
+    let _ = NAMED.set(folder);
 }
 
 /// The frame asked for on demand ([`listed`]), `u64::MAX` for none.
@@ -96,16 +108,18 @@ fn armed(window: u64) -> bool {
 /// between two presents, 93 were recorded before the first), so one
 /// stretch holds from a tenth of a frame's operations to nearly all. The
 /// stretch in hand is not taken: part of it is over.
-pub fn key() {
+/// Its number; 0: there is no folder.
+pub fn key() -> u64 {
     if folder().is_none() {
         tracing::warn!("capture key: no capture folder (LARP_CAPTURE=<an existing folder>; Run.ps1 -Extra); nothing captured");
-        return;
+        return 0;
     }
     let frame = crate::queue::presented() + 3;
     NOW.store(frame, std::sync::atomic::Ordering::Relaxed);
     // At info: without diagnostics the log stops at info (`larp_core`'s
     // logging), and this line says which frame's files to look for.
     tracing::info!(frame, "capture key: this frame is captured with its targets");
+    frame
 }
 
 /// The capture that what is recorded now belongs to, `window` being the
@@ -1106,7 +1120,7 @@ pub(crate) fn probe_cells(list: &ID3D12GraphicsCommandList, texture: &ID3D12Reso
     };
     const RENDER_TARGET: u32 = 0x4;
     // The target is bound, so in the render target layout.
-    let [read, back] = crate::barriers::read_first(texture, RENDER_TARGET, false)?;
+    let [read, back] = crate::barriers::read_first(texture, 0, RENDER_TARGET, false)?;
     // SAFETY: an open list; locations naming live resources.
     unsafe {
         crate::barriers::record_textures(list, &[read]);

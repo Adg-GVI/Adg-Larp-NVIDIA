@@ -22,8 +22,10 @@
 //   fields, owner match and stride) and a heap slot past
 // the title's area, which is not traced.
 // The walk's scratch registers that reach code after X keep their root-skip values (at the walk).
-// CGBJ C3LAMP: the atlas's byte is written and read through lamp_atlas.hlsli (the visibility above, the history below and
+// C3LAMP: the atlas's byte is written and read through lamp_atlas.hlsli (the visibility above, the history below and
 // inverted), as every program of the path does; docs/topics/lamp-shadows.md "The atlas's byte".
+// C3LIGHT: the tile's place in the atlas, which one lane finds, reaches the others as a wave's value, not through
+// group-shared memory with nothing to order its write and their reads; docs/topics/lamp-shadows.md "The lanes of one wave".
 static uint _4179;
 static bool _18858;
 
@@ -49,6 +51,7 @@ struct SPIRV_Cross_Input
 groupshared uint _79[640];
 
 #include "lamp_atlas.hlsli"
+#include "hair_receiver.hlsli" // C3LIGHT
 #include "trace_shadow_rays.hlsli"
 
 uint spvPackHalf2x16(float2 value)
@@ -2380,7 +2383,7 @@ void comp_main()
                                     _2820 = _2018 ? 1022739087u : 1036831949u;
                                 }
                                 precise float _2821 = (-0.0f) - _2194;
-                                float _2822 = asfloat(_2820);
+                                float _2822 = hair_through(asfloat(_2820), _702);
                                 precise float _2823 = _2821 * _2822;
                                 precise float _2824 = _2823 + _924;
                                 precise float _2826 = (-0.0f) - _2200;
@@ -2894,10 +2897,10 @@ void comp_main()
                         _rpH.zero_term = float3(asfloat(_2836), asfloat(_2837), asfloat(_2838));
                         // The structure in the view-heap slot of light record +0x60 bits 0-23 (0x1CE8); title slot i is host
                         // slot i. Departure: a slot past the title's area (606782, where the
-                        // translation clamps view slots) is not traced: the ray misses.
+                        // translation clamps view slots), or one that shows no structure, is not traced: the ray misses.
                         uint _rsH = asuint(asfloat(heap_srv_raw(_1907).Load<uint>(shifted(_1907, (min((_215 + 96u), 2147483584u) >> 2u) * 4 + 0)))) & 16777215u;
                         ShadowRaysHit _rhH = shadow_rays_miss(asfloat(_2899));
-                        if (_rsH < 606782u)
+                        if (shows_structure(_rsH)) // C3LIGHT
                         {
                             RaytracingAccelerationStructure _rsS = ResourceDescriptorHeap[_rsH];
                             _rhH = shadow_rays_trace(_rsS, float3(asfloat(_2836), asfloat(_2837), asfloat(_2838)), _2878, float3(_2725, _2727, _2729), asfloat(_2899), _rpH, _74);
@@ -4297,6 +4300,7 @@ void comp_main()
         float _17607 = min(_17606, 0.0f);
         uint _17616 = uint(((_17605 & 2147483647u) > 2139095040u) ? min(_17607, 64.0f) : max(_17607, min(max(_17606, 0.0f), 64.0f)));
         heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_108 + 512u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 999999u))[uint2(_270, _271)] = asfloat(_17616).xxxx;
+        uint lamp_place = 0u;
         if (0u == ((_106 << 2u) + _103))
         {
             uint _17633 = min((((_108 + 384u) >> 5u) << 2u), 2147483584u);
@@ -4434,7 +4438,7 @@ void comp_main()
             bool _17858 = 4294967295u != _17819;
             uint _17859 = 256u + _17819;
             uint _17861 = _17858 ? _17859 : _17485;
-            _79[512u] = _17861;
+            lamp_place = _17861;
             heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_108 + 640u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 999999u))[uint2(_270, _271)] = asfloat(_17861).xxxx;
             heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_108 + 544u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 999999u))[uint2(_270, _271)] = asfloat(_17858 ? _17859 : _17483).xxxx;
             heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_108 + 480u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 999999u))[uint2(_270, _271)] = asfloat(_240).xxxx;
@@ -4445,8 +4449,9 @@ void comp_main()
         uint _17887 = min((((_108 + 608u) >> 5u) << 2u), 2147483584u);
         precise float _17888 = 0.5f + float(_17483);
         uint _17890 = uint(_17888);
-        uint _17895 = 4294967040u + _79[512u];
-        bool _17901 = (255u < _79[512u]) ? (!(_826 > _17895)) : true;
+        lamp_place = WaveActiveMax(lamp_place); // C3LIGHT
+        uint _17895 = 4294967040u + lamp_place;
+        bool _17901 = (255u < lamp_place) ? (!(_826 > _17895)) : true;
         if (!_17901)
         {
             uint4 _17911 = asuint(table_cbv(asuint(asfloat(_54.Load<uint>((_119 >> 2u) * 4 + 0))), 5u));

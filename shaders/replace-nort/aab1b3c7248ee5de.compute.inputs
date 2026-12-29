@@ -1,4 +1,4 @@
-# CS_Alpha_Schedule without ray tracing (CGBJ C3NORT, docs/topics/ray-tracing-off.md "Indoors"): the translation's code;
+# CS_Alpha_Schedule without ray tracing (C3NORT, docs/topics/ray-tracing-off.md "Indoors"): the translation's code;
 # its tables' entries as the translation reads them.
 views as the translation
 # The scene's device depth behind a cell (the sky's 0: a cell before the sky is not sent, blocks58), as

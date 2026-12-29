@@ -35,7 +35,7 @@ use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleModule, hle_export};
 
 mod real;
-mod wide; // CGBJ C3BV
+mod wide; // C3BV
 
 const E_POINTER: HRESULT = 0x8000_4003_u32 as i32;
 const E_OUTOFMEMORY: HRESULT = 0x8007_000E_u32 as i32;
@@ -162,7 +162,7 @@ pub mod conv {
         acc: Vec<C>,
         /// `acc` interleaved, for [`Convolver::process_fast`].
         flat: Vec<f32>,
-        /// CGBJ C3BV (`reverb`): `process_fast` by `wide.rs`'s ways: the same
+        /// C3BV (`reverb`): `process_fast` by `wide.rs`'s ways: the same
         /// bits. May change from block to block.
         pub wide: bool,
     }
@@ -307,7 +307,7 @@ pub extern "system" fn XDspConnectWithMaximumStreamLimit(
         "audio DSP: connected"
     );
     dropit_cpu::start(); // C3DROPIT
-    bv_cpu::start(); // CGBJ C3BV
+    bv_cpu::start(); // C3BV
     let dsp = Box::new(Dsp {
         max_streams,
         active: Mutex::new(0),
@@ -441,7 +441,7 @@ pub extern "system" fn XDspSubmitCommand(
             // is time critical and may wait for no thread of ours.
             let fast = dropit_cpu::audio();
             dropit_cpu::add(Count::Reverb, 1);
-            c.wide = bv_cpu::reverb(); // CGBJ C3BV: the same bits.
+            c.wide = bv_cpu::reverb(); // C3BV: the same bits.
             let since = dropit_cpu::clock();
             let began = bv_cpu::clock();
             c.process(input, command.gains, output, fast);

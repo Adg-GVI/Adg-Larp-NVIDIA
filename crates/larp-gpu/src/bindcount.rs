@@ -1,7 +1,7 @@
-// CGBJ C3DROPIT. SPDX-License-Identifier: GPL-3.0-or-later
+// C3DROPIT. SPDX-License-Identifier: GPL-3.0-or-later
 //! What the cuts `bind` and `locks` did (`crate::sixty::CUT_BIND`,
-//! `CUT_LOCKS`; docs/topics/dropit-ports.md "Binds and draw state (bind)"
-//! and "Lookups without a shared lock (locks)"): counts per thread, added to
+//! `CUT_LOCKS`; docs/topics/dropit-ports.md "What is in"
+//! (`bind`, `locks`)): counts per thread, added to
 //! the totals together, and the two lines every 5 s.
 //!
 //! A count costs an add to the thread's own memory. Every [`TOGETHER`]
@@ -64,6 +64,12 @@ pub(crate) enum N {
     SweptEntries,
     SweepNs,
     SweptWhole,
+    /// C4MESH: the title's mesh dispatches: those drawn as vertices (`crate::draw::meshverts`), direct and indirect;
+    /// those whose program stays a mesh program; and those left out, 0 in a sound run.
+    MeshDirect,
+    MeshIndirect,
+    MeshLeft,
+    MeshLost,
     /// The first of [`KINDS`] times two counts.
     States,
 }
@@ -192,7 +198,8 @@ impl Taken {
         format!(
             "c3dropit bind: on={} sent/skipped a frame: {} pipelines={:.0} told={:.0} note_skips={:.0} constants={:.0} \
              same={:.0} part={:.0} words_sent={:.0} words_of={:.0} refreshes={:.0} refresh_skips={:.0} held_free={:.0} \
-             held_locked={:.0} copy_hits={:.0} copy_misses={:.0} check={}",
+             held_locked={:.0} copy_hits={:.0} copy_misses={:.0} mesh_direct={:.0} mesh_indirect={:.0} mesh_left={:.0} \
+             mesh_lost={} check={}",
             u8::from(on),
             states.join(" "),
             f(N::Pipelines),
@@ -209,6 +216,10 @@ impl Taken {
             f(N::HeldLocked),
             f(N::CopiesKept),
             f(N::CopiesFound),
+            f(N::MeshDirect),
+            f(N::MeshIndirect),
+            f(N::MeshLeft),
+            self.n(N::MeshLost),
             self.bind_odd().unwrap_or("ok"),
         )
     }

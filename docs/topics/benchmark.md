@@ -1,7 +1,7 @@
 # The benchmark: the same flight every run, timed segment by segment
 
 A benchmark run flies a fixed path through chosen spots (the built-in module, the flight, what it holds
-and the marks: [benchmark-flight.md](benchmark-flight.md); code `mods/benchmark`), and the host times
+and the marks: [benchmark-flight.md](benchmark-flight.md); code `Addons/benchmark`), and the host times
 every present between its marks (`crates/larp-gpu/src/benchrun.rs`). Two runs of the same plan have the same
 inputs, so their segments can be compared one to one: frame times, hitches, memory, the card's
 time. Status (runs benchab3-6, 2026-12-04): the flight is the same every run (every segment as
@@ -21,7 +21,7 @@ Run-Bench or larp's F10 menu: "Core 3" below (no core 3 run yet).
   is off (the user, 2026-12-11) unless `-FG` leaves it to the settings. It builds the plan,
   builds larp (`probes\Build.ps1`, unless `-NoBuild`), and runs `probes\Run.ps1 -Bench` ("Core 3"
   below) with the switches
-  `VICTORY_BENCH=<plan>;VICTORY_BENCH_EXIT=1;VICTORY_AUTOSTART=1;VICTORY_BENCH_OUT=E:\CGBJ\Logs\bench-<t>`
+  `VICTORY_BENCH=<plan>;VICTORY_BENCH_EXIT=1;VICTORY_AUTOSTART=1;VICTORY_BENCH_OUT=Logs\bench-<t>`
   (plus `VICTORY_BENCH_CLOCK` / `VICTORY_BENCH_WEATHER` when given). The wait (a ceiling: the run
   ends itself): 300 s, then per stop the flight (settle 5, look 10, route up to 25, climb 12,
   circle 28, dash 10 s: 90 s at most) plus 30 s for the teleport and the landing's check, times
@@ -212,26 +212,26 @@ tools; its input and F10 page: [core3-additions.md](core3-additions.md) "Benchma
   (frames CSV) count its presents per title frame (2 at 2x). `front_pct` / `front`: our window
   was in front. Larp has no card timestamps or pacer: `gpu_ms`, `drops`, `card_*`, `step_*` are `-`.
 - **Run-Bench** builds with `probes\Build.ps1` (default
-  `E:\CGBJ\target`; `-NoBuild` skips) and runs `probes\Run.ps1 -Bench`:
+  `target`; `-NoBuild` skips) and runs `probes\Run.ps1 -Bench`:
   Play.ps1's runtime set-up, its own cache (`Work\cache-bench`, copied once from the play
   cache) and data (`Work\data-bench`, put back before each run from `Work\data-bench-base`),
   `VICTORY_NO_CRASH_DIALOG=1`, `VICTORY_WINDOW_FRONT=1`, the log `Logs\probe-<t>.log`. It
   refuses an exe path without the NVIDIA profile's setting (run `larp.exe nvprofile` once as
   administrator for it), stops a run that has no benchmark (`not available`), and waits 600 s more.
-- **From the game:** F10, page Benchmark: All, or the spots and phases picked and the passes (the
-  plan text the flight reads), *Deterministic world* (`clean`, benchmark-world.md), a small panel with the
-  run's, each spot's and each phase's frame rate and the CSV at the end. Any number of runs a session, one after another: each request has its own number
-  (`VICTORY_BENCH_RUN`), its own files and its own result; the flight waits for the next number after
-  each run, and larp clears `VICTORY_BENCH` at its end. With the mod menu linked too, a run asked for later in a session
+- **From the game:** F10, Addons, Benchmark (its switch: `addon_benchmark`): all of it, or the spots and phases
+  picked, the passes, *Empty world* (`clean`, benchmark-world.md), the hour and the weather; a small panel with
+  the run's, each spot's and each phase's frame rate and the CSV at the end. Any number of runs a session, one after another:
+  each request has its own number (`VICTORY_BENCH_RUN`), its own files and its own result; the flight waits for the next
+  number after each run, and larp clears `VICTORY_BENCH` at its end. With the mod menu linked too, a run asked for later in a session
   flies with its switches as they are (a run asked for at start restores none), so compare runs of one kind. No shots
   (Run-Bench `-Shots` takes them).
   - **Not before the game's first-time setup** (`larp-hle` `bench.rs` `setup_done`): the menu refuses until
     a story save (`SARC<slot>`) and the settings profile are on disk (`xgamesave::played`), or play has begun
     in this session (`bench: play has begun`). `VICTORY_BENCH` at launch is not checked.
-- **The performance panel (F3) shows through every benchmark**; the input is held, so F3 cannot hide it.
+- **The F3 stats show in full through every benchmark** ([ui.md](ui.md) "The stats"), then as before it; the input is held.
 - **On the picture** (`larp-gpu` `benchhud.rs`, from the start mark's plan and the segments): in flight a
   strip at the bottom (spot n/m, phase, frame rate, time left, the run's bar), during `travel` a card
-  naming the next spot, before it what the start waits for. `VICTORY_BENCH_HUD=0` (`-NoPanel`) shows none.
+  naming the next spot, before it what the start waits for. `VICTORY_BENCH_HUD=0` (`-NoPanel`) shows none, nor the stats.
 - **The end screen** (`benchend.rs`, 60 s): the settings flown with, the rate over the flight as a graph
   (the shares under 30, 30 to 60 and over 60 fps are its slices'), a row a spot (`bench: summary
   spot=<slug>`), each phase, the change against the last run as planned of the same world, spots, phases
@@ -296,5 +296,5 @@ Which program draws a picture fault, in one run of every build (`core2/turns.rs`
   (summary, files, exit). Tests `benchrun::tests`: marks from the flight's lines, the figures of
   known intervals, segments taking their presents and passing the check, a lost present failing
   it, the files.
-- Core 3: `mods/benchmark`, `larp-gpu/src/benchrun.rs`, `larp-hle/src/bench.rs` (each with
+- Core 3: `Addons/benchmark`, `larp-gpu/src/benchrun.rs`, `larp-hle/src/bench.rs` (each with
   its tests).

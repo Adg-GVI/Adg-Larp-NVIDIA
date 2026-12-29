@@ -1,4 +1,4 @@
-//! CGBJ C3DLSS5 (from the C3LESSONS audit): frame generation switches on
+//! C3DLSS5 (from the C3LESSONS audit): frame generation switches on
 //! only once the title's frames are steady, at the start and again after
 //! each of the layer's own switch-offs (`crate::dlssfg`).
 //!
@@ -15,12 +15,12 @@
 //! none while a host pipeline was being made or queued. Once open it stays
 //! open (a long frame later is Streamline's to handle, which resets its
 //! frame timer above 100 ms) until the layer switches frame generation off
-//! itself ([`close`]; none since CGBJ C3NORT errors76); then it waits for
+//! itself ([`close`]; none since C3NORT errors76); then it waits for
 //! steady frames again.
 //! `LARP_FG_SETTLE=0` leaves it open from the start. While it is shut and
 //! frame generation is asked for, [`say_held`] says every 10 s what the
 //! presents did to the stretch, and which upscaler answers (the inputs come
-//! from the layer's upscaler dispatch: CGBJ C3NORT fg).
+//! from the layer's upscaler dispatch: C3NORT fg).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -35,7 +35,7 @@ const GAP: Duration = Duration::from_millis(100);
 /// Presents frame generation was held off at (since the last report).
 pub(crate) static HELD: AtomicU64 = AtomicU64::new(0);
 
-/// CGBJ C3NORT fg: presents [`presented`] counted while the gate was shut, all of them and by
+/// C3NORT fg: presents [`presented`] counted while the gate was shut, all of them and by
 /// what they did to the steady stretch (no inputs: no upscaler dispatch of the layer's; pipelines
 /// being made or queued; over [`GAP`] after the one before; kept it), since the last
 /// [`say_held`]. The kinds add up to the presents.
@@ -100,7 +100,7 @@ impl Clock {
 
     /// The layer switched frame generation off at the present at `now`.
     ///
-    /// CGBJ C3NORT fg73: that present is the last one before the shut gate's next; while the gate
+    /// C3NORT fg73: that present is the last one before the shut gate's next; while the gate
     /// was open [`presented`] kept no time, so the first present after a switch-off measured its gap
     /// from the gate's opening, seconds before. Every held line after a switch-off of c3nort72play
     /// said `over_100_ms=1` (25 of 25, 18 of them `presents=1`), while Streamline's own frame timer
@@ -123,7 +123,7 @@ pub(crate) fn presented(inputs: bool) {
     if !gated() || OPEN.load(Relaxed) {
         return;
     }
-    SEEN.fetch_add(1, Relaxed); // CGBJ C3NORT fg
+    SEEN.fetch_add(1, Relaxed); // C3NORT fg
     let now = Instant::now();
     let [_, _, making, queued] = crate::pipeline::host_counts();
     let mut c = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -132,7 +132,7 @@ pub(crate) fn presented(inputs: bool) {
     if c.steady(now) {
         OPEN.store(true, Relaxed);
         SAID_ON.store(false, Relaxed);
-        // CGBJ C3NORT fg: the held line counts from the gate's next shutting ([`say_held`]).
+        // C3NORT fg: the held line counts from the gate's next shutting ([`say_held`]).
         SEEN.store(0, Relaxed);
         BY.iter().for_each(|n| n.store(0, Relaxed));
         tracing::info!(
@@ -150,7 +150,7 @@ pub(crate) fn open() -> bool {
 /// The layer switched frame generation off itself (`why`): it waits for
 /// steady frames again.
 ///
-/// CGBJ C3NORT errors76: no caller now. Its one, `dlssfg`'s switch-off after 90 presents of one
+/// C3NORT errors76: no caller now. Its one, `dlssfg`'s switch-off after 90 presents of one
 /// frame each, went: in c3nort74play DLSS-G showed one frame again after 12 of 19 such off/on tries.
 #[allow(dead_code)]
 pub(crate) fn close(why: &str) {
@@ -186,7 +186,7 @@ pub fn held_because() -> Option<&'static str> {
     (!open()).then(|| CLOCK.lock().unwrap_or_else(|e| e.into_inner()).broke)
 }
 
-/// CGBJ C3NORT fg (docs/topics/core3-additions.md "Frame generation waits for steady frames"):
+/// C3NORT fg (docs/topics/core3-additions.md "Frame generation waits for steady frames"):
 /// while frame generation is asked for and the gate is shut, every 10 s, the presents since the
 /// last line by what they did to the steady stretch (they add up to `presents`; the first line
 /// counts those since the start, or since the gate last shut) and the upscaler that answers the
@@ -220,7 +220,7 @@ pub(crate) static GATE: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 mod tests {
-    /// CGBJ C3NORT fg: every present counted while the gate is shut has one kind; they add up.
+    /// C3NORT fg: every present counted while the gate is shut has one kind; they add up.
     #[test]
     fn held_presents_add_up_by_kind() {
         let _one = super::GATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -235,7 +235,7 @@ mod tests {
         assert_eq!(super::SEEN.load(super::Relaxed), 4);
     }
 
-    /// CGBJ C3NORT fg73: the first present after a switch-off is judged by its gap from the
+    /// C3NORT fg73: the first present after a switch-off is judged by its gap from the
     /// switch-off's present, not from the gate's opening seconds before (c3nort72play: every held
     /// line after a switch-off said `over_100_ms=1`; Streamline's frame timer saw no such present).
     #[test]

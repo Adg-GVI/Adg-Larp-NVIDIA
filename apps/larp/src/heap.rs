@@ -1,4 +1,4 @@
-//! CGBJ C3LMB: mimalloc for our side's allocations, in place of the process heap, whose one lock every thread
+//! C3LMB: mimalloc for our side's allocations, in place of the process heap, whose one lock every thread
 //! shares (from larp-more-better v0.8.1). `LARP_HEAP=system` keeps the process heap, for a comparison; read once,
 //! at the first allocation, so memory always goes back to the heap it came from. docs/topics/lmb-ports.md.
 

@@ -49,7 +49,7 @@ history/core2-textures.md.
   (`VICTORY_BAKE_CHECK`); clean since, not proven.
 
 ## 2026-11-28 Water black boxes found by one recording and offline replay (translator v6-v8)
-- Recording `E:\VictoryRecord\capture-1` (boat, Ctrl+F9); all steps offline (`victory replay
+- Recording `capture-1` (boat, Ctrl+F9); all steps offline (`victory replay
   --retranslate`). Chain: `CS_TransmissionVolumetrics_GenerateTiles` (1aa247ed) -> tile list ->
   `_Tiled` (5dc3b259) -> `CS_Transmission` (cad2edef) draws a tile black where the volume is 0.
 - v6: GenerateTiles' "without skips" form gave its two host waves overlapping list slots (~475
@@ -93,7 +93,7 @@ history/core2-textures.md.
 
 ## 2026-11-27 Plan for a perfect picture (phases A-H), superseded by core 2
 - Done meant: native coverage (no silent drops), no structural corruption in captures of the
-  fresh-save opening cutscene (`E:\CGBJ\backup\save-snapshot`; never the user's real save), clean
+  fresh-save opening cutscene (`backup\save-snapshot`; never the user's real save), clean
   logs, then frame time. Fix by failure class (refused at translation, wrong binding, missing host
   feature, wrong memory mirror), never by hash bisect.
 - Phases: A root constants (on by default after the 0x1c8/0x1b8/mesh fixes; faces still mangled

@@ -1,4 +1,4 @@
-//! CGBJ (C3SIXTY, ours, not the author's): the title's frame throttle,
+//! C3SIXTY (ours, not the author's): the title's frame throttle,
 //! timed for the "sixty" line (`larp_hle::sixty`), and with
 //! `LARP_SIXTY_FLIGHTS=2` given the token of the frame before, so that it
 //! waits for the frame two before (a fix candidate, off).
@@ -44,21 +44,68 @@ static ITEM: AtomicUsize = AtomicUsize::new(0);
 extern "system" fn recording_item(item: usize, context: usize, compute: usize, d: usize) -> u64 {
     // SAFETY: the function as it was, with the registers it was called with.
     let original: extern "system" fn(usize, usize, usize, usize) -> u64 = unsafe { std::mem::transmute(ITEM.load(Ordering::Acquire)) };
-    // CGBJ C3SIXTY round 5: the item names its draw list (`sixty::item_key`).
+    // C3SIXTY round 5: the item names its draw list (`sixty::item_key`).
     larp_hle::sixty::rec_item(item, || original(item, context, compute, d))
+}
+
+/// C3CPU: where the title's job workers run a job, in their loop `FUN_14221c1f0`: `mov rcx, rbx; call [rbx]`, five
+/// bytes that no branch enters but at the first. The only call of any job (`docs/topics/core3-sixty-line.md` "Jobs").
+const JOB_RVA: usize = 0x221_c297;
+const JOB_CALL: [u8; 5] = [0x48, 0x89, 0xD9, 0xFF, 0x13];
+
+/// In place of that call: the job, timed (`larp_hle::sixty::jobs::job`); `al` says whether it is done.
+extern "system" fn running(job: *const usize) -> u8 {
+    // SAFETY: the job the loop took: its first word is its function, which takes the job alone.
+    unsafe {
+        let run: extern "system" fn(*const usize) -> u8 = std::mem::transmute(job.read());
+        larp_hle::sixty::jobs::job(job as usize, || run(job))
+    }
+}
+
+/// `FUN_144da41a0(queues, job)`: a job goes into the queue of its priority: its offset and first bytes,
+/// `movzx eax, byte [rdx+0xc]; imul rax, rax, 0x6008`.
+const PUT_RVA: usize = 0x4da_41a0;
+const PUT_ENTRY: [u8; 11] = [0x0F, 0xB6, 0x42, 0x0C, 0x48, 0x69, 0xC0, 0x08, 0x60, 0x00, 0x00];
+static PUT: AtomicUsize = AtomicUsize::new(0);
+
+/// In place of `FUN_144da41a0`: the job noted for the jobs' events, then the function.
+extern "system" fn putting(queues: usize, job: usize) {
+    // SAFETY: the function as it was, with what it was called with.
+    let original: extern "system" fn(usize, usize) = unsafe { std::mem::transmute(PUT.load(Ordering::Acquire)) };
+    larp_hle::sixty::jobs::put(job);
+    original(queues, job);
+}
+
+fn install_jobs(base: usize) {
+    // `mov rcx, rbx; mov rax, running; jmp rax`: `running` returns to the loop.
+    let mut stub = vec![0x48, 0x89, 0xD9, 0x48, 0xB8];
+    stub.extend((running as *const () as u64).to_le_bytes());
+    stub.extend([0xFF, 0xE0]);
+    // SAFETY: the bytes are checked by the patch; no title code runs yet; the stub does what the five bytes did.
+    match unsafe { larp_loader::call_stub(base + JOB_RVA, &JOB_CALL, &stub) } {
+        Ok(()) => tracing::info!("sixty: the title's jobs are timed at title+{JOB_RVA:#x}"),
+        Err(e) => tracing::warn!("sixty: the jobs' call at title+{JOB_RVA:#x} not hooked: {e}"),
+    }
+    if larp_hle::sixty::jobs::asked() {
+        // SAFETY: as above.
+        match unsafe { larp_loader::detour(base + PUT_RVA, &PUT_ENTRY, &[], putting as *const () as usize, &PUT) } {
+            Ok(()) => tracing::info!("sixty: the jobs' queueing at title+{PUT_RVA:#x} is noted"),
+            Err(e) => tracing::warn!("sixty: the jobs' queueing at title+{PUT_RVA:#x} not hooked: {e}"),
+        }
+    }
 }
 
 /// With `LARP_SIXTY` set, for the build the hooks table knows (its hash):
 /// the image's place for the census, and the throttle's and the recording
 /// item's detours. Call before the title runs.
 pub fn install(blake3_hex: &str, base: usize) {
-    // CGBJ C3SIXTY round 6: the recording cuts are on by default, with or
+    // C3SIXTY round 6: the recording cuts are on by default, with or
     // without `LARP_SIXTY`; `LARP_SIXTY_CUTS` changes them. Said once.
     larp_hle::sixty::cuts_init();
-    // CGBJ C3SIXTY round 11: the job workers' cut, with or without `LARP_SIXTY`.
+    // C3SIXTY round 11: the job workers' cut, with or without `LARP_SIXTY`.
     larp_hle::sixty::jobs_install(base);
     if larp_hle::sixty::on() == 0 {
-        // CGBJ C3BEAT: the cut `long` (on by default) marks items by their
+        // C3BEAT: the cut `long` (on by default) marks items by their
         // time, with or without `LARP_SIXTY`: the item's detour alone (it
         // times nothing else without `LARP_SIXTY`).
         if larp_game::hooks::hooks(blake3_hex).is_some() {
@@ -88,4 +135,5 @@ pub fn install(blake3_hex: &str, base: usize) {
         Ok(()) => tracing::info!("sixty: the recording threads' work items at title+{ITEM_RVA:#x} are timed"),
         Err(e) => tracing::warn!("sixty: the recording item at title+{ITEM_RVA:#x} not hooked: {e}"),
     }
+    install_jobs(base); // C3CPU
 }

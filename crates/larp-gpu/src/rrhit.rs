@@ -1,4 +1,4 @@
-//! CGBJ C3RR (docs/topics/ray-reconstruction.md): the reflections' hit distance for DLSS Ray
+//! C3RR (docs/topics/ray-reconstruction.md): the reflections' hit distance for DLSS Ray
 //! Reconstruction (`DLSSD.SpecularHitDistance`): how far each reflected ray went, by which it moves
 //! a reflection with its own depth instead of the surface's.
 //!
@@ -82,7 +82,7 @@ pub(crate) fn wanted() -> bool {
 /// Whether the title's reflections are drawn at the render's own size: at global illumination
 /// quality `ultra` only, else at half ([`crate::rr::reflections_full`]).
 pub(crate) static FULL: AtomicBool = AtomicBool::new(false);
-/// CGBJ C3RAW: they are at any quality, as raw reflections ask for it (`crate::rrraw`).
+/// C3RAW: they are at any quality, as raw reflections ask for it (`crate::rrraw`).
 pub(crate) static FULL_RAW: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn full() -> bool {

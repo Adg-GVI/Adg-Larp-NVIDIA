@@ -1,4 +1,4 @@
-//! CGBJ C3RR (docs/topics/ray-reconstruction.md): DLSS Ray Reconstruction (NGX's DLSSD) in place
+//! C3RR (docs/topics/ray-reconstruction.md): DLSS Ray Reconstruction (NGX's DLSSD) in place
 //! of DLSS Super Resolution, where the settings ask for it (`crate::dlss` [`DLSS_RR`]).
 //!
 //! It takes what Super Resolution takes and, beside it, what the surfaces are: diffuse and
@@ -49,10 +49,19 @@ const HOLD_FRAMES: u32 = 30;
 /// NVIDIA asks for at least so many jitter phases under Ray Reconstruction.
 pub(crate) const LEAST_PHASES: i32 = 32;
 
-/// The model for every mode: `LARP_RR_PRESET` (`default`, `d`, `e`, `f`), else F.
+/// The model for every mode: the trial's (`rrmodel`), `LARP_RR_PRESET` (`default`, `d`, `e`, `f`), else F.
 fn model() -> u32 {
     static MODEL: OnceLock<u32> = OnceLock::new();
-    *MODEL.get_or_init(|| model_of(std::env::var("LARP_RR_PRESET").ok().as_deref()))
+    let own = *MODEL.get_or_init(|| model_of(std::env::var("LARP_RR_PRESET").ok().as_deref()));
+    match crate::trial::value(crate::trial::Name::RrModel).map(|v| v as u32) {
+        Some(asked @ (DEFAULT_MODEL | MODEL_D..=MODEL_F)) => asked,
+        _ => own,
+    }
+}
+
+/// C3LIGHT: the model asked for is F.
+pub(crate) fn newest_model() -> bool {
+    model() == MODEL_F
 }
 
 fn model_of(text: Option<&str>) -> u32 {
@@ -136,7 +145,7 @@ fn turn() -> bool {
     turns_now().0
 }
 
-/// CGBJ C3RAW: whether it is one for raw reflections under it (`crate::rrraw`).
+/// C3RAW: whether it is one for raw reflections under it (`crate::rrraw`).
 pub(crate) fn raw_turn() -> bool {
     turns_now() == (true, true)
 }
@@ -159,12 +168,13 @@ pub(crate) fn capability(map: &Map, folder: Option<&str>) -> Result<(), String> 
 
 /// The feature and the parameter map it is evaluated with; released when the last share goes, the
 /// context's or that of a list that evaluated it.
-struct Feature {
+pub(crate) struct Feature {
     handle: usize,
     params: usize,
-    /// The render and output size it was made for: another size of either is another feature.
+    /// The render and output size and the model it was made for: another of any is another feature.
     render: [u32; 2],
     output: [u32; 2],
+    model: u32,
     /// World space to the camera's and the camera's to clip space of the last evaluation: NGX is
     /// given their addresses, which stay as long as the map does.
     camera: Mutex<[[[f32; 4]; 4]; 2]>,
@@ -190,11 +200,11 @@ impl Drop for Feature {
 
 /// The guides of a dispatch.
 #[derive(Clone)]
-struct Guides {
-    decoded: Arc<Outputs>,
+pub(crate) struct Guides {
+    pub(crate) decoded: Arc<Outputs>,
     /// The hit distance is among them.
-    hit: bool,
-    camera: [[[f32; 4]; 4]; 2],
+    pub(crate) hit: bool,
+    pub(crate) camera: [[[f32; 4]; 4]; 2],
 }
 
 /// A run of dispatches without their guides (DropIt's `rrhold.rs`).
@@ -264,7 +274,7 @@ impl Drop for Context {
             crate::gbuffer::watch(false);
             forget();
             crate::rrdecode::clear();
-            crate::rrraw::clear(); // CGBJ C3RAW
+            crate::rrraw::clear(); // C3RAW
         }
     }
 }
@@ -273,7 +283,7 @@ impl Drop for Context {
 pub(crate) fn forget() {
     crate::gbuffer::clear();
     crate::rrhit::clear();
-    crate::rrraw::forget(); // CGBJ C3RAW
+    crate::rrraw::forget(); // C3RAW
 }
 
 /// A dispatch of the title's, for Ray Reconstruction.
@@ -320,10 +330,12 @@ struct Counts {
     /// The G-buffer pass was not the dispatch's own; a guide's layout was not named in the list
     /// and not a readable one as submitted.
     other_pass: u64,
+    /// Their pass was counted too early ([`crate::gbuffer::Guides::late`]).
+    late: u64,
     unnamed: u64,
 }
 static COUNTS: Mutex<(Option<Instant>, Counts)> = Mutex::new((None, Counts {
-    asked: 0, ran: 0, held: 0, left: 0, turned: 0, missed: [0; 4], hit: 0, other_pass: 0, unnamed: 0,
+    asked: 0, ran: 0, held: 0, left: 0, turned: 0, missed: [0; 4], hit: 0, other_pass: 0, late: 0, unnamed: 0,
 }));
 /// Evaluated since the start, and the last reason a dispatch was left to Super Resolution.
 static RAN: AtomicU64 = AtomicU64::new(0);
@@ -350,7 +362,7 @@ fn say(n: &Counts, seconds: f64) {
     let [named, assumed, no_view, no_texture, layout, not_made] = crate::rrhit::counted();
     tracing::info!(
         "DLSS Ray Reconstruction: {} dispatches in {seconds:.1} s: {} ran ({} with the hit distance), {} held, {} Super \
-         Resolution's ({} by turn); without guides: {}; other pass {}, layout unnamed {}; hit distance copied {} \
+         Resolution's ({} by turn); without guides: {}; other pass {}, late {}, layout unnamed {}; hit distance copied {} \
          (its size read {named}), not: view {no_view}, texture {no_texture}, layout {layout}, copy {not_made}",
         n.asked,
         n.ran,
@@ -360,10 +372,11 @@ fn say(n: &Counts, seconds: f64) {
         n.turned,
         if missed.is_empty() { "none".to_owned() } else { missed.join(", ") },
         n.other_pass,
+        n.late,
         n.unnamed,
         named + assumed,
     );
-    crate::rrraw::say(seconds); // CGBJ C3RAW
+    crate::rrraw::say(seconds); // C3RAW
 }
 
 /// For the settings menu, while Ray Reconstruction is taken: how it stands.
@@ -402,9 +415,12 @@ fn guides(list: &crate::host::HostList, asked: &Asked, depth: &ID3D12Resource, t
     let camera = crate::dlssfg::camera_matrices(asked.planes, asked.fov, asked.depth_inverted)
         .ok_or((Miss::Camera, "no camera of the dispatch's"))?;
     let render = asked.frame.render;
-    let found = crate::gbuffer::guides(render, asked.vectors, asked.depth).map_err(|why| (Miss::GBuffer, why))?;
+    let found = crate::gbuffer::guides(render, asked.vectors, asked.depth, asked.frame.reset).map_err(|why| (Miss::GBuffer, why))?;
     if !found.own {
         count(|n| n.other_pass += 1);
+    }
+    if found.late {
+        count(|n| n.late += 1); // C3LIGHT
     }
     let gone = (Miss::GBuffer, "a G-buffer target has no host copy");
     let copy = |i: usize| crate::resource::host_copy(found.targets[i]).ok_or(gone);
@@ -449,7 +465,7 @@ fn guides(list: &crate::host::HostList, asked: &Asked, depth: &ID3D12Resource, t
         crate::barriers::record_textures(&list.list, &there);
     }
     *touched = true;
-    let raw = crate::rrraw::on(); // CGBJ C3RAW
+    let raw = crate::rrraw::on(); // C3RAW
     let decoded = crate::rrdecode::record(
         list,
         copies.each_ref().map(|c| &c.texture),
@@ -467,7 +483,7 @@ fn guides(list: &crate::host::HostList, asked: &Asked, depth: &ID3D12Resource, t
     list.hold(Box::new(copies));
     let (decoded, mut hit) = decoded.map_err(|why| (Miss::Decode, why))?;
     if raw {
-        // CGBJ C3RAW: the rays' own distances, and the surfaces of water and glass over the
+        // C3RAW: the rays' own distances, and the surfaces of water and glass over the
         // scene's behind them. (The jitter as the title gives it.)
         let negated = if crate::dlss::jitter_negated() { -1.0 } else { 1.0 };
         let scene = crate::rrraw::Scene {
@@ -508,7 +524,8 @@ pub(crate) unsafe fn run(
     count(|n| n.asked += 1);
     let render = asked.frame.render;
     let left = |why| {
-        crate::rrraw::answered(false); // CGBJ C3RAW
+        crate::rrraw::answered(false); // C3RAW
+        crate::sunrays::upscaled(false); // C3LIGHT
         answers(Some(why));
         count(|n| n.left += 1);
         false
@@ -529,7 +546,7 @@ pub(crate) unsafe fn run(
     let mut held = ctx.held.lock().unwrap_or_else(|e| e.into_inner());
     let (hold, last) = &mut *held;
     let mut slot = ctx.feature.lock().unwrap_or_else(|e| e.into_inner());
-    let fits = |f: &Arc<Feature>| f.render == render && f.output == asked.output;
+    let fits = |f: &Arc<Feature>| f.render == render && f.output == asked.output && f.model == model();
     let (guides, reset, own) = match fresh {
         Ok(fresh) => {
             let kept = hold.evaluated();
@@ -589,7 +606,8 @@ pub(crate) unsafe fn run(
     }
     ctx.last.store(true, Relaxed);
     RAN.fetch_add(1, Relaxed);
-    crate::rrraw::answered(true); // CGBJ C3RAW
+    crate::rrraw::answered(true); // C3RAW
+    crate::sunrays::upscaled(true); // C3LIGHT
     answers(None);
     count(|n| {
         if own { n.ran += 1 } else { n.held += 1 }
@@ -599,7 +617,7 @@ pub(crate) unsafe fn run(
 }
 
 /// Makes the feature on `list` for this render and output size; NGX's result where it does not.
-fn make(ngx: &Ngx, list: *mut c_void, render: [u32; 2], output: [u32; 2], flags: i32) -> Result<Feature, u32> {
+pub(crate) fn make(ngx: &Ngx, list: *mut c_void, render: [u32; 2], output: [u32; 2], flags: i32) -> Result<Feature, u32> {
     let _zone = larp_tracy::zone!("upscaler: make the Ray Reconstruction feature");
     let _held = crate::dlss::lock();
     let mut params = std::ptr::null_mut();
@@ -652,14 +670,14 @@ fn make(ngx: &Ngx, list: *mut c_void, render: [u32; 2], output: [u32; 2], flags:
         flags = format_args!("{flags:#x}"),
         "DLSS Ray Reconstruction: feature made"
     );
-    Ok(Feature { handle: handle as usize, params: params as usize, render, output, camera: Mutex::new([[[0.0; 4]; 4]; 2]) })
+    Ok(Feature { handle: handle as usize, params: params as usize, render, output, model, camera: Mutex::new([[[0.0; 4]; 4]; 2]) })
 }
 
 /// Evaluates `feature` on `frame` and `guides` into `list`. NGX's result.
 ///
 /// # Safety
 /// As [`crate::dlss::evaluate`], and the guides are in a state a compute shader reads.
-unsafe fn evaluate(ngx: &Ngx, list: *mut c_void, feature: &Feature, frame: &Frame, guides: &Guides) -> u32 {
+pub(crate) unsafe fn evaluate(ngx: &Ngx, list: *mut c_void, feature: &Feature, frame: &Frame, guides: &Guides) -> u32 {
     let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
     let _held = crate::dlss::lock();
     crate::dlss::set_frame(&map, frame);
@@ -809,7 +827,7 @@ mod tests {
                 Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
             };
             let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-            for (render, output) in [([2288, 960], [3440, 1440]), ([1920, 1072], [1920, 1080])] {
+            for (render, output) in [([2288, 960], [3440, 1440]), ([1920, 1072], [1920, 1080]), ([3440, 1440], [3440, 1440])] {
                 let rgba16 = DXGI_FORMAT_R16G16B16A16_FLOAT;
                 // Each texture filled with one texel's bytes through an upload buffer of its own.
                 let mut uploads = Vec::new();

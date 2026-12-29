@@ -1,4 +1,4 @@
-// iproom.hlsli: the primary probes' rooms without ray tracing (CGBJ C3NORT r85, switch bit 13 `roomprimary`;
+// iproom.hlsli: the primary probes' rooms without ray tracing (C3NORT r85, switch bit 13 `roomprimary`;
 // docs/topics/ray-tracing-off.md "The primary probes' rooms"). Included by 3592426e3e9142d8 (Primary_GatherVBuffer_WithFar)
 // and fb351395fc26d2d8 (CS_Primary_InsideGeometryCheck).
 //

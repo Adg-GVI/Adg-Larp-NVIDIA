@@ -64,7 +64,9 @@
 //! Settles and the title's fence waits order the queues on the CPU: what
 //! they wait for has run.
 
-use windows::Win32::Graphics::Direct3D12::{D3D12_COMMAND_LIST_TYPE, D3D12_COMMAND_LIST_TYPE_DIRECT};
+use windows::Win32::Graphics::Direct3D12::{
+    D3D12_COMMAND_LIST_TYPE, D3D12_COMMAND_LIST_TYPE_COMPUTE, D3D12_COMMAND_LIST_TYPE_DIRECT,
+};
 
 /// The host queue of the title's graphics queue, of the layer's own sends,
 /// presents and synchronous submissions.
@@ -72,14 +74,34 @@ pub(crate) const GRAPHICS: usize = 0;
 /// The host queue of the title's compute queues.
 pub(crate) const COMPUTE: usize = 1;
 
-/// The type of host queue [`COMPUTE`]. A second direct queue takes the
-/// host lists as they are made (all direct) and every resource state the
-/// layer moves textures to. A compute queue (`D3D12_COMMAND_LIST_TYPE_COMPUTE`)
-/// would need the compute queues' host lists and their preludes made of
-/// that type, and no move to or from a state of the graphics stages
-/// (targets, depth, pixel-shader reads) on them. The waits between the
-/// queues are fence waits, which a compute queue takes as they are.
-pub(crate) const COMPUTE_TYPE: D3D12_COMMAND_LIST_TYPE = D3D12_COMMAND_LIST_TYPE_DIRECT;
+/// C4ASYNC: `LARP_COMPUTE_QUEUE=1`: host queue [`COMPUTE`] is a
+/// compute queue, whose lists the card runs beside the graphics queue's,
+/// and the title's compute lists are host lists of that type, with their
+/// preludes, the lists behind them and what is recorded for them again
+/// ([`lists_on`]). Without it a second direct queue: it takes every list
+/// and every resource state, but the card runs one direct queue at a time.
+/// (docs/topics/core3-card.md "The title's compute queue")
+pub(crate) fn typed() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("LARP_COMPUTE_QUEUE").is_some_and(|v| v == "1") && !one();
+        if on {
+            tracing::info!("host queues: the title's compute lists run on a compute queue (LARP_COMPUTE_QUEUE=1)");
+        }
+        on
+    })
+}
+
+/// The type of host queue [`COMPUTE`]. The waits between the queues are
+/// fence waits, which either takes as they are.
+pub(crate) fn compute_type() -> D3D12_COMMAND_LIST_TYPE {
+    if typed() { D3D12_COMMAND_LIST_TYPE_COMPUTE } else { D3D12_COMMAND_LIST_TYPE_DIRECT }
+}
+
+/// The kind of host list (`crate::allocators`) that host queue `queue` runs.
+pub(crate) fn lists_on(queue: usize) -> usize {
+    if queue == COMPUTE && typed() { crate::allocators::COMPUTE } else { crate::allocators::DIRECT }
+}
 
 /// The title's queue kind (`D3D12_COMMAND_LIST_TYPE`: 2 compute) as the
 /// host queue its submissions run on.
@@ -142,9 +164,33 @@ pub(crate) const WHY_SETUP: usize = 4;
 /// On the compute queue: behind the relay's fetch of card copies' pieces
 /// on the graphics queue (a wait on the relay's own fence).
 pub(crate) const WHY_FETCH: usize = 5;
-/// The reasons counted.
-#[cfg(feature = "diagnostics")]
-const WHYS: usize = 6;
+/// Behind the copy queue (a wait on its fence, not on the other queue's; C4ASYNC).
+pub(crate) const WHY_COPY: usize = 6;
+/// The reasons counted, and their words on the sixty line.
+const WHYS: usize = 7;
+const WHY_WORDS: [&str; WHYS] = ["title", "shared", "send", "untold", "setup", "fetch", "copy"];
+
+/// C4ASYNC: since the last sixty line, per host queue and reason: the waits put on the queue, and the microseconds
+/// the card's clock saw it stand at them (`crate::host`'s `CardClock`).
+static ASKED: [[std::sync::atomic::AtomicU64; WHYS]; 2] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; WHYS] }; 2];
+static STOOD: [[std::sync::atomic::AtomicU64; WHYS]; 2] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; WHYS] }; 2];
+
+/// Host queue `queue` stood `us` microseconds at a wait asked for `why`.
+pub(crate) fn stood(queue: usize, why: usize, us: u64) {
+    STOOD[queue][why].fetch_add(us, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// What host queue `queue` stood at since the last call, for `frames` frames: `<reason>:<ms>/<waits>` a frame, `-` for none.
+pub(crate) fn stood_at(queue: usize, frames: f64) -> String {
+    use std::sync::atomic::Ordering::Relaxed;
+    let parts: Vec<String> = (0..WHYS)
+        .filter_map(|why| {
+            let (us, n) = (STOOD[queue][why].swap(0, Relaxed), ASKED[queue][why].swap(0, Relaxed));
+            (us != 0 || n != 0).then(|| format!("{}:{:.2}/{:.1}", WHY_WORDS[why], us as f64 / 1e3 / frames, n as f64 / frames))
+        })
+        .collect();
+    if parts.is_empty() { "-".into() } else { parts.join(",") }
+}
 
 /// Diagnostics, since the last report, per host queue: the title's
 /// submissions prepared for it, the `ExecuteCommandLists` of their lists,
@@ -222,17 +268,29 @@ pub(crate) fn submitted(queue: usize) {
     #[cfg(feature = "diagnostics")]
     count(queue, 0);
     if queue == COMPUTE {
-        COMPUTE_RAN.store(true, std::sync::atomic::Ordering::Relaxed);
+        COMPUTE_AT.store(crate::overlay::stats::presents() + 1, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
-/// CGBJ C3BV: whether [`COMPUTE`] has had a submission (async compute, off
-/// with the title's eight recording threads). What a list reads is then to
-/// be noted by name, for the order between the two host queues.
-static COMPUTE_RAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// C3BV, C4ASYNC: the presents counted at [`COMPUTE`]'s last submission, plus one (0: none yet), and whether it had
+/// one within the last [`IN_USE`] presents (async compute, off with the title's eight recording threads). What a list
+/// reads is then to be noted by name, for the order between the two host queues.
+static COMPUTE_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// (Frame generation's presents count too: four frames of the title's at four presents each.)
+const IN_USE: u64 = 16;
 
-pub(crate) fn compute_ran() -> bool {
-    COMPUTE_RAN.load(std::sync::atomic::Ordering::Relaxed)
+fn compute_in_use() -> bool {
+    let at = COMPUTE_AT.load(std::sync::atomic::Ordering::Relaxed);
+    at != 0 && (crate::overlay::stats::presents() + 1).saturating_sub(at) <= IN_USE
+}
+
+/// C4ASYNC: whether what the title's commands on the two host queues both touch orders them, and is to be noted by
+/// name for it. Not with [`crate::sixty::CUT_BYTITLE`]: the title's fences order its own reads and writes, as on the
+/// console, down to the write a list ends at, where this order waits for a whole flight. What the layer does beside
+/// them (its copies, copies back, fills, compares) is ordered by name either way, and against reads it has no name of
+/// by a wait for every flight (`crate::host`'s `untold`, `bracketed`).
+pub(crate) fn by_name() -> bool {
+    compute_in_use() && !crate::sixty::cut(crate::sixty::CUT_BYTITLE)
 }
 
 /// A submission's lists went to host queue `queue`; `beside`: the other
@@ -250,13 +308,13 @@ pub(crate) fn sent(queue: usize, beside: bool) {
     let _ = (queue, beside);
 }
 
-/// Host queue `queue` was told to wait for the other, for `why`
-/// (diagnostics).
+/// Host queue `queue` was told to wait for the other, or for the copy queue, for `why`.
 pub(crate) fn waited(queue: usize, why: usize) {
+    ASKED[queue][why].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     #[cfg(feature = "diagnostics")]
-    count(queue, 3 + why);
-    #[cfg(not(feature = "diagnostics"))]
-    let _ = (queue, why);
+    if why != WHY_COPY {
+        count(queue, 3 + why);
+    }
 }
 
 /// The textures `crate::host`'s `untold` and `bracketed` found for a
@@ -460,3 +518,7 @@ pub(crate) fn line(frames: f64) {
         u[COMPUTE][2],
     );
 }
+
+#[cfg(test)]
+#[path = "queues_tests.rs"]
+mod tests;

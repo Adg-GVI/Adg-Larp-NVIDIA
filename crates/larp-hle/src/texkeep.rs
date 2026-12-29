@@ -1,4 +1,4 @@
-//! CGBJ C3LMB: a streamed texture keeps the sharper levels it has while there
+//! C3LMB: a streamed texture keeps the sharper levels it has while there
 //! is room for them, and gets those it is asked for sooner.
 //!
 //! The title's streamer gives each texture the level its askers of this frame

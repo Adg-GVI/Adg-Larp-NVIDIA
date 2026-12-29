@@ -18,6 +18,13 @@
     // Each host wave on its own gives the upper four rows of the tile their own box, tested
     // by lanes 32-63 against entries 32-63 only, and two paths through one tile.
     (0x0a5ecfee6b79e13b, Rule::WaveWide),
+    // C3LIGHT: its two sisters, CS_GenerateShadowMasks (every pixel's) and
+    // CS_GenerateShadowMasks_Raytraced: the same program with another way in. In bc76c37f9fa3672b (12b0005a30bc18a9): the
+    // six reductions 0x70f8-0x7340 (0x7098-0x72e0), the lane's number for the list at 0x734c (0x72ec), "some / every pixel"
+    // by `s_bcnt1_i32_b64` from 0x1b74 (0x1b4c) on, the first-lane atomics from 0x77fc (0x776c) on, the LDS write and read
+    // at 0x79c0 and 0x7aa8 (0x7930, 0x7a18). (The checkerboard programs are the console's own 32-lane waves.)
+    (0xbc76c37f9fa3672b, Rule::WaveWide),
+    (0x12b0005a30bc18a9, Rule::WaveWide),
     // The tiled shadow programs (`CS_ShadowRenderTiled*_9945271c`). A thread group is one
     // tile of the tile list (8 x 16 or 16 x 16 threads: two or four console waves); the code
     // steers the filtering of a wave's block of pixels by what its 64 lanes hold together,

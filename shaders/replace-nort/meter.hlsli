@@ -1,4 +1,4 @@
-// meter.hlsli: the light on the screen, for a run's log with ray tracing off and on (CGBJ C3NORT,
+// meter.hlsli: the light on the screen, for a run's log with ray tracing off and on (C3NORT,
 // docs/topics/ray-tracing-off.md "Counters"): b48d48f8304e5bd3's first group of a dispatch looks at 32 x 18 points of
 // the picture and keeps geometric means at 0x2a0-0x2cf of the counters' buffer, which the layer logs once a second.
 // Units: before the store scale (the bounce history t243 and the lit picture t240, each times word 0 of table 4

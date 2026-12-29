@@ -1,4 +1,4 @@
-// 559d9f0184e15fe3, compute: CS_TraceShadowRays_Checkerboard, without ray tracing (CGBJ C3NORT, sunshadows).
+// 559d9f0184e15fe3, compute: CS_TraceShadowRays_Checkerboard, without ray tracing (C3NORT, sunshadows).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/559d9f0184e15fe3.compute.hlsl with
 // its one query replaced; the rest is that file's code, its comments below unchanged (they describe the
@@ -31,6 +31,9 @@
 //   read is not bound;
 // - group-shared bytes 2036-2051, which only the walk wrote, are set at the start.
 // The rest is the translation as it came: every name is a number of the decompile.
+// C3LIGHT: the lanes meet between what they write to group-shared memory and what they read there of each other
+// (LMB-Smoove 1.0.0, GPL-3.0-or-later). The console's group is one wave, whose lanes run in step;
+// docs/topics/lamp-shadows.md "The lanes of one wave".
 
 static int _6435;
 static bool _6441;
@@ -2133,6 +2136,7 @@ void comp_main()
             heap_rwtex2d(min(asuint(asfloat(_47.Load<uint>((min((((_96 + 384u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 999999u))[uint2(_5364, _5365)] = asfloat(_5613).xxxx;
         }
     }
+    GroupMemoryBarrierWithGroupSync(); // C3LIGHT
     uint _5692 = _67[0u];
     if (!(256u > _5692))
     {

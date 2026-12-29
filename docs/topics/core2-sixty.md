@@ -16,7 +16,7 @@ today's budget is [core2-speed.md](core2-speed.md).
   doubles what is shown from a steady base. It does not remove hitches, and it adds latency.
 - **Judged in real play (the user, 2026-12-06: "we are aiming for 60 in real world").** That
   means traffic and parked cars on, driving, and sessions of 15-40 min, read from the launcher's
-  growth log (`E:\CGBJ\Data\growth-*.log`). The bench (`traffic=0 parked=0`, two spots, ~2 min)
+  growth log (`Data\growth-*.log`). The bench (`traffic=0 parked=0`, two spots, ~2 min)
   is for A/B within one run; it does not stand for play.
 
 ## Real play (play1206a: the user's 41-min drive, main 7bd3150, the launcher's settings, measured)

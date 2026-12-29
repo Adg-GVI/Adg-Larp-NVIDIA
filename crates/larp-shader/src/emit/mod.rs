@@ -107,6 +107,7 @@ mod counted;
 pub mod host;
 mod lower;
 mod made;
+mod meshexact;
 mod own_bits;
 mod rect;
 mod sampler;
@@ -121,12 +122,13 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use sampler::StaticSampler;
 pub use lower::{host_uses_wave32, set_host_max_wave};
-pub use lower::rr_raw::PROGRAMS as RR_RAW; // CGBJ C3RAW
+pub use lower::rr_raw::PROGRAMS as RR_RAW; // C3RAW
 pub use rect::rect_list_gs;
 pub use shader::{
-    BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_SHIFTS, SLOT_STRIDES,
+    BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, LIST_LEAD, MEMORY_FAULTS, MEMORY_PAGES, ROOTED_CBV, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_SHIFTS, SLOT_STRIDES,
     SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK,
-    USER_VIEW_ADDRESS, USER_VIEW_BIAS, heap_view_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit, view_title_limit,
+    SHIFT_STRUCTURE, SUN_RR_ON, USER_FAR_CUT, USER_LEAF_CUT, USER_LEAF_SWAY, USER_SUN_RAYS, USER_SUN_RR, USER_SUN_SEED, // C3LIGHT
+    USER_VIEW_ADDRESS, USER_VIEW_BIAS, WHOLE_LIST, heap_view_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit, view_title_limit,
 };
 pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
 
@@ -177,7 +179,8 @@ pub fn loop_report() -> bool {
 /// is exact, so the switch is for telling a translator fault from a
 /// clean-up fault, and for measuring what the clean-up is worth.
 /// `LARP_SHADER_OPT`:
-/// - unset: every pass.
+/// - unset: every pass; mesh programs as vertex programs too where the card's waves have 32 lanes
+///   (C4MESH, docs/topics/core3-card.md "Mesh programs as vertex programs"; 2047: every pass and the mesh programs kept).
 /// - `0`: none (the module as the lowering made it).
 /// - a number (decimal or `0x` hex): those passes; 1 dead code, 2 constants
 ///   and identities, 4 one instruction for one value, 8 what a branch taken
@@ -185,25 +188,134 @@ pub fn loop_report() -> bool {
 ///   32 a first-lane read of two host waves without the round that asks
 ///   which half has a lane (where every lane has one).
 ///   64 one read for one place of a buffer the program cannot change,
-///   over the blocks above it.
+///   over the blocks above it, 128 bounds that can never act, 256 reads
+///   side by side as one, 512 a half rounded in fewer instructions, 1024 the quad
+///   sample mask in the pixel programs themselves that can take it ([`masks_itself`]).
 ///
 /// Part of the translation: the shader cache keys on it (`larp-gpu`'s
 /// does).
 pub fn shader_opt() -> u32 {
-    static PASSES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *PASSES.get_or_init(|| parse_shader_opt(std::env::var("LARP_SHADER_OPT").ok().as_deref()))
+    let more = MORE.get();
+    #[cfg(test)]
+    if let Some(passes) = bitcode::sameness::PASSES.get() {
+        return passes_of(Some(passes), more, false);
+    }
+    passes_of(asked_passes(), more, host_uses_wave32())
 }
 
-/// `LARP_SHADER_OPT`'s value; every pass when it is unset or
-/// unreadable.
-fn parse_shader_opt(value: Option<&str>) -> u32 {
+/// What `LARP_SHADER_OPT` asks for.
+fn asked_passes() -> Option<u32> {
+    static ASKED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *ASKED.get_or_init(|| parse_shader_opt(std::env::var("LARP_SHADER_OPT").ok().as_deref()))
+}
+
+/// C4NAMED: the passes the program in `c` has by name on top of [`shader_opt`]'s: none where a run or a test asks for certain
+/// passes, or on a card with other waves than those they were measured on.
+fn own_passes(c: &Container) -> u32 {
+    #[cfg(test)]
+    if bitcode::sameness::PASSES.get().is_some() {
+        return 0;
+    }
+    if asked_passes().is_some() || !host_uses_wave32() { 0 } else { by_hash::more_passes(by_hash::hash(c)) }
+}
+
+/// The passes for what `LARP_SHADER_OPT` asks for and `more`, on a card with waves of 32 lanes or another.
+fn passes_of(asked: Option<u32>, more: u32, wave32: bool) -> u32 {
+    use bitcode::opt::{ALL, COUNTS, MESH, VERTEX};
+    let passes = asked.unwrap_or(if wave32 { ALL | VERTEX } else { ALL }) | more;
+    // (Counts of its own are a mesh program's alone.)
+    if passes & (MESH | COUNTS) != 0 { passes & !(MESH | VERTEX) } else { passes }
+}
+
+#[cfg(test)]
+#[test]
+fn c4mesh_mesh_programs_are_vertex_programs_where_waves_have_32_lanes() {
+    use bitcode::opt::{ALL, COUNTS, MESH, VERTEX};
+    assert_eq!([passes_of(None, 0, true), passes_of(None, 0, false)], [ALL | VERTEX, ALL]);
+    assert_eq!([passes_of(Some(ALL), 0, true), passes_of(None, MESH, true)], [ALL, ALL]);
+    assert_eq!(passes_of(None, COUNTS, true), ALL | COUNTS);
+    assert_eq!([ALL, second_pass("mesh").unwrap()], [2047, MESH]);
+    assert_eq!([None, Some("x"), Some("0x7ff")].map(parse_shader_opt), [None, None, Some(ALL)]);
+}
+
+thread_local! {
+    /// See [`with_passes`].
+    static MORE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// C4SECOND: runs `f` with this thread's translations made with the passes `bits` as well as [`shader_opt`]'s.
+fn with_passes<R>(bits: u32, f: impl FnOnce() -> R) -> R {
+    struct Was(u32);
+    impl Drop for Was {
+        fn drop(&mut self) {
+            MORE.set(self.0);
+        }
+    }
+    let _was = Was(MORE.replace(bits & bitcode::opt::KNOWN));
+    f()
+}
+
+/// C4SECOND: [`translate`] with the passes `bits` as well: the second form of a program, which a run can hold
+/// against the first (docs/topics/core3-card.md "A second form of the programs").
+pub fn translate_second(container: &[u8], bits: u32) -> Result<HostShader, ShaderError> {
+    with_passes(bits, || translate(container))
+}
+
+/// C4SECOND: the passes [`translate_second`] takes by the word `LARP_SECOND_FORM` has for them.
+pub fn second_pass(word: &str) -> Option<u32> {
+    use bitcode::opt::{COUNTS, FAST, LISTS, LOOPS, MEETS, MESH, ROOTS, SHORT, STEPS, VERTEX, WHOLE, ZEROS};
+    match word {
+        "loops" => Some(LOOPS),
+        "zeros" => Some(ZEROS),
+        "roots" => Some(ROOTS),
+        "lists" => Some(LISTS),
+        "fast" => Some(FAST),
+        "short" => Some(SHORT),
+        "counts" => Some(COUNTS),
+        "steps" => Some(STEPS),
+        "meets" => Some(MEETS),
+        "whole" => Some(SHORT | WHOLE),
+        "vertex" => Some(VERTEX),
+        // (The form before it: a mesh program stays one.)
+        "mesh" => Some(MESH),
+        // (Those that give the same numbers.)
+        "all" => Some(LOOPS | ZEROS | ROOTS | LISTS),
+        _ => None,
+    }
+}
+
+/// Whether a translation is a vertex program.
+pub fn is_vertex(dxil: &[u8]) -> bool {
+    // (The program part's first dword: its kind above the shader model; 1: vertex.)
+    let kind = |c: &[u8]| Some(u32::from_le_bytes(Container::parse(c).ok()?.part(FourCC::DXIL)?.data.get(..4)?.try_into().ok()?) >> 16);
+    kind(dxil) == Some(1)
+}
+
+/// C4MESH: the vertices a group of `container`'s mesh program draws as a vertex program ([`shader_opt`]), three a thread
+/// with a primitive; none if its translation `dxil` is no such program or it is no mesh program. The translation has the
+/// group's number in the input [`GROUP_SEMANTIC`].
+pub fn mesh_corners(container: &[u8], dxil: &[u8]) -> Option<u32> {
+    if !is_vertex(dxil) {
+        return None;
+    }
+    match translated_program(&Container::parse(container).ok()?).ok()?.io {
+        crate::native::StageIo::Ms(ms) => Some(3 * ms.threads.min(ms.max_primitives)),
+        _ => None,
+    }
+}
+
+/// See [`mesh_corners`].
+pub const GROUP_SEMANTIC: &str = "GROUP";
+
+/// `LARP_SHADER_OPT`'s value; none when it is unset or unreadable.
+fn parse_shader_opt(value: Option<&str>) -> Option<u32> {
     let parsed = value
         .map(str::trim)
         .and_then(|v| match v.strip_prefix("0x") {
             Some(hex) => u32::from_str_radix(hex, 16).ok(),
             None => v.parse().ok(),
         });
-    parsed.map_or(bitcode::opt::ALL, |n| n & bitcode::opt::ALL)
+    parsed.map(|n| n & bitcode::opt::KNOWN)
 }
 
 /// `LARP_SHADER_LOOP_LIMIT`'s value; the default when it is unset,
@@ -269,8 +381,8 @@ pub struct HostShader {
     pub half_accesses: u32,
     /// A console wave64 compute program run as two host waves of 32 that meet at a group
     /// barrier around its LDS accesses (`lower::Lower::split_lds`): the meetings made, and
-    /// those left out where no LDS write can lie since the halves last met
-    /// (`lower::lds_left_out`). Zero for every other program.
+    /// those left out where no LDS write can lie since the halves last met, or only writes
+    /// of one constant (`lower::meetings::lds_left_out`). Zero for every other program.
     pub lds_meetings: [u32; 2],
     /// The tables' constant views the program reads, each one it loads from
     /// a fixed place in a table ([`SLOT_TABLES`]): root parameter, dword of
@@ -289,6 +401,11 @@ pub struct HostShader {
     /// lie in place of a view ([`BYTES_IN_HEAP`]): the program makes only
     /// raw handles of it, which take the dword either way, or none.
     pub slot_views: Vec<(u8, u32)>,
+    /// C4SECOND: the tables' constant views (root parameter, entry) the program reads through a root constant buffer
+    /// of the host's: the one at position k through `b<`[`ROOTED_CBV`]` + k>` in [`ROOT_CBV_SPACE`] (`opt::ROOTS`).
+    /// For the entry [`WHOLE_LIST`] the table's list itself (`opt::LISTS`).
+    /// The host binds the bytes the table's list names there.
+    pub rooted: Vec<(u8, u32)>,
 }
 
 /// The entry of [`HostShader::slot_views`] that stands for every entry of
@@ -296,6 +413,12 @@ pub struct HostShader {
 pub const EVERY_ENTRY: u32 = u32::MAX;
 
 impl HostShader {
+    /// C4SECOND: the dwords of the host's root signature its parameters take at most.
+    pub fn root_dwords(&self) -> u32 {
+        let views = self.root_cbvs.len() + self.root_srvs.len() + self.root_uavs.len();
+        self.user_data_dwords() + 2 * views as u32
+    }
+
     /// Size of the user-data buffer the shader declares, in dwords (a
     /// multiple of 4; 0 when it reads none). Root constants must cover it.
     pub fn user_data_dwords(&self) -> u32 {
@@ -327,17 +450,41 @@ pub struct UserData {
 pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
     let _zone = larp_tracy::zone!("shader: translate");
     let c = Container::parse(container)?;
-    let native = translated_program(&c)?;
+    match own_passes(&c) {
+        0 => translate_parsed(&c),
+        more => with_passes(MORE.get() | more, || translate_parsed(&c)),
+    }
+}
+
+fn translate_parsed(c: &Container) -> Result<HostShader, ShaderError> {
+    let native = translated_program(c)?;
     let p = crate::spill::build(&native)?;
     // Host ray queries in place of listed structure walks ([`sites`]); as before if that
     // form does not translate.
-    if let Some(q) = sites::substituted(&c, &native, &p) {
-        match translate_built(&c, &native, &q) {
+    if let Some(q) = sites::substituted(c, &native, &p) {
+        match translate_built(c, &native, &q) {
             Ok(shader) => return Ok(shader),
-            Err(e) => sites::note(by_hash::hash(&c), &format!("translated with its walks: {e}")),
+            Err(e) => sites::note(by_hash::hash(c), &format!("translated with its walks: {e}")),
         }
     }
-    translate_built(&c, &native, &p)
+    translate_built(c, &native, &p)
+}
+
+/// Whether the translation of a program with this `io` takes the quad sample mask itself
+/// (docs/topics/pipelines.md "The quad sample mask"): it begins by killing the pixels whose
+/// bit of the [`USER_QUAD_MASK`] dword is clear, as [`translate_quad_masked`] has every pixel
+/// program do, so a pipeline of it draws with and without a mask, and needs no variant. True for
+/// a pixel program that kills pixels or writes its own depth, stencil or coverage and is not
+/// depth-tested before it runs: the host tests such a program's pixels after it either way, so
+/// the mask costs it a few instructions. For any other the kill would move its depth
+/// writes behind it, for all of its draws.
+pub fn masks_itself(io: &crate::native::StageIo) -> bool {
+    // Z_EXPORT_ENABLE, STENCIL_TEST_VAL_EXPORT_ENABLE, STENCIL_OP_VAL_EXPORT_ENABLE,
+    // KILL_ENABLE, MASK_EXPORT_ENABLE; DEPTH_BEFORE_SHADER.
+    const LATE: u32 = 0b111 | 1 << 6 | 1 << 8;
+    const EARLY: u32 = 1 << 12;
+    let crate::native::StageIo::Ps { db_shader_control, .. } = io else { return false };
+    shader_opt() & bitcode::opt::MASKS != 0 && db_shader_control & EARLY == 0 && db_shader_control & LATE != 0
 }
 
 /// [`translate`] of a pixel program's container, as the variant that takes the
@@ -348,7 +495,7 @@ pub fn translate_quad_masked(container: &[u8]) -> Result<HostShader, ShaderError
     lower::with_quad_mask(|| translate(container))
 }
 
-/// CGBJ C3RAW: [`translate`] of one of the title's reflection ray programs ([`RR_RAW`]) as DLSS Ray
+/// C3RAW: [`translate`] of one of the title's reflection ray programs ([`RR_RAW`]) as DLSS Ray
 /// Reconstruction wants its rays (`lower::rr_raw`), with the bindings its own translation has.
 pub fn translate_rr_raw(container: &[u8]) -> Result<HostShader, ShaderError> {
     lower::rr_raw::with_raw(|| translate(container))
@@ -394,6 +541,7 @@ pub fn quad_mask_ps(first: &[u8]) -> Result<HostShader, ShaderError> {
         half_accesses: 0,
         constant_reads: Vec::new(),
         slot_views: Vec::new(),
+        rooted: Vec::new(),
         lds_meetings: [0; 2],
     })
 }
@@ -404,7 +552,7 @@ fn translated_program(c: &Container) -> Result<NativeProgram, ShaderError> {
     let dxil = c
         .part(FourCC::DXIL)
         .ok_or(ShaderError::Malformed("no DXIL part"))?;
-    crate::native_programs(dxil.data)?
+    let mut program = crate::native_programs(dxil.data)?
         .into_iter()
         .find(|p| {
             matches!(
@@ -415,7 +563,9 @@ fn translated_program(c: &Container) -> Result<NativeProgram, ShaderError> {
         .ok_or(ShaderError::Unsupported {
             offset: 0,
             what: "a container without a vertex, pixel, compute or mesh program",
-        })
+        })?;
+    by_hash::sway::apply(&mut program); // C3LIGHT
+    Ok(program)
 }
 
 /// Whether [`translate`] of `container` can differ between builds with and without the
@@ -521,16 +671,30 @@ pub fn emit(
     res: &resource::Resources,
 ) -> Result<HostShader, ShaderError> {
     let _zone = larp_tracy::zone!("shader: emit");
-    ir::with_gone(by_hash::stripped_gone(c), || {
-        match emit_forms(c, native, p, st, io, res) {
-            // A descriptor only measured: once more with eight-dword loads taken for 2D
-            // images ([`lower::with_measured_descriptors`]).
-            Err(ShaderError::Unsupported { what, .. }) if what == lower::ONLY_DATA => {
-                lower::with_measured_descriptors(|| emit_forms(c, native, p, st, io, res))
+    let emitted = || {
+        ir::with_gone(by_hash::stripped_gone(c), || {
+            match emit_forms(c, native, p, st, io, res) {
+                // A descriptor only measured: once more with eight-dword loads taken for 2D
+                // images ([`lower::with_measured_descriptors`]).
+                Err(ShaderError::Unsupported { what, .. }) if what == lower::ONLY_DATA => {
+                    lower::with_measured_descriptors(|| emit_forms(c, native, p, st, io, res))
+                }
+                r => r,
             }
-            r => r,
-        }
-    })
+        })
+    };
+    // C4SECOND: constant views as root constant buffers that leave no room for the rest of the root
+    // signature, or in a program that does not translate so, or in one of [`by_hash::reads_lists`]: without them.
+    if shader_opt() & (bitcode::opt::ROOTS | bitcode::opt::LISTS) == 0 {
+        return emitted();
+    }
+    if !by_hash::reads_lists(by_hash::hash(c))
+        && let Ok(shader) = emitted()
+        && (shader.rooted.is_empty() || shader.root_dwords() <= lower::root_room(native.stage))
+    {
+        return Ok(shader);
+    }
+    lower::without_roots(emitted)
 }
 
 /// [`emit`]: the forms tried.
@@ -1009,6 +1173,7 @@ fn emit_program(
         lds_meetings: l.lds_meetings,
         constant_reads: l.constant_reads,
         slot_views: l.slot_views,
+        rooted: l.rooted,
     };
     Ok((shader, wave_size))
 }
@@ -1062,6 +1227,28 @@ fn psv_interps(
         out.insert(key, e[13]);
     }
     Some(out)
+}
+
+/// The output that color export `n` writes. The console's compiler numbers a pixel program's color exports 0, 1, 2 ..
+/// over the targets the program declares, without gaps, and `CB_SHADER_MASK` says which targets those are: export `n`
+/// is the `n`-th declared target (`in_order`). Taken as target `n` itself, a program that declares targets 0, 2 and 4
+/// wrote its second value nowhere and its third to target 2 (`docs/topics/fidelity-ports.md` "Color exports").
+fn color_output(outputs: &[container::SigElement], n: u8, in_order: bool) -> Option<usize> {
+    let n = usize::from(n);
+    let before = |row| outputs.iter().filter(|p| p.kind == 16 && p.row < row).count();
+    outputs.iter().position(|o| {
+        o.kind == 16 && o.row.is_some() && if in_order { before(o.row) == n } else { o.row == Some(n as u32) }
+    })
+}
+
+/// Whether the program declares a color target with a target below it left out: the programs [`color_output`]'s order
+/// changes.
+fn targets_with_a_gap(c: &Container) -> bool {
+    let Some(outputs) = c.part(FourCC::OSG1).and_then(|part| signature(part.data).ok()) else {
+        return false;
+    };
+    let rows: Vec<u32> = outputs.iter().filter(|o| o.kind == 16).filter_map(|o| o.row).collect();
+    rows.iter().any(|&row| row as usize >= rows.len())
 }
 
 /// The rows of an `ISG1`/`OSG1` part.
@@ -1154,4 +1341,43 @@ fn signature(part: &[u8]) -> Result<Vec<container::SigElement>, ShaderError> {
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod color_tests {
+    use super::*;
+
+    fn outputs(rows: &[u32]) -> Vec<container::SigElement> {
+        let element = |kind: u8, row| container::SigElement {
+            name: if kind == 16 { "SV_Target" } else { "SV_Depth" }.to_owned(),
+            index: row,
+            kind,
+            comp: 9,
+            interp: 0,
+            row: (kind == 16).then_some(row),
+            col: 0,
+            cols: 4,
+            usage: 0,
+            half: false,
+        };
+        // (an output that is no target, before them, is not counted)
+        std::iter::once(element(17, 0)).chain(rows.iter().map(|&row| element(16, row))).collect()
+    }
+
+    /// C3LOOSE: each color export's target, by the order of the declared targets and as it was.
+    #[test]
+    fn color_exports_go_to_the_declared_targets_in_order() {
+        let targets = |rows: &[u32], in_order: bool| -> Vec<Option<u32>> {
+            let outputs = outputs(rows);
+            (0..=rows.len() as u8).map(|n| color_output(&outputs, n, in_order).and_then(|id| outputs[id].row)).collect()
+        };
+        assert_eq!(targets(&[0, 2, 4], true), [Some(0), Some(2), Some(4), None]);
+        assert_eq!(targets(&[0, 2, 4], false), [Some(0), None, Some(2), None]);
+        assert_eq!(targets(&[0, 3, 4], true), [Some(0), Some(3), Some(4), None]);
+        assert_eq!(targets(&[4, 0, 2], true), [Some(0), Some(2), Some(4), None], "whatever order they are listed in");
+        assert_eq!(targets(&[2], true), [Some(2), None]);
+        for in_order in [true, false] {
+            assert_eq!(targets(&[0, 1, 2], in_order), [Some(0), Some(1), Some(2), None]);
+        }
+    }
 }

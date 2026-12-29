@@ -1,4 +1,4 @@
-//! CGBJ C3VRAM: retired objects, their thread and their counts.
+//! C3VRAM: retired objects, their thread and their counts.
 
 use super::*;
 use windows::Win32::System::Threading::{

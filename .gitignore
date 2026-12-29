@@ -14,16 +14,20 @@
 /Data/
 /Logs/
 /Work/
+# In it, and kept: the reader of the title's scripts (docs/topics/workflow.md "The title's scripts").
+# It holds the title's own code, so it stays ignored even if /Work/ ever is not.
+/Work/title-scripts/
 
 # Build output
 /target/
-/mods/zrox/target/
-/mods/zrox/mods/*/target/
-# What mods/zrox/crates/zrox/menu/build.sh leaves beside menu.gfx (a preview copy).
-/mods/zrox/crates/zrox/menu/menu.swf
+/Addons/zrox/game/target/
+/Addons/zrox/game/mods/*/target/
+# What Addons/zrox/game/crates/zrox/menu/build.sh leaves beside menu.gfx (a preview copy).
+/Addons/zrox/game/crates/zrox/menu/menu.swf
 
-# Local launchers (they hold paths to YOUR files: the game's folder).
+# Local launchers and tool set-ups (they hold full paths of this PC).
 /*.bat
+/.mcp.json
 
 # The user's own Spotify Soloist key (docs/topics/spotify.md): personal, never committed.
 spotify.key
@@ -61,7 +65,7 @@ spotify.key
 # The one exception (docs/topics/asset-policy.md): the BCPack format's constant tables.
 !/crates/larp-formats/src/bcpack-tables.bin
 # Z-ROX plus5's translation tables (made by its own lang tools; owner's decision 2026-12-06).
-!/mods/zrox/crates/zrox/src/lang_tables.bin
+!/Addons/zrox/game/crates/zrox/src/lang_tables.bin
 *.dat
 *.pak
 *.rpf

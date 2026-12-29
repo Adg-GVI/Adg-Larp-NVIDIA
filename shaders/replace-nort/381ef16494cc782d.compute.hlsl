@@ -1,4 +1,4 @@
-// 381ef16494cc782d, compute: RaytraceVBuffer_ShaderBinning_WithFar, without ray tracing (CGBJ C3NORT).
+// 381ef16494cc782d, compute: RaytraceVBuffer_ShaderBinning_WithFar, without ray tracing (C3NORT).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/381ef16494cc782d.compute.hlsl
 // (32-bit node-test form, with the far structure) with its ray queries taken out; its header there reads every site. The program takes

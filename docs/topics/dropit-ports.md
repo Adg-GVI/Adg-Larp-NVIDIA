@@ -36,8 +36,8 @@ Every cut is a word of `LARP_SIXTY_CUTS` (`sixty.rs`), so `Run-Bench -Passes N -
 and off inside one run; `sixty::cut_asked` says whether any pass uses it. Each part writes a line
 `c3dropit <name>:` every 5 s, whose `check=` must say ok; `runlog.py dropit <tag> [name]` gives their
 medians by pass. **On by default** (`sixty.rs` `CUTS_DEFAULT`): `pass quick slabs ahead order side wake
-denorm join bind locks stream audio tex level`, and `place` since C3BV. Off: `objplace`, `lean`, `sweep`, `waits`,
-`rtwaits`, `ready`.
+denorm join bind locks stream audio tex level`, `place` since C3BV and `rtwaits` since C4RTJOIN. Off: `objplace`, `lean`,
+`sweep`, `waits`, `ready`.
 `LARP_SIXTY_CUTS=marks+feed+jobs+runs+long+pace+picture` runs without any port.
 
 | Cut | Line | Where | Differs from theirs |
@@ -58,7 +58,7 @@ denorm join bind locks stream audio tex level`, and `place` since C3BV. Off: `ob
 | `audio` | `cpu` | `dsp.rs`, `apu.rs`, `larp-formats` `xma/*` | No worker threads: the title's mixer (priority 15) would wait for a thread of ours |
 | `tex` | `tex` | `texearly.rs`, `texheap.rs`, `wckeep.rs`, `pipeline/make.rs` | Textures are given as their read lands, before detiling |
 | `waits` | `card` | `barriers/chain.rs` | The host list's `Deref` ends a chain and records what is held: work goes through `list.list`, pure state through `quiet()` |
-| `rtwaits` | `card` | `cardwaits.rs` | Compute is named before the barrier after a build that copied positions |
+| `rtwaits` | `card` | `cardwaits.rs` | Compute is named before the barrier after a build that copied positions; on by default with `rtjoin` ([core3-card.md](core3-card.md)) |
 | `level`, `ready` | `prio=` of the sixty line; `ready` | `sixty.rs` `jobs_priorities`; `itemorder.rs` `pop`, `subrender/order.rs` `take` | From LarpCeption, next section |
 
 ### From LarpCeption (C3READY)
@@ -128,7 +128,7 @@ jump. It acts in every pass, so it shows only between runs.
   differ by up to 7 ms. On a quiet PC expect nearer 5.
 - **Where:** the recording's span (-4 to -8 ms), then the submit thread (-3 to -5); the title's render and
   update threads do not change.
-- **No gain seen:** `waits`, `rtwaits` (card time, which is not the limit), `sweep` (never acted).
+- **No gain seen:** `waits`, `rtwaits` (c4waits1: -0.27 +- 0.95 ms with both, the card busy 21.7 ms either way), `sweep` (never acted).
   `lean` and `objplace` can win 0.5 and 0.7 ms at most, less than a run can show.
 
 Rules that follow:

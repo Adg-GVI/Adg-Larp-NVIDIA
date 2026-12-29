@@ -1,4 +1,4 @@
-# IrradianceCache_ShadowTrace_WithFar without ray tracing (CGBJ C3NORT, cascade.hlsli; docs/topics/ray-tracing-off.md
+# IrradianceCache_ShadowTrace_WithFar without ray tracing (C3NORT, cascade.hlsli; docs/topics/ray-tracing-off.md
 # "Probe sun visibility from the cascades"): the sun's cascade atlas, CS_ShadowRenderTiledCascades' table 0 +0x360
 # (user-data dword 4); its constants come through u252 0xc00 (that program's file in this set copies them).
 t240 from 191ecaed66eea3b1 compute table 4 byte 0x360

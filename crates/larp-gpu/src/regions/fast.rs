@@ -1,7 +1,7 @@
-// CGBJ C3DROPIT. SPDX-License-Identifier: GPL-3.0-or-later
+// C3DROPIT. SPDX-License-Identifier: GPL-3.0-or-later
 //! The ranges of `crate::regions` read without a lock (cut `locks`,
-//! `crate::sixty::CUT_LOCKS`; docs/topics/dropit-ports.md "Lookups without a
-//! shared lock (locks)"). After DropItLikeItsHot's `regions.rs`
+//! `crate::sixty::CUT_LOCKS`; docs/topics/dropit-ports.md "What is in"
+//! (`locks`)). After DropItLikeItsHot's `regions.rs`
 //! (`LARP_OWNED_LOCKFREE`, `LARP_HEAP_RANGES_LOCKFREE`), which has them from
 //! DelusionalWizard/DelusionFix 470320b4d and 72d090b27, after Thanos-Larp
 //! 5.5.1.
@@ -199,7 +199,7 @@ impl OwnedFast {
         self.seq.store(s.wrapping_add(2), Release);
     }
 
-    /// CGBJ C3BV: the number of the last publish, even; none while a writer
+    /// C3BV: the number of the last publish, even; none while a writer
     /// is at it. What a thread found in the map after it read a number holds
     /// while that number stands (`super::gap`).
     #[inline]

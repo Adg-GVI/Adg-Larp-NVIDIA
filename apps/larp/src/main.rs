@@ -8,15 +8,15 @@
 #[global_allocator]
 static HEAP: heap::Heap = heap::Heap;
 
+mod addons; // C3MENU3
 mod agility;
 mod census;
-// CGBJ C3OPEN: the game apart from its console's window.
+// C3OPEN: the game apart from its console's window.
 mod console;
 mod copyback;
-mod gtaplus; // CGBJ C3OWNED
-mod hair; // CGBJ C3LMB
+mod hair; // C3LMB
 #[cfg(not(feature = "diagnostics"))]
-mod heap; // CGBJ C3LMB
+mod heap; // C3LMB
 mod heap_events;
 mod hooks;
 mod inspect;
@@ -26,15 +26,16 @@ mod pieces;
 mod play;
 mod run;
 mod shader;
-// CGBJ C3SIXTY: the frame throttle timed (`LARP_SIXTY`).
+// C3SIXTY: the frame throttle timed (`LARP_SIXTY`).
 mod sixty;
-mod spotify; // CGBJ C3SPOTIFY
 mod subrender;
-// CGBJ C3HANG: the title's entity map looked up without a hang.
+// C3HANG: the title's entity map looked up without a hang.
 mod titlefix;
+mod no_model; // C3LIGHT
+mod own_size; // C3LIGHT
+mod water_glass; // C3LIGHT
+mod phone_exposure; // C3LIGHT
 mod translate;
-// (ours, C3MENU) The Z-ROX trainer linked into the title (the mod menu).
-mod zrox;
 
 use std::path::PathBuf;
 
@@ -155,18 +156,13 @@ enum Command {
     /// Choose the game, data and cache folders again (`larp-folders.ini` beside the program),
     /// as at the first start of `larp` with no arguments, then play.
     Setup,
-    /// CGBJ C3SPOTIFY: your Spotify in the game (the radio station WKTT, an app on the phone):
-    /// asks for your Spotify Soloist API key, opens the page where you make one, fetches
-    /// Spotify's player and connects it.
+    /// Says where your Spotify is set up: in the game, F10, Addons, Spotify.
     Spotify {
-        /// Ask only if it was never asked, as at the first start of the game.
-        #[arg(long)]
-        first: bool,
-        /// Only the search and your own playlists: asks for a Client ID and signs you in.
-        #[arg(long)]
-        search: bool,
+        /// What older versions took (`--first`, `--search`). A start file that still asks at every start is told nothing.
+        #[arg(hide = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        old: Vec<String>,
     },
-    /// CGBJ C3NORT: print the default adapter's DirectX ray-tracing tier (`rt-tier 11` for 1.1).
+    /// C3NORT: print the default adapter's DirectX ray-tracing tier (`rt-tier 11` for 1.1).
     /// The run asks it in a process of its own before the title starts (`run.rs` `card_tier`).
     #[command(hide = true)]
     RtTier,
@@ -187,13 +183,15 @@ enum Console {
 /// The collecting build of a profile-guided one (`probes/Build.ps1
 /// -Collect`: `--cfg larp_pgo` with `-Cprofile-generate`; docs/topics/lmb-ports.md
 /// "Built from a profile"). The title's end is a `TerminateProcess`, which
-/// skips LLVM's write at exit, so the counters are written every 20 s, each
-/// write over the last (as the cores before did; larp-more-better writes
-/// them at the title's end).
+/// skips LLVM's write at exit, so the counters are written every 20 s.
+/// A write first adds what the file holds to the counters (rustc's file name
+/// has LLVM's `%m`, which merges), so they begin again at 0 after each: until
+/// 2026-12-27 they did not, and every write doubled all that was counted before it.
 #[cfg(larp_pgo)]
 fn profile_writes() {
     unsafe extern "C" {
         fn __llvm_profile_write_file() -> i32;
+        fn __llvm_profile_reset_counters();
     }
     let writes = || {
         loop {
@@ -201,6 +199,10 @@ fn profile_writes() {
             // SAFETY: LLVM's profile runtime, linked in by -Cprofile-generate; no arguments. Counters other threads
             // count meanwhile are read as they stand.
             let code = unsafe { __llvm_profile_write_file() };
+            if code == 0 {
+                // SAFETY: as above; what other threads count between the two calls is lost.
+                unsafe { __llvm_profile_reset_counters() };
+            }
             tracing::info!(code, "pgo: the profile's counters are written");
         }
     };
@@ -270,16 +272,11 @@ fn main() -> Result<()> {
         Command::Config => show_config(),
         Command::Nvprofile => std::process::exit(larp_hle::nvprofile::command()),
         Command::Setup => keep_window(play::setup().and_then(|_| play::run())),
-        Command::Spotify { first, search } => {
-            let (data, cache) = play::data_and_cache()?;
-            if search {
-                return spotify::search(&data, &cache);
+        Command::Spotify { old } => {
+            if !old.iter().any(|a| a == "--first") {
+                println!("Spotify is set up in the game now: press F10 and go to Addons, Spotify.");
             }
-            if first {
-                spotify::first(&data, &cache);
-                return Ok(());
-            }
-            spotify::again(&data, &cache)
+            Ok(())
         }
         Command::RtTier => match larp_hle::nort::probe_tier() {
             Ok(tier) => {

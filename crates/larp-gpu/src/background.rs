@@ -1,4 +1,4 @@
-//! CGBJ C3LMB: `LARP_D3D_BACKGROUND=0`: the D3D12 runtime's and the driver's background work (shaders compiled again from
+//! C3LMB: `LARP_D3D_BACKGROUND=0`: the D3D12 runtime's and the driver's background work (shaders compiled again from
 //! what was seen of them) off from the device's start, before the first pipeline is made, so that no work waits.
 //! larp-more-better does so by default. `docs/topics/lmb-ports.md` "The driver's background work".
 
@@ -20,7 +20,7 @@ pub(crate) fn at_start(device: &ID3D12Device) {
     }
 }
 
-/// CGBJ C3BV: the same as the cut `still` says now (after bandaid, GPL-3.0-or-later, which has it off from its
+/// C3BV: the same as the cut `still` says now (after bandaid, GPL-3.0-or-later, which has it off from its
 /// device's start). Windows allows it only in its developer mode; elsewhere the work stays as it is.
 pub(crate) fn as_asked() {
     use std::sync::Mutex;

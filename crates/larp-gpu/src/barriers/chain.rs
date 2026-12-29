@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT `waits` ([`crate::sixty::CUT_WAITS`]): the title's barriers inside a chain of
+//! C3DROPIT `waits` ([`crate::sixty::CUT_WAITS`]): the title's barriers inside a chain of
 //! compute passes wait for compute work only (docs/topics/dropit-ports.md "Fourth: card time,
 //! the same picture").
 //!
@@ -59,6 +59,8 @@ use super::{
     SYNC_ALL, SYNC_ALL_SHADING, SYNC_COMPUTE_SHADING, SYNC_COPY, SYNC_EXECUTE_INDIRECT, SYNC_IMAGE, SYNC_NONE, Texture,
 };
 
+use crate::rt::join::{By, Held}; // C4RTJOIN
+
 /// The shading stages the title names: vertex, pixel, compute, all of them.
 const SYNC_SHADING: u32 = 0x8 | 0x10 | SYNC_COMPUTE_SHADING | SYNC_ALL_SHADING;
 /// What names compute: all work, all shading, compute.
@@ -74,17 +76,27 @@ pub(crate) struct List {
     raw: ID3D12GraphicsCommandList,
     /// The same list, for its `Barrier` (`crate::barriers`): cast once when the list is made.
     seven: ID3D12GraphicsCommandList7,
-    /// Whether [`State`] holds anything: a chain, barriers, a wait owed. (One thread at a time
+    /// Whether [`State`] holds anything: a chain, barriers, a wait owed; or [`List::builds`] some. (One thread at a time
     /// records a list, and hands it on through a lock: `crate::defer`.)
     live: AtomicBool,
     /// A dispatch of the title's ran since its last barrier for all memory ([`hands_over`]).
     unhanded: AtomicBool,
     state: Mutex<State>,
+    /// C4RTJOIN: ray-tracing builds held for the next call's (`crate::rt::join`). While there are any,
+    /// [`State`] holds nothing.
+    builds: Mutex<Option<Held>>,
 }
 
 impl List {
     pub(crate) fn new(raw: ID3D12GraphicsCommandList) -> windows::core::Result<List> {
-        Ok(List { seven: raw.cast()?, raw, live: AtomicBool::new(false), unhanded: AtomicBool::new(false), state: Mutex::default() })
+        Ok(List {
+            seven: raw.cast()?,
+            raw,
+            live: AtomicBool::new(false),
+            unhanded: AtomicBool::new(false),
+            state: Mutex::default(),
+            builds: Mutex::new(None),
+        })
     }
 
     /// The list, for a call that is no work and orders none (state for later work, a marker, a
@@ -136,6 +148,9 @@ impl List {
     pub(crate) fn opened(&self) {
         self.unhanded.store(false, Relaxed);
         if self.live.swap(false, Relaxed) {
+            if let Some(held) = self.held_builds().take() {
+                held.lost();
+            }
             let mut s = self.state();
             count(LOST, u64::from(s.pending()) + u64::from(s.owed.is_some()));
             *s = State::default();
@@ -147,6 +162,32 @@ impl List {
         let (adds, unhanded) = hands_over(self.unhanded.load(Relaxed), globals, textures);
         self.unhanded.store(unhanded, Relaxed);
         adds
+    }
+
+    /// C4RTJOIN: the ray-tracing builds held, taken: the caller records them, or holds them again
+    /// ([`List::hold_builds`]) behind passes that may run ahead of them.
+    #[inline]
+    pub(crate) fn builds(&self) -> Option<Held> {
+        if self.live.load(Relaxed) { self.held_builds().take() } else { None }
+    }
+
+    /// C4RTJOIN: holds `held` until the next build call takes it or anything else is recorded.
+    pub(crate) fn hold_builds(&self, held: Held) {
+        self.work();
+        *self.held_builds() = Some(held);
+        self.live.store(true, Relaxed);
+    }
+
+    fn held_builds(&self) -> MutexGuard<'_, Option<Held>> {
+        self.builds.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The builds held are recorded, ahead of whatever is next.
+    fn build(&self) {
+        let held = self.held_builds().take();
+        if let Some(held) = held {
+            held.record(&self.seven, By::Work);
+        }
     }
 
     #[inline]
@@ -162,6 +203,7 @@ impl List {
 
     #[cold]
     fn worked(&self) {
+        self.build();
         let mut s = self.state();
         s.work(&mut |g, t| super::title_record(&self.seven, g, t));
         self.live.store(false, Relaxed);
@@ -169,12 +211,14 @@ impl List {
 
     #[cold]
     fn dispatched(&self, on: bool, indirect: bool) {
+        self.build();
         let mut s = self.state();
         s.dispatch(on, indirect, &mut |g, t| super::title_record(&self.seven, g, t));
         self.live.store(s.live(), Relaxed);
     }
 
     fn held(&self, globals: &[Global], textures: &[Texture]) {
+        self.build();
         let mut s = self.state();
         s.title(globals, textures, &mut |g, t| super::title_record(&self.seven, g, t));
         self.live.store(true, Relaxed);

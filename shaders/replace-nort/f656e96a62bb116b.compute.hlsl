@@ -1,4 +1,4 @@
-// f656e96a62bb116b, compute: RTShadowTrace32TemporalHQ_OneOver8RPPFarOnly, without ray tracing (CGBJ C3NORT, sunshadows).
+// f656e96a62bb116b, compute: RTShadowTrace32TemporalHQ_OneOver8RPPFarOnly, without ray tracing (C3NORT, sunshadows).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/f656e96a62bb116b.compute.hlsl, made by a
 // script from it, with each of its 2 query sites' RayQuery (its trace, candidate loop and committed reads)

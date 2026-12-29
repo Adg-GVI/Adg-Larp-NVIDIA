@@ -3,7 +3,7 @@
 views as the translation
 # The openings of the title's rooms to the outside, at t244 (openings.hlsli; larp-gpu openings.rs).
 openings
-# CS_ScreenProbe_RayMiss without ray tracing (CGBJ C3NORT, gi.hlsli): the views its march reads.
+# CS_ScreenProbe_RayMiss without ray tracing (C3NORT, gi.hlsli): the views its march reads.
 # The lit picture at half the render size: CS_CacheScreenSpaceRadiance's output (a UAV there), the last frame's.
 t240 from e6d8226a6870f577 compute table 5 byte 0x40
 # The scene's device depth, as the depth pyramid's first pass reads it (the title runs one variant by size).

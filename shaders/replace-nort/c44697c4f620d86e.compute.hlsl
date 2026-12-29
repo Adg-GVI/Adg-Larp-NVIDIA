@@ -1,4 +1,4 @@
-// c44697c4f620d86e, compute: DeferredGather_Mixed, without ray tracing (CGBJ C3NORT, gi family).
+// c44697c4f620d86e, compute: DeferredGather_Mixed, without ray tracing (C3NORT, gi family).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/c44697c4f620d86e.compute.hlsl with its
 // 1 ray query (structure view t248 space1) taken out: each query is a NoRayQuery below, a miss.

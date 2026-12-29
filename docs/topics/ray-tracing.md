@@ -39,7 +39,7 @@ How the title's ray tracing runs here, under core 1 and core 2 ("Core 2" below).
   world-to-nodes matrix; dwords 28-30 instance index, parent node, the bottom level's compression
   params. (test bvh_gdk_tests; GDK headers)
 - Reference: `crates/victory-shader/src/bvh.rs`; tests `bvh_gdk_tests.rs` (`VICTORY_BVH_GDK=<folder>`,
-  `E:\VictoryRecord\bvh`: six meshes the gdk MCP's `bvh` tool built), `emit/intersect_tests.rs`
+  `bvh`: six meshes the gdk MCP's `bvh` tool built), `emit/intersect_tests.rs`
   (5,553 node tests bit for bit), `bvh_dump_tests.rs` (`VICTORY_BVH_DUMP=<dump>`). Assumed, not
   documented: the instruction's rounding, ties between boxes, a ray exactly through an edge.
 

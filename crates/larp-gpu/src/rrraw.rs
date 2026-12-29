@@ -1,4 +1,4 @@
-//! CGBJ C3RAW (docs/topics/ray-reconstruction.md "Raw reflections"): the title's reflections go to
+//! C3RAW (docs/topics/ray-reconstruction.md "Raw reflections"): the title's reflections go to
 //! DLSS Ray Reconstruction as their rays found them, not through the title's own denoising.
 //!
 //! The title traces a ray a pixel (or a square of four), and makes a picture of them in three
@@ -8,15 +8,17 @@
 //!
 //! - the title is told each frame that its reflections' history is gone, not to trace less than
 //!   it can and to leave its screen space rays and its filter out (`larp-hle`'s `rrtitle`), so
-//!   its first-frame resolve runs each frame;
+//!   its first-frame resolve runs each frame. C3LIGHT: where rough ground is to show the title's own resolve it keeps both
+//!   ([`titles_filters`]);
 //! - five of its programs run in a translation of their own with the ray's own direction and word
 //!   kept where the title folds them into its filters (`larp_shader::emit` `RR_RAW`;
 //!   [`in_place`]);
 //! - after its programs' dispatches ([`after`]) passes of ours (`shaders`, `pass`) take what the
 //!   rays were, how far they went and how far the title fades their surface's reflection out, and
 //!   write the resolves' outputs again from the rays: the opaque ones weighted against their
-//!   neighbours and dimmed by the fade, the water's and the glass' as they are;
-//! - the guides of Ray Reconstruction get the rays' own distances, and where water or glass
+//!   neighbours and dimmed by the fade, the glass' and the water's as they are ([`water_mode`]);
+//! - the guides of Ray Reconstruction get the rays' own distances, the surface the rays left where a film of
+//!   water or a lacquer covers the G-buffer's ([`Kind::Surface`]), and where water or glass
 //!   stands before the scene their surface ([`guides`]).
 //!
 //! Lists are recorded ahead and by several threads, but all run on the one direct queue in the
@@ -66,6 +68,9 @@ const PREPASS_RAYS: Slot = (1, 136);
 const CULL_RAYS: Slot = (1, 72);
 /// The surfaces' class numbers, at the program that sorts the pixels.
 const NUMBERS: Slot = (1, 16);
+/// C3LIGHT: there too, the normal and roughness of the layer each pixel's ray leaves: what the opaque rays' program and their
+/// resolve read ([`RESOLVE_MATERIAL`]).
+const LAYER: Slot = (1, 24);
 /// The opaque resolve: the samples and the material; its colour as a colour, and as words.
 const RESOLVE_SAMPLES: Slot = (1, 48);
 const RESOLVE_MATERIAL: Slot = (1, 96);
@@ -318,6 +323,12 @@ pub(crate) fn prepare() {
     }
     PREPARED.store(true, Relaxed);
     pass::prepare();
+    // C3LIGHT
+    static LINE: std::sync::Once = std::sync::Once::new();
+    LINE.call_once(|| {
+        crate::threadset::each_step(water_line);
+        crate::threadset::each_step(surface_line);
+    });
     for (shader, made) in SHADERS.iter().zip(&MADE) {
         if let Some(shader) = shader.get() {
             made.get_or_init(|| crate::pipeline::make::raw_of(shader));
@@ -350,7 +361,9 @@ pub(crate) fn in_place(p: &HostPipeline) -> &HostPipeline {
 }
 
 fn swapped(p: &HostPipeline, part: Part) -> &HostPipeline {
-    if part.place >= SIBLINGS {
+    // C3LIGHT: with the title's own filters its fade stays its own too, rays left out by a dither that they even out: dimmed after the
+    // resolve it would be in their history, and dim that again in every frame.
+    if part.place >= SIBLINGS || (part.role == Role::Material && titles_filters()) {
         return p;
     }
     match sibling(part.place) {
@@ -392,9 +405,113 @@ fn grid(size: [u32; 2], render: [u32; 2], full: bool) -> Option<[u32; 2]> {
 
 const R32_UINT: u32 = 42;
 const R16_UNORM: u32 = 56;
+/// C3LIGHT: the formats of four bytes the layer may have: BGRA, which the title takes, and RGBA; each as a texture of ours without a
+/// view's own word has it too (typeless).
+const LAYER_FORMATS: [u32; 4] = [87, 90, 28, 27];
 const R16G16_FLOAT: u32 = 34;
 /// The float formats a resolve writes a plain colour in.
 const PLAIN: [u32; 2] = [10, 26];
+
+/// C3LIGHT: what Ray Reconstruction gets of the water (`LARP_RR_WATER`, a trial's `water`):
+///
+/// - 3 or `held`, ours: the rays, their light held down among their neighbours where lamps and dark lie side by side, by the title's own
+///   rule ([`shaders`] `LAYER`), and all water told of (`WATER_GUIDE`). A lamp's thin picture on a wave is there in one frame and gone in
+///   the next: at its full light that is what flickers;
+/// - 2 or `ray`: the bare rays, all water told of;
+/// - 1 or `title`: the title's own resolve in their place. It is made for reflections of half the size: at the render's own the two
+///   bits by which it knows a pixel's ray are 0, so three pixels in four show a ray of up to two pixels away by a pattern that stands
+///   still, and the mean of nine bent samples takes a quarter of the light. Kept to compare with;
+/// - 0 or `old`: the bare rays, and only water with some roughness told of, as it was.
+fn water_mode() -> u32 {
+    static OWN: OnceLock<u32> = OnceLock::new();
+    let own = *OWN.get_or_init(|| match std::env::var("LARP_RR_WATER").as_deref().map(str::trim) {
+        Err(_) | Ok("" | "held" | "3") => WATER_HELD,
+        Ok("ray" | "2") => WATER_TOLD,
+        Ok("title" | "1") => WATER_TITLES,
+        Ok("old" | "0") => 0,
+        Ok(text) => {
+            tracing::warn!("LARP_RR_WATER={text}: not held, ray, title or old; the water's rays are held");
+            WATER_HELD
+        }
+    });
+    crate::trial::value(crate::trial::Name::Water).map_or(own, |v| v.clamp(0.0, 3.0) as u32)
+}
+
+/// How many pixels round a ray of the water's hold its light down, and from which spread of light among them on.
+fn water_among() -> (u32, f32) {
+    if water_mode() == WATER_HELD { (3, 0.02) } else { (0, 0.0) }
+}
+const WATER_TITLES: u32 = 1;
+const WATER_TOLD: u32 = 2;
+const WATER_HELD: u32 = 3;
+
+/// C3LIGHT: a number of a start's switch, from 0 to `most`; `own` where it says nothing.
+fn number(switch: &str, own: f32, most: f32) -> f32 {
+    let Ok(text) = std::env::var(switch) else { return own };
+    let text = text.trim();
+    if text.is_empty() {
+        return own;
+    }
+    match text.parse::<f32>() {
+        Ok(value) if (0.0..=most).contains(&value) => value,
+        _ => {
+            tracing::warn!("{switch}={text}: not a number from 0 to {most}; {own} it is");
+            own
+        }
+    }
+}
+
+/// C3LIGHT: what Ray Reconstruction is told of a reflecting surface: 0 the G-buffer's material alone, 1 the layer its ray left
+/// ([`shaders`] `SURFACE`), 2 that, widened by the spread of the normals around it (`LARP_RR_ROUGHGUIDE`, a trial's `roughguide`; 4 more
+/// is [`hits_near`]).
+fn surface_mode() -> u32 {
+    static OWN: OnceLock<f32> = OnceLock::new();
+    let own = *OWN.get_or_init(|| number("LARP_RR_ROUGHGUIDE", 1.0, 2.0));
+    crate::trial::value(crate::trial::Name::RoughGuide).map_or(own, |v| v.max(0.0) % 4.0).clamp(0.0, 2.0) as u32
+}
+
+/// C3LIGHT: whether the rays' distances get short on rough ground ([`shaders`] `DISTANCE`; `LARP_RR_HITNEAR=1`, a trial's `roughguide`
+/// with 4 added to it).
+fn hits_near() -> bool {
+    static OWN: OnceLock<f32> = OnceLock::new();
+    let own = *OWN.get_or_init(|| number("LARP_RR_HITNEAR", 0.0, 1.0));
+    crate::trial::value(crate::trial::Name::RoughGuide).map_or(own != 0.0, |v| v >= 4.0)
+}
+
+/// C3LIGHT: the soft ceiling of what the opaque rays show, in the frame's own light (1: white); 0 none (`LARP_RR_FIREFLY`, below
+/// 100; a trial's `firefly`, whose hundreds are [`stray`]'s: 602 is a ceiling of 2 and a limit of 6).
+fn ceiling() -> f32 {
+    static OWN: OnceLock<f32> = OnceLock::new();
+    let own = *OWN.get_or_init(|| number("LARP_RR_FIREFLY", 0.0, 99.0));
+    crate::trial::value(crate::trial::Name::FireFly).map_or(own, |v| v.max(0.0) % 100.0)
+}
+
+/// C3LIGHT: how many times the mean of the pixels around it a lone opaque sample may have on rough or grained ground; 0 any
+/// (`LARP_RR_STRAY`, a trial's `firefly` in hundreds).
+fn stray() -> f32 {
+    static OWN: OnceLock<f32> = OnceLock::new();
+    let own = *OWN.get_or_init(|| number("LARP_RR_STRAY", 0.0, 100.0));
+    crate::trial::value(crate::trial::Name::FireFly).map_or(own, |v| (v.max(0.0) / 100.0).floor())
+}
+
+/// C3LIGHT: the roughness from which the title's own resolve is taken in place of the bare opaque sample, wholly from twice that on;
+/// 0 never (`LARP_RR_RAWROUGH`, a trial's `rawrough`). The title then keeps what makes that resolve worth taking
+/// ([`titles_filters`]).
+fn title_from() -> f32 {
+    static OWN: OnceLock<f32> = OnceLock::new();
+    let own = *OWN.get_or_init(|| number("LARP_RR_RAWROUGH", 0.0, 1.0));
+    crate::trial::value(crate::trial::Name::RawRough).unwrap_or(own).max(0.0)
+}
+
+/// C3LIGHT: whether the title is to keep its reflections' history and its blur (`dce085c07b9414b6`, over what the resolve and we wrote),
+/// though they are raw: rough ground shows its resolve ([`title_from`]). The samples that one reads (1, 48) are the bare rays all the
+/// same: 0x1404d6570 binds the rays' own target there whatever the blur's number is; the blur reads and writes the resolve's outputs.
+pub fn titles_filters() -> bool {
+    title_from() > 0.0
+}
+
+/// The water's resolves since the last line ([`water_line`]): left as the bare rays, and as the title's.
+static WATERS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// The passes after one dispatch of the title's.
 struct Passes<'a> {
@@ -470,6 +587,10 @@ impl Passes<'_> {
         }
         // (Another view's numbers are put right too: only its fades are not the scene's.)
         let scene = grid(size, self.render, true) == Some(self.render);
+        // C3LIGHT: which texture the layer is written to, for the line alone: it is taken where the resolve reads it.
+        if scene {
+            layer_seen(0, self.write(LAYER).ok().as_ref());
+        }
         let flags = if scene { shaders::FLAG_FULL } else { 0 };
         let mut call = Call::new(Kind::Fade, Set { render: self.render, grid: size, flags, ..Set::default() });
         call.uavs[0] = Source::Title(&numbers);
@@ -538,8 +659,16 @@ impl Passes<'_> {
     fn energy(&mut self) -> Done {
         let (samples, material, exposure) =
             (self.read(RESOLVE_SAMPLES)?, self.read(RESOLVE_MATERIAL)?, self.read(EXPOSURE)?);
-        let (outputs, flags) = self.outputs(RESOLVE_PACKED, RESOLVE_PLAIN);
-        let mut call = Call::new(Kind::Energy, self.set(grid_of(RAYS), flags));
+        let (outputs, mut flags) = self.outputs(RESOLVE_PACKED, RESOLVE_PLAIN);
+        // C3LIGHT: the layer the rays left. (Without it the samples are weighted all the same.)
+        layer_seen(1, Some(&material));
+        let kind = layer_kind(facts(&material), self.render);
+        LAYERS[kind].fetch_add(1, Relaxed);
+        if kind == TAKEN {
+            flags |= shaders::FLAG_LAYER;
+        }
+        let own = [ceiling().to_bits(), title_from().to_bits()]; // C3LIGHT
+        let mut call = Call::new(Kind::Energy, Set { own, spare_too: stray(), ..self.set(grid_of(RAYS), flags) });
         call.srvs[0] = Source::Title(&samples);
         call.srvs[1] = Source::Title(&material);
         call.srvs[2] = Source::Title(&exposure);
@@ -549,12 +678,17 @@ impl Passes<'_> {
         self.record(call, self.render.map(|n| n.div_ceil(16)))
     }
 
-    fn layer(&mut self, flags: u32) -> Done {
+    /// `among`: how many pixels round a ray hold its light down (0: it stays as it is), and from which spread on ([`water_among`]).
+    fn layer(&mut self, flags: u32, among: (u32, f32)) -> Done {
         let (samples, owners) = (self.read(LAYER_SAMPLES)?, self.read(LAYER_OWNERS)?);
         let (outputs, there) = self.outputs(LAYER_PACKED, LAYER_PLAIN);
-        let mut call = Call::new(Kind::Layer, self.set(self.render, flags | there));
+        let exposure = if among.0 > 0 { Some(self.read(EXPOSURE)?) } else { None };
+        let mut call = Call::new(Kind::Layer, Set { own: [among.0, among.1.to_bits()], ..self.set(self.render, flags | there) });
         call.srvs[0] = Source::Title(&samples);
         call.srvs[1] = Source::Title(&owners);
+        if let Some(exposure) = &exposure {
+            call.srvs[2] = Source::Title(exposure);
+        }
         for (uav, output) in call.uavs.iter_mut().zip(&outputs) {
             *uav = output.as_ref().map_or(Source::None, Source::Title);
         }
@@ -564,6 +698,33 @@ impl Passes<'_> {
 
 /// Why a texture is of another view of the title's: no fault.
 const OTHER_SIZE: &str = "a texture of the title's has another view's size";
+
+/// C3LIGHT: the opaque resolves since the last line ([`surface_line`]), by what came of the layer their material is: taken, of no host
+/// copy, of another format, of another size.
+static LAYERS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+const TAKEN: usize = 0;
+
+/// The place in [`LAYERS`] of a material of these `facts`.
+fn layer_kind(facts: Option<([u32; 2], u32)>, render: [u32; 2]) -> usize {
+    match facts {
+        None => 1,
+        Some((_, format)) if !LAYER_FORMATS.contains(&format) => 2,
+        Some((size, _)) if grid(size, render, true) != Some(render) => 3,
+        Some(_) => TAKEN,
+    }
+}
+
+/// C3LIGHT: the texture of the layer as last met, where the title's material program writes it and where the resolve reads it: its
+/// resource, size and format.
+static LAYER_SEEN: Mutex<[Option<(usize, [u32; 2], u32)>; 2]> = Mutex::new([None; 2]);
+
+fn layer_seen(at: usize, view: Option<&View>) {
+    let seen = view.and_then(|view| match view {
+        View::Shader(resource, _) | View::Unordered(resource, ..) => facts(view).map(|(size, format)| (*resource, size, format)),
+        _ => None,
+    });
+    LAYER_SEEN.lock().unwrap_or_else(|e| e.into_inner())[at] = seen;
+}
 
 /// The size of the texture `view` names, and the DXGI format it is viewed in.
 fn facts(view: &View) -> Option<([u32; 2], u32)> {
@@ -668,11 +829,13 @@ fn recorded(passes: &mut Passes, role: Role) -> Done {
         Role::Resolve => passes.energy(),
         Role::WaterResolve => {
             passes.rays([LAYER_DISTANCE, LAYER_OWNERS], WATER, shaders::PLANE_WATER_RAYS, shaders::STAMP_WATER_RAYS, 0)?;
-            passes.layer(shaders::FLAG_WATER)
+            let title = water_mode() == WATER_TITLES;
+            WATERS[usize::from(title)].fetch_add(1, Relaxed);
+            if title { Ok(()) } else { passes.layer(shaders::FLAG_WATER, water_among()) }
         }
         Role::AlphaResolve => {
             passes.glass()?;
-            passes.layer(0)
+            passes.layer(0, (0, 0.0))
         }
         Role::Trace | Role::DrawnTrace => {
             if let View::Shader(depth, _) = passes.read(DEPTH)?
@@ -760,8 +923,27 @@ fn guided(list: &HostList, scene: &Scene, out: &Outputs) -> Done {
     let format = crate::rrdecode::depth_view_format(unsafe { scene.depth.GetDesc() }.Format);
     let depth = Source::Ours(scene.depth, format.ok_or("the scene's depth is of no format a shader reads")?);
 
+    // C3LIGHT: first the surface the rays left, by which the distances are matched too.
+    let mode = surface_mode();
+    pass::written(list, &[&out.specular], false);
+    let mut call = of(Kind::Surface, grid_of(RAYS), 0);
+    call.set.own = [mode, 0];
+    call.srvs[0] = Source::Ours(&out.normal_roughness, texel);
+    call.srvs[1] = depth;
+    call.uavs[0] = Source::Ours(&out.specular, texel);
+    let mut left = call.record(list, eights);
+    pass::written(list, &[&out.specular], true);
+    if mode != 0 && left.is_ok() {
+        pass::written(list, &[&out.normal_roughness], false);
+        let mut call = of(Kind::SurfaceGuide, grid_of(RAYS), 0);
+        call.uavs[0] = Source::Ours(&out.normal_roughness, texel);
+        left = call.record(list, eights);
+        pass::written(list, &[&out.normal_roughness], true);
+    }
+
     pass::written(list, &hit, false);
     let mut call = of(Kind::Distance, grid_of(DISTANCES), 0);
+    call.set.own = [u32::from(hits_near()), 0];
     call.srvs[0] = Source::Ours(&out.normal_roughness, texel);
     call.srvs[1] = depth;
     call.uavs[0] = Source::Ours(&out.hit_distance, DXGI_FORMAT_R16_FLOAT);
@@ -769,6 +951,7 @@ fn guided(list: &HostList, scene: &Scene, out: &Outputs) -> Done {
 
     pass::written(list, &surface, false);
     let mut call = of(Kind::WaterGuide, grid_of(WATER), 0);
+    call.set.own = [u32::from(water_mode() != 0), 0];
     let uavs = [
         Source::Ours(&out.specular, texel),
         Source::Ours(&out.normal_roughness, texel),
@@ -784,7 +967,7 @@ fn guided(list: &HostList, scene: &Scene, out: &Outputs) -> Done {
     let glass = call.record(list, eights);
     pass::written(list, &hit, true);
     pass::written(list, &surface, true);
-    distances.and(water).and(glass)?;
+    left.and(distances).and(water).and(glass)?;
 
     let n = count(N::Guides, 1);
     let census = n % CENSUS_EACH == 0;
@@ -952,7 +1135,7 @@ pub(crate) fn say(seconds: f64) {
          {} with no output; culls {} ({} of other rays), traces {}, water surfaces {}; distances matched {}, not: stale {}, \
          no camera {}, turned {}, jitter {}; water guides {} ({} stale, {} without rays), glass guides {} ({} stale); \
          scales {:.4} in, {:.4} out; fades taken {}, {} weightings with none; opaque light {:.2} of white, {:.0} % of it \
-         kept by the weighting, {:.0} % by the title's fade too ({} pixels, {:.0} % of them fading; strengths {:.3} and \
+         kept by the weighting, {:.0} % by the title's fade too ({} pixels, {:.0} % of them fading, {:.0} % mirrors; strengths {:.3} and \
          {:.3}, exposure {:.5})",
         n("N_EVALUATED"),
         n("N_ENERGY"),
@@ -983,6 +1166,7 @@ pub(crate) fn say(seconds: f64) {
         part("L_KEPT", "L_IN"),
         n("L_PIXELS"),
         part("L_FADING", "L_PIXELS"),
+        part("L_ALONE", "L_PIXELS"),
         told[2],
         told[3],
         told[4],
@@ -1012,6 +1196,95 @@ pub(crate) fn say(seconds: f64) {
             pass::HEAPS.load(Relaxed),
         );
     }
+}
+
+/// C3LIGHT, every 5 s in play: what the water's reflections were for Ray Reconstruction, and from the card's own counts how much of
+/// the water it was told of (all of it is right).
+fn water_line() {
+    static BEFORE: Mutex<(u64, [u32; shaders::COUNTS.len()])> = Mutex::new((0, [0; shaders::COUNTS.len()]));
+    let [ray, title] = WATERS.each_ref().map(|n| n.swap(0, Relaxed));
+    if ray + title == 0 {
+        return;
+    }
+    let (copy, counts, _) = pass::landed();
+    let mut before = BEFORE.lock().unwrap_or_else(|e| e.into_inner());
+    let was = if copy == before.0 { counts } else { std::mem::replace(&mut *before, (copy, counts)).1 };
+    drop(before);
+    let n = |name: &str| shaders::COUNTS.iter().position(|c| *c == name).map_or(0, |i| counts[i].wrapping_sub(was[i]));
+    let part = |name: &str| 100.0 * f64::from(n(name)) / f64::from(n("W_THERE").max(1));
+    tracing::info!(
+        "rr water: mode={} resolves: title={title} ray={ray}; water pixels={} (one in 64) told={:.1}% smooth={:.1}% with_distance={:.1}% held={:.1}%",
+        water_mode(),
+        n("W_THERE"),
+        part("W_TOLD"),
+        part("W_SMOOTH"),
+        part("W_FAR"),
+        part("W_HELD"),
+    );
+}
+
+/// C3LIGHT, every 5 s in play, from the card's own counts: how far the surface Ray Reconstruction is told of is from the one the rays
+/// left, and what the guards took ([`surface_mode`], [`ceiling`], [`stray`], [`title_from`], [`hits_near`]: as they are now).
+fn surface_line() {
+    static BEFORE: Mutex<(u64, [u32; shaders::COUNTS.len()])> = Mutex::new((0, [0; shaders::COUNTS.len()]));
+    let (copy, counts, _) = pass::landed();
+    let mut before = BEFORE.lock().unwrap_or_else(|e| e.into_inner());
+    if copy == before.0 {
+        return;
+    }
+    let was = std::mem::replace(&mut *before, (copy, counts)).1;
+    drop(before);
+    let n = |name: &str| shaders::COUNTS.iter().position(|c| *c == name).map_or(0, |i| counts[i].wrapping_sub(was[i]));
+    let part = |name: &str, whole: &str| 100.0 * f64::from(n(name)) / f64::from(n(whole).max(1));
+    let gap = |name: &str| f64::from(n(name)) / 255.0 / f64::from(n("S_PIXELS").max(1));
+    // Where the layer came from, or why it did not: this side's resolves by what their material was, the card's own count of the
+    // resolves that ran, and the two textures (one, or the resolve reads another than the material program writes).
+    let [taken, no_copy, format, size] = LAYERS.each_ref().map(|n| n.swap(0, Relaxed));
+    let [written, read] = *LAYER_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let said = |seen: Option<(usize, [u32; 2], u32)>| seen.map_or("none".to_owned(), |(_, [w, h], f)| format!("{w}x{h}:f{f}"));
+    let one = match (written, read) {
+        (Some((a, ..)), Some((b, ..))) => u32::from(a == b || crate::resource::same_backing(a as This, b as This)),
+        _ => 0,
+    };
+    tracing::info!(
+        "rr layer: resolves taken={taken} no_copy={no_copy} other_format={format} other_size={size}; written={} read={} same={one}; \
+         on the card: resolves={} with_no_rays={} guides_with_layer={} guides_without={}",
+        said(written),
+        said(read),
+        n("N_ENERGY"),
+        n("N_ENERGY_STALE"),
+        n("N_SURFACE"),
+        n("N_SURFACE_STALE"),
+    );
+    tracing::info!(
+        "rr surface: mode={} evaluations={} without_layer={} pixels={} (one in 64, with a ray) other={:.2}% (smoother {:.2}, \
+         rougher {:.2}, turned {:.2}) mixed={:.2}% widened={:.2}% gap_gbuffer={:.4} gap_told={:.4}; \
+         ceiling={} held={:.3}% stray={} cut={:.3}% light_weighted={:.2}% light_left={:.2}%; title_from={} titles={:.2}%; near={} \
+         shortened={}; endless={}",
+        surface_mode(),
+        n("N_SURFACE"),
+        n("N_SURFACE_STALE"),
+        n("S_PIXELS"),
+        part("S_OTHER", "S_PIXELS"),
+        part("S_SMOOTHER", "S_PIXELS"),
+        part("S_ROUGHER", "S_PIXELS"),
+        part("S_TURNED", "S_PIXELS"),
+        part("S_MIXED", "S_PIXELS"),
+        part("S_WIDER", "S_PIXELS"),
+        gap("S_GAP"),
+        gap("S_LEFT"),
+        ceiling(),
+        part("L_HELD", "L_PIXELS"),
+        stray(),
+        part("L_CUT", "L_PIXELS"),
+        part("L_OUT", "L_IN"),
+        part("L_LEFT", "L_IN"),
+        title_from(),
+        part("L_TITLES", "L_PIXELS"),
+        hits_near(),
+        n("H_NEAR"),
+        n("L_ENDLESS"),
+    );
 }
 
 #[cfg(test)]

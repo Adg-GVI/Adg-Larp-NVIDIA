@@ -14,6 +14,8 @@ and prints the shares; changes are said in UTC, as the run's log.
 import argparse, csv, ctypes as C, datetime as D, os, sys, time
 from ctypes import wintypes as W
 
+from roots import ROOT
+
 u, k = C.WinDLL("user32", use_last_error=True), C.WinDLL("kernel32", use_last_error=True)
 LRESULT = C.c_ssize_t
 WNDPROC = C.WINFUNCTYPE(LRESULT, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
@@ -179,7 +181,7 @@ def main():
         elif not back_at and done >= a.rounds:
             break
         time.sleep(0.05)
-    out = os.path.join("E:/CGBJ/Logs", f"focusflip-{a.tag}.csv")
+    out = os.path.join(ROOT, "Logs", f"focusflip-{a.tag}.csv")
     with open(out, "w", newline="") as f:
         w = csv.writer(f)
         w.writerow("utc,s,front,round,held,left,top,right,bottom".split(","))

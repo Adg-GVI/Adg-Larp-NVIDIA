@@ -2,6 +2,33 @@
 
 Newest first. One entry per item. Grep before trying something.
 
+## 2026-12-29 A decision of core 2 moved here from decisions.md
+
+**2026-12-02 Late work on; the card-read set and mid-frame passes not defaults (C2K)**
+
+- Late work (`VICTORY_CORE2_LATE`): the present's pass 42.3 -> 26.6 ms (benchmark); core2late page
+  check clean. The read set (`VICTORY_CORE2_READ_SET=1`, `VICTORY_CORE2_MID_PASS=50`) gave 23.3 fps
+  (core2rs) but drops to 10-16 fps and page-check differences: off until the translator reports
+  shaders that address memory themselves and root views past 64 KiB. Evidence:
+  topics/core2-sync.md "Late work, the card-read set, mid-frame passes". (run core2late, core2rs)
+
+## 2026-12-27 From the status (core 2 removed): the card-read set, recorder pipelines
+- **The card-read set with RT on**: applied, misses 0 (core2mm3, page check). But core2mm3 ran
+  before the walks traced: whether the set holds with them tracing is unchecked.
+- **Recorder pipelines** (C2RS f44c146): 256 a recorder found by index; core2sp2 still replaces
+  ~1,928 a frame (all taken) against 2,506 found.
+
+## 2026-12-27 Decision retired (core 2 removed): Ray-tracing addresses given in the last 64 frames are not given again: `VICTORY_CORE2_RT_RECENT` on (C2V5)
+- An address a program of the same kind gave within 64 frames, the read set forgetting nothing
+  since, is not given again; `0` turns it off.
+- Its counter (the three ray-tracing parts under 1 ms a frame) is not met: core2sp2 names 0.24 +
+  gives 2.69 + check 0.02 on dispatches. Its soundness with the walks tracing is not checked by a
+  page-check run. Evidence: history/core2.md "C2V5: ray tracing's list-call part split and cached".
+
+## 2026-12-27 Decision retired (core 2 removed): `VICTORY_CORE2_CACHED_EXACT` stays off
+- The title's lock-free free lists (+0x4fb05b8, +0x5244e6d) write cached garlic and never write it
+  back, so covers there miss writes. Evidence: history/core2-sync.md 2026-12-02 C2Y. (run core2xchk)
+
 ## 2026-12-11 Decision retired (core 2 removed): Core 2 runs trace on the RT cores (`-RtQuery all` is Run-Core2's default)
 - The game's own default (`VICTORY_RT_QUERY=all` with the builder) now also holds for the run
   scripts. core2rqr1 (release) against core2sr2 (walks): card busy 40.6 against 51.0, the

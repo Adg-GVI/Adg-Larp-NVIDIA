@@ -265,7 +265,7 @@ pub(crate) fn pc_format(format: u32) -> u32 {
 /// ([`target_format`]).
 const STAND_INS: [(u32, u32); 3] = [(86, 28), (115, 28), (67, 10)];
 
-/// CGBJ C3COLD: the format that stands in for `format` on a host that does
+/// C3COLD: the format that stands in for `format` on a host that does
 /// not render to it, whether this one does or not.
 pub(crate) fn stand_in(format: u32) -> u32 {
     STAND_INS.iter().find(|&&(f, _)| f == format).map_or(format, |&(_, s)| s)
@@ -777,7 +777,7 @@ pub(crate) extern "system" fn copyable_footprints(
     row_sizes: *mut u64,
     total: *mut u64,
 ) {
-    let _api = api!("resource::copyable_footprints"); // CGBJ C3MAP
+    let _api = api!("resource::copyable_footprints"); // C3MAP
     const PLACEMENT: u64 = 512;
     // SAFETY: the title passes a description (null is tolerated).
     let desc = unsafe { desc.as_ref() };
@@ -831,7 +831,7 @@ pub(crate) extern "system" fn allocation_info(
     count: u32,
     descs: *const ResourceDesc,
 ) -> *mut AllocationInfo {
-    let _api = api!("resource::allocation_info"); // CGBJ C3MAP
+    let _api = api!("resource::allocation_info"); // C3MAP
     let descs = if descs.is_null() {
         &[][..]
     } else {
@@ -870,7 +870,7 @@ pub(crate) extern "system" fn allocation_info2(
     descs: *const ResourceDesc1,
     each: *mut AllocationInfo1,
 ) -> *mut AllocationInfo {
-    let _api = api!("resource::allocation_info2"); // CGBJ C3MAP
+    let _api = api!("resource::allocation_info2"); // C3MAP
     let descs = if descs.is_null() {
         &[][..]
     } else {
@@ -1043,7 +1043,7 @@ pub(crate) extern "system" fn create_heap(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
-    let _api = api!("resource::create_heap"); // CGBJ C3MAP
+    let _api = api!("resource::create_heap"); // C3MAP
     // SAFETY: the title passes a description (null is tolerated).
     let Some(&desc) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;
@@ -1074,15 +1074,15 @@ pub(crate) extern "system" fn create_heap(
 }
 
 extern "system" fn heap_query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {
-    let _api = api!("resource::heap_query"); // CGBJ C3MAP
+    let _api = api!("resource::heap_query"); // C3MAP
     object::answer(HEAP, iid, object::is(iid, &HEAP_IIDS).then_some(this), out)
 }
 extern "system" fn heap_release(this: This) -> u32 {
-    let _api = api!("resource::heap_release"); // CGBJ C3MAP
+    let _api = api!("resource::heap_release"); // C3MAP
     object::release_boxed::<Heap>(this)
 }
 extern "system" fn heap_desc(this: This, out: *mut HeapDesc) {
-    let _api = api!("resource::heap_desc"); // CGBJ C3MAP
+    let _api = api!("resource::heap_desc"); // C3MAP
     if !out.is_null() {
         // SAFETY: `this` is a heap; the title passes room for a description.
         unsafe { out.write((*this.cast::<Heap>()).desc) };
@@ -1396,7 +1396,7 @@ pub(crate) fn alias_of(this: This) -> Option<This> {
     same_shape(&resource(other).desc, &r.desc).then_some(other)
 }
 
-/// CGBJ C3RR: whether title textures `a` and `b` (addresses of objects that may be gone) are one
+/// C3RR: whether title textures `a` and `b` (addresses of objects that may be gone) are one
 /// memory with one shape: a target, and a view of it the title placed there.
 pub(crate) fn same_backing(a: This, b: This) -> bool {
     let live = textures();
@@ -2598,7 +2598,7 @@ pub(crate) extern "system" fn create_committed(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
-    let _api = api!("resource::create_committed"); // CGBJ C3MAP
+    let _api = api!("resource::create_committed"); // C3MAP
     committed(heap, heap_flags, desc, crate::barriers::state_layout(state), clear, &[], iid, out)
 }
 
@@ -2673,7 +2673,7 @@ pub(crate) extern "system" fn create_committed3(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
-    let _api = api!("resource::create_committed3"); // CGBJ C3MAP
+    let _api = api!("resource::create_committed3"); // C3MAP
     let casts: &[u32] = if castable_count == 0 || castable.is_null() {
         &[]
     } else {
@@ -2708,7 +2708,7 @@ pub(crate) extern "system" fn create_at_address(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
-    let _api = api!("resource::create_at_address"); // CGBJ C3MAP
+    let _api = api!("resource::create_at_address"); // C3MAP
     // SAFETY: the title passes a description (null is tolerated).
     let Some(&desc) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;
@@ -2995,12 +2995,17 @@ pub(crate) enum ObjectAt {
 
 /// `desc` (resource description words, of a texture of `mips` levels)
 /// with its levels from `first` on as the whole texture: width and height
-/// halved `first` times (at least 1), `first` fewer levels.
+/// halved `first` times (at least 1), `first` fewer levels. C3LIGHT: a volume's depth too; an array keeps its layers.
 pub(crate) fn placed_desc_from(desc: &[u32; 14], first: u32, mips: u32) -> [u32; 14] {
     // SAFETY: 56 bytes in the description's layout.
     let mut d = unsafe { desc.as_ptr().cast::<ResourceDesc>().read_unaligned() };
     d.width = (d.width >> first.min(63)).max(1);
     d.height = (d.height >> first.min(31)).max(1);
+    if d.dimension == TEXTURE_3D && first > 0 {
+        d.depth_or_array_size = (d.depth_or_array_size >> first.min(15)).max(1);
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| tracing::info!(first, mips, "a volume texture shown from a later level: its depth goes down with it"));
+    }
     d.mip_levels = mips.saturating_sub(first).clamp(1, u32::from(u16::MAX)) as u16;
     let mut out = [0u32; 14];
     // SAFETY: as above, into 56 bytes.
@@ -3137,14 +3142,14 @@ pub(crate) fn first_mip(view: &[u32]) -> u32 {
 /// The resource for a texture placed at `address` with the resource
 /// description `desc` (as words), made on first use.
 pub(crate) fn texture_at(address: u64, desc: &[u32; 14]) -> Option<This> {
-    // CGBJ C3DROPIT: what this thread found before, with no lock.
+    // C3DROPIT: what this thread found before, with no lock.
     if crate::sixty::cut(crate::sixty::CUT_LOCKS) {
         return atcache::texture(address, desc, |a, d| texture_at_table(a, d).map(|t| t as usize)).map(|t| t as This);
     }
     texture_at_table(address, desc)
 }
 
-/// CGBJ C3DROPIT: the placed textures a thread found before.
+/// C3DROPIT: the placed textures a thread found before.
 mod atcache;
 
 /// [`texture_at`] by the table of [`PLACED_TEXTURES`].
@@ -3224,7 +3229,7 @@ pub(crate) extern "system" fn create_placed(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
-    let _api = api!("resource::create_placed"); // CGBJ C3MAP
+    let _api = api!("resource::create_placed"); // C3MAP
     // SAFETY: the title passes a description (null is tolerated).
     let Some(&desc) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;
@@ -3270,7 +3275,7 @@ pub(crate) extern "system" fn create_placed(
 }
 
 extern "system" fn resource_query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {
-    let _api = api!("resource::resource_query"); // CGBJ C3MAP
+    let _api = api!("resource::resource_query"); // C3MAP
     object::answer(
         RESOURCE,
         iid,
@@ -3279,13 +3284,13 @@ extern "system" fn resource_query(this: This, iid: *const Iid, out: *mut This) -
     )
 }
 extern "system" fn resource_release(this: This) -> u32 {
-    let _api = api!("resource::resource_release"); // CGBJ C3MAP
+    let _api = api!("resource::resource_release"); // C3MAP
     object::release_boxed::<Resource>(this)
 }
 /// Memory is always mapped (subresources are not told apart yet); a null
 /// `out` only asks for residency.
 extern "system" fn map(this: This, _sub: u32, read: *const c_void, out: *mut *mut u8) -> HRESULT {
-    let _api = api!("resource::map"); // CGBJ C3MAP
+    let _api = api!("resource::map"); // C3MAP
     // An object at a loaded handle has no memory: the title's use of the
     // pointer faults at the instruction that names the reader (said here
     // first, counted).
@@ -3326,13 +3331,13 @@ extern "system" fn map(this: This, _sub: u32, read: *const c_void, out: *mut *mu
 /// statement that its memory holds new contents (`crate::texevents`); the
 /// written range is not used (the title passes none for textures).
 extern "system" fn unmap(this: This, _sub: u32, _written: *const c_void) {
-    let _api = api!("resource::unmap"); // CGBJ C3MAP
+    let _api = api!("resource::unmap"); // C3MAP
     if resource(this).desc.dimension != BUFFER && !matches!(resource(this).backing, Backing::Handle(_)) {
         crate::texevents::object_unmapped(this);
     }
 }
 extern "system" fn resource_desc(this: This, out: *mut ResourceDesc) {
-    let _api = api!("resource::resource_desc"); // CGBJ C3MAP
+    let _api = api!("resource::resource_desc"); // C3MAP
     if !out.is_null() {
         // SAFETY: checked non-null; the title passes room for a description.
         unsafe { out.write(resource(this).desc) };
@@ -3349,7 +3354,7 @@ pub(crate) extern "system" fn custom_heap_properties(
     nodes: u32,
     kind: u32,
 ) -> *mut HeapProperties {
-    let _api = api!("resource::custom_heap_properties"); // CGBJ C3MAP
+    let _api = api!("resource::custom_heap_properties"); // C3MAP
     const CUSTOM: u32 = 4;
     const NOT_AVAILABLE: u32 = 1;
     const WRITE_BACK: u32 = 3;
@@ -3375,7 +3380,7 @@ pub(crate) extern "system" fn custom_heap_properties(
 }
 
 extern "system" fn gpu_address(this: This) -> u64 {
-    let _api = api!("resource::gpu_address"); // CGBJ C3MAP
+    let _api = api!("resource::gpu_address"); // C3MAP
     let r = resource(this);
     // (An object at a loaded handle answers with the handle: no title code
     // left standing asks a loaded texture's object for it, and one not found
@@ -3403,7 +3408,7 @@ extern "system" fn heap_properties(
     properties: *mut HeapProperties,
     flags: *mut u32,
 ) -> HRESULT {
-    let _api = api!("resource::heap_properties"); // CGBJ C3MAP
+    let _api = api!("resource::heap_properties"); // C3MAP
     let r = resource(this);
     // SAFETY: either pointer may be null; otherwise the title passes room.
     unsafe {

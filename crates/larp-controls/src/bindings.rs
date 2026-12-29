@@ -1,5 +1,5 @@
 //! The bindings in force: the defaults (`bindings/default.txt`) and the player's changes over them,
-//! `controls.txt` in the data folder, read again whenever it changes. The F10 menu's Keys page
+//! `controls.txt` in the data folder, read again whenever it changes. The F10 menu's Controls page
 //! lists the functions ([`functions`]), moves them to other keys ([`bind`]) and sets the mouse
 //! ([`change_mouse`]); it writes the same file.
 
@@ -16,12 +16,18 @@ pub const DEFAULT: &str = include_str!("../bindings/default.txt");
 pub const FILE: &str = "controls.txt";
 
 /// The first lines of a file we make.
-const HEAD: &str = "# Keyboard and mouse: the changes to the defaults. The F10 menu's Keys page writes [keys] and [mouse];\n\
+const HEAD: &str = "# Keyboard and mouse: the changes to the defaults. The F10 menu's Controls page writes [keys] and [mouse];\n\
 # every other section of the defaults can be added to as well (docs/topics/controls.md, \"Keyboard and mouse\").\n";
 
-/// Keys of ours (F1 and F6 the settings, F3 the panel, F4 the mod menu, F7 the capture, F10 the
-/// menu), the go-between keys of the defaults (F13-F15) and the Windows keys.
-const RESERVED: [u16; 11] = [0x70, 0x72, 0x73, 0x75, 0x76, 0x79, 0x7C, 0x7D, 0x7E, 0x5B, 0x5C];
+/// Keys of ours (F1 and F6 the settings, F3 the stats, F7 the capture, F10 the menu), the go-between keys of the
+/// defaults (F13-F15) and the Windows keys. (Those that open an add-on's menu are the player's to choose: the F10 menu
+/// keeps the two apart.)
+const RESERVED: [u16; 10] = [0x70, 0x72, 0x75, 0x76, 0x79, 0x7C, 0x7D, 0x7E, 0x5B, 0x5C];
+
+/// Whether `key` is one of those: nothing else can have it.
+pub fn reserved(key: u16) -> bool {
+    RESERVED.contains(&key)
+}
 
 struct Store {
     path: Option<PathBuf>,
@@ -113,7 +119,7 @@ pub fn current() -> Arc<Config> {
     store().config()
 }
 
-/// A function of the Keys page: everything the defaults have on one key in one group.
+/// A function of the Controls page: everything the defaults have on one key in one group.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
     pub name: String,
@@ -122,7 +128,7 @@ pub struct Function {
     pub key: u16,
 }
 
-/// What the Keys page calls the groups ([`GROUPS`]).
+/// What the Controls page calls the groups ([`GROUPS`]).
 pub const GROUP_TITLES: [&str; GROUPS.len()] = ["Everywhere", "On foot", "Vehicles", "Weapon wheel", "Menus and map"];
 
 fn functions_of(cfg: &Config, group: usize) -> Vec<Function> {
@@ -268,7 +274,7 @@ pub fn reset() -> Result<(), String> {
     Ok(())
 }
 
-/// A `[mouse]` setting the Keys page offers: (its name in the file, what the page calls it, its
+/// A `[mouse]` setting the Controls page offers: (its name in the file, what the page calls it, its
 /// values).
 type MouseSetting = (&'static str, &'static str, &'static [&'static str]);
 
@@ -298,7 +304,7 @@ fn mouse_value(cfg: &Config, name: &str) -> String {
     }
 }
 
-/// The mouse settings of the Keys page and their values.
+/// The mouse settings of the Controls page and their values.
 pub fn mouse_settings() -> Vec<(&'static str, String)> {
     let cfg = current();
     MOUSE.iter().map(|(name, label, _)| (*label, mouse_value(&cfg, name))).collect()
@@ -321,10 +327,24 @@ fn step(values: &[&'static str], now: &str, back: bool) -> &'static str {
 /// The next (or previous) value for mouse setting `at` ([`mouse_settings`]), written to the player's
 /// file. Returns it.
 pub fn change_mouse(at: usize, back: bool) -> Result<String, String> {
+    put_mouse(at, |values, now| step(values, now, back))
+}
+
+/// C3MENU3: the values mouse setting `at` is offered in; none for no such setting.
+pub fn mouse_values(at: usize) -> &'static [&'static str] {
+    MOUSE.get(at).map_or(&[], |m| m.2)
+}
+
+/// C3MENU3: mouse setting `at` on value `to` of [`mouse_values`], written to the player's file. Returns it.
+pub fn set_mouse(at: usize, to: usize) -> Result<String, String> {
+    put_mouse(at, |values, _| values[to.min(values.len() - 1)])
+}
+
+fn put_mouse(at: usize, to: impl FnOnce(&[&'static str], &str) -> &'static str) -> Result<String, String> {
     let (name, _, values) = MOUSE.get(at).ok_or("no such setting")?;
     check();
     let mut s = store();
-    let to = step(values, &mouse_value(&s.config(), name), back);
+    let to = to(values, &mouse_value(&s.config(), name));
     let text = put(if s.text.trim().is_empty() { HEAD } else { &s.text }, "mouse", &[(String::from(*name), Some(String::from(to)))]);
     s.write(text)?;
     tracing::info!(setting = name, value = to, "controls: mouse set");

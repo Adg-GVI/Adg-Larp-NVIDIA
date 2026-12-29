@@ -1,5 +1,5 @@
 // lightmix.hlsli: the ambient light LightMixOutputCS_Scene_Emitters 6a62009bc6a4146e takes at an emitter, without ray
-// tracing (CGBJ C3NORT phone65-67; docs/topics/ray-tracing-off.md "Indoors", the phone's screen).
+// tracing (C3NORT phone65-67; docs/topics/ray-tracing-off.md "Indoors", the phone's screen).
 //   - 6a62 writes the emitters' brightness palette that the G-buffer draw of a screen (PS_DeferredTextured 909d7b7af414d9e0)
 //     multiplies the emissive by (.w). An adaptive emitter (record flag 0x100) takes base x max(floor, most x t(L)), L the
 //     luma of the ambient light at it and t the title's curve (t(0) = 0): the irradiance cache's light at it (its cells' band

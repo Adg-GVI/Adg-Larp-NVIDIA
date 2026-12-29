@@ -19,7 +19,7 @@
 use std::sync::OnceLock;
 
 use super::conv::{BLOCK, N};
-use super::wide; // CGBJ C3BV
+use super::wide; // C3BV
 
 pub(super) type C = (f32, f32);
 
@@ -52,7 +52,7 @@ pub(super) fn real_fft() -> &'static RealFft {
 }
 
 impl RealFft {
-    /// In place, unnormalized, `M` points. `wide` (CGBJ C3BV, `reverb`): its
+    /// In place, unnormalized, `M` points. `wide` (C3BV, `reverb`): its
     /// butterflies in vectors, the same bits.
     fn run(&self, buf: &mut [C], inverse: bool, wide: bool) {
         let buf = &mut buf[..M];

@@ -1,4 +1,4 @@
-// flags.hlsli: the run's switch of this round's fixes (CGBJ C3NORT fx78, README "The fixes' switch",
+// flags.hlsli: the run's switch of this round's fixes (C3NORT fx78, README "The fixes' switch",
 // docs/topics/ray-tracing-off.md "The fixes' switch", "Counters"). One 32-bit word the host chooses (LARP_NORT_FLAGS: a
 // mask; alternate:<s>:<mask>, the mask in odd windows of <s> seconds from the world's first frame and 0 in the even
 // ones; cycle:<s>:<m0>,<m1>,.. (1-8 masks), window k of <s> seconds takes mask k mod n; 0 before the world's first

@@ -1,15 +1,15 @@
 # The title: its code, writers and behaviour
 
-The title is `game_scarlett_master.exe` (1.0.2.1, `E:\GTA 6\`). Addresses below are the image's
+The title is `game_scarlett_master.exe` (1.0.2.1). Addresses below are the image's
 (base 0x140000000). Ghidra's names (FUN_...) are its guesses; trust addresses.
 
 ## How to read the title's code
 
 **Read the title through the ghidra tools first**, before guessing or launching: the `ghidra`
-MCP server (deferred: load with ToolSearch) or `python E:\CGBJ-deps\ghidra-mcp\gq.py`. Tool
+MCP server (deferred: load with ToolSearch) or `python <deps>\ghidra-mcp\gq.py`. Tool
 list, CLI forms and the service: [workflow.md](workflow.md) "Reading code".
 
-- Project: `E:\CGBJ-deps\ghidra-proj2` (Ghidra 12.2, fully analysed in 54 min on 2026-11-29,
+- Project: `<deps>\ghidra-proj2` (Ghidra 12.2, fully analysed in 54 min on 2026-11-29,
   `analyze.log`; program `/game_scarlett_master.exe`). Never open it read-write or re-analyse it:
   other sessions read it. The service holds a private read-only copy. (title)
 - Ghidra's names are guesses (some decompiles misnamed functions); trust addresses. Most of the

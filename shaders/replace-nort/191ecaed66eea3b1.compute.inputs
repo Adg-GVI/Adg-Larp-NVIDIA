@@ -1,4 +1,4 @@
-# CS_ShadowRenderTiledCascades without ray tracing (CGBJ C3NORT, docs/topics/ray-tracing-off.md "Probe sun visibility
+# CS_ShadowRenderTiledCascades without ray tracing (C3NORT, docs/topics/ray-tracing-off.md "Probe sun visibility
 # from the cascades", "Counters"): the first set's code; its group 0 copies the cascade constants to u252 0xc00..0xdcf
 # (stamp 0xdfc, raw stores outside every counts block) for IrradianceCache_ShadowTrace_WithFar f607780aa8e502d0.
 # The automatic white balance's estimates: CS_LUT3DBakeColorGradingAdjustments reads texels (1,0) and (1,1) of the 2D

@@ -1,4 +1,4 @@
-// be59cd593738e557, compute: PPR_Raytrace, without ray tracing (CGBJ C3NORT).
+// be59cd593738e557, compute: PPR_Raytrace, without ray tracing (C3NORT).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/be59cd593738e557.compute.hlsl
 // (its header there reads the three sites) with its ray queries taken out and its screen-space march

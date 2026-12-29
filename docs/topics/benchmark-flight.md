@@ -2,20 +2,21 @@
 
 The benchmark ([benchmark.md](benchmark.md): running one, what the host times, comparing runs;
 [benchmark-world.md](benchmark-world.md): its traffic and people) is a module of its own,
-`mods/benchmark`, in every larp.exe. It needs no mod menu and nothing of Z-ROX at build or run time (the
+`Addons/benchmark`, in every larp.exe. It needs no mod menu and nothing of Z-ROX at build or run time (the
 user, 2026-12-10). It flies the same path through chosen spots every run (`VICTORY_BENCH=<plan>`, set at
 launch or by F10), with no user input reaching the game. Plan: `all` or spots by slug or number, then
 `/phases`, then `*passes` (`downtown,beach/circle*2`).
 
 ## The module
 
-- **Placed** by `apps/larp/src/run.rs` before the title runs (`benchmark::install`): `benchmark      ready`
-  at the start, or `not available: <why>` (another build of the title: its addresses are for the build
+- **An add-on** ([addons.md](addons.md); `addon.rs`, its page `page.rs`), put in last, before the title runs:
+  `benchmark      ready` at the start, or `not available: <why>` (another build of the title: its addresses are for the build
   with the PE time 0x6af783d4 only). `probes\Run.ps1 -Bench` ends a run that says `not available`.
 - **Where it runs:** one hook on the title's pad-cheat handler (0x141bae8b0, `void()`), a job its worker
   threads run about 30 times a second in all. One thread does the benchmark's step: the one that did the
   last, or whichever comes when that one has stayed away 33 ms. Then the handler goes on. With the mod
-  menu linked its own hook is on the same entry (a jump): ours takes the jump over and passes on to it.
+  menu linked its own hook is on the same entry (a jump): ours takes the jump over and passes on to it
+  (`larp_loader::chain::attach_linked`).
 - **Its own game calls** (`game.rs`, `command.rs`, `camera.rs`, `math.rs`): pools, the player, clock,
   weather, streaming focus, line probes, script cameras, by the addresses in `addresses.rs`. Ported from
   Z-ROX's findings (GPL-3.0-or-later; each file says whom to credit).
@@ -45,7 +46,8 @@ launch or by F10), with no user input reaching the game. Plan: `all` or spots by
   2 m of the point for 5 s, looked at every call, else the player's tasks are cleared and it
   lands again, at most 40 times and 1.5 s apart (`landing again (n of 40)`). The run's first landing, from the
   save's house, comes undone: the player is drawn back to the house, and landings in that time
-  are undone too, the interior 0 throughout; the cause is not known. How long depends on how
+  are undone too, the interior 0 throughout; the cause is not known (the probe views' landings stop it sooner with the
+  title's own warp, [trainer.md](trainer.md) "Probe views"; the benchmark does not use it). How long depends on how
   soon after the load the benchmark starts: about 11 s with the old 90 s start (runs benchs5-6,
   benchab2: the fourth or fifth try held), about 48 s with the go 3 s after play began (runs
   benchab3-4: the 16th and 14th try). A single look 2 s after the landing missed it in run
@@ -125,7 +127,7 @@ moved). Roadside stops are where the game parks scenario vehicles by
 a road (`scenario/vehicle_scenario_layouts_{trucks,highways_roadstop}_streamed_<area>.zmt`).
 
 - **Where the positions come from:** the game's own data, read with vicerpf (an RPF9 reader,
-  `E:\CGBJ-deps\tools\vicerpf`, also the `vicerpf` MCP server in `.mcp.json`) from `levels.rpf` >
+  `<deps>\tools\vicerpf`, also the `vicerpf` MCP server in `.mcp.json`) from `levels.rpf` >
   `levels/americas/gameshapes/americascommon.rpf` > `americascommon/default/stream_focus_<area>.zmt`:
   each map area's streaming focus shape, a polygon in world coordinates (`vicerpf convert` gives
   XML); a spot is its bounding box's centre. 18 of the 61 areas have one in that layout (the rest

@@ -1,4 +1,4 @@
-// 06bb6e728c7c99bf, compute: CS_RayMiss (the reflections' miss pass), without ray tracing (CGBJ C3NORT, gi family).
+// 06bb6e728c7c99bf, compute: CS_RayMiss (the reflections' miss pass), without ray tracing (C3NORT, gi family).
 //
 // The set without ray tracing (README.md beside this file): the translation of the console program with a
 // screen-space march of each reflection ray before its light is stored (gi.hlsli). The title's miss pass of
@@ -73,7 +73,7 @@ RWTexture2D<float4> heap_RWTexture2D_float4(uint i) { RWTexture2D<float4> r = Re
 // paneroom; r97 bit 5 doorsees06bb; off keeps the old picture.
 #include "flags.hlsli"
 
-// CGBJ C3NORT gi: set where the title's material choice finds the depth at table 4 +0x980 in front of the depth at
+// C3NORT gi: set where the title's material choice finds the depth at table 4 +0x980 in front of the depth at
 // +0xfa0 (its class-31 pixels with bit 26 of the normal word): the reflecting surface is not the depth buffer's,
 // so the march, which walks from and against the depth buffer, is skipped there.
 static bool gi_front = false;
@@ -118,7 +118,7 @@ void comp_main()
     uint _201;
     uint _202;
     uint _203;
-    // CGBJ C3NORT round 3: the title's first ray-count test, named, so the pass counts every thread and
+    // C3NORT round 3: the title's first ray-count test, named, so the pass counts every thread and
     // those with a ray before any branch (gi.hlsli gi_count_entry).
     bool gi_with_ray = asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_81 + 160u) >> 5u) << 2u), 2147483584u) >> 2u) * 4))), 999999u)).Load(_157).x) > _84;
     gi_count_entry(gi_with_ray);
@@ -367,7 +367,7 @@ void comp_main()
                             else
                             {
                                 bool _909 = _902 > _887;
-                                gi_front = _909; // CGBJ C3NORT gi: the surface at table 4 +0x980 lies in front of the one at +0xfa0
+                                gi_front = _909; // C3NORT gi: the surface at table 4 +0x980 lies in front of the one at +0xfa0
                                 uint _946;
                                 if (_909 ? false : true)
                                 {
@@ -6062,7 +6062,7 @@ void comp_main()
             precise float _12814 = _12806 * _12813;
             float _12818 = asfloat(_12773);
             precise float _12819 = _12806 * _12818;
-            // CGBJ C3NORT gi: the reflection ray marched on the screen (gi.hlsli); on a hit the cache's light is the
+            // C3NORT gi: the reflection ray marched on the screen (gi.hlsli); on a hit the cache's light is the
             // reflection, else the title's miss value.
             float4 gi_title = float4((_12809 || (_12807 == 0.0f)) ? 0.0f : _12808, (_12809 || (_12813 == 0.0f)) ? 0.0f : _12814, (_12809 || (_12818 == 0.0f)) ? 0.0f : _12819, 0.0f);
             // The cache's light is decoded as CS_ResolveScreenSpace (130d3d04172e5456) decodes its picture (word 0 of

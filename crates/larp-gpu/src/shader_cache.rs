@@ -106,14 +106,32 @@ pub(crate) fn host_shader_quad_masked(container: &[u8]) -> Result<HostShader, St
     translation(container, "shader-quad-mask.dxil", translate)
 }
 
-/// CGBJ C3RAW: a program of the title's reflections as raw ones want it
+/// C3RAW: a program of the title's reflections as raw ones want it
 /// (`larp_shader::emit::translate_rr_raw`), an entry of its own as well.
 pub(crate) fn host_shader_rr_raw(container: &[u8]) -> Result<HostShader, String> {
     let translate = |c: &[u8]| larp_shader::emit::translate_rr_raw(c).map_err(|e| e.to_string());
     translation(container, "shader-rr-raw.dxil", translate)
 }
 
+/// C4SECOND: a program's second form (`larp_shader::emit::translate_second` with the passes `passes`), an entry of its
+/// own by those too.
+pub(crate) fn host_shader_second(container: &[u8], passes: u32) -> Result<HostShader, String> {
+    let translate = |c: &[u8]| larp_shader::emit::translate_second(c, passes).map_err(|e| e.to_string());
+    // (`build` is found out before a translation with other passes begins: it holds the first form's.)
+    let build = *blake3::hash(&[&build()[..], &passes.to_le_bytes()].concat()).as_bytes();
+    translation_of(&build, container, "shader-second.dxil", translate)
+}
+
 fn translation(
+    container: &[u8],
+    id: &'static str,
+    translate: impl Fn(&[u8]) -> Result<HostShader, String> + Send + Sync,
+) -> Result<HostShader, String> {
+    translation_of(build(), container, id, translate)
+}
+
+fn translation_of(
+    build: &[u8; 32],
     container: &[u8],
     id: &'static str,
     translate: impl Fn(&[u8]) -> Result<HostShader, String> + Send + Sync,
@@ -122,7 +140,7 @@ fn translation(
         Some(cache) => cached(
             cache,
             id,
-            build(),
+            build,
             larp_shader::emit::host_uses_wave32(),
             larp_shader::emit::differs_by_diagnostics(container),
             &larp_shader::emit::rules_for(container),
@@ -322,6 +340,11 @@ fn encode(s: &HostShader) -> Vec<u8> {
         word(&mut out, u32::from(slot));
         word(&mut out, entry);
     }
+    word(&mut out, s.rooted.len() as u32);
+    for &(slot, entry) in &s.rooted {
+        word(&mut out, u32::from(slot));
+        word(&mut out, entry);
+    }
     out
 }
 
@@ -407,6 +430,11 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
     for _ in 0..n {
         slot_views.push((u8::try_from(r.word()?).ok()?, r.word()?));
     }
+    let n = r.word()? as usize;
+    let mut rooted = Vec::with_capacity(n.min(256));
+    for _ in 0..n {
+        rooted.push((u8::try_from(r.word()?).ok()?, r.word()?));
+    }
     r.0.is_empty().then_some(HostShader {
         stage,
         dxil,
@@ -422,5 +450,6 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
         lds_meetings,
         constant_reads,
         slot_views,
+        rooted,
     })
 }

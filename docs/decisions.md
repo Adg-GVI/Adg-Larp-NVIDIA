@@ -10,6 +10,23 @@ Rules for agents' conduct (lock, cleanup, tests on the card) are in `CLAUDE.md`.
   limits go by this PC's memory, with a floor of card memory and commit left free (c3lmb27). Goal: 30 fps and up without
   stutter (1% and 0.1% lows), then 40 to 50. Evidence: topics/lmb-ports.md "Object distance", "The streaming budgets".
 
+### 2026-12-29 Noise is taken out where it is made, not filtered after (the user: "no hacks, I want a fix")
+- An upscaler with a memory keeps what stands still, so a pixel that draws lots from a short table keeps its grain for ever, whatever filters it later. The program that
+  draws is changed to take the mean of what it chose between. Evidence: topics/bounced-light.md "The gather's draws" (c3light26, 27).
+- Where the lot is the title's way to show what is half there (a far net), it is drawn so that neighbours agree, and only where that was seen to be better: nets, not
+  leaves. Evidence: topics/grain.md "Far netting" (c3light32 to 34).
+- Bounced light is the title's `medium` by default again: `ultra` (C3NIGHT) speckles lit walls. Path tracing is an option, off by default.
+
+### 2026-12-27 The title's own faults are fixed in its scripts, from the notes of its later updates (the user)
+- The newer files cannot be dumped, so each fault is read in 1.0.2.1's own code. Each change has a switch and a counter, touches only a
+  program whose checksum is the one read, and leaves what may be meant as it is. Evidence: topics/title-update.md.
+
+### 2026-12-27 One look for every menu, one place for every add-on (the user)
+- The F10 menu, the F3 stats, the Z-ROX and the first-person menu are drawn by one interface (`larp-ui`); a new one follows
+  topics/design.md. An add-on lives in `Addons/<name>/`, and F10's Addons tab is the only place that switches it, opens its page or
+  its menu (the key that opens it is changed there or under Controls). What the player owns and Spotify's set-up are there too: the launcher asks nothing.
+- Spotify has a station of its own beside the game's, which stay as they are. F10 and F3 are fixed keys.
+
 ### 2026-12-22 DLSS Quality with model M by default where the card has 20 GB (the owner: a lower render is fine if it looks good)
 - At 3440x1440 the model counts more than the size: K smears the road in motion, M keeps it (c3dlss2). 0.75 is a little sharper
   but pops more (c3dlss3). No size changes the frame there. Evidence: topics/lmb-ports.md "The render's size", "The model".
@@ -28,14 +45,14 @@ Rules for agents' conduct (lock, cleanup, tests on the card) are in `CLAUDE.md`.
 - Why: the user's drive (larpplay3, 17 min, no loss): "3x smoother than ours", picture "1:1 on xbox".
 - Kept as larp has it: the pre-launch pipeline load, settings.ini and the F10 menu. Ours brought
   in: the bench, the mod menu and the other additions, the lessons of cores 1-2, each confirmed in
-  core 3's data first. Cleanup (the user, same day): core 3 only, all under `E:\CGBJ`.
+  core 3's data first. Cleanup (the user, same day): core 3 only, all in one folder.
 
 ### 2026-12-06 Core 3 defaults (the orchestrator, from the C3 lines' reports)
 - Ours on by default: our input (`VICTORY_INPUT=larp` for larp's), key glyphs, `VICTORY_WIDE=screen`,
   the game time ceiling, frame generation only after steady frames. larp's `frame_rate` and
   `upscaler_mode` stand in for `VICTORY_UNLOCKED`/`VICTORY_RENDER`. Off: DLSS 5, XOR addressing,
   the tile floor, `LARP_SIXTY`, `LARP_MESH_ROWS` (c3bench2-3: no `(X,0,0)` record in 19.1M; its clamp path cost the card ~80 ms a frame)
-  The trainer links with `VICTORY_ZROX=1`, `VICTORY_BENCH` or `mod_menu = on` (F10 Mods; default off).
+  The trainer links with its switch in F10's Addons tab (default off) or `VICTORY_ZROX=1`; the benchmark does not need it.
 
 ### 2026-12-06 Core 3's bench (the user: real world; C3BENCH, C3SIXTY)
 - The bench world is real by default; real runs never compare with clean ones or any run before
@@ -64,8 +81,8 @@ Rules for agents' conduct (lock, cleanup, tests on the card) are in `CLAUDE.md`.
 
 ### 2026-12-06 Core 3's mod menu and F10 benchmark (the user)
 - Z-ROX's release wins (plus5); ours: the money rows, the benchmark. Owned add-ons: none by default (C3OWNED).
-  Its hotkeys ship off (F4 only), are set in its page (never F10), and its clash check knows our keys.
-- F10 Benchmark: parts or all, any number of runs. The heap echo cut stays (c3bench13: half the slots).
+  Its hotkeys ship off (F4 only), are set in its page (F4's key in F10 too), and its clash check knows our keys.
+- F10 > Addons > Benchmark: parts or all, any number of runs. The heap echo cut stays (c3bench13: half the slots).
 
 ### 2026-11-29 Judge by the frame's critical path, with measurements that can show the gain
 - Costs summed across threads mislead (S1 removed ~150 ms of lock waits, the frame moved a few ms). (run stripes1)
@@ -170,13 +187,6 @@ Rules for agents' conduct (lock, cleanup, tests on the card) are in `CLAUDE.md`.
 - Why now: the card itself is over budget (busy 34.5 ms in core2sp2; the emulated walks ~8.7).
 - Evidence: runs.md core2sp1, core2sp2; topics/ray-tracing.md "Core 2".
 
-### 2026-12-02 Ray-tracing addresses given in the last 64 frames are not given again: `VICTORY_CORE2_RT_RECENT` on (C2V5)
-- An address a program of the same kind gave within 64 frames, the read set forgetting nothing
-  since, is not given again; `0` turns it off.
-- Its counter (the three ray-tracing parts under 1 ms a frame) is not met: core2sp2 names 0.24 +
-  gives 2.69 + check 0.02 on dispatches. Its soundness with the walks tracing is not checked by a
-  page-check run. Evidence: history/core2.md "C2V5: ray tracing's list-call part split and cached".
-
 ### 2026-12-02 All memory the title's GPU work uses outside the arena is found and covered (the user)
 - Every route by which the title's GPU work reads or writes memory outside core 2's arena (copy
   footprints' buffers, views, read-backs) is traced and covered, not worked around per fault.
@@ -188,22 +198,11 @@ Rules for agents' conduct (lock, cleanup, tests on the card) are in `CLAUDE.md`.
 - core2lev3 by turns: frame median 55.6 ms against 67.7 as is; `R` ~31 against ~37 (core2apart:
   a small gain, kept). Evidence: topics/core2.md "Title threads and placement", history/core2.md. (run core2lev3)
 
-### 2026-12-02 Late work on; the card-read set and mid-frame passes not defaults (C2K)
-- Late work (`VICTORY_CORE2_LATE`): the present's pass 42.3 -> 26.6 ms (benchmark); core2late page
-  check clean. The read set (`VICTORY_CORE2_READ_SET=1`, `VICTORY_CORE2_MID_PASS=50`) gave 23.3 fps
-  (core2rs) but drops to 10-16 fps and page-check differences: off until the translator reports
-  shaders that address memory themselves and root views past 64 KiB. Evidence:
-  topics/core2-sync.md "Late work, the card-read set, mid-frame passes". (run core2late, core2rs)
-
-### 2026-12-02 `VICTORY_CORE2_CACHED_EXACT` stays off
-- The title's lock-free free lists (+0x4fb05b8, +0x5244e6d) write cached garlic and never write it
-  back, so covers there miss writes. Evidence: history/core2-sync.md 2026-12-02 C2Y. (run core2xchk)
-
 ### 2026-12-03 Shared root signatures on by default (C2REC); its cache is `cache-core2-sr`
 - core2rec7 by turns: frame 51.8 against 57.2 ms, root signature sets 357 against 1,958 a frame.
   Two runs with `1`, core2ch5 and core2sr2, had no device loss; the losses of core2rec5/rec6 came
   under `turns`, after a sharing->own switch (cause not named). `0` turns it off. The pipeline
-  library's names change with it: Run-Core2/Warm-Core2 default to `E:\VictoryRecord\cache-core2-sr`.
+  library's names change with it: Run-Core2/Warm-Core2 default to `cache-core2-sr`.
   Evidence: topics/core2-recording.md "Shared root signatures". (runs core2rec7, core2ch5, core2sr2)
 
 ### 2026-12-03 Core 2 holds a reset list's uploads until its submissions ran (C2RT round 17)
@@ -234,7 +233,7 @@ Rules for agents' conduct (lock, cleanup, tests on the card) are in `CLAUDE.md`.
   Evidence: topics/upstream.md, history/upstream.md. (run wl2)
 
 ### 2026-12-06 Rule #1: none of the game dump's files; decompiled code is fine (the user)
-- Never in the repository: the files in `E:\GTA 6` or their bytes as they are (assets, compiled
+- Never in the repository: the files in the game's folder or their bytes as they are (assets, compiled
   shaders, data). Allowed: decompiled and disassembled title code and rewritten title programs
   (core 3's replacement shaders). Tables are Markdown, not `.tsv`; no GDK text (NDA). Core 3's file
   types: `CORE3_*` in policy.rs. Evidence: topics/asset-policy.md. (code policy.rs)
@@ -246,5 +245,6 @@ Rules for agents' conduct (lock, cleanup, tests on the card) are in `CLAUDE.md`.
 
 ### 2026-12-02 Documentation layout
 - `docs/INDEX.md` first, then one topic; history before trying something (`probes/doccheck.py`):
-  ~70 overlapping docs cost every agent its first hour (old docs: E:\CGBJ-deps\archive).
+  ~70 overlapping docs cost every agent its first hour (old docs: `<deps>\archive`).
+- No full path in a tracked file (`cargo xtask policy` refuses it), nor a name of the user's folders (the user, 2026-12-27): `CLAUDE.md`.
 - Agents write topic and history in their branch; status.md, runs.md, decisions.md are the orchestrator's.

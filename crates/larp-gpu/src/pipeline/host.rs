@@ -7,6 +7,7 @@
 
 use std::ffi::{CStr, CString};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use larp_shader::emit::{ROOT_CBV_SPACE, SAMPLER_SPACE, USER_DATA_SPACE};
 use windows::Win32::Graphics::Direct3D::ID3DBlob;
@@ -17,13 +18,47 @@ use windows::core::PCSTR;
 use super::{Shader, Translated};
 use crate::host::host;
 
+/// C3LIGHT: the side, in texels, of a cascade of the sun's shadow map by the title's quality level, low to ultra
+/// (title+0x63deff8); a level past them has [`SUN_SIDE_ELSE`] (`FUN_141ce8bb0`).
+const SUN_SIDES: [u32; 4] = [1536, 1280, 2048, 4096];
+const SUN_SIDE_ELSE: u32 = 1024;
+/// The title's own level.
+const SUN_HIGH: usize = 2;
+
+/// C3LIGHT: the cascades' side this run's renderer makes at each reset, and the one a turn of the setting makes in between
+/// (`LARP_SET_TURNS`; 0: none): what [`GraphicsState::shadow_after_reset`] goes by.
+static SUN_MAPS: [AtomicU32; 2] = [AtomicU32::new(SUN_SIDES[SUN_HIGH]), AtomicU32::new(0)];
+
+/// C3LIGHT: the two sides by the setting's numbers (`directional_shadow_quality`; `None`: the title's own level, no turn).
+fn sun_sides(own: Option<f64>, turn: Option<f64>) -> [u32; 2] {
+    let side = |level: f64| {
+        SUN_SIDES.iter().enumerate().find(|(i, _)| *i as f64 == level).map_or(SUN_SIDE_ELSE, |(_, side)| *side)
+    };
+    [own.map_or(SUN_SIDES[SUN_HIGH], side), turn.map_or(0, side)]
+}
+
+/// C3LIGHT: says which levels of the sun's shadows this run has: its own, and the one its turns take. To be said before the
+/// first pipelines are made ahead.
+pub fn sun_shadows(own: Option<f64>, turn: Option<f64>) {
+    let sides = sun_sides(own, turn);
+    for (at, side) in SUN_MAPS.iter().zip(sides) {
+        at.store(side, Relaxed);
+    }
+    tracing::info!(
+        side = sides[0],
+        turns = sides[1],
+        "sun shadows: the texels of a cascade's side in this run, and in the setting's turns (0: none); their pipelines are \
+         made ahead with 1024 / side of the bias the title's first ones have"
+    );
+}
+
 /// A stream's graphics state, owned (the title's stream lives only for the
 /// creation call). Subobjects the stream leaves out keep D3D12's defaults.
 pub(crate) struct GraphicsState {
     blend: D3D12_BLEND_DESC,
     sample_mask: u32,
     rasterizer: D3D12_RASTERIZER_DESC,
-    /// CGBJ C3LMB: the bias as the title gives it, and whether its depth has 16 bits (`scale_bias`).
+    /// C3LMB: the bias as the title gives it, and whether its depth has 16 bits (`scale_bias`).
     title_bias: i32,
     d16: bool,
     depth: D3D12_DEPTH_STENCIL_DESC,
@@ -42,7 +77,7 @@ pub(crate) struct GraphicsState {
 const D16_S8: u32 = 118;
 
 /// A step of the title's bias on 16-bit depth is 256 steps of the 24-bit depth that holds it here
-/// (CGBJ C3LMB, from larp-more-better v0.8.1, there from Beer; GPL-3.0-or-later).
+/// (C3LMB, from larp-more-better v0.8.1, there from Beer; GPL-3.0-or-later).
 fn d16_bias(bias: i32) -> i32 {
     bias.saturating_mul(256)
 }
@@ -304,7 +339,15 @@ impl GraphicsState {
         format!("{:?} {}", self.targets, self.depth_format.0)
     }
 
-    // CGBJ C3COLD (docs/topics/pipelines.md "The first launch").
+    // C3CPU (docs/topics/pipelines.md "The quad sample mask").
+    /// Whether its sample mask leaves out no sample: a quad sample mask, which takes its place, can
+    /// then be the pixel program's alone.
+    pub(crate) fn enables_all_samples(&self) -> bool {
+        let all = u32::MAX >> (32 - self.samples.Count.clamp(1, 32));
+        self.sample_mask & all == all
+    }
+
+    // C3COLD (docs/topics/pipelines.md "The first launch").
     /// Whether it draws to a target set the title's fading draws (their quad
     /// sample mask, `make::listed`) are known to use: the eight sets all 862
     /// of the drawn quad mask variants of the play cache drew to.
@@ -356,23 +399,40 @@ impl GraphicsState {
 
     /// The sun's shadow pipeline the title makes in this one's place once its
     /// renderer is reset (a setting that needs it, a new output size): the
-    /// same with half the depth bias. The title's render phases are built with
+    /// same with part of the depth bias. The title's render phases are built with
     /// the bias of a 1024-texel shadow map (its scale is 1 until the renderer's
     /// settings are applied, 1024 / the map's size from then: 0.5 at the
     /// default quality), and at a reset it makes all 5,000 anew. `None` for
     /// any other pipeline: the four cascades' biases name these.
+    ///
+    /// C3LIGHT: the map's size is the run's own ([`sun_shadows`]: at `ultra` 4096 texels, a quarter of the bias). Where the
+    /// run turns the setting, the pipeline at its own size has one after it too, at the turn's.
     pub(crate) fn shadow_after_reset(&self) -> Option<GraphicsState> {
+        self.shadow_after(SUN_MAPS.each_ref().map(|side| side.load(Relaxed)))
+    }
+
+    /// [`Self::shadow_after_reset`] in a run whose cascades have `own` texels a side, and `turn` in the setting's turns (0:
+    /// it has none).
+    fn shadow_after(&self, [own, turn]: [u32; 2]) -> Option<GraphicsState> {
         /// The cascades' clamp and slope-scaled bias at scale 1.
         /// (The last clamp as the title's product rounds it, one unit above 0.00375.)
         const CASCADES: [(f32, f32); 4] =
             [(0.003, 1.8125), (0.00225, 2.084375), (0.003, 2.265625), (0.003 * 1.25, 2.265625)];
         let r = &self.rasterizer;
-        if r.DepthBias != 0 || !CASCADES.contains(&(r.DepthBiasClamp, r.SlopeScaledDepthBias)) {
+        if r.DepthBias != 0 {
             return None;
         }
+        // Each bias is one product of the scale, rounded as the title's is (`FUN_145766c40`).
+        let at = |(clamp, slope): (f32, f32), side: u32| (clamp * (1024.0 / side as f32), slope * (1024.0 / side as f32));
+        let bias = (r.DepthBiasClamp, r.SlopeScaledDepthBias);
+        let turn = if turn == 0 { own } else { turn };
+        let (clamp, slope) = [(SUN_SIDE_ELSE, own), (own, turn)]
+            .into_iter()
+            .filter(|(from, to)| from != to && *to != SUN_SIDE_ELSE)
+            .find_map(|(from, to)| Some(at(*CASCADES.iter().find(|c| at(**c, from) == bias)?, to)))?;
         let mut after = self.copy();
-        after.rasterizer.DepthBiasClamp *= 0.5;
-        after.rasterizer.SlopeScaledDepthBias *= 0.5;
+        after.rasterizer.DepthBiasClamp = clamp;
+        after.rasterizer.SlopeScaledDepthBias = slope;
         Some(after)
     }
 
@@ -389,6 +449,13 @@ impl GraphicsState {
             BackFace: d.BackFace,
             DepthBoundsTestEnable: self.depth_bounds.into(),
         }
+    }
+
+    /// The depth test's comparison, none without a test, and whether depth is written.
+    #[cfg(test)]
+    pub(super) fn depth_test(&self) -> (Option<i32>, bool) {
+        let on = self.depth.DepthEnable.as_bool();
+        (on.then_some(self.depth.DepthFunc.0), on && self.depth.DepthWriteMask == D3D12_DEPTH_WRITE_MASK_ALL)
     }
 
     /// The vertex buffer slots the input layout reads.
@@ -459,22 +526,22 @@ pub(crate) struct Stage {
     pub(crate) quad: bool,
     /// What a bind reads of the stage's program ([`Plan`]).
     pub(crate) plan: Plan,
-    /// CGBJ C3BV: what a bind reads of its translation, beside the stage.
+    /// C3BV: what a bind reads of its translation, beside the stage.
     pub(crate) near: Near,
-    /// CGBJ C3NORT (`docs/topics/ray-tracing-off.md` "Inputs from other programs"): the inputs
+    /// C3NORT (`docs/topics/ray-tracing-off.md` "Inputs from other programs"): the inputs
     /// its replacement reads at `t<SLOT_INPUTS + k>` (`crate::shader_replace::Input`); and the
     /// places of its own tables whose views other programs' replacements read, which each bind
     /// keeps: (title root parameter of the table, its user-data dword, byte in it, whether a
     /// consumer the switch does not apply to reads it: kept in the switch's off windows too).
     pub(crate) inputs: &'static [crate::shader_replace::Input],
     pub(crate) input_sources: Vec<(u8, u32, u32, bool)>,
-    /// CGBJ C3NORT ("Counters" in the same topic): its replacement counts, and its root UAV
+    /// C3NORT ("Counters" in the same topic): its replacement counts, and its root UAV
     /// `u<SLOT_RT_COUNTS> space1` is the layer's counters' buffer
     /// (`crate::shader_replace::counts_address`), not ray tracing's.
     pub(crate) counts: bool,
 }
 
-/// CGBJ C3NORT: the places of `t`'s tables that replacements read as inputs
+/// C3NORT: the places of `t`'s tables that replacements read as inputs
 /// (`crate::shader_replace::input_wants`), with the title root parameter of each table: the one
 /// whose user-data dword the translation numbers so. A place whose dword is no table of the
 /// translation's is said once and left out.
@@ -497,7 +564,7 @@ fn input_sources(shader: &Shader, t: &Translated) -> Vec<(u8, u32, u32, bool)> {
         .collect()
 }
 
-/// CGBJ C3NORT: the one-view table range of a replacement's input `t<slot> space1`
+/// C3NORT: the one-view table range of a replacement's input `t<slot> space1`
 /// (`crate::shader_replace::SLOT_INPUTS`): a shader view the layer writes at each dispatch.
 pub(crate) fn input_range(slot: u8) -> D3D12_DESCRIPTOR_RANGE1 {
     D3D12_DESCRIPTOR_RANGE1 {
@@ -640,7 +707,8 @@ impl Plan {
             })
             .collect();
         Plan {
-            lists: host.root_srvs.contains(&SLOT_TABLES),
+            // (C4SECOND: or takes the place of constants from their words.)
+            lists: host.root_srvs.contains(&SLOT_TABLES) || !host.rooted.is_empty(),
             memory: host.root_srvs.contains(&SLOT_MEMORY),
             structures: host.root_srvs.iter().any(|&s| sites::is_rtas_slot(s)),
             biased,
@@ -656,7 +724,7 @@ impl Plan {
     }
 }
 
-/// CGBJ C3BV (cut `near`, docs/topics/bv-ports.md "The bind's reads"): the few fields of a [`Translated`] that a
+/// C3BV (cut `near`, docs/topics/bv-ports.md "The bind's reads"): the few fields of a [`Translated`] that a
 /// bind reads, copied where the stage lies. The translation lies behind the shader's own allocation among fields no
 /// bind reads, a few lines of memory cold at each of some 36,000 stages a frame. After bandaid's `Steps`
 /// (`LARP_BIND_PLAN`: 1.3 ms a frame of the recording threads by its own count), GPL-3.0-or-later. The translation
@@ -717,22 +785,30 @@ pub(crate) struct HostPipeline {
     /// A quad mask variant (`super::quad_pipeline`) of a title pipeline with
     /// no pixel stage, which it was given (`super::quad_mask_stage`).
     pub(crate) quad_stage: bool,
-    /// CGBJ C3DROPIT: a mesh pipeline had its first draw (`crate::texcut::first_mesh`).
+    /// C3CPU: its pixel stage takes the quad sample mask itself (`masks_itself`): it draws
+    /// with every mask, and no variant of it is made.
+    pub(crate) masks_itself: bool,
+    /// C3DROPIT: a mesh pipeline had its first draw (`crate::texcut::first_mesh`).
     pub(crate) mesh_drawn: std::sync::atomic::AtomicBool,
-    /// CGBJ C3V9: whether a list has had it set.
+    /// C4MESH: a mesh pipeline whose program is a vertex program: how it draws a group.
+    pub(crate) vertices: Option<crate::draw::meshverts::Vertices>,
+    /// C3V9: whether a list has had it set.
     pub(crate) first_bind: FirstBind,
     /// What the card's time spent in it goes under (`crate::cardzones::pipeline`): made at its
     /// first mark and kept for the run.
     pub(crate) card_name: std::sync::OnceLock<&'static str>,
-    /// CGBJ C3SIXTY round 6: its program markers, one per kind of draw
+    /// C3SIXTY round 6: its program markers, one per kind of draw
     /// (`crate::draw`'s `program_mark`), made at the first and kept.
     #[cfg_attr(feature = "diagnostics", allow(dead_code))]
     pub(crate) marks: [std::sync::OnceLock<crate::host::Mark>; crate::draw::MARK_KINDS.len()],
-    /// CGBJ C3RAW: a program of the title's reflections, for raw ones (`crate::rrraw`).
+    /// C3RAW: a program of the title's reflections, for raw ones (`crate::rrraw`).
     pub(crate) raw: Option<crate::rrraw::Part>,
+    /// C3PT: a temporal resolve of the bounced light, which the path tracing's passes stand before, or a material's hit
+    /// program, whose tables they read (`crate::pt`).
+    pub(crate) pt: Option<crate::pt::Part>,
 }
 
-/// CGBJ C3V9 (vodka 0.9, 42d8d12, GPL-3.0-or-later): a pipeline's first `SetPipelineState` ends before another thread
+/// C3V9 (vodka 0.9, 42d8d12, GPL-3.0-or-later): a pipeline's first `SetPipelineState` ends before another thread
 /// makes one of the same pipeline. D3D12 allows both at once; on NVIDIA's 621 drivers two recording threads that bound a
 /// new pipeline together faulted in one object of the driver's (their users' reports, RTX 3080 to 5050; no run of ours
 /// shows it). One acquire load once it is set.
@@ -756,6 +832,77 @@ impl FirstBind {
         let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
         bind();
         self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// C3LIGHT: the sun's shadow pipelines after a reset follow the size a cascade gets.
+#[cfg(test)]
+mod sun_shadow_tests {
+    use super::{GraphicsState, SUN_SIDES, sun_sides};
+
+    /// The scale of each side, and the four cascades' clamps (their bits) and slopes at scale 1, as the title has them.
+    const SCALES: [(u32, f32); 4] = [(1536, 2.0 / 3.0), (1280, 0.8), (2048, 0.5), (4096, 0.25)];
+    const FIRST: [(u32, f32); 4] =
+        [(0x3b44_9ba6, 1.8125), (0x3b13_74bc, 2.084375), (0x3b44_9ba6, 2.265625), (0x3b75_c290, 2.265625)];
+
+    fn state(clamp: f32, slope: f32) -> Box<GraphicsState> {
+        let raster = [3, 1, 0, 0, clamp.to_bits(), slope.to_bits(), 1, 0, 0, 0, 0];
+        let bytes = raster.iter().flat_map(|w: &u32| w.to_le_bytes()).collect();
+        crate::pipeline::created::graphics_of(&[(10, bytes)])
+    }
+
+    fn bias(g: &GraphicsState) -> (u32, u32) {
+        (g.rasterizer.DepthBiasClamp.to_bits(), g.rasterizer.SlopeScaledDepthBias.to_bits())
+    }
+
+    #[test]
+    fn the_bias_after_a_reset_follows_the_maps_size() {
+        for (side, scale) in SCALES {
+            for (clamp, slope) in FIRST.map(|(clamp, slope)| (f32::from_bits(clamp), slope)) {
+                let after = state(clamp, slope).shadow_after([side, 0]).expect("a cascade's");
+                assert_eq!(bias(&after), ((clamp * scale).to_bits(), (slope * scale).to_bits()), "{side} {slope}");
+                assert!(after.shadow_after([side, 0]).is_none(), "{side} {slope}: it has none of its own");
+            }
+        }
+        let ultra = state(0.003, 1.8125).shadow_after([4096, 0]).expect("a cascade's");
+        assert_eq!((ultra.rasterizer.DepthBiasClamp, ultra.rasterizer.SlopeScaledDepthBias), (0.00075, 0.453125));
+    }
+
+    #[test]
+    fn a_turn_of_the_setting_has_its_pipelines_behind_the_runs_own() {
+        let first = state(0.003, 2.265625);
+        let own = first.shadow_after([2048, 4096]).expect("the run's own");
+        assert_eq!(bias(&own), (0.0015f32.to_bits(), 1.1328125f32.to_bits()));
+        let turn = own.shadow_after([2048, 4096]).expect("the turn's");
+        assert_eq!(bias(&turn), (0.00075f32.to_bits(), 0.56640625f32.to_bits()));
+        assert!(turn.shadow_after([2048, 4096]).is_none(), "and no more");
+        // The turn's size the run's own: one step. Neither any with the first ones' size.
+        assert!(own.shadow_after([2048, 2048]).is_none());
+        assert!(first.shadow_after([1024, 0]).is_none());
+        assert!(own.shadow_after([2048, 1024]).is_none(), "the title's first ones are there already");
+        // No run of these goes on for ever, whatever the two sizes are.
+        for own in SUN_SIDES {
+            for turn in SUN_SIDES {
+                for (clamp, slope) in FIRST {
+                    let mut last = state(f32::from_bits(clamp), slope);
+                    let mut steps = 0;
+                    while let Some(after) = last.shadow_after([own, turn]) {
+                        last = Box::new(after);
+                        steps += 1;
+                        assert!(steps <= 2, "{own} {turn} {slope}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_settings_numbers_name_the_sides() {
+        assert_eq!(sun_sides(None, None), [2048, 0], "the title's own level, no turn");
+        assert_eq!(sun_sides(Some(3.0), None), [4096, 0]);
+        assert_eq!(sun_sides(Some(0.0), Some(1.0)), [1536, 1280]);
+        assert_eq!(sun_sides(None, Some(3.0)), [2048, 4096]);
+        assert_eq!(sun_sides(Some(7.0), Some(-1.0)), [1024, 1024], "no level of the title's");
     }
 }
 
@@ -835,11 +982,18 @@ impl HostPipeline {
             (true, None, Some(first)) => Some(super::quad_mask_stage(first)?),
             _ => None,
         };
+        // C4MESH: the mesh program's translation is a vertex program.
+        let corners = mesh.and_then(|ms| larp_shader::emit::mesh_corners(&ms.container, &ms.translated()?.host.dxil));
+        let vertices = match corners.map(crate::draw::meshverts::Vertices::of) {
+            Some(None) => return refuse("no memory for the draws of a mesh program as vertices", shaders),
+            v => v.flatten(),
+        };
         // Each stage, and whether it runs its program's quad mask variant.
         let stages = if let Some(cs) = compute {
             vec![(cs, D3D12_SHADER_VISIBILITY_ALL, false)]
         } else {
             let first = match (mesh, find("vertex")) {
+                (Some(ms), _) if vertices.is_some() => (ms, D3D12_SHADER_VISIBILITY_VERTEX, false),
                 (Some(ms), _) => (ms, D3D12_SHADER_VISIBILITY_MESH, false),
                 (None, Some(vs)) => (vs, D3D12_SHADER_VISIBILITY_VERTEX, false),
                 (None, None) => return refuse("no vertex or mesh shader", shaders),
@@ -856,7 +1010,8 @@ impl HostPipeline {
             if quad { s.quad_translated() } else { s.translated() }
         }
         for &(s, _, quad) in &stages {
-            translation(s, quad)?;
+            crate::sway::made(&translation(s, quad)?.host); // C3LIGHT
+            crate::farcut::made(&translation(s, quad)?.host);
         }
         let host = host()?;
 
@@ -882,7 +1037,7 @@ impl HostPipeline {
                 quad,
                 plan: Plan::of(translated),
                 near: Near::of(translated),
-                // CGBJ C3NORT
+                // C3NORT
                 inputs: if t.root_srvs.iter().any(|&s| crate::shader_replace::is_input_slot(s)) {
                     crate::shader_replace::inputs_of(&shader.hash, shader.stage)
                 } else {
@@ -892,7 +1047,7 @@ impl HostPipeline {
                 counts: t.root_uavs.contains(&larp_shader::emit::sites::SLOT_RT_COUNTS)
                     && crate::shader_replace::counts_declared(&shader.hash, shader.stage),
             };
-            // CGBJ C3DROPIT: what the builds' barriers name of the graphics stages.
+            // C3DROPIT: what the builds' barriers name of the graphics stages.
             if compute.is_none() && (stage.plan.structures || stage.heap_structures || stage.walks_listed) {
                 crate::cardwaits::graphics_traces();
             }
@@ -946,7 +1101,7 @@ impl HostPipeline {
                     } else {
                         kind == D3D12_ROOT_PARAMETER_TYPE_SRV && slot == larp_shader::emit::SLOT_TABLES
                     };
-                    // CGBJ C3NORT: a replacement's input, a texture's shader view: a one-view table.
+                    // C3NORT: a replacement's input, a texture's shader view: a one-view table.
                     let input = kind == D3D12_ROOT_PARAMETER_TYPE_SRV && crate::shader_replace::is_input_slot(slot);
                     if input {
                         ranges.push(Box::new(input_range(slot)));
@@ -1071,6 +1226,7 @@ impl HostPipeline {
             return Some(HostPipeline {
                 compute: true,
                 mesh: false,
+                vertices: None,
                 pso,
                 root,
                 stages: bound,
@@ -1082,11 +1238,13 @@ impl HostPipeline {
                 samples: 1,
                 sample_mask: u32::MAX,
                 quad_stage: false,
+                masks_itself: false,
                 mesh_drawn: Default::default(),
                 first_bind: Default::default(),
                 card_name: std::sync::OnceLock::new(),
                 marks: Default::default(),
                 raw: shaders.iter().find_map(|s| crate::rrraw::part(s.stage, &s.hash)),
+                pt: shaders.iter().find_map(|s| crate::pt::part(s.stage, &s.hash)), // C3PT
             });
         }
         let Some(g) = g else {
@@ -1108,10 +1266,17 @@ impl HostPipeline {
         } else {
             false
         };
+        // C3CPU: by what the stage really runs (a replacement takes no mask).
+        let masks_itself = !quad
+            && g.enables_all_samples()
+            && find("pixel").and_then(|s| s.translated()).is_some_and(|t| {
+                !t.replaced
+                    && t.host.user_data.iter().any(|u| u.root == larp_shader::RootType::Other(larp_shader::emit::USER_QUAD_MASK))
+            });
         // The variant's sample mask: all enabled, the quad mask in its place.
         let sample_mask = if quad { u32::MAX } else { g.sample_mask };
         let state = if quad { format!("{} quad mask", g.describe()) } else { g.describe() };
-        if mesh.is_some() {
+        if mesh.is_some() && vertices.is_none() {
             // "triangles": the stream names its topology (`mesh_pipeline`).
             let name = named(
                 "mesh triangles",
@@ -1136,6 +1301,7 @@ impl HostPipeline {
             return Some(HostPipeline {
                 compute: false,
                 mesh: true,
+                vertices: None,
                 pso,
                 root,
                 stages: bound,
@@ -1147,11 +1313,13 @@ impl HostPipeline {
                 samples: g.samples.Count.max(1),
                 sample_mask: g.sample_mask,
                 quad_stage: quad_stage.is_some(),
+                masks_itself,
                 mesh_drawn: Default::default(),
                 first_bind: Default::default(),
                 card_name: std::sync::OnceLock::new(),
                 marks: Default::default(),
                 raw: shaders.iter().find_map(|s| crate::rrraw::part(s.stage, &s.hash)),
+                pt: shaders.iter().find_map(|s| crate::pt::part(s.stage, &s.hash)), // C3PT
             });
         }
 
@@ -1160,7 +1328,7 @@ impl HostPipeline {
         // shader made. Without it (refused here or by the host) the draws
         // fall back on what `draw` does for rectangles.
         let mut rect_gs = None;
-        if g.topology.0 == RECTANGLES {
+        if g.topology.0 == RECTANGLES && vertices.is_none() {
             let ps = stages.get(1).and_then(|&(s, _, quad)| translation(s, quad));
             let vs = &stages[0].0.translated()?.host.dxil;
             match larp_shader::emit::rect_list_gs(vs, ps.map(|t| &t.host.dxil[..])) {
@@ -1168,6 +1336,9 @@ impl HostPipeline {
                 Err(e) => tracing::warn!(error = %e, ?shaders, "rectangle geometry stage: not made, the draws fall back"),
             }
         }
+        // (A mesh program as vertices reads its group's number alone.)
+        let group = [crate::draw::meshverts::input()];
+        let inputs: &[_] = if vertices.is_some() { &group } else { &g.inputs };
         let mut desc = D3D12_GRAPHICS_PIPELINE_STATE_DESC {
             // SAFETY: a borrowed pointer the description never releases.
             pRootSignature: unsafe { std::mem::transmute_copy(&root) },
@@ -1184,13 +1355,14 @@ impl HostPipeline {
             RasterizerState: g.rasterizer,
             DepthStencilState: g.depth,
             InputLayout: D3D12_INPUT_LAYOUT_DESC {
-                pInputElementDescs: g.inputs.as_ptr(),
-                NumElements: g.inputs.len() as u32,
+                pInputElementDescs: inputs.as_ptr(),
+                NumElements: inputs.len() as u32,
             },
             IBStripCutValue: g.strip_cut,
             // The console's rectangle and quad types draw as triangles on
             // the host (see `draw`).
             PrimitiveTopologyType: match g.topology.0 {
+                _ if vertices.is_some() => D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
                 RECTANGLES | QUADS => D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
                 _ => g.topology,
             },
@@ -1266,22 +1438,25 @@ impl HostPipeline {
         );
         Some(HostPipeline {
             compute: false,
-            mesh: false,
+            mesh: vertices.is_some(),
+            vertices,
             pso,
             root,
             stages: bound,
             name: format!("{shaders:?}"),
-            slots: g.slots(),
-            inputs: g.elements(),
+            slots: if vertices.is_some() { 0 } else { g.slots() },
+            inputs: if vertices.is_some() { Vec::new() } else { g.elements() },
             rects: rect_gs.is_some(),
             samples: g.samples.Count.max(1),
             sample_mask: g.sample_mask,
             quad_stage: quad_stage.is_some(),
+            masks_itself,
             mesh_drawn: Default::default(),
             first_bind: Default::default(),
             card_name: std::sync::OnceLock::new(),
             marks: Default::default(),
             raw: shaders.iter().find_map(|s| crate::rrraw::part(s.stage, &s.hash)),
+            pt: shaders.iter().find_map(|s| crate::pt::part(s.stage, &s.hash)), // C3PT
             state: {
                 let (d, r, b) = (&g.depth, &g.rasterizer, &g.blend.RenderTarget[0]);
                 let face = |f: &D3D12_DEPTH_STENCILOP_DESC| {
@@ -1596,14 +1771,14 @@ pub(crate) fn root_signature(
         let blob = blob.ok_or_else(windows::core::Error::empty)?;
         let bytes =
             std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
-        // CGBJ C3FPS (docs/topics/core3-lessons.md "Frame time (C3FPS)"): made
+        // C3FPS (docs/topics/core3-lessons.md "Frame time (C3FPS)"): made
         // and counted with its layout (the runtime gives identical bytes one
         // object: `c3fps_tests`).
         Ok((crate::ported::root_signature(device, bytes)?, bytes.to_vec()))
     }
 }
 
-/// CGBJ C3FPS (docs/topics/core3-lessons.md "Frame time (C3FPS)"): root
+/// C3FPS (docs/topics/core3-lessons.md "Frame time (C3FPS)"): root
 /// signatures of one layout are one object, as core 2's shared roots made
 /// them (`crate::ported` "root signatures"). On the card.
 #[cfg(test)]

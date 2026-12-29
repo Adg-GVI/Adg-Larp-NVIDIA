@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT, `CUT_QUICK` (docs/topics/dropit-ports.md, the heap pass): the end of the heap
+//! C3DROPIT, `CUT_QUICK` (docs/topics/dropit-ports.md, the heap pass): the end of the heap
 //! pass, its asks of the list, made cheaper with the same result.
 //!
 //! A pass asks its list for every host copy the heap's picked views read, some 6,400 a frame, each

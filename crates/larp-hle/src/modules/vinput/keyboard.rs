@@ -116,18 +116,17 @@ pub(super) fn accept_key() -> Option<u8> {
 }
 
 /// larp's own keys, taken whatever the bindings say.
-const LARPS_KEYS: [(u8, &str); 6] = [
+const LARPS_KEYS: [(u8, &str); 5] = [
     (0x70, "the settings menu (F10)"),
-    (0x72, "larp's performance panel"),
+    (0x72, "larp's stats"),
     (0x75, "the settings menu (F10)"),
     (0x76, "larp's frame capture"),
-    (0x78, "the first person and driving menu"), // CGBJ C3FPV
     (0x79, "the settings menu (F10)"),
 ];
 
 /// Every key and mouse button in use with what it does in the game, larp's own first in their
 /// lines: the trainer's Key bindings page warns with this before it takes one (`gameinput`
-/// `publish_keys`, again whenever `bindings::version` changes).
+/// `publish_keys`, again whenever they change). The other add-ons' keys are among them (C3MENU3).
 pub(super) fn taken_keys() -> Vec<(u8, String)> {
     let mut out: Vec<(u8, String)> = Vec::new();
     for (key, uses) in bindings::used() {
@@ -139,10 +138,17 @@ pub(super) fn taken_keys() -> Vec<(u8, String)> {
             .collect();
         out.push((vk, uses.join("; ")));
     }
-    for (vk, what) in LARPS_KEYS {
+    let larps = LARPS_KEYS.map(|(vk, what)| (vk, what.to_owned()));
+    // (Its own key the trainer knows.)
+    let others = larp_addon::all().into_iter().filter(|(a, c)| c.running && a.info().id != "zrox");
+    let menus = others.filter_map(|(a, _)| {
+        let key = larp_addon::guarded(a, "its key", || a.opens()).flatten()?.key?;
+        Some((key, format!("the menu of {}", a.info().name)))
+    });
+    for (vk, what) in larps.into_iter().chain(menus) {
         match out.iter_mut().find(|(k, _)| *k == vk) {
             Some((_, text)) => *text = format!("{what}; {text}"),
-            None => out.push((vk, what.to_owned())),
+            None => out.push((vk, what)),
         }
     }
     out

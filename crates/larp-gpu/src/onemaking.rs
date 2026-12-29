@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT: one making at a time of memory many threads find used up
+//! C3DROPIT: one making at a time of memory many threads find used up
 //! at once (docs/topics/dropit-ports.md "Third: long frames while the city
 //! streams in").
 //!

@@ -178,23 +178,86 @@ fn classed_cores() -> Result<Vec<(u8, u64)>, NoCores> {
 /// half of its cores), else all of that class. `None` where the host does
 /// not describe its cores or has several processor groups.
 fn better() -> Option<u64> {
+    let (fast, caches) = caches()?;
+    let largest = caches.iter().map(|cache| cache.0).max();
+    let under = caches.iter().filter(|cache| Some(cache.0) == largest).fold(0, |all, cache| all | cache.1);
+    Some(if under & fast != 0 { under & fast } else { fast })
+}
+
+/// The processors of the host's cores of the fastest class, and of each
+/// third-level cache over them its size and the processors under it.
+fn caches() -> Option<(u64, Vec<(u64, u64)>)> {
     /// A cache's entry: its level at 8, its size at 12, its processors'
     /// mask at 40 and their group at 48.
     const ENTRY: usize = 56;
     let cores = classed_cores().ok()?;
     let fastest = cores.iter().map(|core| core.0).max()?;
     let fast = cores.iter().filter(|core| core.0 == fastest).fold(0, |all, core| all | core.1);
-    // (size, the processors under it) of each third-level cache over them.
-    let caches: Vec<(u64, u64)> = described(CACHE)
+    let caches = described(CACHE)
         .unwrap_or_default()
         .iter()
         .filter(|entry| entry.len() >= ENTRY && entry[8] == 3 && word(entry, 48, 2) == 0)
         .map(|entry| (word(entry, 12, 4), word(entry, 40, 8)))
         .filter(|cache| cache.1 & fast != 0)
         .collect();
-    let largest = caches.iter().map(|cache| cache.0).max();
-    let under = caches.iter().filter(|cache| Some(cache.0) == largest).fold(0, |all, cache| all | cache.1);
-    Some(if under & fast != 0 { under & fast } else { fast })
+    Some((fast, caches))
+}
+
+/// C4STEPS: the least processors a half has ([`halves`]): eight cores of two.
+const HALF: u32 = 16;
+
+/// C4STEPS: the two halves of a host with two third-level caches of [`HALF`] processors or more each: for the title's job
+/// side the one with the larger cache, or the first; for its recording side the other (`larp_gpu::threadsides`).
+fn halves(allowed: u64, caches: &[(u64, u64)]) -> Option<(u64, u64)> {
+    let &[a, b] = caches else { return None };
+    let (first, second) = if (std::cmp::Reverse(a.0), a.1.trailing_zeros()) <= (std::cmp::Reverse(b.0), b.1.trailing_zeros()) {
+        (a.1, b.1)
+    } else {
+        (b.1, a.1)
+    };
+    (first & second == 0 && [first, second].iter().all(|h| (h & allowed).count_ones() >= HALF))
+        .then_some((first & allowed, second & allowed))
+}
+
+/// `LARP_HALVES=<processors>/<processors>`, each `0-7` or `0-3+8-11`: the job side's and the recording side's.
+fn halves_said(asked: &str) -> Option<(u64, u64)> {
+    let side = |text: &str| {
+        text.split('+').try_fold(0u64, |all, run| {
+            let (first, last) = run.trim().split_once('-').unwrap_or((run.trim(), run.trim()));
+            let (first, last): (u32, u32) = (first.parse().ok()?, last.parse().ok()?);
+            (first <= last && last < 64).then(|| (first..=last).fold(all, |all, p| all | 1 << p))
+        })
+    };
+    let (jobs, record) = asked.split_once('/')?;
+    let (jobs, record) = (side(jobs)?, side(record)?);
+    (jobs & record == 0).then_some((jobs, record))
+}
+
+/// C4STEPS: tells `larp_gpu::threadsides` the halves: the host's, `LARP_HALVES=swap` the other way round, or the ones it
+/// names.
+fn tell_halves() {
+    let asked = std::env::var("LARP_HALVES").ok().filter(|t| !t.trim().is_empty());
+    let Some(allowed) = allowed() else { return };
+    let host = caches().and_then(|(_, caches)| halves(allowed, &caches));
+    let told = match asked.as_deref().map(str::trim) {
+        None => host,
+        Some("swap") => host.map(|(jobs, record)| (record, jobs)),
+        Some(text) => {
+            let said = halves_said(text).filter(|(jobs, record)| (jobs | record) & !allowed == 0);
+            if said.is_none() {
+                tracing::warn!("thread placement: LARP_HALVES={text} is neither swap nor two sets of this host's processors; not used");
+            }
+            said.or(host)
+        }
+    };
+    if let Some((jobs, record)) = told {
+        tracing::info!(
+            jobs = listed(jobs),
+            record = listed(record),
+            "thread placement: two halves, for the cuts sides and halves"
+        );
+        larp_gpu::threadsides::told(jobs, record);
+    }
 }
 
 /// What `LARP_CORES` asks for (the module's text).
@@ -229,7 +292,9 @@ fn mode() -> Mode {
 /// bound to, and has the layer's frame threads bound as they start. Called
 /// once, before any title code runs.
 pub fn start() {
-    if bound_to().is_some() {
+    tell_halves();
+    if let Some(mask) = bound_to() {
+        larp_gpu::overlay::stats::placement(listed(mask as u64)); // C3MENU3
         larp_gpu::on_frame_thread(frame_thread);
         #[cfg(feature = "diagnostics")]
         larp_gpu::on_report(report);
@@ -245,30 +310,35 @@ fn bound_to() -> Option<usize> {
     *BOUND.get_or_init(|| if mode() == Mode::Fast { chosen() } else { None })
 }
 
-fn chosen() -> Option<usize> {
+/// The processors the process may run on.
+fn allowed() -> Option<u64> {
     let process = host!("kernel32.dll", "GetCurrentProcess": extern "system" fn() -> *mut c_void)();
     let get = host!("kernel32.dll", "GetProcessAffinityMask": extern "system" fn(*mut c_void, *mut usize, *mut usize) -> i32);
     let (mut allowed, mut system) = (0usize, 0usize);
-    if get(process, &mut allowed, &mut system) == 0 {
+    (get(process, &mut allowed, &mut system) != 0).then_some(allowed as u64)
+}
+
+fn chosen() -> Option<usize> {
+    let Some(allowed) = allowed() else {
         tracing::warn!("thread placement: the host would not say the process's processors; nothing is bound");
         return None;
-    }
+    };
     let Some(better) = better() else {
         tracing::info!("thread placement: the host does not describe its cores in one group; nothing is bound");
         return None;
     };
     // (Inside what the process was started with.)
-    let wanted = better & allowed as u64;
-    if wanted == 0 || wanted == allowed as u64 {
+    let wanted = better & allowed;
+    if wanted == 0 || wanted == allowed {
         tracing::info!(
-            processors = listed(allowed as u64),
+            processors = listed(allowed),
             "thread placement: the host's cores are all alike to the process; nothing is bound"
         );
         return None;
     }
     tracing::info!(
         bound = listed(wanted),
-        free = listed(allowed as u64),
+        free = listed(allowed),
         "thread placement: the title's threads and the layer's frame threads are bound to the host's better cores \
          as each starts; every other thread (pipeline compiles, the layer's writers, storage and XMA, the host \
          libraries' threads) runs on all of the process's processors"
@@ -354,18 +424,18 @@ pub extern "system" fn CreateThread(
 ) -> *mut c_void {
     let create = host!("kernel32.dll", "CreateThread": extern "system" fn(*const c_void, usize, *const c_void, *mut c_void, u32, *mut u32) -> *mut c_void);
     if bound_to().is_none() {
-        // CGBJ C3SIXTY: the thread's role by the function it runs (`larp_gpu::sixty`).
+        // C3SIXTY: the thread's role by the function it runs (`larp_gpu::sixty`).
         let thread = create(attributes, stack, start, parameter, flags, id);
         larp_gpu::sixty::title_thread(thread, start as usize, parameter as usize);
-        crate::loads::thread_made(thread, start as usize, parameter as usize); // CGBJ C3LMB
+        crate::loads::thread_made(thread, start as usize, parameter as usize); // C3LMB
         return thread;
     }
     let thread = create(attributes, stack, start, parameter, flags | CREATE_SUSPENDED, id);
     if thread.is_null() {
         return thread;
     }
-    larp_gpu::sixty::title_thread(thread, start as usize, parameter as usize); // CGBJ C3SIXTY
-    crate::loads::thread_made(thread, start as usize, parameter as usize); // CGBJ C3LMB
+    larp_gpu::sixty::title_thread(thread, start as usize, parameter as usize); // C3SIXTY
+    crate::loads::thread_made(thread, start as usize, parameter as usize); // C3LMB
     bind(thread, Side::Title);
     if flags & CREATE_SUSPENDED == 0 {
         host!("kernel32.dll", "ResumeThread": extern "system" fn(*mut c_void) -> u32)(thread);
@@ -373,12 +443,15 @@ pub extern "system" fn CreateThread(
     thread
 }
 
-/// A title image's mask for a thread: in [`Mode::Fast`] not passed on (the
-/// module's text; the answer is the mask the thread is taken to have, the
-/// better cores); in the other modes the host's call as it is.
+/// A title image's mask for a thread: passed on in [`Mode::Title`] alone
+/// (the module's text). In the others the answer is the mask the thread is
+/// taken to have: the better cores, or all of the process's processors.
+/// (C4STEPS: until 2026-12-26 it was passed on wherever nothing was
+/// bound, which put each thread of the video library on one processor.)
 pub extern "system" fn SetThreadAffinityMask(thread: *mut c_void, mask: usize) -> usize {
     static SAID: std::sync::Once = std::sync::Once::new();
-    match bound_to() {
+    let taken = if mode() == Mode::Title { None } else { bound_to().or_else(|| allowed().map(|a| a as usize)) };
+    match taken {
         Some(bound) => {
             SAID.call_once(|| {
                 tracing::debug!(
@@ -505,7 +578,7 @@ pub extern "system" fn SetThreadGroupAffinity(
     }
 }
 
-/// CGBJ C3DROPIT: the title's `SetProcessPriorityBoost`, which it calls once
+/// C3DROPIT: the title's `SetProcessPriorityBoost`, which it calls once
 /// at its start (`FUN_1421b5ce0`) to turn off Windows' boost for waking
 /// threads in the whole process, the layer's included: to the host as it is,
 /// or with the cut `wake` answered done and not passed on
@@ -533,5 +606,35 @@ pub(crate) fn module() -> HleModule {
             hle_export!(CreateThread),
             hle_export!(SetProcessPriorityBoost),
         ],
+    }
+}
+
+#[cfg(test)]
+mod c4steps_tests {
+    use super::*;
+
+    #[test]
+    fn c4steps_halves_are_two_caches_of_eight_cores() {
+        const MIB: u64 = 1 << 20;
+        let (low, high) = (0xffff, 0xffff_0000);
+        // Two alike, in either order: the first processors work on the jobs.
+        assert_eq!(halves(u64::MAX, &[(96 * MIB, low), (96 * MIB, high)]), Some((low, high)));
+        assert_eq!(halves(u64::MAX, &[(96 * MIB, high), (96 * MIB, low)]), Some((low, high)));
+        // Unlike: the larger one does.
+        assert_eq!(halves(u64::MAX, &[(32 * MIB, low), (96 * MIB, high)]), Some((high, low)));
+        // One cache, four, halves too small, or a process kept off one: none.
+        assert_eq!(halves(u64::MAX, &[(96 * MIB, low)]), None);
+        assert_eq!(halves(u64::MAX, &[(16 * MIB, 0xff), (16 * MIB, 0xff00), (16 * MIB, 0xff_0000), (16 * MIB, 0xff00_0000)]), None);
+        assert_eq!(halves(u64::MAX, &[(32 * MIB, 0xfff), (32 * MIB, 0xfff000)]), None);
+        assert_eq!(halves(low, &[(96 * MIB, low), (96 * MIB, high)]), None);
+    }
+
+    #[test]
+    fn c4steps_halves_can_be_said() {
+        assert_eq!(halves_said("0-7/8-15"), Some((0xff, 0xff00)));
+        assert_eq!(halves_said("0-3+8 / 4"), Some((0x10f, 0x10)));
+        for no in ["0-7", "0-8/8-15", "7-0/8-15", "0-64/65", "a/b", ""] {
+            assert_eq!(halves_said(no), None, "{no}");
+        }
     }
 }

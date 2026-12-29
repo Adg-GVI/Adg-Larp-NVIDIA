@@ -1,5 +1,5 @@
-//! CGBJ C3XEFG: [`super`] on the card, with a window of the test's own and
-//! Intel's libraries (`LARP_XESS_PATH`, else the SDK in `E:\CGBJ-deps`).
+//! C3XEFG: [`super`] on the card, with a window of the test's own and
+//! Intel's libraries (`LARP_XESS_PATH`, else the SDK in the tools' folder).
 
 use std::time::Duration;
 
@@ -24,7 +24,7 @@ const PAN: usize = 12;
 fn libraries() {
     if std::env::var_os("LARP_XESS_PATH").is_none() {
         // SAFETY: the tests of this file run one at a time ([`ONE`]).
-        unsafe { std::env::set_var("LARP_XESS_PATH", r"E:\CGBJ-deps\xess-sdk-3.0.2\bin") };
+        unsafe { std::env::set_var("LARP_XESS_PATH", larp_testkit::deps().join("xess-sdk-3.0.2/bin")) };
     }
 }
 
@@ -456,6 +456,44 @@ fn xess_shows_two_frames_a_present_and_hands_the_window_back() {
     assert!(unsafe { rig.card.device.GetDeviceRemovedReason() }.is_ok(), "the device is removed");
 }
 
+/// C3LIVE: why the system's swap chain is presented from the graphics queue (`Presenter::paced`): written by a queue
+/// it was not made on, it removes the device (run c3live9's first picture); by its own, none of this.
+#[test]
+#[ignore = "removes this process's device: alone (--exact)"]
+fn a_plain_swap_chain_takes_writes_from_its_own_queue_alone() {
+    let _one = held(&ONE);
+    let mut rig = Rig::new();
+    // SAFETY: plain creations on the test's window, presents on this thread.
+    unsafe {
+        let other: ID3D12CommandQueue = rig
+            .card
+            .device
+            .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })
+            .expect("a queue");
+        for (queue, removed) in [(rig.card.queue.clone(), false), (other, true)] {
+            let chain: IDXGISwapChain3 = rig
+                .factory
+                .CreateSwapChainForHwnd(&queue, rig.window, &Rig::desc(), None, None)
+                .expect("the window is free")
+                .cast()
+                .expect("a swap chain");
+            rig.draw(&chain, 0);
+            if removed {
+                rig.card.list.Close().expect("closed");
+                rig.card.queue.ExecuteCommandLists(&[Some(rig.card.list.cast().expect("a list"))]);
+                let why = rig.card.device.GetDeviceRemovedReason().expect_err("the device stays");
+                assert_eq!(why.code().0 as u32, 0x887A_002B, "{why}");
+                std::mem::forget(rig);
+                return;
+            }
+            rig.card.run();
+            chain.Present(0, DXGI_PRESENT_ALLOW_TEARING).ok().expect("presented");
+            rig.card.run();
+            rig.card.device.GetDeviceRemovedReason().expect("the device is there");
+        }
+    }
+}
+
 /// Off and on again, with and without a number, and resets between: every
 /// frame told on after one that was given its textures shows two.
 #[test]
@@ -519,7 +557,7 @@ fn a_generated_frame_lies_half_way() {
     assert!(off < 6.0, "{off:.2} levels off");
 }
 
-/// CGBJ C3XELL: XeLL takes every call of the game's frames, whatever is
+/// C3XELL: XeLL takes every call of the game's frames, whatever is
 /// presented between them: a record shown again with a tick's frame in flight,
 /// frames of the render thread's own, and ticks that build none (c3xell2, the
 /// numbers of `crate::reflex` given to it: 64 sleeps refused while the game came
@@ -557,7 +595,7 @@ fn xell_takes_every_tick_whatever_is_presented_between() {
     assert_eq!((sleeps, refused), (ticks, 0));
 }
 
-/// CGBJ C3OPEN: the swap chain is XeSS-FG's from the title's FidelityFX context
+/// C3OPEN: the swap chain is XeSS-FG's from the title's FidelityFX context
 /// on, before any frame has had inputs and while the frames are not steady:
 /// what is presented until then is shown one each, and the frames after it two,
 /// on the same swap chain (it was made once they were steady, 2 to 3.5 s into

@@ -455,7 +455,7 @@ impl LoadedImage {
                 }
                 // SAFETY: forwarded from the caller of `spawn_main`.
                 unsafe { self.run_tls_callbacks(DLL_PROCESS_ATTACH) };
-                // CGBJ C3LMB: with guards of the CRT's dynamic TLS init elided (LARP_TLS_ELIDE), that one
+                // C3LMB: with guards of the CRT's dynamic TLS init elided (LARP_TLS_ELIDE), that one
                 // callback runs here for the main thread; threads started later get it as they attach.
                 if !self.info.is_dll()
                     && crate::tls::elide_enabled()

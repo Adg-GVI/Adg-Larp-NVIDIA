@@ -1,7 +1,7 @@
-// CGBJ C3DROPIT. SPDX-License-Identifier: GPL-3.0-or-later
+// C3DROPIT. SPDX-License-Identifier: GPL-3.0-or-later
 //! The host copies a thread's buffer views were made on lately (cut `bind`,
-//! `crate::sixty::CUT_BIND`; docs/topics/dropit-ports.md "Binds and draw
-//! state (bind)"). After DropItLikeItsHot's `LARP_COPY_MEMO`
+//! `crate::sixty::CUT_BIND`; docs/topics/dropit-ports.md "What is in"
+//! (`bind`)). After DropItLikeItsHot's `LARP_COPY_MEMO`
 //! (`descriptor/host.rs`), which has it from gamingwithhomie #1291 and
 //! Bud-Open.
 //!

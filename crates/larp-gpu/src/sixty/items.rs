@@ -1,4 +1,4 @@
-//! CGBJ C3LMB: `LARP_ITEMS=<file>` (with `LARP_SIXTY` 1 or 2): every item
+//! C3LMB: `LARP_ITEMS=<file>` (with `LARP_SIXTY` 1 or 2): every item
 //! the title records, one line each: when, which draw list, its draws,
 //! dispatches and time; and every present. A long frame's draws are then its
 //! lists' own, not a sum between two presents that may hold the next frame's.
@@ -50,7 +50,7 @@ pub(super) static UPDATE_AT: AtomicU32 = AtomicU32::new(0);
 /// The first four return addresses in the title's image outside its wait
 /// wrappers and FUN_145098940 (a job group's wait: 11 callers), as offsets.
 #[inline(never)]
-fn chain() -> [u32; 4] {
+pub(super) fn chain() -> [u32; 4] {
     use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
     let (base, len) = (TITLE[0].load(Relaxed), TITLE[1].load(Relaxed));
     let mut frames = [std::ptr::null_mut::<c_void>(); 24];

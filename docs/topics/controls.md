@@ -1,7 +1,7 @@
 # Input, controls and the settings menu
 
-How keys, mouse and pads reach the title, and what the button prompts show. Switches: README.md
-"Switches" and below. The mod menu: [zrox.md](zrox.md), [trainer.md](trainer.md). Core 3 itself:
+How keys, mouse and pads reach the title, and what the button prompts show. Switches: below.
+The mod menu: [zrox.md](zrox.md), [trainer.md](trainer.md). Core 3 itself:
 [core3.md](core3.md).
 
 ## Our input is the default
@@ -17,36 +17,77 @@ How keys, mouse and pads reach the title, and what the button prompts show. Swit
   `gameinput/mnk.rs` with `bindings.ini`, `menumouse.rs`, `mouselook.rs`, SDL pads); anything else
   ours. Read once at start (`vinput::ours`, log `input: chosen`). The two never stack: only one's
   hooks go in.
-- **Where larp is switched** (marked `CGBJ (C3INPUT)`, so the author's zips still merge):
+- **Where larp is switched** (marked `C3INPUT`, so the author's zips still merge):
   `larp-hle/src/modules/mod.rs` (the module list), `apps/larp/src/run.rs` (our hooks in place of
   `mouselook::install_for`), `larp-hle/Cargo.toml` (HID features), `larp-formats/src/lib.rs`.
 - **Switches:** `VICTORY_KEY_GLYPHS=0` (the title's own icons), `VICTORY_PAD_GLYPHS`,
   `VICTORY_SONY_PAD`, `VICTORY_RUMBLE`; `settings.toml` of the data folder (`[switches]`) may hold
   them too (`glue::settings::load`; `VICTORY_SETTINGS=0` none). Everything about keys and mouse is
   in `controls.txt` instead.
-- **larp's keys:** F10 its settings menu, and F1 and F6 open and close it too; F3 its performance
-  panel; F4 the mod menu; in the capture and diagnostics builds F7 its frame capture
+- **larp's keys:** F10 its settings menu, and F1 and F6 open and close it too; F3 its stats
+  ([ui.md](ui.md) "The stats"); in the capture and diagnostics builds F7 its frame capture
   ([replay.md](replay.md) "The capture build"). While the F10 menu is open, or while
   larp makes the title's pipelines (`pipeline::holding_input`), the title gets no pad, key or mouse
   (`glue::menu::input`, `larp_controls::set_held`).
-- **F10 menu on core 3 (C3MENU2, `larp-hle` `settings/menu.rs`):** pages Game, Picture, Untested,
-  Mods, Keys, Benchmark. A value picked waits, marked `*`, until Apply (the buttons under the
-  list: Apply, Apply and restart, Discard; or F, the pad's X); B, Esc or F10 with changes waiting
-  asks once, then drops them. Apply and restart relaunches `larp` with the same command line
-  (`lifecycle::restart_from_menu`, the new process waits for the old one). The Keys page writes
-  each key and mouse setting at once. Space picks as Enter and A do. Once larp's pipeline hold lets the title's
-  start screen go (or the start screen comes up with no hold), the menu opens there by itself on
-  the Game page with Enter game picked: A, Space or Enter closes it and the title gets A once
-  everything is let go (`start_tick`, `start_press`). Not with `VICTORY_START_MENU=0`, the
-  auto-start or a benchmark. (tests `settings::menu::tests`, `modmenu::tests`, `glue::tests`)
 - `VICTORY_KEYS=<s>:<key>,...` presses keys at times for unattended runs (`90:F6`, `10-12:W`, `20:0xDB` by virtual key);
   `<from>-<to>:Pad` is as if a pad were played with, then the keys again; `<from>-<to>:Keys` leaves out the stand-in
   pad's buttons that go with the keys, as for a player at a keyboard. The seconds count from
   input's start; with `VICTORY_KEYS_FROM=load` (and `VICTORY_CLOCK`) from the save's load, so
   shader compiles at the start do not use them up.
+  `VICTORY_KEYS=@<file>` takes them from lines added to the file while the game runs (`F10`, `W 2000`, `mouse 0.5 0.4 left`,
+  `wheel 3`): who drives the run looks first and presses then.
 - Tests: `cargo test -p larp-controls` (its `tests/title.rs` puts every hook into the title's file,
-  laid out as an image and never run, and wants no problem), `-p larp-hle vinput modmenu`,
+  laid out as an image and never run, and wants no problem), `-p larp-hle vinput settings`,
   `-p larp-formats keyglyphs`.
+
+## The F10 menu (C3MENU3, `larp-hle` `settings/menu.rs`)
+
+What it does; how it looks: [ui.md](ui.md) "The menu".
+
+| Part of `settings/menu/` | What |
+|---|---|
+| `menu.rs` beside it | the state, what each press, click and drag does, the calls into add-ons |
+| `options.rs` | the values picked and waiting, Apply, Undo, what this card or generator offers, the rumble |
+| `preset.rs` | the row over the Quality tab's options that picks their levels together: [presets.md](presets.md) |
+| `controls.rs`, `openers.rs` | the Controls page and its wait for a key; the keys that open the add-ons' menus |
+| `view.rs` | the state as a `larp_ui::menu::View` |
+| `paint.rs` | the drawing thread: asleep while the menu is closed; draws when the view, the pointer or the picture's size changed, else once a present while something moves, 120 times a second at most |
+| `pointer.rs`, `start.rs`, `pause.rs` | the mouse; the start screen; the way out of the title's pause menu |
+
+- **Tabs:** Game (Enter game or Back to the game, Controller rumble, Restart, Exit), Picture and Quality (the options of
+  `settings.ini` under the headings of `larp_game::settings` `Setting::section`), Addons ([addons.md](addons.md)), Controls.
+- **A value picked waits** for Apply (the user, 2026-12-06). Apply, Apply and restart (when something waits for a restart)
+  and Undo work from every page. Closing with changes waiting asks: Apply, Discard, Stay. Restart, Exit and Reset ask
+  too. The rumble, the keys and the mouse's settings count at once.
+- An add-on's switch waits like any value and is written as `addon_<name>` in `[addons]`. A on its row opens its page if
+  it has one, and the button beside the switch its menu, or the page; the page's rows and the add-ons' states are asked for four times a second, on the drawing thread and
+  without the menu's lock, as are the presses on them. `larp_addon::close_menu()` in a press closes the menu.
+- An option the environment fixes is dim, marked `fixed`, with the variable's name beside the list. Ray tracing's On is
+  refused on a card without it.
+
+| Does | Keys | Pad | Mouse |
+|---|---|---|---|
+| Open, close | F10, F1, F6 | | |
+| Move | Up, Down (held: repeats), Page Up, Page Down, Home, End | D-pad, left stick | the pointer; the wheel scrolls |
+| A step of the value | Left, Right | D-pad, left stick | the value's arrows, its track |
+| Switch, press, open the list of values | Enter, Space | A | left button |
+| Back | Esc | B | right button, the crumb |
+| Tabs | Q, E, Tab, Shift+Tab | LB, RB | the tab |
+| The add-on's button ("Open menu", "Settings") | M | Menu | the button |
+| Apply; Apply and restart; Undo | F; R; Z | X; Y; View | the bar |
+
+- While it is open the title gets no pad, key, mouse button or wheel, and after it closes none until all is let go.
+- `larp_hle::settings::open_menu()` and `exit_game()` do from the title's own menus what F10 and Exit game do.
+- **The start.** Once the pipelines' hold ends (or the start screen comes up with none) the menu opens on Game with Enter
+  game picked; not with `VICTORY_START_MENU=0`, the auto-start or a benchmark. Enter game closes it and presses A for
+  0.25 s every 1.5 s until the title has left the screen: the title misses presses for up to 10 s after the hold.
+  - The sign that it is left: 0.5 to 0.7 s after the A it takes, the title opens `pack\core_restofworld*` (DirectStorage)
+    and asks for the owned add-ons' licences (XStore; from its story session's entitlement manager, image+0x2929500);
+    neither comes before. A player character counts too.
+  - None while the pipelines still hold (they follow by themselves when the hold ends), none before the title's own
+    first setup is done, and no more once the player presses anything, the menu opens or 60 s are over.
+  - Lines: `start: Enter game`, `start: title screen left after N presses, T s`, or why it stopped.
+- Tests: `cargo test -p larp-hle --lib settings vinput`.
 
 ## Keyboard and mouse (`crates/larp-controls`)
 
@@ -75,18 +116,25 @@ with the title's first lookup of an interface file.
 
 **Bindings.** The defaults are truekeys' own, `bindings/default.txt` (its head explains the format).
 The player's changes are in `controls.txt` in the data folder, in the same format over the defaults,
-read again within a second of a change. The F10 menu's Keys page writes it:
+read again within a second of a change. The F10 menu's Controls page writes it:
 
-- a group at a time (Everywhere, On foot, Vehicles, Weapon wheel, Menus and map) with each key's
-  functions by name. A/Enter waits for a key or mouse button; the whole function moves with
+- a group under the other (Everywhere, On foot, Vehicles, Weapon wheel, Menus and map) with each key's
+  functions by name. A, Enter or a click waits for a key or mouse button; the whole function moves with
   everything it does (`[keys]`: `foot Space = J`). If the key had another function in the group, the
   two change places and the page says so; a key used in another group at the same time is named. F1,
-  F3, F4, F6, F7 and F10 are refused;
+  F3, F6, F7 and F10 are refused, and the keys that open the add-ons' menus;
+- "The add-ons' menus": the key of each ([addons.md](addons.md) "The key of a menu"), kept by the add-on, not here;
 - "Mouse": sensitivity (also aiming, in vehicles, up and down, the wheel's pointer), inversion, the
-  vehicle camera's swing back. Left and Right change a value;
-- Reset: the file is kept as `controls.bak`.
+  vehicle camera's swing back. Left and Right change a value, A opens the list of them;
+- Reset asks; the file is kept as `controls.bak`.
 
-(tests `bindings::tests`, `config::tests`, `modmenu::tests::the_keys_page_goes_round_the_groups_and_the_mouse`)
+(tests `bindings::tests`, `config::tests`, `settings::menu_tests::the_controls_tab_lists_every_group_and_the_mouse`)
+
+**What a press opened, Esc closes (C3NIGHT, `closing.rs`).** The vehicle and radio menu is a toggle of ours on Q (the pad's D-pad left, held on as
+F15), so the title is still in the car while it shows, and Esc there was only its pause and cinematic camera, which it ignores under that menu: in the
+user's play of 2026-12-27 it stayed open from one press of Q to the end. `[radio] Esc = close` turns the toggle off. The key is kept from the title from
+the press until it is let go (`hide_closing`, called where `gameinput.rs` hands the keys on), or the same press would pause as the menu closes; a key
+already down as the menu opens closes nothing. Line: `TOGGLE all off (its closing key)`. (tests `closing::tests`, `config::tests::c3night_...`)
 
 **One device at a time (C3PADSWITCH).** A key natively bound has its pad button's place, so the pad's
 lists must come back when a pad is played with. `vinput/keyboard.rs` `InUse` says which device was used
@@ -133,7 +181,7 @@ pad while the keyboard is in use, the key of the title's accept action (`binding
   the cursor could be held in; Windows Terminal's `PseudoConsoleWindow` is 0x0.
 - What goes by it: the keys and the hold on the mouse (asked once a poll, `vinput/gameinput.rs`
   `Host::keys`), the raw mouse, the wheel and the mouse's buttons (`larp-controls` `os::our_window`), the
-  Keys page (`glue.rs`), the first-person menu's pointer (`larp-fpv`), larp's own input, and the trainer,
+  F10 menu's pointer and its wait for a key (`settings/menu/pointer.rs`, `glue.rs`), the first-person menu's pointer (`larp-fpv`), larp's own input, and the trainer,
   which looks for the two names itself (`zrox-rt` `win32.rs` `focused_window`: a freestanding image).
 - A window with no client area (minimised) is no hold: `mouse::hold` lets the cursor go.
 - Lines: `controls: the mouse is held in this window` (`hwnd`, `class`, `client`), once each time the window

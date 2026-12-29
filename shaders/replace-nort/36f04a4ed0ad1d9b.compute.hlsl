@@ -1,4 +1,4 @@
-// 36f04a4ed0ad1d9b, compute: GatherAlphaVBuffer_WithFar, without ray tracing (CGBJ C3NORT, gi family).
+// 36f04a4ed0ad1d9b, compute: GatherAlphaVBuffer_WithFar, without ray tracing (C3NORT, gi family).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/36f04a4ed0ad1d9b.compute.hlsl with its
 // 4 ray queries (structure views t248, t249 space1) taken out: each query is a NoRayQuery below, a miss.
@@ -228,7 +228,7 @@ RWTexture3D<float4> heap_RWTexture3D_float4(uint i) { RWTexture3D<float4> r = Re
 Texture1D<float4> heap_Texture1D_float4(uint i) { Texture1D<float4> r = ResourceDescriptorHeap[i]; return r; }
 Texture2D<float4> heap_Texture2D_float4(uint i) { Texture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
 
-// CGBJ C3NORT gi: the bounce picture (t243), the sky's luma and the counters (36f04a4ed0ad1d9b.compute.inputs).
+// C3NORT gi: the bounce picture (t243), the sky's luma and the counters (36f04a4ed0ad1d9b.compute.inputs).
 #define GI_COUNTS_AT 512u
 #include "gi.hlsli"
 
@@ -2922,7 +2922,7 @@ void comp_main()
                         uint slot_5_256 = asuint(asfloat(table_lists.Load<uint>(((_96 + 256u) >> 5u) << 2u)));
                         uint hslot_5_256 = min(slot_5_256, 999999u);
                         RWBuffer<float4> rwbuf_5_256 = heap_RWBuffer_float4(hslot_5_256);
-                        // CGBJ C3NORT gi: indoors (gi.hlsli, docs/topics/ray-tracing-off.md "Indoors"). A miss is the open
+                        // C3NORT gi: indoors (gi.hlsli, docs/topics/ray-tracing-off.md "Indoors"). A miss is the open
                         // sky (the record of distance 10000): CS_ShadeAlpha b80cd30e37e3fa05 lights it by its sky texture times
                         // the record's tint (three 5-bit shares, at least 1/31: what glass on the way lets through). In a room
                         // the title's ray would have met the room's walls, so a closed-in cell keeps the miss and its tint takes

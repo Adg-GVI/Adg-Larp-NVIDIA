@@ -212,11 +212,17 @@ dependencies = [
  "anyhow",
  "blake3",
  "clap",
+ "larp-addon",
  "larp-benchmark",
+ "larp-controls",
  "larp-core",
+ "larp-fpv",
  "larp-game",
  "larp-hle",
+ "larp-keep-station",
+ "larp-live",
  "larp-loader",
+ "larp-owned",
  "larp-pe",
  "larp-shader",
  "larp-spotify",
@@ -230,9 +236,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "larp-addon"
+version = "0.1.0"
+dependencies = [
+ "larp-loader",
+ "larp-ui",
+ "tracing",
+]
+
+[[package]]
 name = "larp-benchmark"
 version = "0.1.0"
 dependencies = [
+ "larp-addon",
+ "larp-hle",
  "larp-loader",
  "tracing",
 ]
@@ -243,6 +260,7 @@ version = "0.1.0"
 dependencies = [
  "larp-formats",
  "larp-loader",
+ "larp-testkit",
  "tracing",
  "windows-sys",
  "zlib-rs",
@@ -266,7 +284,12 @@ name = "larp-fpv"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "larp-addon",
+ "larp-controls",
+ "larp-gpu",
  "larp-loader",
+ "larp-testkit",
+ "larp-ui",
  "tracing",
  "windows-sys",
 ]
@@ -290,7 +313,9 @@ dependencies = [
  "larp-game",
  "larp-pipeline",
  "larp-shader",
+ "larp-testkit",
  "larp-tracy",
+ "larp-ui",
  "tracing",
  "windows",
  "windows-sys",
@@ -302,6 +327,7 @@ name = "larp-hle"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "larp-addon",
  "larp-controls",
  "larp-formats",
  "larp-fpv",
@@ -310,12 +336,37 @@ dependencies = [
  "larp-loader",
  "larp-pe",
  "larp-spotify",
+ "larp-testkit",
  "larp-tracy",
+ "larp-ui",
  "libdeflater",
  "opus-pure",
  "tracing",
  "windows-sys",
  "zlib-rs",
+]
+
+[[package]]
+name = "larp-keep-station"
+version = "0.1.0"
+dependencies = [
+ "larp-addon",
+ "larp-controls",
+ "larp-gpu",
+ "larp-loader",
+ "larp-testkit",
+ "tracing",
+]
+
+[[package]]
+name = "larp-live"
+version = "0.1.0"
+dependencies = [
+ "larp-addon",
+ "larp-controls",
+ "larp-gpu",
+ "larp-hle",
+ "tracing",
 ]
 
 [[package]]
@@ -331,6 +382,17 @@ dependencies = [
  "thiserror",
  "tracing",
  "windows-sys",
+]
+
+[[package]]
+name = "larp-owned"
+version = "0.1.0"
+dependencies = [
+ "larp-addon",
+ "larp-hle",
+ "larp-loader",
+ "larp-testkit",
+ "tracing",
 ]
 
 [[package]]
@@ -369,11 +431,18 @@ name = "larp-spotify"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "larp-addon",
  "larp-loader",
+ "larp-ui",
  "tracing",
+ "tracing-subscriber",
  "windows",
  "windows-sys",
 ]
+
+[[package]]
+name = "larp-testkit"
+version = "0.1.0"
 
 [[package]]
 name = "larp-tracy"
@@ -381,6 +450,13 @@ version = "0.1.0"
 dependencies = [
  "tracy-client",
  "tracy-client-sys",
+ "windows-sys",
+]
+
+[[package]]
+name = "larp-ui"
+version = "0.1.0"
+dependencies = [
  "windows-sys",
 ]
 
@@ -752,6 +828,10 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 name = "victory-zrox"
 version = "0.1.0"
 dependencies = [
+ "larp-addon",
+ "larp-hle",
+ "larp-ui",
+ "tracing",
  "zrox-layout",
  "zrox-rt",
 ]

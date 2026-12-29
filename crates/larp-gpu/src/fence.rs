@@ -44,7 +44,7 @@ pub(crate) extern "system" fn create(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
-    let _api = api!("fence::create"); // CGBJ C3MAP
+    let _api = api!("fence::create"); // C3MAP
     tracing::debug!(initial, flags, "fence: made");
     let fence = Box::new(Fence {
         object: Object::new(&FUNCTIONS),
@@ -61,7 +61,7 @@ fn set_event(event: usize) {
 }
 
 extern "system" fn query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {
-    let _api = api!("fence::query"); // CGBJ C3MAP
+    let _api = api!("fence::query"); // C3MAP
     object::answer(
         FENCE,
         iid,
@@ -70,12 +70,12 @@ extern "system" fn query(this: This, iid: *const Iid, out: *mut This) -> HRESULT
     )
 }
 extern "system" fn release(this: This) -> u32 {
-    let _api = api!("fence::release"); // CGBJ C3MAP
+    let _api = api!("fence::release"); // C3MAP
     object::release_boxed::<Fence>(this)
 }
 /// The title's call: the value.
 extern "system" fn completed(this: This) -> u64 {
-    let _api = api!("fence::completed"); // CGBJ C3MAP
+    let _api = api!("fence::completed"); // C3MAP
     let _zone = larp_tracy::zone_fine!("fence: completed value");
     fence(this).value.load(Ordering::Acquire)
 }
@@ -84,7 +84,7 @@ pub(crate) fn value(this: This) -> u64 {
     fence(this).value.load(Ordering::Acquire)
 }
 extern "system" fn set_event_on_completion(this: This, value: u64, event: *mut c_void) -> HRESULT {
-    let _api = api!("fence::set_event_on_completion"); // CGBJ C3MAP
+    let _api = api!("fence::set_event_on_completion"); // C3MAP
     let _zone = larp_tracy::zone!("fence: SetEventOnCompletion");
     let fence = fence(this);
     let mut waiters = fence.waiters.lock().unwrap_or_else(|e| e.into_inner());
@@ -134,7 +134,7 @@ pub(crate) fn set(this: This, value: u64) {
     });
 }
 pub(crate) extern "system" fn signal(this: This, value: u64) -> HRESULT {
-    let _api = api!("fence::signal"); // CGBJ C3MAP
+    let _api = api!("fence::signal"); // C3MAP
     set(this, value);
     // A queue may have waited for it: what it held runs now.
     crate::queue::release_held(false, crate::queue::Releaser::Fence);
@@ -142,18 +142,18 @@ pub(crate) extern "system" fn signal(this: This, value: u64) -> HRESULT {
 }
 
 extern "system" fn creation_flags(this: This) -> u32 {
-    let _api = api!("fence::creation_flags"); // CGBJ C3MAP
+    let _api = api!("fence::creation_flags"); // C3MAP
     fence(this).flags
 }
 /// Where the value lives (GPU addresses are CPU addresses).
 extern "system" fn gpu_address(this: This) -> u64 {
-    let _api = api!("fence::gpu_address"); // CGBJ C3MAP
+    let _api = api!("fence::gpu_address"); // C3MAP
     (&raw const fence(this).value) as u64
 }
 
 /// The fence's GPU address, for the layer's own looks: a queue's signal of
-/// the fence stores the memory value a wait at this address reads (CGBJ
-/// C3ERRORS, `crate::queue`'s present).
+/// the fence stores the memory value a wait at this address reads
+/// (C3ERRORS, `crate::queue`'s present).
 pub(crate) fn value_address(this: This) -> u64 {
     gpu_address(this)
 }

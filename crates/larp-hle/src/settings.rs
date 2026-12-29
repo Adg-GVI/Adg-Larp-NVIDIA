@@ -24,23 +24,30 @@
 
 mod file;
 mod menu;
+#[cfg(test)]
+mod menu_tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use larp_game::hooks::SettingsManager;
-use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, Setting, Target, When, size, size_of};
+use larp_game::presets;
+use larp_game::settings::{BLOCK_SIZE, Kind, READ_AT_RESET, SETTINGS, Setting, Target, When, size, size_of};
 
-pub use menu::{APPLY, BACK, CONFIRM, DOWN, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, input};
-// CGBJ C3MENU2: the menu at the title's start screen, and Enter game's A.
-pub(crate) use menu::{start_press, start_screen, start_tick};
-#[cfg(test)]
-pub(crate) use menu::tests as menu_tests;
+pub use menu::{
+    APPLY, BACK, BUTTON, CONFIRM, DOWN, END, HOME, LEFT, NEXT_PAGE, PAGE_DOWN, PAGE_UP, PREV_PAGE, RESTART, RIGHT, TOGGLE, UNDO, UP, input,
+};
+// C3MENU3: for the entries in the title's own pause menu.
+pub use menu::{exit_game, open_menu};
+// C3MENU2: the menu at the title's start screen, and Enter game's A.
+pub(crate) use menu::{leave_press, leave_tick, leaving};
+pub(crate) use menu::{start_press, start_screen, start_tick, title_left};
 // (ours, C3BENCH) Whether the menu is open (the benchmark's result waits for it to close).
-pub(crate) use menu::menu_open;
-// CGBJ C3MENU: the menu drawn again after the Keys page took a key (`crate::modmenu`).
-pub(crate) use menu::redraw;
+pub use menu::menu_open;
+// C3MENU: the Controls page waits for a key; the wheel's messages.
+pub(crate) use menu::{capture, capturing, window_message};
+pub(crate) use menu::script_pointer; // C3MENU3: `VICTORY_KEYS=@<file>`
 
 /// An option's value: one of its choices, or `None`, the title's own (the
 /// layer's, for one of the layer's options).
@@ -75,10 +82,28 @@ impl Opt {
             .or_else(|| self.ours())
     }
 
-    /// CGBJ C3LMB: what `default` is here where it is not the title's own: objects keep their detail twice as far (the
+    /// C3LMB: what `default` is here where it is not the title's own: objects keep their detail twice as far (the
     /// user's choice for a PC, 2026-12-21; `docs/topics/lmb-ports.md` "Object distance"). `lod_scale = 1` is the title's.
+    ///
+    /// C3LIGHT: bounced light is at the title's own level again, the console's `medium`. C3NIGHT had made it `ultra` against light
+    /// that crawled in small openings; `ultra` puts speckle and a hot spot on lit walls and smears shaded posts, and the longer
+    /// memory of the light holds the openings at `medium` (`docs/topics/bounced-light.md` "The title's own levels").
     fn ours(&self) -> Option<f64> {
-        (self.def.key == "lod_scale").then_some(2.0)
+        match self.def.key {
+            "lod_scale" => Some(2.0),
+            // C3LIGHT: the sun's shadows near the camera by rays, as the PS5 Pro has them (`docs/topics/lamp-shadows.md`
+            // "The sun by rays"): straight edges, at the frame time of the drawn ones, and the player's headlights get maps
+            // four times as fine a side by the title's own rule.
+            "rt_directional_shadows" if !larp_gpu::nort::off() => Some(2.0),
+            // C3LIGHT: the lamps' too: the drawn maps of the title's Low have no hair in them, and their edges are less calm
+            // (`docs/topics/lamp-shadows.md` "The option").
+            "rt_local_shadows" if !larp_gpu::nort::off() => Some(2.0),
+            // C3LIGHT: room for all the ray-tracing structures of a crowded street: 734 MB and 1,024 a frame, where the console's
+            // level has 524 MB and 384 and what finds none leaves the scene for that frame, its shadow with it
+            // (`docs/topics/smoove-ports.md` "The structures' room").
+            "bvh_quality" if !larp_gpu::nort::off() => Some(3.0),
+            _ => None,
+        }
     }
 
     /// When a change takes effect in this run. One of the layer's own
@@ -88,6 +113,9 @@ impl Opt {
             When::Now | When::Reset if !live && self.def.target.in_block() => {
                 When::Start("no hook of the condition of the settings manager's update")
             }
+            When::Reset if self.wants_reset() => {
+                When::Start("no hook of the title's frame reset")
+            }
             When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale | Target::Reflections) && !larp_gpu::dlss::live() => {
                 When::Start("neither DLSS nor FSR is there, or no hook of the title's frame reset")
             }
@@ -95,11 +123,28 @@ impl Opt {
         }
     }
 
-    /// CGBJ C3LMB: it can change by turns ([`turns`]): the title's own options, and the render's size.
+    /// C3LIGHT: the title reads it only at its frame reset without asking for one itself, and the layer cannot ask for it
+    /// in this run. (The tests' can, as the game's.)
+    fn wants_reset(&self) -> bool {
+        READ_AT_RESET.contains(&self.def.key) && !cfg!(test) && !larp_gpu::dlss::can_reset()
+    }
+
+    /// C3MENU3: what of the environment fixes it, as `NAME=value`.
+    fn fixed(&self) -> Option<String> {
+        let (text, _) = self.env.as_ref()?;
+        Some(match self.def.env.filter(|_| listed(self.def.key).is_none()) {
+            Some(var) => format!("{var}={text}"),
+            None => format!("LARP_SET {}={text}", self.def.key),
+        })
+    }
+
+    /// C3LMB: it can change by turns ([`turns`]): the title's own options, the render's size and the upscaler.
     fn turns(&self) -> bool {
-        self.def.target.in_block()
-            || matches!(self.def.target, Target::Dlss5(_)) // CGBJ C3D5
-            || self.def.target == Target::UpscalerScale && larp_gpu::dlss::live()
+        // (Not one the title sets once, at its start: `rt_local_shadows`.)
+        self.def.target.in_block() && !matches!(self.def.when, When::Start(_)) && !self.wants_reset()
+            || matches!(self.def.target, Target::Dlss5(_) | Target::PathTracing) // C3D5, C3PT
+            // C3LIGHT: and what answers the title's upscaler, and what Ray Reconstruction is given of the reflections.
+            || matches!(self.def.target, Target::UpscalerScale | Target::Upscaler | Target::Reflections) && larp_gpu::dlss::live()
     }
 
     /// Changes it for this run alone: at the settings manager's next update, or, the render's size, at the title's
@@ -115,12 +160,18 @@ impl Opt {
 
     fn text(&self, pick: Pick) -> String {
         match pick {
+            // C3DLAA: the render at the output's size by its upscaler's name for it (the file keeps `native`).
+            Some(i) if self.def.target == Target::UpscalerScale && self.def.choices[i].value == 1.0 => {
+                larp_gpu::dlss::native_name().to_owned()
+            }
             Some(i) => self.def.choices[i].text.to_owned(),
-            // CGBJ C3LMB: it goes by the card.
+            // C3LMB: it goes by the card.
             None if self.def.target == Target::UpscalerScale => {
                 format!("default ({})", self.number(larp_gpu::dlss::default_scale()))
             }
             None if let Some(ours) = self.def.target.layer_default() => format!("default ({ours})"),
+            // C3NIGHT: our own value for one of the title's options.
+            None if let Some(v) = self.ours() => format!("default ({})", self.number(v)),
             None => match self.title {
                 Some(v) => format!("title ({})", self.number(v)),
                 None => "title".to_owned(),
@@ -167,6 +218,8 @@ fn state() -> std::sync::MutexGuard<'static, Option<State>> {
 /// The choice of `s` whose text is `value` (any case) or whose number it
 /// is; `Some(None)` for `default`, `None` if it is neither.
 fn parse(s: &Setting, value: &str) -> Option<Pick> {
+    // C3DLAA: NVIDIA's name for a render at the output's size.
+    let value = if s.target == Target::UpscalerScale && value.eq_ignore_ascii_case("dlaa") { "native" } else { value };
     if value.eq_ignore_ascii_case("default") {
         return Some(None);
     }
@@ -184,7 +237,7 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
         .map(Some)
 }
 
-/// CGBJ C3CH3: `value` as a number for an option that is a fraction of the title's block, whether or not the menu offers
+/// C3CH3: `value` as a number for an option that is a fraction of the title's block, whether or not the menu offers
 /// it: above 0 and at most four times the most it offers.
 fn beyond(s: &Setting, value: &str) -> Option<f64> {
     let most = s.choices.iter().map(|c| c.value).fold(0.0, f64::max);
@@ -192,18 +245,47 @@ fn beyond(s: &Setting, value: &str) -> Option<f64> {
     value.parse::<f64>().ok().filter(|n| scale && *n > 0.0 && *n <= 4.0 * most)
 }
 
+/// C3LMB: any option for one run, by the file's own key: `LARP_SET=lod_scale=1.5;ui=...`
+/// (`,` between them too: a run's `-Extra` parts at `;`).
+///
+/// C3LIGHT: and `preset=PS5 Pro` for every level of one of the menu's presets, each still its own if it is named too. What
+/// the list puts at its `default` is not here: [`load`] does that.
+fn listed(key: &str) -> Option<String> {
+    let all = std::env::var("LARP_SET").ok()?;
+    named(&all).into_iter().find(|(k, v)| k == key && !v.eq_ignore_ascii_case("default")).map(|(_, v)| v)
+}
+
+/// C3LIGHT: options and the values a variable names for them.
+type Named = Vec<(String, String)>;
+
+/// C3LIGHT: whether this run has the title's ray tracing, by its variables and the file ([`load`]): a preset's levels go by
+/// it.
+static RAYS: AtomicBool = AtomicBool::new(true);
+
+/// C3LIGHT: the options and values a list of `LARP_SET`'s kind names, a preset as its levels after those named alone.
+fn named(list: &str) -> Named {
+    let pairs = || list.split([';', ',']).filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.trim(), v.trim()));
+    let mut out: Named = pairs().filter(|p| p.0 != "preset").map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+    for (_, name) in pairs().filter(|p| p.0 == "preset") {
+        let Some(preset) = presets::named(name) else {
+            tracing::warn!("settings: preset={name} is none of the presets, not used");
+            continue;
+        };
+        for row in presets::LEVELS.iter().filter(|r| !pairs().any(|p| p.0 == r.0)) {
+            let text = presets::level(row, preset, RAYS.load(Ordering::Relaxed));
+            out.push((row.0.to_owned(), if text == presets::DEFAULT { "default" } else { text }.to_owned()));
+        }
+    }
+    out
+}
+
 /// The environment's value for `s`, if a variable fixes it.
 fn env(s: &Setting) -> Option<(String, f64)> {
-    // CGBJ C3LMB: any option for one run, by the file's own key: `LARP_SET=lod_scale=1.5;ui=...`
-    // (`,` between them too: a run's `-Extra` parts at `;`).
-    let listed = std::env::var("LARP_SET").ok().and_then(|all| {
-        all.split([';', ',']).filter_map(|kv| kv.split_once('=')).find(|(k, _)| k.trim() == s.key).map(|(_, v)| v.trim().to_owned())
-    });
-    if let Some(text) = listed {
+    if let Some(text) = listed(s.key) {
         if let Some(Some(i)) = parse(s, &text) {
             return Some((text, s.choices[i].value));
         }
-        // CGBJ C3CH3: a scale the menu does not offer, to load the title past its own limits in a run.
+        // C3CH3: a scale the menu does not offer, to load the title past its own limits in a run.
         if let Some(n) = beyond(s, &text) {
             tracing::info!("settings: LARP_SET {}={n}, a value the menu does not offer", s.key);
             return Some((text, n));
@@ -213,11 +295,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
     let var = s.env?;
     let text = std::env::var(var).ok()?;
     let value = match s.target {
-        Target::UpscalerScale => text
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .filter(|v| (0.33..=1.0).contains(v)),
+        // (C3DLAA: by name too, `dlaa` among them.)
+        Target::UpscalerScale => match parse(s, text.trim()) {
+            Some(Some(i)) => Some(s.choices[i].value),
+            _ => text.trim().parse::<f64>().ok().filter(|v| (0.33..=1.0).contains(v)),
+        },
         Target::Field { .. } => text
             .trim()
             .parse::<u32>()
@@ -231,7 +313,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "0" if s.target == Target::Upscaler => Some(0.0),
             "1" => Some(1.0),
             "2" => Some(2.0),
-            "3" => Some(3.0), // CGBJ C3XEFG, C3RR
+            "3" => Some(3.0), // C3XEFG, C3RR
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
         // A strength from 0 to 1, or off.
@@ -250,30 +332,43 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "4" => Some(3.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
-        // CGBJ C3DISPLAY: `VICTORY_WIDE`'s words (`crate::widescreen::Output::parse`); the
+        // C3DISPLAY: `VICTORY_WIDE`'s words (`crate::widescreen::Output::parse`); the
         // widescreen patch reads the variable itself.
         Target::Display => crate::widescreen::Output::parse(Some(&text)).map(|_| {
             s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map_or(-1.0, |c| c.value)
         }),
-        // CGBJ C3HDR: off or on, or 0 and 1.
+        // C3HDR: off or on, or 0 and 1.
         Target::Hdr => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
-        // CGBJ C3NORT: off or on, or 0 and 1.
+        // C3NORT: off or on, or 0 and 1.
         Target::RayTracing => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
-        // CGBJ C3RAW: raw or filtered, or 1 and 0.
+        // C3FIDELITY: off or on, or 0 and 1.
+        Target::BlackBars => match text.trim() {
+            "0" => Some(0.0),
+            "1" => Some(1.0),
+            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
+        },
+        // C3RAW: raw or filtered, or 1 and 0.
         Target::Reflections => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
-        // CGBJ C3CONSOLE: series-x or series-s (x, s, 0, 1 too).
+        // C3PT: off, contact or full, or 0 to 2.
+        Target::PathTracing => match text.trim() {
+            "0" => Some(0.0),
+            "1" => Some(1.0),
+            "2" => Some(2.0),
+            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
+        },
+        // C3CONSOLE: series-x or series-s (x, s, 0, 1 too).
         Target::Console => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
@@ -296,7 +391,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "2" => Some(2.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
-        // CGBJ C3DLSS5: one of the option's own values by its text, or a
+        // C3DLSS5: one of the option's own values by its text, or a
         // number within them.
         Target::Dlss5(_) => {
             let t = text.trim();
@@ -333,11 +428,13 @@ fn ours(target: Target, value: Option<f64>) {
         }
         Target::Upscaler => larp_gpu::dlss::ask_upscaler(value.map(|v| v as u32)),
         Target::UpscalerScale => larp_gpu::dlss::ask_scale(value),
-        Target::Reflections => larp_gpu::rrraw::ask(value.is_none_or(|v| v != 0.0)), // CGBJ C3RAW
+        Target::Reflections => larp_gpu::rrraw::ask(value.is_none_or(|v| v != 0.0)), // C3RAW
+        Target::BlackBars => crate::bars::ask(value.is_none_or(|v| v != 0.0)), // C3FIDELITY
+        Target::PathTracing => larp_gpu::pt::ask(value.unwrap_or(0.0) as u32), // C3PT
         Target::Sharpening => larp_gpu::sharpen::ask(value.unwrap_or(0.0)),
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
-        // CGBJ C3DLSS5.
+        // C3DLSS5.
         Target::Dlss5(k) => {
             use larp_game::settings::Dlss5Knob as K;
             use larp_gpu::dlss5::Knob;
@@ -351,28 +448,28 @@ fn ours(target: Target, value: Option<f64>) {
             };
             larp_gpu::dlss5::set(knob, value);
         }
-        // CGBJ C3DISPLAY: the window now and when it shows; the display size at the start
+        // C3DISPLAY: the window now and when it shows; the display size at the start
         // (`crate::widescreen`, [`display_choice`]).
         Target::WindowMode => larp_gpu::ask_window_mode(value.is_none_or(|v| v != 0.0)),
-        // CGBJ C3HDR: until the title asks, at its start (later changes wait for the next).
+        // C3HDR: until the title asks, at its start (later changes wait for the next).
         Target::Hdr => larp_gpu::hdr::ask(value.is_some_and(|v| v != 0.0)),
-        // CGBJ C3CONSOLE: read once before the title starts ([`console_choice`]).
-        // CGBJ C3NORT: read once before the title starts ([`ray_tracing_choice`]).
+        // C3CONSOLE: read once before the title starts ([`console_choice`]).
+        // C3NORT: read once before the title starts ([`ray_tracing_choice`]).
         Target::Display | Target::Console | Target::RayTracing | Target::Field { .. } | Target::OutputSize { .. } => {}
     }
 }
 
-/// CGBJ C3NORT: whether the environment (`LARP_RAY_TRACING`) or the file has the title's ray
+/// C3NORT: whether the environment (`LARP_RAY_TRACING`) or the file has the title's ray
 /// tracing on; `None` for the default (on). Known from [`load`] on.
 pub fn ray_tracing_choice() -> Option<bool> {
     let guard = state();
     let s = guard.as_ref()?;
     let o = s.opts.iter().find(|o| o.def.target == Target::RayTracing)?;
-    let v = o.env.as_ref().map(|(_, v)| *v).or_else(|| o.wanted.map(|i| o.def.choices[i].value))?;
+    let v = o.env.as_ref().map(|(_, v)| *v).or_else(|| o.running.map(|i| o.def.choices[i].value))?;
     Some(v != 0.0)
 }
 
-/// CGBJ C3NORT: whether the environment (`LARP_RAY_TRACING`) fixes the title's ray tracing, and to
+/// C3NORT: whether the environment (`LARP_RAY_TRACING`) fixes the title's ray tracing, and to
 /// what. Known from [`load`] on.
 pub fn ray_tracing_env() -> Option<bool> {
     let guard = state();
@@ -381,7 +478,7 @@ pub fn ray_tracing_env() -> Option<bool> {
     o.env.as_ref().map(|(_, v)| *v != 0.0)
 }
 
-/// CGBJ C3NORT (the user, 2026-12-10): the launch found a card without ray tracing: the file's
+/// C3NORT (the user, 2026-12-10): the launch found a card without ray tracing: the file's
 /// `ray_tracing` becomes `off`, written at once, for this run and the next. The value it had (its
 /// text), if it was not off already; `None` otherwise. The environment's value is not changed.
 pub fn ray_tracing_off_for_card() -> Option<String> {
@@ -390,12 +487,18 @@ pub fn ray_tracing_off_for_card() -> Option<String> {
     let o = s.opts.iter().position(|o| o.def.target == Target::RayTracing)?;
     let def = s.opts[o].def;
     let off = def.choices.iter().position(|c| c.value == 0.0)?;
+    s.opts[o].running = Some(off);
+    // C3LIGHT: a preset a variable names was read as for a card with ray tracing.
+    if s.opts[o].env.is_none() && RAYS.swap(false, Ordering::Relaxed) {
+        for o in &mut s.opts {
+            o.env = env(o.def);
+        }
+    }
     if s.opts[o].wanted == Some(off) {
         return None;
     }
     let was = s.opts[o].text(s.opts[o].wanted);
     s.opts[o].wanted = Some(off);
-    s.opts[o].running = Some(off);
     s.file.set(def.key, def.choices[off].text, def.page);
     match save(&s.path, &s.file.text()) {
         Ok(()) => println!("settings       {}: {} {was} -> off (the card has no ray tracing)", s.path.display(), def.key),
@@ -404,23 +507,23 @@ pub fn ray_tracing_off_for_card() -> Option<String> {
     Some(was)
 }
 
-/// CGBJ C3CONSOLE: whether the environment (`LARP_CONSOLE`) or the file asks for the Series S;
+/// C3CONSOLE: whether the environment (`LARP_CONSOLE`) or the file asks for the Series S;
 /// `None` for the default (Series X). Known from [`load`] on.
 pub fn console_choice() -> Option<bool> {
     let guard = state();
     let s = guard.as_ref()?;
     let o = s.opts.iter().find(|o| o.def.target == Target::Console)?;
-    let v = o.env.as_ref().map(|(_, v)| *v).or_else(|| o.wanted.map(|i| o.def.choices[i].value))?;
+    let v = o.env.as_ref().map(|(_, v)| *v).or_else(|| o.running.map(|i| o.def.choices[i].value))?;
     Some(v != 0.0)
 }
 
-/// CGBJ C3DISPLAY: the display size the file asks for (its choice's text, `VICTORY_WIDE`'s
+/// C3DISPLAY: the display size the file asks for (its choice's text, `VICTORY_WIDE`'s
 /// words); `None` for the default. Known from [`load`] on.
 pub fn display_choice() -> Option<String> {
     let guard = state();
     let s = guard.as_ref()?;
     let o = s.opts.iter().find(|o| o.def.target == Target::Display)?;
-    o.wanted.map(|i| o.def.choices[i].text.to_owned())
+    o.running.map(|i| o.def.choices[i].text.to_owned())
 }
 
 /// How one of the layer's own options stands, where it can say: a line
@@ -430,17 +533,19 @@ fn ours_status(target: Target) -> String {
         Target::Reflex => larp_gpu::reflex::status(),
         Target::FrameGeneration => larp_gpu::dlssfg::status(),
         Target::Upscaler | Target::UpscalerScale => larp_gpu::dlss::status(),
-        Target::Reflections => larp_gpu::rrraw::option_status(), // CGBJ C3RAW
+        Target::Reflections => larp_gpu::rrraw::option_status(), // C3RAW
+        Target::BlackBars => crate::bars::option_status(), // C3FIDELITY
+        Target::PathTracing => larp_gpu::pt::status(), // C3PT
         Target::Sharpening => larp_gpu::sharpen::status(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
-        Target::Dlss5(_) => larp_gpu::dlss5::status(), // CGBJ C3DLSS5
-        // CGBJ C3DISPLAY.
+        Target::Dlss5(_) => larp_gpu::dlss5::status(), // C3DLSS5
+        // C3DISPLAY.
         Target::Display => crate::widescreen::output()
             .map_or_else(|| "This run: the title's own 16:9 size.".to_owned(), |(w, h)| format!("This run: {w}x{h}.")),
-        Target::Hdr => larp_gpu::hdr::status(), // CGBJ C3HDR
-        Target::Console => format!("This run: {}.", crate::console::current().name()), // CGBJ C3CONSOLE
-        Target::RayTracing => larp_gpu::nort::status(), // CGBJ C3NORT
+        Target::Hdr => larp_gpu::hdr::status(), // C3HDR
+        Target::Console => format!("This run: {}.", crate::console::current().name()), // C3CONSOLE
+        Target::RayTracing => larp_gpu::nort::status(), // C3NORT
         Target::WindowMode | Target::Field { .. } | Target::OutputSize { .. } => String::new(),
     }
 }
@@ -450,36 +555,6 @@ fn save(path: &Path, text: &str) -> std::io::Result<()> {
     let new = path.with_extension("ini.new");
     std::fs::write(&new, text)?;
     std::fs::rename(&new, path)
-}
-
-/// CGBJ C3OWNED: the owned add-ons the file at `path` names (its last
-/// `owned_addons` line), before [`load`]; `None` without the file or the
-/// line (the user was not asked yet: `apps/larp` `play.rs`).
-pub fn owned_addons(path: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let file = file::File::parse(&text);
-    let value = file.entries().filter(|e| e.key == crate::modules::xstore::OWNED_KEY).last()?.value.to_owned();
-    Some(value)
-}
-
-/// CGBJ C3OWNED: writes the owned add-ons (`ids`, none: `default`) into the
-/// file at `path`, before [`load`]; a file that is not there is written with
-/// its defaults.
-pub fn set_owned_addons(path: &Path, ids: &[String]) -> std::io::Result<()> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            file::default_text()
-        }
-        Err(e) => return Err(e),
-    };
-    let mut file = file::File::parse(&text);
-    let value = if ids.is_empty() { "default".to_owned() } else { ids.join(", ") };
-    file.set_in(crate::modules::xstore::OWNED_KEY, &value, menu::GAME_SECTION);
-    save(path, &file.text())
 }
 
 /// Reads the settings file at `path`, writing it with its defaults first
@@ -511,6 +586,15 @@ pub fn load(path: PathBuf) {
         }
     };
     let file = file::File::parse(&text);
+    // C3LIGHT: what `LARP_SET` puts at its default, whatever the file has.
+    let list = std::env::var("LARP_SET").map(|all| named(&all)).unwrap_or_default();
+    let at_default = |key: &str| list.iter().any(|(k, v)| k == key && v.eq_ignore_ascii_case("default"));
+    // Before a preset's levels are asked for below.
+    if let Some(def) = SETTINGS.iter().find(|d| d.target == Target::RayTracing) {
+        let of_file = file.entries().filter(|e| e.key == def.key).filter_map(|e| parse(def, e.value)).last().flatten();
+        let of_file = of_file.filter(|_| !at_default(def.key)).map(|i| def.choices[i].value);
+        RAYS.store(env(def).map(|e| e.1).or(of_file) != Some(0.0), Ordering::Relaxed);
+    }
     let mut opts: Vec<Opt> = SETTINGS
         .iter()
         .map(|def| Opt {
@@ -530,11 +614,12 @@ pub fn load(path: PathBuf) {
     }
     for e in file.entries() {
         let Some(o) = opts.iter_mut().find(|o| o.def.key == e.key) else {
-            // CGBJ C3MENU: our keys (`crate::modmenu`), read by our code.
-            if crate::modmenu::FILE_KEYS.contains(&e.key) {
+            // C3MENU3: the add-ons' switches, read by their list (`larp_addon::start`), and the mod menu's
+            // before it was one (`larp_addon::Addon::before`).
+            if e.key == "mod_menu" || e.key == "owned_addons" || addon_key(e.key) {
                 continue;
             }
-            // CGBJ C3RUMBLE: the Game page's rumble strength, over VICTORY_RUMBLE.
+            // C3RUMBLE: the Game page's rumble strength, over VICTORY_RUMBLE.
             if e.key == menu::RUMBLE_KEY {
                 match e.value.trim().trim_end_matches('%').trim().parse::<u32>() {
                     Ok(p) if p <= 100 => crate::modules::vinput::glue::settings::choose("VICTORY_RUMBLE", p.to_string()),
@@ -542,18 +627,16 @@ pub fn load(path: PathBuf) {
                 }
                 continue;
             }
-            // CGBJ C3LMB: the picture's darker edges.
+            // C3LMB: the picture's darker edges.
             if e.key == crate::lmb::VIGNETTE_KEY {
                 if !crate::lmb::vignette_from_file(e.value) {
                     tracing::warn!("settings: {} line {}: vignette `{}` is not on or off, ignored", path.display(), e.line, e.value);
                 }
                 continue;
             }
-            // CGBJ C3OWNED: the add-ons the user owns (docs/topics/ultimate.md).
-            if e.key == crate::modules::xstore::OWNED_KEY {
-                for word in crate::modules::xstore::owned_from_file(e.value) {
-                    tracing::warn!("settings: {} line {}: `{word}` is not a store id or gtaplus, ignored", path.display(), e.line);
-                }
+            // Builds differ in their add-ons (a dev build has one more), and the file goes from one to the other.
+            if e.key.starts_with("addon_") {
+                tracing::info!("settings: {} line {}: `{}` names no add-on of this build", path.display(), e.line, e.key);
                 continue;
             }
             tracing::warn!(
@@ -589,8 +672,14 @@ pub fn load(path: PathBuf) {
             ),
         }
     }
+    let mut put = Vec::new();
     for o in &mut opts {
-        o.running = o.wanted;
+        // (`wanted` stays the file's: the menu shows and keeps that.)
+        let default = o.env.is_none() && at_default(o.def.key);
+        o.running = if default { None } else { o.wanted };
+        if default {
+            put.push(o.def.key);
+        }
         ours(o.def.target, o.written());
     }
     let set: Vec<String> = opts
@@ -607,7 +696,7 @@ pub fn load(path: PathBuf) {
         })
         .collect();
     println!(
-        "settings       {}: {}{}",
+        "settings       {}: {}{}{}",
         path.display(),
         if set.is_empty() {
             "every option at default (the title's own values)".to_owned()
@@ -623,6 +712,11 @@ pub fn load(path: PathBuf) {
             String::new()
         } else {
             format!("; fixed by the environment: {}", fixed.join(", "))
+        },
+        if put.is_empty() {
+            String::new()
+        } else {
+            format!("; at their default in this run, by LARP_SET: {}", put.join(", "))
         }
     );
     for o in opts.iter().filter(|o| matches!(o.def.target, Target::OutputSize { .. })) {
@@ -641,6 +735,12 @@ pub fn load(path: PathBuf) {
         live: false,
         applied: false,
     });
+}
+
+/// C3MENU3: whether `key` is the switch of an add-on this run knows (any `addon_` key before they are named).
+fn addon_key(key: &str) -> bool {
+    let known = larp_addon::all();
+    key.starts_with("addon_") && (known.is_empty() || known.iter().any(|(a, _)| a.info().key() == key))
 }
 
 /// The output size this run asks for (the environment's); `None` where the
@@ -806,11 +906,13 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TextureDetail
             | Target::Display
             | Target::WindowMode
-            | Target::Hdr // CGBJ C3HDR
-            | Target::Console // CGBJ C3CONSOLE
-            | Target::RayTracing // CGBJ C3NORT
-            | Target::Reflections // CGBJ C3RAW
-            | Target::Dlss5(_) => None, // CGBJ C3DLSS5: Dlss5; C3DISPLAY
+            | Target::Hdr // C3HDR
+            | Target::Console // C3CONSOLE
+            | Target::RayTracing // C3NORT
+            | Target::Reflections // C3RAW
+            | Target::BlackBars // C3FIDELITY
+            | Target::PathTracing // C3PT
+            | Target::Dlss5(_) => None, // C3DLSS5: Dlss5; C3DISPLAY
         }
     }
 }
@@ -839,11 +941,13 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TextureDetail
             | Target::Display
             | Target::WindowMode
-            | Target::Hdr // CGBJ C3HDR
-            | Target::Console // CGBJ C3CONSOLE
-            | Target::RayTracing // CGBJ C3NORT
-            | Target::Reflections // CGBJ C3RAW
-            | Target::Dlss5(_) => {} // CGBJ C3DLSS5: Dlss5; C3DISPLAY
+            | Target::Hdr // C3HDR
+            | Target::Console // C3CONSOLE
+            | Target::RayTracing // C3NORT
+            | Target::Reflections // C3RAW
+            | Target::BlackBars // C3FIDELITY
+            | Target::PathTracing // C3PT
+            | Target::Dlss5(_) => {} // C3DLSS5: Dlss5; C3DISPLAY
         }
     }
 }
@@ -890,11 +994,12 @@ pub unsafe fn applying(block: *mut u8) {
             }
         }
     }
-    // CGBJ C3LMB: what is held each frame after this apply (`crate::lmb::frame`).
+    // C3LMB: what is held each frame after this apply (`crate::lmb::frame`).
     crate::lmb::applied(s.opts.iter().find(|o| o.def.key == "lod_scale").and_then(Opt::written));
-    // CGBJ C3RR: at `ultra` the title draws its reflections at the render's own size.
+    // C3RR: at `ultra` the title draws its reflections at the render's own size. C3NIGHT: not with its side placed (`crate::rrtitle`).
     let light = s.opts.iter().find(|o| o.def.key == "global_illumination_quality");
-    larp_gpu::rr::reflections_full(light.and_then(|o| o.written().or(o.title)).is_some_and(|v| v >= 3.0));
+    let best = light.and_then(|o| o.written().or(o.title)).is_some_and(|v| v >= 3.0);
+    larp_gpu::rr::reflections_full(best && crate::rrtitle::whole_at_best());
     // SAFETY: the caller's block, writable.
     unsafe { ui_layout(block, first) };
     // SAFETY: the caller's block, writable.
@@ -913,7 +1018,7 @@ pub unsafe fn applying(block: *mut u8) {
     }
 }
 
-/// CGBJ C3HDR: at the first apply, the title's HDR fields as its block
+/// C3HDR: at the first apply, the title's HDR fields as its block
 /// holds them, named (`larp_game::settings::HDR_FIELDS`: the line checks the
 /// layout against the title's settings.xml); with HDR on for this run
 /// (`larp_gpu::hdr::on`), the title's own `hdr` put on in every block, as a
@@ -941,6 +1046,16 @@ unsafe fn hdr_fields(block: *mut u8, first: bool) {
             }
         }
     }
+}
+
+/// C3HDR5: where the title keeps its HDR levels, its paper white and its peak
+/// (`larp_gpu::hdr::levels_at`).
+///
+/// # Safety
+/// As there: each a `u32` of the title's image, mapped for the life of the process.
+pub unsafe fn hdr_levels_at(white: usize, peak: usize) {
+    // SAFETY: the caller's.
+    unsafe { larp_gpu::hdr::levels_at(white, peak) };
 }
 
 /// The output size this run's first settings apply made current: the size
@@ -1016,46 +1131,155 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
     }
 }
 
-/// CGBJ C3LMB, for a run that compares: `LARP_SET_TURNS=<key>=<value>,...`, options that take effect at once, hold
+/// C3LIGHT: a set of `LARP_SET_TURNS`: its words and what they name.
+type Set = (String, Named);
+
+/// C3LIGHT: the sets of `LARP_SET_TURNS`, parted by `|`. One left empty names nothing and keeps its place; no sets where
+/// nothing is named at all.
+fn sets(all: &str) -> Vec<Set> {
+    let sets: Vec<Set> = all.split('|').map(|set| (set.trim().to_owned(), named(set))).collect();
+    if sets.iter().all(|set| set.1.is_empty()) { Vec::new() } else { sets }
+}
+
+/// C3LIGHT: this run's sets. First asked for by [`sun_shadows`], after [`load`] knows of the ray tracing.
+fn turn_sets() -> &'static [Set] {
+    static SETS: std::sync::OnceLock<Vec<Set>> = std::sync::OnceLock::new();
+    SETS.get_or_init(|| sets(&std::env::var("LARP_SET_TURNS").unwrap_or_default()))
+}
+
+/// C3LIGHT: the number the sets have for `key`: of the first that names another than the run's `own`.
+fn turned(sets: &[Set], key: &str, own: f64) -> Option<f64> {
+    let def = SETTINGS.iter().find(|d| d.key == key)?;
+    let texts = sets.iter().filter_map(|set| set.1.iter().find(|(k, _)| k == key));
+    texts.filter_map(|(_, text)| Some(def.choices[parse(def, text)??].value)).find(|v| *v != own)
+}
+
+/// C3LIGHT: the pipelines made ahead for a reset follow the sun shadows' level, the run's own and a turn's. To be called
+/// once the console is set: where none is named, the title's own is `high` (2) on a Series X and `medium` (1) on a Series S
+/// (`larp_game::presets`).
+pub fn sun_shadows() {
+    const KEY: &str = "directional_shadow_quality";
+    let named = state().as_ref().and_then(|s| s.opts.iter().find(|o| o.def.key == KEY)?.written());
+    let titles = if crate::console::current() == crate::console::Console::SeriesS { 1.0 } else { 2.0 };
+    let own = named.unwrap_or(titles);
+    larp_gpu::sun_shadows(Some(own), turned(turn_sets(), KEY, own));
+}
+
+/// C3LMB, for a run that compares: `LARP_SET_TURNS=<key>=<value>,...`, options that take effect at once, hold
 /// these values while the cut `lmb` is on and their own while it is not (`Run-Bench -Windows -Cuts ...`), or by
-/// `LARP_LMB_EVERY`'s turns.
+/// `LARP_LMB_EVERY`'s turns, or in a trial's states with `set=1` (`larp_gpu::trial`).
+///
+/// C3LIGHT: or several such sets, parted by `|`: a trial's `set=2` is the second and so on, `set=0` none. The cuts and
+/// `LARP_LMB_EVERY` turn the first on and off.
 fn turns() {
-    static LISTED: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
-    static IN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    static OWN: std::sync::Mutex<Vec<(usize, Pick)>> = std::sync::Mutex::new(Vec::new());
-    let listed = LISTED.get_or_init(|| {
-        let all = std::env::var("LARP_SET_TURNS").unwrap_or_default();
-        all.split([';', ',']).filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.trim().to_owned(), v.trim().to_owned())).collect()
-    });
-    let on = !listed.is_empty() && crate::lmb::turn();
-    if on == IN.load(Ordering::Relaxed) || QUEUED.load(Ordering::Acquire) {
+    use larp_gpu::trial;
+    /// The set asked for last, from 1; 0: none.
+    static IN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static OWN: Mutex<Vec<(usize, Pick)>> = Mutex::new(Vec::new());
+    let sets = turn_sets();
+    if sets.is_empty() || QUEUED.load(Ordering::Acquire) {
+        return;
+    }
+    // (A trial that does not name the set leaves it to `LARP_LMB_EVERY`, where the run has that: the cut alone would put
+    // the first set in from the start.)
+    let want = match trial::value(trial::Name::Set) {
+        Some(set) => set as usize,
+        None if trial::there() && !crate::lmb::by_time() => 0,
+        None => usize::from(crate::lmb::turn()),
+    };
+    if want == IN.load(Ordering::Relaxed) {
         return;
     }
     let mut guard = state();
     let Some(s) = guard.as_mut() else { return };
-    let mut own = OWN.lock().unwrap_or_else(|e| e.into_inner());
-    if on {
-        own.clear();
-        for (key, text) in listed {
-            match s.opts.iter().position(|o| o.def.key == key) {
-                Some(i) if s.opts[i].env.is_none() && s.opts[i].turns() => match parse(s.opts[i].def, text) {
-                    Some(pick) => {
-                        own.push((i, s.opts[i].running));
-                        s.opts[i].turn(pick);
-                    }
-                    None => tracing::warn!("settings: LARP_SET_TURNS {key}={text} is not a value this option takes"),
-                },
-                _ => tracing::warn!("settings: LARP_SET_TURNS names {key}, which is no option this run can turn"),
+    let said = take_set(s, &mut OWN.lock().unwrap_or_else(|e| e.into_inner()), sets, want);
+    tracing::info!(set = want, "settings: LARP_SET_TURNS' values take their turn: {said}");
+    IN.store(want, Ordering::Relaxed);
+    QUEUED.store(true, Ordering::Release);
+}
+
+/// C3LIGHT: puts set `want` of `sets` (from 1; 0: none) in the place of the one in force, all as one change, so that the
+/// title resets its frame once: what that one changed and this one does not name goes back, then this one's values. `own`:
+/// what the options changed so far had before any set. What is in force then, for the log.
+fn take_set(s: &mut State, own: &mut Vec<(usize, Pick)>, sets: &[Set], want: usize) -> String {
+    let set = want.checked_sub(1).and_then(|at| sets.get(at));
+    if set.is_none() && want != 0 {
+        tracing::warn!("settings: set {want} of LARP_SET_TURNS is asked for, which has {}: none is taken", sets.len());
+    }
+    let mut picks: Vec<(usize, Pick)> = Vec::new();
+    for (key, text) in set.map_or(&[][..], |set| set.1.as_slice()) {
+        match s.opts.iter().position(|o| o.def.key == key) {
+            Some(i) if s.opts[i].env.is_none() && s.opts[i].turns() => match parse(s.opts[i].def, text) {
+                Some(pick) => {
+                    picks.retain(|p| p.0 != i);
+                    picks.push((i, pick));
+                }
+                None => tracing::warn!("settings: LARP_SET_TURNS {key}={text} is not a value this option takes"),
+            },
+            // (A preset names what only the next start takes too.)
+            Some(i) if presets::LEVELS.iter().any(|r| r.0 == s.opts[i].def.key) => {
+                tracing::info!("settings: LARP_SET_TURNS: {key} stays as this run started with it");
             }
+            _ => tracing::warn!("settings: LARP_SET_TURNS names {key}, which is no option this run can turn"),
         }
-    } else {
-        for (i, pick) in own.drain(..) {
+    }
+    let (stay, back): (Vec<_>, Vec<_>) = own.drain(..).partition(|o| picks.iter().any(|p| p.0 == o.0));
+    *own = stay;
+    for &(i, _) in &picks {
+        if own.iter().all(|o| o.0 != i) {
+            own.push((i, s.opts[i].running));
+        }
+    }
+    for (i, pick) in back.into_iter().chain(picks) {
+        // (Not one that has it already, from the set before.)
+        if s.opts[i].running != pick {
             s.opts[i].turn(pick);
         }
     }
-    tracing::info!(on, "settings: LARP_SET_TURNS' values take their turn");
-    IN.store(on, Ordering::Relaxed);
-    QUEUED.store(true, Ordering::Release);
+    set.map_or_else(|| format!("none of {}", sets.len()), |set| format!("set {want} of {}: {}", sets.len(), set.0))
+}
+
+/// C3LIVE: an option set for this run alone while it runs, at once or at the title's next frame reset; the file and the menu's
+/// own choice stay as they are. What was set, in words. (Asked by a program that tests: docs/topics/live.md "Switches while it runs".)
+#[cfg(feature = "monitors")]
+pub fn set_now(key: &str, value: &str) -> Result<String, String> {
+    let mut guard = state();
+    let s = guard.as_mut().ok_or("the settings are not read yet")?;
+    let i = s.opts.iter().position(|o| o.def.key == key).ok_or_else(|| format!("no option {key} (`setting` alone lists them)"))?;
+    let live = s.live;
+    let o = &mut s.opts[i];
+    if let When::Start(why) = o.when(live) {
+        return Err(format!("{key} takes effect at a start alone ({why}): start with LARP_SET={key}={value}"));
+    }
+    let pick = parse(o.def, value).ok_or_else(|| format!("{key}: {value} is none of {}", choices(o)))?;
+    // (What the environment fixed is ours to change here.)
+    o.env = None;
+    o.turn(pick);
+    let said = format!("{key}={}", o.text(pick));
+    if o.def.target.in_block() {
+        QUEUED.store(true, Ordering::Release);
+    }
+    drop(guard);
+    tracing::info!("settings: {said}, asked while the game runs, for this run alone");
+    Ok(said)
+}
+
+#[cfg(feature = "monitors")]
+fn choices(o: &Opt) -> String {
+    o.def.choices.iter().map(|c| c.text).collect::<Vec<_>>().join("|")
+}
+
+/// C3LIVE: every option a line: `key=value now|start choices`.
+#[cfg(feature = "monitors")]
+pub fn options_now() -> String {
+    let guard = state();
+    let Some(s) = guard.as_ref() else { return String::new() };
+    let line = |o: &Opt| {
+        let at = if matches!(o.when(s.live), When::Start(_)) { "start" } else { "now" };
+        let value = o.env.as_ref().map_or_else(|| o.text(o.queued.unwrap_or(o.running)), |e| e.0.clone());
+        format!("{}={value} {at} {}", o.def.key, choices(o))
+    };
+    s.opts.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
 /// At the entry of `frame_settings_mgr_update(manager)`, in a diagnostics
@@ -1091,8 +1315,10 @@ pub unsafe fn updating(manager: usize) {
 pub unsafe fn asking(manager: usize) {
     #[cfg(feature = "diagnostics")]
     count::asked();
-    crate::lmb::frame(); // CGBJ C3LMB
+    crate::lmb::frame(); // C3LMB
     turns();
+    // SAFETY: the caller's.
+    unsafe { reset_after(manager) };
     if !QUEUED.load(Ordering::Acquire) {
         return;
     }
@@ -1120,6 +1346,7 @@ pub unsafe fn asking(manager: usize) {
         std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE)
     };
     let mut given = Vec::new();
+    let mut resets = false;
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {
             continue;
@@ -1130,6 +1357,7 @@ pub unsafe fn asking(manager: usize) {
         {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };
+            resets |= READ_AT_RESET.contains(&o.def.key);
             given.push(format!("{}={}", o.def.key, o.number(v)));
         }
     }
@@ -1147,6 +1375,11 @@ pub unsafe fn asking(manager: usize) {
             std::mem::transmute(*((vtable + m.set_slot) as *const usize));
         set(manager, block as usize)
     };
+    // (Not if the title resets its frame for the same change, an option of its own list being among them: that one reads it.)
+    // SAFETY: the manager's flag byte, as above.
+    if resets && changed & 1 != 0 && unsafe { ((manager + m.restart_flag_at) as *const u8).read() } == 0 {
+        RESET_AFTER.store(true, Ordering::Release);
+    }
     #[cfg(feature = "diagnostics")]
     count::given(changed & 1 != 0);
     println!(
@@ -1162,6 +1395,25 @@ pub unsafe fn asking(manager: usize) {
     drop(copy);
 }
 
+/// C3LIGHT: an option the title reads only at its frame reset was given: once it is committed, the reset is asked for.
+static RESET_AFTER: AtomicBool = AtomicBool::new(false);
+
+/// C3LIGHT: asks for the frame reset of an option given before ([`RESET_AFTER`]), at the first frame whose settings hold it.
+///
+/// # Safety
+/// As [`asking`].
+unsafe fn reset_after(manager: usize) {
+    if !RESET_AFTER.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(m) = state().as_ref().and_then(|s| s.manager) else { return };
+    // SAFETY: the manager's flag byte (the caller; offsets of the table).
+    if unsafe { ((manager + m.pending_flag_at) as *const u8).read() } == 0 {
+        RESET_AFTER.store(false, Ordering::Relaxed);
+        larp_gpu::dlss::ask_reset();
+    }
+}
+
 /// The calling thread, for the log.
 fn thread() -> String {
     // SAFETY: a plain query.
@@ -1173,7 +1425,7 @@ fn thread() -> String {
 mod tests {
     use super::*;
 
-    /// CGBJ C3LAMP: every level of the lamps' ray-traced shadows is taken from the file, by its text or number.
+    /// C3LAMP: every level of the lamps' ray-traced shadows is taken from the file, by its text or number.
     #[test]
     fn the_lamps_shadow_levels_are_taken() {
         let lamps = SETTINGS.iter().find(|s| s.key == "rt_local_shadows").unwrap();
@@ -1183,7 +1435,43 @@ mod tests {
         assert_eq!((parse(lamps, "default"), parse(lamps, "off")), (Some(None), None));
     }
 
-    /// CGBJ C3CH3: a run may ask for an object distance the menu does not offer; other kinds of options take none.
+    /// C3LIGHT: with nothing asked for, bounced light stays at the title's own level; a level picked is written as picked.
+    #[test]
+    fn c3light_bounced_light_is_the_title_s_unless_asked_otherwise() {
+        let def = SETTINGS.iter().find(|s| s.key == "global_illumination_quality").unwrap();
+        let with = |running| Opt { def, wanted: running, running, queued: None, title: Some(1.0), env: None };
+        assert_eq!((with(None).written(), with(Some(1)).written(), with(Some(3)).written()), (None, Some(1.0), Some(3.0)));
+    }
+
+    /// C3LIGHT: with nothing asked for, the lamps' shadows go by rays; a level picked is written as picked.
+    #[test]
+    fn c3light_the_lamps_shadows_go_by_rays_unless_asked_otherwise() {
+        let def = SETTINGS.iter().find(|s| s.key == "rt_local_shadows").unwrap();
+        let with = |running| Opt { def, wanted: running, running, queued: None, title: Some(0.0), env: None };
+        assert_eq!((with(None).written(), with(Some(0)).written(), with(Some(3)).written()), (Some(2.0), Some(0.0), Some(3.0)));
+    }
+
+    /// C3LIGHT: the sets of `LARP_SET_TURNS` part at `|`; one left empty keeps its place, and nothing named is no set.
+    #[test]
+    fn the_sets_part_at_a_bar() {
+        let named = |text: &str| -> Vec<String> {
+            let set = |set: &Set| set.1.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ");
+            sets(text).iter().map(set).collect()
+        };
+        assert_eq!(named("lod_scale=1, tree_quality = high"), ["lod_scale=1 tree_quality=high"], "one set");
+        let four = "lod_scale=1| tree_quality=low;lod_scale=2 ||grass_lod=1";
+        assert_eq!(named(four), ["lod_scale=1", "tree_quality=low lod_scale=2", "", "grass_lod=1"]);
+        assert_eq!(sets(four)[1].0, "tree_quality=low;lod_scale=2", "its words, for the log");
+        assert!(sets("").is_empty() && sets(" | ").is_empty());
+        let presets = sets("preset=Potato,lod_scale=1|preset=Series X");
+        assert!(presets.iter().all(|set| set.1.len() == presets::LEVELS.len()));
+        // The sun's level the pipelines are made ahead for.
+        let sun = |text: &str| turned(&sets(text), "directional_shadow_quality", 2.0);
+        assert_eq!(sun("preset=Series X|preset=Potato"), Some(0.0), "the first that is not the run's own");
+        assert_eq!((sun("lod_scale=1"), sun("directional_shadow_quality=high")), (None, None));
+    }
+
+    /// C3CH3: a run may ask for an object distance the menu does not offer; other kinds of options take none.
     #[test]
     fn a_run_may_go_beyond_the_menus_scales() {
         let of = |key: &str| SETTINGS.iter().find(|s| s.key == key).unwrap();

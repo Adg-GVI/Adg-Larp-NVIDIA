@@ -1,6 +1,6 @@
 //! The memory the layer takes on the host device, by pool: what each pool
 //! holds now, in every build, for a log line ([`second`]) and the
-//! performance panel (`crate::overlay::perf`).
+//! F3 stats (`crate::overlay::stats`).
 //!
 //! A pool is a purpose, as one tuning memory names it ([`Pool`]); the
 //! maker of a resource names the pool, as a parameter of the function that
@@ -97,9 +97,9 @@ pub(crate) enum Pool {
     /// (`crate::poolheap`); without sharing those copies are with the
     /// texture objects and the title memory copies.
     AliasPool,
-    /// CGBJ C3DLSS5: DLSS 5's own textures (`crate::dlss5`).
+    /// C3DLSS5: DLSS 5's own textures (`crate::dlss5`).
     Dlss5,
-    /// CGBJ C3RR: DLSS Ray Reconstruction's guides (`crate::rrdecode`, `crate::rrhit`).
+    /// C3RR: DLSS Ray Reconstruction's guides (`crate::rrdecode`, `crate::rrhit`).
     Reconstruction,
 }
 
@@ -118,8 +118,8 @@ pub(crate) const POOLS: [Pool; 15] = [
     Pool::ReadBack,
     Pool::Diagnostics,
     Pool::AliasPool,
-    Pool::Dlss5, // CGBJ C3DLSS5
-    Pool::Reconstruction, // CGBJ C3RR
+    Pool::Dlss5, // C3DLSS5
+    Pool::Reconstruction, // C3RR
 ];
 const N: usize = POOLS.len();
 
@@ -140,8 +140,8 @@ impl Pool {
             Pool::ReadBack => "read-backs",
             Pool::Diagnostics => "diagnostics",
             Pool::AliasPool => "alias pool, shared",
-            Pool::Dlss5 => "DLSS 5", // CGBJ C3DLSS5
-            Pool::Reconstruction => "ray reconstruction", // CGBJ C3RR
+            Pool::Dlss5 => "DLSS 5", // C3DLSS5
+            Pool::Reconstruction => "ray reconstruction", // C3RR
         }
     }
 }
@@ -274,7 +274,7 @@ const KEY: GUID = GUID::from_u128(0x2b7e_41c9_d305_4a86_b1f2_6c0e_93a5_d71b);
 
 impl Tag {
     unsafe extern "system" fn query(this: *mut c_void, iid: *const GUID, out: *mut *mut c_void) -> HRESULT {
-        let _api = api!("hostmem::query"); // CGBJ C3MAP
+        let _api = api!("hostmem::query"); // C3MAP
         if out.is_null() {
             return windows::Win32::Foundation::E_POINTER;
         }
@@ -291,13 +291,13 @@ impl Tag {
     }
 
     unsafe extern "system" fn add_ref(this: *mut c_void) -> u32 {
-        let _api = api!("hostmem::add_ref"); // CGBJ C3MAP
+        let _api = api!("hostmem::add_ref"); // C3MAP
         // SAFETY: a live `Tag`.
         unsafe { &*this.cast::<Tag>() }.refs.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     unsafe extern "system" fn release(this: *mut c_void) -> u32 {
-        let _api = api!("hostmem::release"); // CGBJ C3MAP
+        let _api = api!("hostmem::release"); // C3MAP
         // SAFETY: a live `Tag`.
         let left = unsafe { &*this.cast::<Tag>() }.refs.fetch_sub(1, Ordering::AcqRel) - 1;
         if left == 0 {
@@ -390,10 +390,10 @@ static OVER: AtomicBool = AtomicBool::new(false);
 /// Once a second (the frame line's): writes the account's line every
 /// [`EVERY`], and at once when the card's use first passes its budget.
 pub(crate) fn second() {
-    crate::texcut::second(); // CGBJ C3DROPIT
+    crate::texcut::second(); // C3DROPIT
     let start = *START.get_or_init(Instant::now);
     let now = start.elapsed().as_millis() as u64;
-    // CGBJ C3NORT: a copy of the replacements' counters read back each second, for their line.
+    // C3NORT: a copy of the replacements' counters read back each second, for their line.
     crate::shader_replace::counts_ask();
     let groups = crate::host::host().and_then(|h| h.video_memory_groups());
     let over = groups.is_some_and(|[own, _]| own[1] > own[0]);
@@ -407,9 +407,9 @@ pub(crate) fn second() {
     vram_line(groups);
     crate::mips::kept_line();
     crate::poolheap::share_line();
-    crate::shader_replace::inputs_line(); // CGBJ C3NORT
+    crate::shader_replace::inputs_line(); // C3NORT
     crate::shader_replace::counts_line();
-    crate::windowwatch::line(); // CGBJ C3NORT round 3
+    crate::windowwatch::line(); // C3NORT round 3
     crate::host::retire_line();
 }
 
@@ -517,4 +517,34 @@ fn line(groups: Option<[[u64; 4]; 2]>, passed: bool) {
         },
         crate::cardmem::line(&a, kept)
     );
+}
+
+/// The process's memory in bytes: in physical memory, and committed
+/// (private bytes).
+#[cfg(any(feature = "diagnostics", feature = "monitors"))]
+pub(crate) fn process_memory() -> (u64, u64) {
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let mut c = PROCESS_MEMORY_COUNTERS {
+        cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: our own process and a sized structure.
+    unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) };
+    (c.WorkingSetSize as u64, c.PagefileUsage as u64)
+}
+
+/// The PC's memory in bytes: physical memory free, and what is left to
+/// commit.
+#[cfg(any(feature = "diagnostics", feature = "monitors"))]
+pub(crate) fn system_memory() -> (u64, u64) {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: plain data the call fills in.
+    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+    // SAFETY: a sized structure.
+    unsafe { GlobalMemoryStatusEx(&mut m) };
+    (m.ullAvailPhys, m.ullAvailPageFile)
 }

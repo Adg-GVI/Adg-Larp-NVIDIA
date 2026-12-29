@@ -4,12 +4,12 @@
   XeSS-FG. Never chosen by itself: the default stays DLSS, else FSR. **At most 2x on this card**:
   Intel's library offers one generated frame on cards not Intel's (measured, `xess_is_offered_on_the_card`; its developer guide,
   "Requirements": "On non-Intel GPUs the maximum number of generated frames is one"; 3.0.2 is its newest, 2026-12-25).
-- **The menu offers what the chosen generator makes** (the user, 2026-12-25; `settings/menu.rs` `offered`, by
+- **The menu offers what the chosen generator makes** (the user, 2026-12-25; `settings/menu/options.rs` `offered`, by
   `dlssfg::most_of`, the limit the generation itself keeps to): with XeSS, and with FSR, "Frame generation" goes round its default,
   off and 2x; with DLSS all up to 4x. A generator picked and not applied yet counts. A 3x of the file's shows as "2x (XeSS's most)" and
   stays in the file, so DLSS has it again. (test `with_xess_the_frame_generation_offers_off_and_2x`; run c3xe2xb)
 - **What it is made of.** Intel's `libxess_fg.dll` 1.3.1 and `libxell.dll` 1.3.2, signed and unmodified
-  (`LARP_XESS_PATH`, `E:\CGBJ-deps\xess-sdk-3.0.2\bin`), called by function pointer from the
+  (`LARP_XESS_PATH`, `<deps>\xess-sdk-3.0.2\bin`), called by function pointer from the
   layer. It began from github.com/sdli1995/dlssg_for_sm86, whose `Engine=XeSS` runs shaders and
   weights taken out of that library behind a replaced `version.dll`: it publishes no source, and Intel's
   licence forbids taking the library apart or changing it. So its patched 3x and 4x are not here.
@@ -54,8 +54,8 @@
   WARN with its reason. `no_tick` and `held` (above) are among `off`; a present can be both. On the loading screens
   `presents` = `off` = `held`. `xell_sleeps`, `xell_refused`: XeLL's sleeps, and calls it refused (0 is right).
   A failure 8 frames in a row gives it up: the plain swap chain comes back.
-- **Debugging**: `LARP_FRAME_GENERATOR_TURNS=15:1,3` changes generators every 15 s (1 DLSS, 2 FSR, 3 XeSS);
-  `LARP_XESS_DEBUG=1` shows only generated frames, `2` marks them.
+- **Debugging**: `LARP_FRAME_GENERATOR_TURNS=15:1,3` changes generators every 15 s (1 DLSS, 2 FSR, 3 XeSS, 0 none);
+  `LARP_ONLY_GENERATED=1` shows only the generated frames of any of the three; `LARP_XESS_DEBUG=1` those of XeSS, `2` marks them.
 - **Card tests** (`xess_tests.rs`, a window of their own): every steady present shows two; the window goes to a
   plain swap chain and back, twice; XeLL takes every tick's call whatever is presented between them (it fails with the
   counter's own numbers); the swap chain is there before the first inputs, shows one each while it is off and two after,

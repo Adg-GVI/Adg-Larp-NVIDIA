@@ -1,4 +1,4 @@
-// caf96a3229145fa6, compute: CollisionRaytraced (GPU particle collision), without ray tracing (CGBJ C3NORT).
+// caf96a3229145fa6, compute: CollisionRaytraced (GPU particle collision), without ray tracing (C3NORT).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/caf96a3229145fa6.compute.hlsl
 // with its one ray query (structure view 0, t248) taken out; its header there reads the program. Per

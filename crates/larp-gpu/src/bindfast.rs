@@ -1,6 +1,6 @@
-// CGBJ C3DROPIT. SPDX-License-Identifier: GPL-3.0-or-later
+// C3DROPIT. SPDX-License-Identifier: GPL-3.0-or-later
 //! What a list is not told twice (cut `bind`, `crate::sixty::CUT_BIND`;
-//! docs/topics/dropit-ports.md "Binds and draw state (bind)"). After
+//! docs/topics/dropit-ports.md "What is in" (`bind`)). After
 //! DropItLikeItsHot's `bindfast.rs` (larp-dilih), its PR #272 and larpcity/larp
 //! #1557 (a draw's state set once), gamingwithhomie #1065 (root constants by
 //! their changed words).
@@ -179,6 +179,10 @@ pub(crate) struct Given {
     blend: [u32; 4],
     stencil: u32,
     bounds: [u32; 2],
+    /// C4MESH: it has the groups' numbers of mesh dispatches drawn as vertices, and may have their topology in the
+    /// title's place (`crate::draw::meshverts`).
+    pub(crate) numbers: bool,
+    pub(crate) lent: bool,
 }
 
 fn viewport_bits(v: &D3D12_VIEWPORT) -> [u32; 6] {
@@ -189,6 +193,7 @@ impl Given {
     /// The host list has none of it now.
     pub(crate) fn lost(&mut self) {
         self.known = 0;
+        (self.numbers, self.lent) = (false, false);
     }
 
     /// Whether `kind` must be sent, `same` saying whether what is known is

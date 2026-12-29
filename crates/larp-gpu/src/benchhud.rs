@@ -14,7 +14,7 @@
 //!
 //! A thread of its own reads the run ([`crate::benchrun`]) four times a second and hands a panel to
 //! the overlay when its content changed, the strip at most once a second (each is drawn anew).
-//! `VICTORY_BENCH_HUD=0` shows none of the progress (`Run-Bench.ps1 -NoPanel`).
+//! `VICTORY_BENCH_HUD=0` shows none of the progress, nor the stats by themselves (`Run-Bench.ps1 -NoPanel`).
 
 use std::sync::{Mutex, MutexGuard, Once, OnceLock};
 use std::time::{Duration, Instant};
@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use crate::benchrun::{self, Open, Tally};
 use crate::overlay::{self, Band, Panel, Row, Span, Tone};
 
-/// The flight's spots in its order: slug and name (`mods/benchmark/src/spots.rs`, `SPOTS`; the
+/// The flight's spots in its order: slug and name (`Addons/benchmark/src/spots.rs`, `SPOTS`; the
 /// test `the_picks_name_the_flights_spots_and_phases` in larp-hle holds the two together).
 pub const SPOTS: [(&str, &str); 10] = [
     ("downtown", "Downtown (south)"),
@@ -314,13 +314,15 @@ fn wanted() -> Option<Shown> {
     strip(&v).map(Shown::Strip)
 }
 
-/// Starts the thread that shows the progress (once; with the first benchmark asked for).
+/// A benchmark is asked for: the F3 stats show in full until it ends (C3MENU3), and the thread that shows its
+/// progress starts (once).
 pub(crate) fn start() {
     static STARTED: Once = Once::new();
     static OFF: OnceLock<bool> = OnceLock::new();
     if *OFF.get_or_init(|| std::env::var("VICTORY_BENCH_HUD").is_ok_and(|v| v.trim() == "0")) {
         return;
     }
+    overlay::stats::bench(true);
     STARTED.call_once(|| {
         let spawned = std::thread::Builder::new().name("bench progress".into()).spawn(|| {
             let mut shown = Shown::Nothing;

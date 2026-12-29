@@ -227,6 +227,46 @@ enum Source<'a> {
     Kept(PathBuf),
 }
 
+// C3LIGHT, from LMB-Smoove 1.0.0 (GPL-3.0-or-later): a save is not lost to a program that reads it.
+/// How long a save or a delete waits, at most, for another program to close what it has open in the folder.
+///
+/// Every read, query and delete behind it waits too, on the title's own threads (its watchdog gives them 30 s).
+const HELD_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
+/// Whether another program may be what keeps a folder from being renamed: a file in it is open, however
+/// it is shared (access denied), or the folder itself is, without sharing deletion (sharing violation).
+/// A target that is in the way and not empty (145) is no such thing, and no wait would move it.
+fn is_held(e: &std::io::Error) -> bool {
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    cfg!(windows) && matches!(e.raw_os_error(), Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION))
+}
+
+/// Renames a folder of saves. A virus scan or a backup may be reading a file in it, a new one above all, so a
+/// refused rename is tried again, after 1 ms and then twice as long each time up to 50 ms, for up to
+/// [`HELD_LIMIT`]; past it, or for any other reason, the error is the rename's own.
+fn rename_held(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    let mut wait = Duration::from_millis(1);
+    let mut held = false;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(e) if is_held(&e) && start.elapsed() < HELD_LIMIT => {
+                held = true;
+                std::thread::sleep(wait);
+                wait = (wait * 2).min(Duration::from_millis(50));
+            }
+            done => {
+                if held && done.is_ok() {
+                    let ms = start.elapsed().as_millis() as u64;
+                    tracing::info!(dir = %from.display(), ms, "game save: waited for another program to close a file");
+                }
+                return done;
+            }
+        }
+    }
+}
+
 /// Writes version `number` of the container in `dir` and commits it.
 fn commit(
     dir: &Path,
@@ -256,8 +296,7 @@ fn commit(
     }
     let names: Vec<&str> = blobs.iter().map(|(n, _)| *n).collect();
     write(staged.join(MANIFEST), &manifest(name, display, &names))?;
-    std::fs::rename(&staged, dir.join(format!("v{number}")))?;
-    Ok(())
+    rename_held(&staged, &dir.join(format!("v{number}")))
 }
 
 /// The containers under a provider's root, by exact name; containers in
@@ -512,7 +551,7 @@ fn delete(root: &Path, name: &str) -> HRESULT {
     }
     let gone = dir.with_extension("gone");
     let _ = std::fs::remove_dir_all(&gone);
-    if let Err(e) = std::fs::rename(&dir, &gone) {
+    if let Err(e) = rename_held(&dir, &gone) {
         return io_error(&dir, &e);
     }
     let _ = std::fs::remove_dir_all(&gone);
@@ -977,4 +1016,51 @@ mod tests {
         assert!(!played(&saves), "a story save without the profile");
         std::fs::remove_dir_all(&saves).unwrap();
     }
+}
+
+#[cfg(test)]
+fn test_root(tag: &str) -> PathBuf {
+    let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = std::env::temp_dir().join(format!("larp-{tag}-{}-{unique}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    root
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn a_rename_waits_only_for_a_folder_in_use_and_only_for_a_moment() {
+    use std::time::{Duration, Instant};
+    for (code, held) in [(5, true), (32, true), (2, false), (3, false), (112, false), (145, false)] {
+        assert_eq!(is_held(&std::io::Error::from_raw_os_error(code)), held, "{code}");
+    }
+    let root = test_root("waits");
+    let (from, to) = (root.join("v1.new"), root.join("v1"));
+    // How a rename is refused, and after how long. A machine that stalls says nothing of a wait: of a few
+    // tries, the first one within `limit` counts.
+    let refused = |limit: Duration| {
+        let timed = (0..5).find_map(|_| {
+            let start = Instant::now();
+            let error = rename_held(&from, &to).unwrap_err();
+            let took = start.elapsed();
+            (took < limit).then_some((error, took))
+        });
+        timed.unwrap_or_else(|| panic!("no refusal within {limit:?}"))
+    };
+    // Nothing to rename: at once.
+    assert_eq!(refused(HELD_LIMIT).0.kind(), std::io::ErrorKind::NotFound);
+    // A file in the folder open: the whole wait, with the error
+    // a plain rename gives.
+    std::fs::create_dir(&from).unwrap();
+    let open = std::fs::File::create(from.join("0")).unwrap();
+    let plain = std::fs::rename(&from, &to).unwrap_err();
+    assert_eq!(plain.raw_os_error(), Some(5)); // ERROR_ACCESS_DENIED
+    let (error, took) = refused(Duration::from_secs(5));
+    assert!(took >= HELD_LIMIT, "{took:?}");
+    assert_eq!((error.raw_os_error(), error.kind()), (plain.raw_os_error(), plain.kind()));
+    drop(open);
+    rename_held(&from, &to).unwrap();
+    // A target in the way that is not empty: at once, however long one waits it stays.
+    std::fs::create_dir(&from).unwrap();
+    assert_eq!(refused(HELD_LIMIT).0.raw_os_error(), Some(145)); // ERROR_DIR_NOT_EMPTY
+    std::fs::remove_dir_all(root).unwrap();
 }

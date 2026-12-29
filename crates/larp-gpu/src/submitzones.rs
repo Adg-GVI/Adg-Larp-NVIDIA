@@ -15,7 +15,7 @@
 use std::cell::RefCell;
 use larp_tracy::Zone;
 
-/// CGBJ C3SIXTY: the places' short names by index (the order of
+/// C3SIXTY: the places' short names by index (the order of
 /// [`Place`]), for the "sixty" line's submission split (`crate::sixty`,
 /// which times every place and stage here with `LARP_SIXTY` set, in every
 /// build).
@@ -53,9 +53,9 @@ pub(crate) enum Place {
     TextureSend,
     /// `small_send`: taken buffers' and buffer objects' bytes.
     SmallSend,
-    /// CGBJ C3RUNS: `heapfeed::send`, the fed heap's copies.
+    /// C3RUNS: `heapfeed::send`, the fed heap's copies.
     FeedSend,
-    /// CGBJ C3RUNS: `sparse::send`, tile mappings.
+    /// C3RUNS: `sparse::send`, tile mappings.
     SparseSend,
     CardBefore,
     /// The host's `ExecuteCommandLists` of the lists, its `Signal`, the
@@ -85,7 +85,7 @@ pub(crate) enum Place {
     Wait,
     /// The frame event wait (`frame::wait`, sleeping to the tick).
     FrameWait,
-    /// CGBJ C3BV: before a submission, the lists' queued binds and draws
+    /// C3BV: before a submission, the lists' queued binds and draws
     /// played to their end, by their companions or here (`list::drain`).
     Drain,
 }
@@ -150,13 +150,13 @@ fn of(place: Place) -> Zone {
 pub(crate) struct Opened {
     zone: Option<Zone>,
     outer: Option<Zone>,
-    /// CGBJ C3SIXTY: followed by the "sixty" line (`crate::sixty::zone_enter`).
+    /// C3SIXTY: followed by the "sixty" line (`crate::sixty::zone_enter`).
     sixty: bool,
 }
 
 /// In `place` until the guard goes.
 pub(crate) fn enter(place: Place) -> Opened {
-    let sixty = crate::sixty::zone_enter(place as usize); // CGBJ C3SIXTY
+    let sixty = crate::sixty::zone_enter(place as usize); // C3SIXTY
     if !larp_tracy::ON {
         return Opened { zone: None, outer: None, sixty };
     }
@@ -167,7 +167,7 @@ pub(crate) fn enter(place: Place) -> Opened {
 
 /// `Host::submit` until the guard goes: its first stage is the lock.
 pub(crate) fn submission() -> Opened {
-    let sixty = crate::sixty::zone_enter(Place::Lock as usize); // CGBJ C3SIXTY
+    let sixty = crate::sixty::zone_enter(Place::Lock as usize); // C3SIXTY
     if !larp_tracy::ON {
         return Opened { zone: None, outer: None, sixty };
     }
@@ -179,7 +179,7 @@ pub(crate) fn submission() -> Opened {
 impl Drop for Opened {
     fn drop(&mut self) {
         if self.sixty {
-            crate::sixty::zone_leave(); // CGBJ C3SIXTY
+            crate::sixty::zone_leave(); // C3SIXTY
         }
         if !larp_tracy::ON {
             return;
@@ -195,7 +195,7 @@ impl Drop for Opened {
 
 /// The next stage of a submission (or the next part of a place).
 pub(crate) fn to(place: Place) {
-    crate::sixty::zone_to(place as usize); // CGBJ C3SIXTY
+    crate::sixty::zone_to(place as usize); // C3SIXTY
     if !larp_tracy::ON {
         return;
     }
@@ -220,7 +220,7 @@ pub(crate) fn within(kind: Kind) -> Zone {
 /// `f`, a host call of the layer's own ([`Kind::Host`]).
 pub(crate) fn host<R>(f: impl FnOnce() -> R) -> R {
     let _host = within(Kind::Host);
-    // CGBJ C3SIXTY: the layer's own D3D12 calls, timed for the "sixty" line.
+    // C3SIXTY: the layer's own D3D12 calls, timed for the "sixty" line.
     if crate::sixty::on() == 0 {
         return f();
     }
@@ -232,7 +232,7 @@ pub(crate) fn host<R>(f: impl FnOnce() -> R) -> R {
 
 #[cfg(test)]
 mod tests {
-    /// CGBJ C3SIXTY: a name for every place, in its order.
+    /// C3SIXTY: a name for every place, in its order.
     #[test]
     fn every_place_has_its_name() {
         use super::{NAMES, Place};

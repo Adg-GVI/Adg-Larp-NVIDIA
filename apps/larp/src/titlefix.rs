@@ -1,4 +1,4 @@
-//! CGBJ C3HANG (ours, not the author's): the title's per-frame entity map
+//! C3HANG (ours, not the author's): the title's per-frame entity map
 //! looked up so that a key it does not hold cannot hang the game.
 //! `docs/topics/core3-additions.md` "Errors (C3ERRORS)", the hang entry.
 //!

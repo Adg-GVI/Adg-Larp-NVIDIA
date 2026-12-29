@@ -6,11 +6,11 @@ Run-Bench.ps1 -Shots), keeps the pairs whose segment is `plan=as_planned` with `
 runs (the `bench: result` lines of `probes\\probe-<tag>.log`, read through runlog.py), and gives
 each pair NVIDIA's FLIP (pip `flip-evaluator`, LDR, 67 pixels a degree): its mean, and the share of
 pixels over 0.1 and over 0.3. One CSV: `probes\\flip-<A>-<B>.csv`. The three pairs that differ most
-keep a downscaled heat map (magma) under `E:\\CGBJ\\Work\\flip\\<A>-<B>\\`.
+keep a downscaled heat map (magma) under `Work\\flip\\<A>-<B>\\`.
 
   python probes\\flip-ab.py <A> <B>                 (bench tags)
   python probes\\flip-ab.py <A> <B> --all           (every pair, not only those as planned)
-  python probes\\flip-ab.py <A> <B> --dir E:\\CGBJ\\probes   (from a worktree: the main checkout's runs)
+  python probes\\flip-ab.py <A> <B> --dir <main checkout>\\Logs   (from a worktree: the main checkout's runs)
   python probes\\flip-ab.py --self-test <png>       (the shot against itself: 0; against a blurred
                                                      copy: more than 0)
 """
@@ -22,8 +22,10 @@ import sys
 import numpy as np
 from PIL import Image, ImageFilter
 
+from roots import ROOT
+
 HERE = os.path.dirname(os.path.abspath(__file__))
-MAPS_ROOT = r"E:\CGBJ\Work\flip"
+MAPS_ROOT = str(ROOT / "Work" / "flip")
 MAPS_KEPT = 3
 MAP_WIDTH = 860
 

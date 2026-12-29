@@ -34,6 +34,8 @@ pub enum What {
     Key(u16),
     /// `layer:name`: while on, the section `[name]` is looked at first.
     Layer(String),
+    /// C3NIGHT: `close`: turns off what a `toggle:` turned on.
+    Close,
     /// `level:+0.05` / `level:-0.05`: changes the throttle level by that much on each press (see
     /// [`LEVEL`]).
     Level(f32),
@@ -375,6 +377,10 @@ fn parse_target(word: &str, groups: &Lists, natives: &Natives, out: &mut Vec<Tar
             },
         };
         out.push(Target { what: What::Weapon(op), tap: false, window: (0, 0), toggle: false });
+        return Ok(());
+    }
+    if word == "close" {
+        out.push(Target { what: What::Close, tap: false, window: (0, 0), toggle: false });
         return Ok(());
     }
     if let Some(name) = word.strip_prefix("layer:") {
@@ -812,6 +818,13 @@ impl Config {
         self.index(name).is_some_and(|i| self.sections[i].binds.iter().any(|(c, _)| *c == key))
     }
 
+    /// C3NIGHT: the keys that close what a `toggle:` opened (`close` in one of the sections `names`).
+    pub fn closers(&self, names: &[String]) -> Vec<u16> {
+        let sections = names.iter().filter_map(|n| self.index(n)).map(|i| &self.sections[i]);
+        let binds = sections.flat_map(|s| &s.binds).filter(|(_, ts)| ts.iter().any(|t| t.what == What::Close));
+        binds.map(|(key, _)| *key).collect()
+    }
+
     /// `chain` with the section `name` in front (a `layer:` that is on), if the file has one.
     pub fn with_layer(&self, mut chain: Vec<usize>, name: &str) -> Vec<usize> {
         if let Some(i) = self.index(name) {
@@ -827,7 +840,7 @@ impl Config {
             !t.tap
                 && match &t.what {
                     What::Pad(p) => *p == Pad::Button(0x2),
-                    What::Key(_) | What::Layer(_) | What::Level(_) | What::Weapon(_) => false,
+                    What::Key(_) | What::Layer(_) | What::Close | What::Level(_) | What::Weapon(_) => false,
                     What::Action(n, _, _) => n == "OPEN_WHEEL_MENU",
                 }
         })
@@ -1007,6 +1020,19 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         assert!(c.lookup(&c.chain("car", false), 0x01).is_none());
         let (_, notes) = Config::parse("[car]\nQ = toggle:tap:JUMP layer:\n");
         assert_eq!(notes.len(), 2, "{notes:?}");
+    }
+
+    #[test]
+    fn c3night_esc_closes_the_radio_menu_and_nothing_else() {
+        let (c, notes) = Config::parse(crate::bindings::DEFAULT);
+        assert!(notes.is_empty(), "{notes:?}");
+        let esc = key_code("Esc").unwrap();
+        assert_eq!(c.closers(&["radio".into()]), [esc]);
+        assert_eq!(c.closers(&["radio".into(), "radio_tabs".into()]), [esc]);
+        assert!(c.closers(&[]).is_empty() && c.closers(&["talk".into(), "map".into()]).is_empty());
+        // Closed, Esc is the title's own again: the pause.
+        assert!(c.lookup(&c.chain("car", false), esc).is_none());
+        assert_eq!(c.native_key("FRONTEND_PAUSE"), Some(esc));
     }
 
     #[test]

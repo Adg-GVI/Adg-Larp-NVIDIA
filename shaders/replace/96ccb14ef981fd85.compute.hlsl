@@ -22,8 +22,11 @@
 //   fields, owner match and stride) and a heap slot past
 // the title's area, which is not traced.
 // The walk's scratch registers that reach code after X keep their root-skip values (at the walk).
-// CGBJ C3LAMP: the atlas's byte is written and read through lamp_atlas.hlsli (the visibility above, the history below and
+// C3LAMP: the atlas's byte is written and read through lamp_atlas.hlsli (the visibility above, the history below and
 // inverted), as every program of the path does; docs/topics/lamp-shadows.md "The atlas's byte".
+// C3LIGHT: the lanes meet between what they write to group-shared memory and what they read there of each other
+// (LMB-Smoove 1.0.0, GPL-3.0-or-later). The console's group is one wave, whose lanes run in step;
+// docs/topics/lamp-shadows.md "The lanes of one wave".
 static uint _4259;
 static bool _24107;
 
@@ -51,6 +54,7 @@ struct SPIRV_Cross_Input
 groupshared uint _92[640];
 
 #include "lamp_atlas.hlsli"
+#include "hair_receiver.hlsli" // C3LIGHT
 #include "trace_shadow_rays.hlsli"
 
 uint spvPackHalf2x16(float2 value)
@@ -2515,7 +2519,7 @@ void comp_main()
                                     _2910 = _2099 ? 1022739087u : 1036831949u;
                                 }
                                 precise float _2911 = (-0.0f) - _2269;
-                                float _2912 = asfloat(_2910);
+                                float _2912 = hair_through(asfloat(_2910), _682);
                                 precise float _2913 = _2911 * _2912;
                                 precise float _2914 = _2913 + _947;
                                 precise float _2916 = (-0.0f) - _2273;
@@ -3377,10 +3381,10 @@ void comp_main()
                         _rpH.zero_term = float3(asfloat(_2926), asfloat(_2927), asfloat(_2928));
                         // The structure in the view-heap slot of light record +0x60 bits 0-23 (0x1DE8); title slot i is host
                         // slot i. Departure: a slot past the title's area (606782, where the
-                        // translation clamps view slots) is not traced: the ray misses.
+                        // translation clamps view slots), or one that shows no structure, is not traced: the ray misses.
                         uint _rsH = asuint(asfloat(heap_srv_raw(_2009).Load<uint>(shifted(_2009, (min((_209 + 96u), 2147483584u) >> 2u) * 4 + 0)))) & 16777215u;
                         ShadowRaysHit _rhH = shadow_rays_miss(asfloat(_2990));
-                        if (_rsH < 606782u)
+                        if (shows_structure(_rsH)) // C3LIGHT
                         {
                             RaytracingAccelerationStructure _rsS = ResourceDescriptorHeap[_rsH];
                             _rhH = shadow_rays_trace(_rsS, float3(asfloat(_2926), asfloat(_2927), asfloat(_2928)), _2968, float3(_2814, _2816, _2818), asfloat(_2990), _rpH, _74);
@@ -7098,15 +7102,19 @@ void comp_main()
         _92[_22268] = 0u;
         uint _22271 = (_22238 + 16u) >> 2u;
         _92[_22271] = 0u;
+        GroupMemoryBarrierWithGroupSync(); // C3LIGHT
         uint _22273;
         InterlockedMin(_92[_22263], (_22221 < _22187) ? _22221 : _22187, _22273);
         uint _22277 = (_22213 + 2096u) >> 2u;
         uint _22279;
         InterlockedMax(_92[_22277], (_22229 > _22187) ? _22229 : _22187, _22279);
+        GroupMemoryBarrierWithGroupSync(); // C3LIGHT
         uint _22285 = _92[_22263];
         uint _22286 = _92[_22266];
+        GroupMemoryBarrierWithGroupSync(); // C3LIGHT
         _92[_22263] = 4294967295u;
         _92[_22266] = 0u;
+        GroupMemoryBarrierWithGroupSync(); // C3LIGHT
         uint _22287;
         InterlockedAdd(_92[_22268], uint((_22246 == 0.0f) ? 0.0f : _22247), _22287);
         uint _22292;
@@ -7115,6 +7123,7 @@ void comp_main()
         InterlockedMin(_92[_22263], (_22256 < _22179) ? _22256 : _22179, _22293);
         uint _22294;
         InterlockedMax(_92[_22277], (_22245 > _22179) ? _22245 : _22179, _22294);
+        GroupMemoryBarrierWithGroupSync(); // C3LIGHT
         uint _22295 = _92[_22268];
         uint _22297 = _92[_22263];
         uint _22298 = _92[_22266];
@@ -7277,6 +7286,7 @@ void comp_main()
             _92[(_22213 + 2112u) >> 2u] = _22614;
             heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((min((((_118 + 480u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 999999u))[uint2(_287, _286)] = asfloat(_239).xxxx;
         }
+        GroupMemoryBarrierWithGroupSync(); // C3LIGHT
         uint _22644 = min((((_118 + 576u) >> 5u) << 2u), 2147483584u);
         uint _22649 = min((((_118 + 608u) >> 5u) << 2u), 2147483584u);
         uint _22651 = (_22213 + 2112u) >> 2u;

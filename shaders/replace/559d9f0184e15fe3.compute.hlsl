@@ -5,12 +5,22 @@
 // bindings restored as the translation makes them (README "Bindings": heap views through
 // ResourceDescriptorHeap typed as the translation's handles, at the slots the translation reads
 // from the table lists, t252 space1; user data b0 space0 12 dwords, [WaveSize(32)]
-// [numthreads(32, 1, 1)]) and two changes, both marked where they are:
+// [numthreads(32, 1, 1)]) and these changes, marked where they are:
 // - the walk of the console's ray-tracing structure (console 0x14A8-0x20B8) and the root load
 //   before it (header +48, 0x143C) are a host ray query of structure view 0, t248 space1
 //   (559d9f0184e15fe3.compute.views); the title memory by address (t254, u253) that only they
 //   read is not bound;
-// - group-shared bytes 2036-2051, which only the walk wrote, are set at the start.
+// - group-shared bytes 2036-2051, which only the walk wrote, are set at the start;
+// - C3LIGHT: the lanes meet once, between what they write to group-shared memory (the tile's place in the atlas, each
+//   traced pixel's depth) and what they read there of each other. The group is one console wave of 32, whose lanes
+//   run in step, so the console's compiler left no barrier in the code; a host's lanes need not. Without it a lane can
+//   take an old place, and its two pixels then stay as an earlier frame left them, or fill the pixel beside its own from
+//   old depths. Each lane also writes its pair of depths as one dword, with a pixel outside the view infinitely far.
+//   From LMB-Smoove 1.0.0; found there, in Tequila and in larp-more-better v0.6.3 alike (all GPL-3.0-or-later).
+//   docs/topics/lamp-shadows.md "The lanes of one wave".
+// - C3LIGHT: LAMP_RAYS rays a traced pixel in place of one, and the pixel beside it takes its neighbours' shares of light in
+//   place of their yes or no (docs/topics/lamp-shadows.md "The lamps' rays"). With LAMP_RAYS 1 it is the console's, but for
+//   the fading of a shadow with the distance in a filled pixel, which goes by its share here and there.
 // The rest is the translation as it came: every name is a number of the decompile.
 
 static int _6435;
@@ -77,6 +87,25 @@ float2 spvUnpackHalf2x16(uint value)
     return f16tof32(uint2(value & 0xffff, value >> 16));
 }
 
+// C3LIGHT: the rays a traced pixel sends to its lamp, 1 to 4: the console's one, and the same point of the lamp's disc turned
+// round its centre by equal parts of a turn. A shadow's edge halves the disc, so points across from each other settle most of
+// what one of them leaves to chance.
+#ifndef LAMP_RAYS
+#define LAMP_RAYS 4
+#endif
+float2 lamp_turned(float2 at, uint ray)
+{
+    float s, c;
+    sincos(6.283185482025146484375f * float(ray) / float(LAMP_RAYS), s, c);
+    return (ray == 0u) ? at : float2(at.x * c - at.y * s, at.x * s + at.y * c);
+}
+// The share of its rays with which the neighbour whose depth lies at byte `at` saw the lamp: how many, in the other half of the
+// same dword (the row between, which the pattern does not trace). As a depth so small a number agrees with none.
+float lamp_share(uint at)
+{
+    return min(1.0f, float((_67[at >> 2u] >> (((at & 3u) ^ 2u) << 3u)) & 65535u) / float(LAMP_RAYS));
+}
+
 void comp_main()
 {
     uint4 _80 = asuint(_60_m0[1u]);
@@ -89,7 +118,7 @@ void comp_main()
     // neighbour infinitely far, which the fill's depth test (|1 - d / |n|| <= 0.025) never takes
     // for a finite d (an infinite d gives 0 · inf, NaN, which the test passes), so such a pixel
     // is filled from its neighbours inside the tile only.
-    // Every lane writes them, so each lane's own later reads follow its own writes.
+    // Every lane writes them, all the same.
     _67[509u] = 0x7C007C00u;
     _67[510u] = 0x7C007C00u;
     _67[511u] = 0x7C007C00u;
@@ -1402,6 +1431,9 @@ void comp_main()
     uint _5110;
     uint _5111;
     uint _5112;
+    // C3LIGHT: a pixel outside the view is infinitely far (the console leaves the dword as it was).
+    uint traced_depth = 0x7C00u;
+    uint traced_lit = 0u;
     if (_1351 || _1352)
     {
         _5109 = _1357;
@@ -1487,6 +1519,13 @@ void comp_main()
             precise float _1523 = _1495 * _1511;
             bool _1526 = 1u != _1522;
             bool _1528 = (0u == (128u & _1307)) || (5u == (7u & _1437));
+            // C3LIGHT: each ray by the console's own lines (left as they stand, not moved in); a lamp without a size has one.
+            float lamp_lit = 0.0f;
+            float lamp_hit = -1000.0f; // the nearest hit; the console's word for none
+            uint lamp_word = 0u;
+            const uint lamp_rays = ((_1389 & 261632u) == 261632u) ? 1u : LAMP_RAYS;
+            for (uint lamp_ray = 0u; lamp_ray < lamp_rays; ++lamp_ray)
+            {
             uint _1767;
             uint _1768;
             uint _1769;
@@ -1591,8 +1630,9 @@ void comp_main()
                 float _1739 = asfloat(_1702 ? _1696 : asuint(_1636));
                 precise float _1740 = _1739 * ((_1732 == 0.5f) ? 0.0f : sin(_1729));
                 precise float _1741 = _1739 * ((_1732 == 0.25f) ? 0.0f : cos(_1729));
-                precise float _1742 = _1649 * _1740;
-                precise float _1743 = _1649 * _1741;
+                float2 lamp_at = lamp_turned(float2(_1740, _1741), lamp_ray); // C3LIGHT
+                precise float _1742 = _1649 * lamp_at.x;
+                precise float _1743 = _1649 * lamp_at.y;
                 precise float _1744 = _1742 * _1742;
                 precise float _1745 = _1743 * _1743;
                 precise float _1746 = _1745 + _1744;
@@ -1846,9 +1886,14 @@ void comp_main()
                 _6463 = 0u;
                 _6464 = 3296329728u;
             }
-            _5032 = _6462;
-            _5033 = _6463;
-            _5034 = _6464;
+            float lamp_t = asfloat(_6464);
+            lamp_lit += asfloat(_6463);
+            lamp_hit = (lamp_t == -1000.0f) ? lamp_hit : ((lamp_hit == -1000.0f) ? lamp_t : min(lamp_hit, lamp_t));
+            lamp_word = _6462;
+            }
+            _5032 = lamp_word;
+            _5033 = asuint(lamp_lit / float(lamp_rays));
+            _5034 = asuint(lamp_hit);
         }
         uint _5043 = asuint(mad(asfloat((0.5f > asfloat(_5033)) ? 3212836864u : 1065353216u), _611, 0.0f));
         uint _5046 = _5043 & 2147483647u;
@@ -1860,18 +1905,17 @@ void comp_main()
         uint _5069 = (_5059 == 0u) ? 0u : ((_5046 & 8388607u) | 8388608u);
         uint _5070 = _5069 >> _5063;
         uint _5071 = _5063 - 1u;
-        uint _5097 = ((_94 + (_241 << 3u)) << 1u) + 2052u;
-        uint _5099 = _5097 >> 2u;
-        uint _5102 = (_5097 & 3u) << 3u;
-        uint _5107;
-        InterlockedAnd(_67[_5099], ~(65535u << _5102), _5107);
-        uint _5108;
-        InterlockedOr(_67[_5099], (((_5032 & 4294901760u) | (((_5046 > 2139095040u) ? (((_5046 >> 13u) & 1023u) | 32256u) : ((_5046 < 947912704u) ? (_5070 + (((_5069 >> _5071) & 1u) & (uint((_5069 & ((1u << _5071) - 1u)) != 0u) | (_5070 & 1u)))) : ((_5046 == 2139095040u) ? 31744u : ((_5053 >= 31744u) ? 31744u : _5053)))) | ((_5043 >> 16u) & 32768u))) & 65535u) << _5102, _5108);
+        traced_depth = (((_5032 & 4294901760u) | (((_5046 > 2139095040u) ? (((_5046 >> 13u) & 1023u) | 32256u) : ((_5046 < 947912704u) ? (_5070 + (((_5069 >> _5071) & 1u) & (uint((_5069 & ((1u << _5071) - 1u)) != 0u) | (_5070 & 1u)))) : ((_5046 == 2139095040u) ? 31744u : ((_5053 >= 31744u) ? 31744u : _5053)))) | ((_5043 >> 16u) & 32768u))) & 65535u);
+        traced_lit = uint(asfloat(_5033) * float(LAMP_RAYS) + 0.5f); // C3LIGHT
         _5109 = _1382;
         _5110 = _5033;
         _5111 = _5034;
         _5112 = asuint(clamp(_1423, 0.0f, 1.0f));
     }
+    // C3LIGHT: a dword holds two rows of a column, and of those the pattern has one traced: the lane has it to itself. The other
+    // half, which the console sets to 0 ahead of the fill, says how many of the pixel's rays reached the lamp (`lamp_share`).
+    uint _5097 = ((_94 + (_241 << 3u)) << 1u) + 2052u;
+    _67[_5097 >> 2u] = (traced_depth << ((_5097 & 3u) << 3u)) | (traced_lit << (((_5097 & 3u) ^ 2u) << 3u));
     precise float _5114 = _426 - _612;
     precise float _5115 = _420 - _614;
     uint _5120 = min((((_120 + 5696u) >> 5u) << 2u), 2147483584u);
@@ -1910,7 +1954,9 @@ void comp_main()
     uint4 _5271 = asuint(table_cbv(asuint(asfloat(_47.Load<uint>((_5120 >> 2u) * 4 + 0))), 8u));
     uint _5272 = _5271.z;
     float _5274 = asfloat(_5112);
-    precise float _5275 = asfloat(_5110) + _5274;
+    // C3LIGHT: with the distance a shadow fades out; of several rays each fades for itself.
+    float lamp_seen = asfloat(_5110);
+    precise float _5275 = lamp_seen + _5274 * (1.0f - lamp_seen);
     float _5276 = clamp(_5275, 0.0f, 1.0f);
     uint _5277 = asuint(_5276);
     uint _5279 = 1u & _5272;
@@ -1938,7 +1984,8 @@ void comp_main()
         _5309 = _6461;
     }
     float _5310 = WaveActiveSum(_5276);
-    precise float _5311 = _5276 * _5276;
+    // C3LIGHT: the mean square of the single rays, so that the console's bounds for how uneven a tile is hold as they are.
+    precise float _5311 = lamp_seen + (1.0f - lamp_seen) * _5274 * _5274;
     float _5312 = WaveActiveSum(_5311);
     uint4 _5313 = WaveActiveBallot(true);
     if (_189)
@@ -2093,6 +2140,9 @@ void comp_main()
             heap_rwtex2d(min(asuint(asfloat(_47.Load<uint>((min((((_96 + 384u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 999999u))[uint2(_5364, _5365)] = asfloat(_5613).xxxx;
         }
     }
+    // C3LIGHT: all have written; from here on they read each other's. (The language asks for it. On our card none read too early
+    // without it: 0 of 292,301 tiles.)
+    GroupMemoryBarrierWithGroupSync();
     uint _5692 = _67[0u];
     if (!(256u > _5692))
     {
@@ -2157,13 +2207,6 @@ void comp_main()
         uint _5827 = uint((uint64_t(_5803) * uint64_t(_5735)) >> 32ull);
         uint _5828 = 1u + _5801;
         uint _5841 = (_94 + _5820) << 1u;
-        uint _5845 = _5841 + 2052u;
-        uint _5846 = _5845 >> 2u;
-        uint _5849 = (_5845 & 3u) << 3u;
-        uint _5853;
-        InterlockedAnd(_67[_5846], ~(65535u << _5849), _5853);
-        uint _5854;
-        InterlockedOr(_67[_5846], 0u << _5849, _5854);
         uint _5856 = _5841 + 2050u;
         uint _5867 = ((((7u < _5802) ? 7u : _5802) | _5820) << 1u) + 2052u;
         uint _5875 = _5841 + 2036u;
@@ -2205,9 +2248,9 @@ void comp_main()
             float2 _5965 = spvUnpackHalf2x16(0u);
             float _5966 = _5965.x;
             precise float _5968 = 1.0f / _5963;
-            float _5971 = asfloat((_5966 < _5907) ? 1065353216u : 0u);
+            float _5971 = lamp_share(_5867);
             precise float _5972 = _5953 * _5971;
-            float _5987 = mad(_5959, asfloat((_5966 < _5913) ? 1065353216u : 0u), mad(_5962, asfloat((_5966 < _5920) ? 1065353216u : 0u), mad(_5954, asfloat((_5966 < _5903) ? 1065353216u : 0u), ((_5953 == 0.0f) || (_5971 == 0.0f)) ? 0.0f : _5972)));
+            float _5987 = mad(_5959, lamp_share(_5875), mad(_5962, lamp_share(_5888), mad(_5954, lamp_share(_5856), ((_5953 == 0.0f) || (_5971 == 0.0f)) ? 0.0f : _5972)));
             precise float _5988 = _5968 * _5987;
             _5994 = asuint(((_5968 == 0.0f) || (_5987 == 0.0f)) ? 0.0f : _5988);
         }
@@ -2215,7 +2258,7 @@ void comp_main()
         {
             _5994 = _5277;
         }
-        precise float _5996 = asfloat(_5994) + _5274;
+        precise float _5996 = asfloat(_5994) + _5274 * (1.0f - asfloat(_5994));
         float _5997 = clamp(_5996, 0.0f, 1.0f);
         uint _5998 = asuint(_5997);
         if (_5279 == 0u)

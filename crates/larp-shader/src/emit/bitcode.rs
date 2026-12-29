@@ -7,8 +7,16 @@
 
 use std::collections::HashMap;
 
+mod fastfp;
+mod loops;
 pub mod opt;
 mod pairs;
+mod reach;
+mod unmesh;
+pub(crate) mod whole;
+pub(crate) use fastfp::strict_kind;
+#[cfg(test)]
+pub(crate) mod sameness;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Ty(u32);
@@ -197,6 +205,7 @@ struct Func {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Md(u32);
 
+#[derive(Clone)]
 enum MdDef {
     Str(String),
     Value(Ty, V),
@@ -216,6 +225,8 @@ pub(crate) struct Module {
     blocks: Vec<Block>,
     mds: Vec<MdDef>,
     named: Vec<(String, Vec<Md>)>,
+    /// C4SECOND: written with `fast` where that may be ([`fastfp`]); the ids of the outputs that keep their bits.
+    fast: Option<Vec<u32>>,
 }
 
 impl Module {
@@ -990,6 +1001,7 @@ impl Module {
         }
         w.exit();
 
+        let strict = self.fast.as_ref().map(|ids| self.strict_floats(ids));
         w.enter(FUNCTION_BLOCK, 4);
         w.record(1, &[layout.len() as u64]);
         let mut inst_id = base;
@@ -1004,6 +1016,10 @@ impl Module {
                     u64::from(inst_id - a)
                 };
                 match &inst.op {
+                    // (`fast`, as LLVM 3.7 has it: unsafe algebra, neither no numbers nor infinities, no sign of a zero, reciprocals.)
+                    Op::Bin(op, a, b) if strict.as_ref().is_some_and(|s| self.fast_bin(i, s)) => {
+                        w.record(2, &[rel(*a), rel(*b), *op as u64, 0x1f])
+                    }
                     Op::Bin(op, a, b) => w.record(2, &[rel(*a), rel(*b), *op as u64]),
                     Op::Cast(op, v) => w.record(3, &[rel(*v), u64::from(inst.ty.0), *op as u64]),
                     Op::Cmp(p, a, b) => w.record(28, &[rel(*a), rel(*b), u64::from(*p)]),

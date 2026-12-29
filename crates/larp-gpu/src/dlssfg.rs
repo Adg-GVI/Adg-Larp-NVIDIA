@@ -1,7 +1,7 @@
 //! Frame generation between the title's presented frames, by one of three
 //! generators: NVIDIA's DLSS frame generation, through NVIDIA Streamline
 //! ([`crate::streamline`]), AMD's FSR frame generation ([`crate::fsrfg`]) or
-//! Intel's XeSS frame generation ([`crate::xess`], CGBJ C3XEFG: only where it
+//! Intel's XeSS frame generation ([`crate::xess`], C3XEFG: only where it
 //! is named; like Streamline it shows and paces the frames itself, on a swap
 //! chain of its own, which the host makes for it). How many frames are generated to each of
 //! the title's (none, or one, two or three: 2x to 4x) and by which
@@ -14,7 +14,7 @@
 //! dispatch, which gives frame generation its inputs. Where the settings
 //! have the title's own upscaler, which gives none, the layer's (DLSS, else
 //! FSR) answers while frame generation is asked for ([`needs_upscaler`],
-//! CGBJ C3NORT fg).
+//! C3NORT fg).
 //!
 //! The two differ in who shows the frames. With DLSS, Streamline does: the
 //! swap chain is its proxy, a frame's camera and inputs are given to it
@@ -211,9 +211,9 @@ fn most_now(generator: Generator, offered: u32) -> u32 {
 }
 
 /// Debugging: `LARP_FRAME_GENERATOR_TURNS=<seconds>:<n>,<n>,..` takes the
-/// generators of these numbers ([`ask_generator`]'s) in turn, each that long,
-/// from when the frames are first steady: the change between them, and one
-/// against the other, in one run.
+/// generators of these numbers ([`ask_generator`]'s; 0: none, the title's
+/// frames alone) in turn, each that long, from when the frames are first
+/// steady: the change between them, and one against the other, in one run.
 fn turn() -> Option<u32> {
     static TURNS: OnceLock<Option<(u64, Vec<u32>)>> = OnceLock::new();
     static BEGAN: OnceLock<Instant> = OnceLock::new();
@@ -227,8 +227,15 @@ fn turn() -> Option<u32> {
 
 fn turns(text: &str) -> Option<(u64, Vec<u32>)> {
     let (seconds, of) = text.trim().split_once(':')?;
-    let of = of.split(',').map(|n| n.trim().parse().ok().filter(|n| (1..=3).contains(n))).collect::<Option<Vec<u32>>>()?;
+    let of = of.split(',').map(|n| n.trim().parse().ok().filter(|n| (0..=3).contains(n))).collect::<Option<Vec<u32>>>()?;
     Some((seconds.trim().parse().ok().filter(|s| *s > 0)?, of))
+}
+
+/// Debugging: `LARP_ONLY_GENERATED=1` shows of every generator only the frames it generates, none of
+/// the title's while it generates: what is on the screen is then its work alone (C3HDR5).
+pub(crate) fn only_generated() -> bool {
+    static ONLY: OnceLock<bool> = OnceLock::new();
+    *ONLY.get_or_init(|| std::env::var("LARP_ONLY_GENERATED").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// The generator [`ask_generator`] named; unless it named one, DLSS where it
@@ -265,7 +272,7 @@ pub fn offered() -> Result<(Generator, u32), String> {
     })
 }
 
-/// CGBJ C3XEFG: for the settings menu, which offers no more: the generator
+/// C3XEFG: for the settings menu, which offers no more: the generator
 /// `which` names (as [`ask_generator`] takes it) and the most frames it
 /// generates to one of the title's here, the limit [`wanted`] keeps to.
 /// `None` where it is not there or has not said yet.
@@ -307,7 +314,7 @@ pub fn status() -> String {
         Err(why) => return format!("Not there: {why}."),
     };
     // The layer's upscaler, whose dispatch gives the inputs: as the title
-    // was last told, without fixing what it is told first. CGBJ C3NORT fg:
+    // was last told, without fixing what it is told first. C3NORT fg:
     // it comes on with frame generation (`crate::dlss` `upscaler_for`).
     if !crate::dlss::on() {
         return format!(
@@ -333,7 +340,7 @@ pub fn status() -> String {
     if asked > most {
         said.push_str(&format!(" Its most is {}x.", most + 1));
     }
-    // CGBJ C3DLSS5: held off until the frames are steady.
+    // C3DLSS5: held off until the frames are steady.
     if let Some(why) = crate::fgsettle::held_because() {
         said.push_str(&format!(" Held off until the frames are steady (last: {why})."));
     }
@@ -354,7 +361,7 @@ fn asked() -> u32 {
     ASKED.load(Relaxed)
 }
 
-/// CGBJ C3NORT fg (docs/topics/core3-additions.md "Frame generation waits
+/// C3NORT fg (docs/topics/core3-additions.md "Frame generation waits
 /// for steady frames"): frame generation is asked for and its generator can
 /// run. Its inputs come from the layer's answer to the title's upscaler
 /// dispatch ([`dispatched`]), so the layer answers even where the settings
@@ -369,7 +376,7 @@ pub(crate) fn needs_upscaler() -> bool {
 fn wanted() -> (Generator, u32) {
     let generator = chosen();
     match OFFERED[generator.index()].get() {
-        Some(Ok(most)) if can(generator) => (generator, asked().min(most_now(generator, *most))),
+        Some(Ok(most)) if can(generator) && turn() != Some(0) => (generator, asked().min(most_now(generator, *most))),
         _ => (generator, 0),
     }
 }
@@ -414,6 +421,15 @@ static CAMERA_SOURCE: OnceLock<fn() -> Option<Camera>> = OnceLock::new();
 /// upscaler dispatch. Without one no frame is generated.
 pub fn set_camera_source(source: fn() -> Option<Camera>) {
     let _ = CAMERA_SOURCE.set(source);
+}
+
+/// The camera the title last drew a picture for (C3LIGHT: the log says each second where a play's
+/// picture was taken, `larp-hle` `exposure.rs`).
+static SEEN: Mutex<Option<Camera>> = Mutex::new(None);
+
+/// Once each: with no picture since the last call there is none.
+pub fn camera_seen() -> Option<Camera> {
+    held(&SEEN).take()
 }
 
 /// Asks each generator whether it is there, and keeps the answers for
@@ -467,7 +483,7 @@ fn available_dlss() -> Result<u32, String> {
     if CAMERA_SOURCE.get().is_none() {
         return Err(NO_CAMERA_HOOK.to_owned());
     }
-    // CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): the most the
+    // C3ERRORS (docs/topics/core3-additions.md "Errors"): the most the
     // layer generates, until Streamline says its own ([`DLSS_MOST`]) on the
     // present thread ([`streamline_frame`]). Asked here, off that thread,
     // DLSS-G said "slDLSSGGetState must be synchronized with the present
@@ -491,7 +507,7 @@ fn available_fsr() -> Result<u32, String> {
     Ok(FSR_MOST)
 }
 
-/// CGBJ C3XEFG: the most frames XeSS generates to one of the title's (Intel's
+/// C3XEFG: the most frames XeSS generates to one of the title's (Intel's
 /// library says: one on another maker's card), or why it is not there.
 fn available_xess() -> Result<u32, String> {
     let host = crate::host::host().ok_or("no host D3D12 device")?;
@@ -561,19 +577,19 @@ static PENDING_ANY: AtomicBool = AtomicBool::new(false);
 /// The inputs of the dispatch last submitted, until a present takes them.
 static SUBMITTED: Mutex<Option<Inputs>> = Mutex::new(None);
 
-/// CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): the inputs a
+/// C3ERRORS (docs/topics/core3-additions.md "Errors"): the inputs a
 /// present last took, for a present with none while DLSS-G is on
 /// ([`inputs_for_present`]); presents that used them so far (the report).
 static LAST_FED: Mutex<Option<Inputs>> = Mutex::new(None);
 static HELD_OVER: AtomicU64 = AtomicU64::new(0);
 
-/// CGBJ C3ERRORS: the present last told off right after one told on (its
+/// C3ERRORS: the present last told off right after one told on (its
 /// frame number and why), until the next present reads DLSS-G's state; and
 /// those at which DLSS-G still showed frames of its own.
 static OFF_FROM_ON: Mutex<Option<(u64, &'static str)>> = Mutex::new(None);
 static OFF_YET_GENERATED: AtomicU64 = AtomicU64::new(0);
 
-/// CGBJ C3ERRORS: the inputs this present gives DLSS-G, and whether they are
+/// C3ERRORS: the inputs this present gives DLSS-G, and whether they are
 /// the last present's. A present with no upscaler dispatch submitted since
 /// the last (the title shows a record again: no new depth, motion vectors or
 /// camera) while DLSS-G is `on` gets the last inputs again, with a reset:
@@ -709,7 +725,11 @@ pub(crate) fn copy_inputs(list: &HostList, depth: &ID3D12Resource, vectors: &ID3
 /// `title_list`: the frame's depth and motion vectors are copied where the
 /// dispatch stands, and its camera is read.
 pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
-    // CGBJ C3XEFG: also while it is asked for and not on yet: FSR and XeSS come
+    let camera = CAMERA_SOURCE.get().and_then(|read| read());
+    if camera.is_some() {
+        *held(&SEEN) = camera;
+    }
+    // C3XEFG: also while it is asked for and not on yet: FSR and XeSS come
     // on once presents with inputs have been steady (`crate::fgsettle`), and
     // without copies before that no present ever had any.
     if generated_each() == 0 && wanted().1 == 0 {
@@ -736,7 +756,7 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
         depth_inverted: d.depth_inverted,
         vectors_jittered: d.vectors_jittered,
         vectors_at_output: d.vectors_at_output,
-        camera: CAMERA_SOURCE.get().and_then(|read| read()),
+        camera,
     };
     let key = title_list as usize;
     let mut pending = held(&PENDING);
@@ -872,7 +892,7 @@ impl View {
         mul(&mul(&mul(&self.from_clip, &self.to_world), &other.from_world), &other.to_clip)
     }
 
-    /// CGBJ C3RR: [`camera_matrices`] of this camera: its third axis turned round in both.
+    /// C3RR: [`camera_matrices`] of this camera: its third axis turned round in both.
     fn ahead(&self) -> [[[f32; 4]; 4]; 2] {
         let (mut to_view, mut to_clip) = (single(&self.from_world), single(&self.to_clip));
         for row in &mut to_view {
@@ -890,7 +910,7 @@ impl View {
     }
 }
 
-/// CGBJ C3RR: the title's camera now, for the dispatch of these planes, field of view and depth's
+/// C3RR: the title's camera now, for the dispatch of these planes, field of view and depth's
 /// sense: world space to the camera's and the camera's to clip space without jitter (rows, a
 /// vector stands to their left), with the camera looking along its positive third axis. None
 /// without a camera, or where the title's record is not the dispatch's.
@@ -1087,10 +1107,10 @@ impl Presenting {
         let (size, format) = self.window;
         // Copied where it has the window's size, drawn stretched where not.
         let whole = [pictures.made_for.0, pictures.made_for.1] == size;
-        // The layer's panel over the picture, if one shows: its buffer.
-        let mut panel = None;
-        let mut canvas = None; // CGBJ C3FPV
-        // CGBJ C3PICTURE (docs/topics/display.md "Even pacing"): the buffer's last present has
+        // What the layer draws over the picture, if anything shows: its buffers.
+        let mut canvas = None; // C3FPV
+        let mut interface = None; // C3MENU3
+        // C3PICTURE (docs/topics/display.md "Even pacing"): the buffer's last present has
         // gone through the present queue before our list writes it.
         if let Some(pictures) = crate::picpace::host_pictures(&host.device) {
             pictures.before_write(host.graphics_queue());
@@ -1121,23 +1141,23 @@ impl Presenting {
                         crate::planes::record(host, list, &back, size, format, plane, *viewed, true);
                     }
                 }
-                // CGBJ C3FPV: the gauges and their menu, blended over it.
+                // C3FPV: the gauges, blended over it.
                 canvas = crate::overlay::canvas::record(host, list, &back, size, format, || {
                     to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 });
-                if crate::overlay::shown() {
-                    to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
-                    panel = crate::overlay::record(host, list, &back, format, size[0], size[1]);
-                }
+                // C3MENU3: the stats, the panels and the menu.
+                interface = crate::overlay::ui::record(host, list, &back, size, format, || {
+                    to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                });
                 to(&mut state, D3D12_RESOURCE_STATE_PRESENT);
             }
         });
-        if let Some(panel) = panel {
-            // Until that list has run (or at once, if it did not).
-            self.retire(Box::new(panel));
-        }
+        // Until that list has run (or at once, if it did not).
         if let Some(canvas) = canvas {
             self.retire(Box::new(canvas));
+        }
+        if let Some(interface) = interface {
+            self.retire(Box::new(interface));
         }
         if ran {
             self.present(host);
@@ -1148,11 +1168,13 @@ impl Presenting {
         let _zone = larp_tracy::zone!("frame generation: swap chain Present");
         // SAFETY: our swap chain, whose current buffer a list on the graphics queue writes.
         let present = || unsafe { self.swap_chain.Present(0, crate::host::present_flags()) };
-        // CGBJ C3PICTURE: on the present queue behind that list, never held (our own pacing).
+        let called = std::time::Instant::now();
+        // C3PICTURE: on the present queue behind that list, never held (our own pacing).
         crate::host::presented(match crate::picpace::host_pictures(&host.device) {
             Some(pictures) => pictures.present(host.graphics_queue(), false, false, present),
             None => present(),
         });
+        crate::windowwatch::present_took(called.elapsed()); // C3CPU
         PRESENTED.fetch_add(1, Relaxed);
     }
 
@@ -1282,7 +1304,7 @@ fn give_up(generator: Generator, why: std::fmt::Arguments) {
 }
 
 /// Inputs gathered so far are let go: no present takes them. The copies stay
-/// while DLSS 5 takes them (CGBJ C3D5): with the generation off this runs at
+/// while DLSS 5 takes them (C3D5): with the generation off this runs at
 /// every present, and each frame made two textures anew.
 fn forget_inputs() {
     held(&PENDING).clear();
@@ -1369,14 +1391,22 @@ pub(crate) fn present(
     plain: bool,
 ) -> bool {
     let mut target = wanted();
-    // CGBJ C3XEFG: DLSS goes on until XeSS can take the swap chain
+    // C3XEFG: DLSS goes on until XeSS can take the swap chain
     // ([`xess_wanted`]): its pipelines take ten seconds to compile the first
     // time in a loaded game (c3xefg1: 11 s with no frame generated).
     if target.0 == Generator::Xess && target.1 != 0 && !crate::xess::live() && SL_EACH.load(Relaxed) != 0 {
         target = (Generator::Dlss, SL_EACH.load(Relaxed));
     }
-    // CGBJ C3DLSS5: every present counts toward steady frames.
+    // C3DLSS5: every present counts toward steady frames.
     crate::fgsettle::presented(!plain && held(&SUBMITTED).is_some());
+    // C3ERRORS (docs/topics/core3-additions.md "Errors"): every present
+    // DLSS-G sees has the back buffer's extent, on or off, whichever generator
+    // is chosen: it sees them all but those on XeSS's own swap chain (c3hdr5f:
+    // Streamline's warning while XeSS's was not made yet).
+    let presenting = crate::reflex::presenting_frame();
+    if presenting != 0 && !crate::xess::live() {
+        crate::streamline::tag_backbuffer(presenting, window[0], window[1]);
+    }
     // DLSS: Streamline generates, presents and paces.
     if target.0 == Generator::Dlss {
         {
@@ -1392,7 +1422,7 @@ pub(crate) fn present(
     if SL_EACH.load(Relaxed) != 0 {
         streamline_off();
     }
-    // CGBJ C3XEFG: XeSS generates, presents and paces.
+    // C3XEFG: XeSS generates, presents and paces.
     if target.0 == Generator::Xess && target.1 != 0 {
         {
             let mut presenting = held(&PRESENTING);
@@ -1404,17 +1434,17 @@ pub(crate) fn present(
         return false;
     }
     if target.1 == 0 && generated_each() == 0 {
-        // Off, and nothing of ours is left (CGBJ C3XEFG: nor copies made
+        // Off, and nothing of ours is left (C3XEFG: nor copies made
         // while it was asked for and not on yet).
         if held(&COPIES).is_some() {
             forget_inputs();
         }
         return false;
     }
-    // CGBJ C3DLSS5: FSR switches on only once the frames are steady.
+    // C3DLSS5: FSR switches on only once the frames are steady.
     if generated_each() == 0 && !crate::fgsettle::open() {
         crate::fgsettle::HELD.fetch_add(1, Relaxed);
-        crate::fgsettle::say_held("FSR"); // CGBJ C3NORT fg
+        crate::fgsettle::say_held("FSR"); // C3NORT fg
         return false;
     }
     let mut presenting = held(&PRESENTING);
@@ -1621,7 +1651,9 @@ pub(crate) fn present(
     for k in 1..each {
         p.waiting.push_back((now + step * k, Shown::Generated(k as usize)));
     }
-    p.waiting.push_back((now + step * each, Shown::Kept));
+    if !only_generated() {
+        p.waiting.push_back((now + step * each, Shown::Kept));
+    }
     drop(presenting);
     WAITING.notify_one();
     true
@@ -1634,10 +1666,10 @@ pub(crate) fn present(
 static SL_EACH: AtomicU32 = AtomicU32::new(0);
 static SL_EARLIER: Mutex<Option<View>> = Mutex::new(None);
 
-/// CGBJ C3NORT errors71: the last present DLSS-G was told on for.
+/// C3NORT errors71: the last present DLSS-G was told on for.
 static LAST_ON: Mutex<Option<Instant>> = Mutex::new(None);
 
-/// CGBJ C3NORT errors71: the presents of a stretch in which DLSS-G, told on,
+/// C3NORT errors71: the presents of a stretch in which DLSS-G, told on,
 /// showed under two frames a present (the stuck count's), for its WARN.
 /// c3nort70play: 18 such WARNs, each first one of an episode (7 of 8) within
 /// about 3 s (its 90 presents) of Streamline's "FC feedback: 1"; every
@@ -1659,9 +1691,9 @@ struct Stretch {
     /// the stretch's first present: the count, and ms since the last (-1:
     /// none yet).
     at_start: [(u64, f64); 4],
-    /// CGBJ C3NORT fg73: when its first present was.
+    /// C3NORT fg73: when its first present was.
     began: Option<Instant>,
-    /// CGBJ C3NORT errors77: of its presents, those while our window had not the focus as DLSS-G
+    /// C3NORT errors77: of its presents, those while our window had not the focus as DLSS-G
     /// judges it (`crate::windowwatch::focused`), and whether the last one had.
     unfocused: u32,
     focused_now: bool,
@@ -1683,7 +1715,7 @@ impl Stretch {
         }
     }
 
-    /// CGBJ C3NORT errors77 (`docs/topics/core3-additions.md` "Frame generation waits for steady
+    /// C3NORT errors77 (`docs/topics/core3-additions.md` "Frame generation waits for steady
     /// frames"): whether the stretch is DLSS-G's own focus rule: sl.dlss_g's `shouldInterpolate`
     /// shows no generated frame while the window has not the focus ("DLSS-G disabled: window not
     /// focused"). c3nort76play (measured): each of its 19 WARNs had another program's window in
@@ -1698,7 +1730,7 @@ impl Stretch {
 
     const KINDS: [(crate::streamline::PacingKind, &'static str); 4] = [
         (crate::streamline::PacingKind::FlipFeedback, "flip feedback"),
-        // CGBJ C3NORT fg73: the driver's flip feedback good again (independent flip).
+        // C3NORT fg73: the driver's flip feedback good again (independent flip).
         (crate::streamline::PacingKind::FlipGood, "flip good"),
         (crate::streamline::PacingKind::TimerReset, "frame timer reset"),
         (crate::streamline::PacingKind::OutOfOrder, "out of order"),
@@ -1740,7 +1772,7 @@ impl Stretch {
         *self
     }
 
-    /// CGBJ C3NORT errors76: the title's presents a second over the stretch
+    /// C3NORT errors76: the title's presents a second over the stretch
     /// (its presents but the first, over the time since the first): beside
     /// the monitor's refresh (`over_ours`), whether a generated frame between
     /// two of them would come closer than the display can show.
@@ -1774,13 +1806,13 @@ static STRETCH: Mutex<Stretch> = Mutex::new(Stretch::new());
 /// WARN); DLSS-G stays on.
 const SL_STUCK_AFTER: u32 = 90;
 
-/// CGBJ C3NORT errors77: what the told stretch adds while our window has not the focus
+/// C3NORT errors77: what the told stretch adds while our window has not the focus
 /// ([`Stretch::unfocused_rule`]).
 const UNFOCUSED: &str = " (our window has not the focus: DLSS-G's own rule, sl.dlss_g's shouldInterpolate \
                          shows no generated frame then, \"DLSS-G disabled: window not focused\"; it shows two again \
                          once ours is in front)";
 
-/// CGBJ C3NORT fg73: what a present of a one-frame stretch does.
+/// C3NORT fg73: what a present of a one-frame stretch does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stuck {
     /// Counted.
@@ -1789,7 +1821,7 @@ enum Stuck {
     Tell,
 }
 
-/// CGBJ C3NORT errors76 (`docs/topics/core3-additions.md` "Frame generation
+/// C3NORT errors76 (`docs/topics/core3-additions.md` "Frame generation
 /// waits for steady frames"): the `stuck`-th present of a one-frame stretch.
 /// Until errors76 (Darner's, fg73) a stretch of [`SL_STUCK_AFTER`] in
 /// independent flip switched DLSS-G off, to be switched on again once the
@@ -1812,7 +1844,7 @@ fn stuck_step(stuck: u32) -> Stuck {
     if stuck == SL_STUCK_AFTER { Stuck::Tell } else { Stuck::Count }
 }
 
-/// CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): the last presents
+/// C3ERRORS (docs/topics/core3-additions.md "Errors"): the last presents
 /// Streamline saw, oldest first: the frame number each carried (its Reflex
 /// markers, constants and tags), what we told DLSS-G for it, and when.
 static RECENT: Mutex<VecDeque<(u64, &'static str, Instant)>> = Mutex::new(VecDeque::new());
@@ -1825,7 +1857,7 @@ fn note_present(frame: u64, what: &'static str) {
     recent.push_back((frame, what, Instant::now()));
 }
 
-/// CGBJ C3ERRORS: [`RECENT`] and the Reflex numbers, for Streamline's
+/// C3ERRORS: [`RECENT`] and the Reflex numbers, for Streamline's
 /// "Out of order frame" (`crate::streamline`): DLSS-G skips a present whose
 /// frame's fence values (frame x 6 + 1..6) have passed, a frame number it
 /// has presented already.
@@ -1848,7 +1880,7 @@ fn streamline_off() {
     RUNNING.store(0, Relaxed);
     forget_inputs();
     *held(&SL_EARLIER) = None;
-    crate::fgsettle::off(); // CGBJ C3DLSS5
+    crate::fgsettle::off(); // C3DLSS5
     tracing::info!("DLSS frame generation: off; the title's frames are presented as they are");
 }
 
@@ -1937,12 +1969,6 @@ fn streamline_frame(
     count: u32,
 ) -> bool {
     let _zone = larp_tracy::zone!("frame generation: Streamline's inputs");
-    // CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): every present
-    // DLSS-G sees has the back buffer's extent, on or off.
-    let presenting = crate::reflex::presenting_frame();
-    if presenting != 0 {
-        crate::streamline::tag_backbuffer(presenting, window[0], window[1]);
-    }
     if count != SL_EACH.load(Relaxed) {
         if count == 0 {
             streamline_off();
@@ -1951,7 +1977,7 @@ fn streamline_frame(
         SL_EACH.store(count, Relaxed);
         GENERATED_EACH.store(count, Relaxed);
         RUNNING.store(Generator::Dlss.index() as u32 + 1, Relaxed);
-        // CGBJ C3DLSS5: "on" is said where Streamline is first told so
+        // C3DLSS5: "on" is said where Streamline is first told so
         // (`crate::fgsettle::on`), once the frames are steady.
         crate::fgsettle::off();
         tracing::info!(
@@ -1965,17 +1991,17 @@ fn streamline_frame(
         return false;
     }
     TITLE_FRAMES.fetch_add(1, Relaxed);
-    // CGBJ C3NORT fg: why it is held, every 10 s while it is (before "off: no
+    // C3NORT fg: why it is held, every 10 s while it is (before "off: no
     // inputs", which c3nort65play met at every present).
     if !crate::fgsettle::open() {
         crate::fgsettle::say_held("DLSS");
     }
-    // CGBJ C3ERRORS: a present with no inputs of its own while DLSS-G is on
+    // C3ERRORS: a present with no inputs of its own while DLSS-G is on
     // carries the last ones, reset ([`inputs_for_present`]).
     let (inputs, held_over) = inputs_for_present(held(&SUBMITTED).take(), crate::streamline::dlssg_on());
     let frame = crate::reflex::presenting_frame();
     let mut earlier = held(&SL_EARLIER);
-    // CGBJ C3ERRORS: a present told off after one told on: did DLSS-G show
+    // C3ERRORS: a present told off after one told on: did DLSS-G show
     // frames of its own at it (its state, as of the last present)?
     let told_off = held(&OFF_FROM_ON).take();
     if let Some((told, why)) = told_off
@@ -2016,7 +2042,7 @@ fn streamline_frame(
         }
         return off(&mut earlier, &FAILED[Generator::Dlss.index()], "off: no Reflex frame");
     }
-    // CGBJ C3DLSS5: held off until the frames are steady.
+    // C3DLSS5: held off until the frames are steady.
     if !crate::fgsettle::open() {
         return off(&mut earlier, &crate::fgsettle::HELD, "off: held until steady");
     }
@@ -2098,7 +2124,7 @@ fn streamline_frame(
     if !ran || !tagged {
         return off(&mut earlier, &FAILED[Generator::Dlss.index()], "off: inputs not tagged");
     }
-    // CGBJ C3ERRORS: Streamline's most, asked on this thread (the present's,
+    // C3ERRORS: Streamline's most, asked on this thread (the present's,
     // after presents of its own) before DLSS-G is first on: the menu offered
     // the layer's most until now ([`available_dlss`]).
     if DLSS_MOST.load(Relaxed) == 0
@@ -2111,7 +2137,7 @@ fn streamline_frame(
         most => count.min(most.max(1)),
     };
     crate::streamline::dlssg(true, count);
-    crate::fgsettle::on("DLSS", count); // CGBJ C3DLSS5
+    crate::fgsettle::on("DLSS", count); // C3DLSS5
     HELD_OVER.fetch_add(u64::from(held_over), Relaxed);
     note_present(
         frame,
@@ -2127,12 +2153,12 @@ fn streamline_frame(
     // How DLSS-G stands (as of the last present), each frame: a change of
     // status is said at once, the rest every ten seconds or so. On, asked
     // for 2 or more, yet showing one frame a present for SL_STUCK_AFTER
-    // presents in a row: the stretch is told and DLSS-G stays on (CGBJ C3NORT
+    // presents in a row: the stretch is told and DLSS-G stays on (C3NORT
     // errors76, [`stuck_step`]; Darner's switch-off and on again helped in
     // none of c3nort74play's 12 tries).
     if let Some((status, presented, most)) = crate::streamline::dlssg_state() {
-        // The panel's shown rate (F9) counts the frames Streamline added to the last present.
-        crate::overlay::perf::presented_more(u64::from(presented.saturating_sub(1)));
+        // The stats' shown rate (F3) counts the frames Streamline added to the last present.
+        crate::overlay::stats::presented_more(u64::from(presented.saturating_sub(1)));
         // What the menu offers and a count asked for is held to.
         DLSS_MOST.store(most, Relaxed);
         static STATUS: AtomicU32 = AtomicU32::new(0);
@@ -2144,18 +2170,18 @@ fn streamline_frame(
             );
         }
         static STUCK: AtomicU32 = AtomicU32::new(0);
-        // CGBJ C3NORT fg73: of the stretch's presents, the last ones in a row with the driver's
+        // C3NORT fg73: of the stretch's presents, the last ones in a row with the driver's
         // flip feedback good; errors76: the stretch told.
         static IN_IFLIP: AtomicU32 = AtomicU32::new(0);
         static TOLD: AtomicBool = AtomicBool::new(false);
-        // CGBJ C3NORT errors71: the gap since the last present told on.
+        // C3NORT errors71: the gap since the last present told on.
         let gap = {
             let mut last = held(&LAST_ON);
             let now = Instant::now();
             last.replace(now).map(|t| now.duration_since(t))
         };
         if presented >= 2 {
-            // CGBJ C3NORT fg73: a stretch told ends: how long it was, and whether the presents are in
+            // C3NORT fg73: a stretch told ends: how long it was, and whether the presents are in
             // independent flip now.
             STUCK.store(0, Relaxed);
             if TOLD.swap(false, Relaxed) {
@@ -2192,7 +2218,7 @@ fn streamline_frame(
                 None => IN_IFLIP.fetch_add(1, Relaxed) + 1,
             };
             if stuck_step(stuck) == Stuck::Tell && !TOLD.swap(true, Relaxed) {
-                // CGBJ C3NORT errors76: told once, DLSS-G kept on ([`stuck_step`]); its end is told
+                // C3NORT errors76: told once, DLSS-G kept on ([`stuck_step`]); its end is told
                 // too. What the stretch's presents were (errors71), Streamline's pacing warnings before
                 // and in it, the windows over ours and the monitor's refresh beside the title's rate.
                 // errors77: while our window has not the focus it is DLSS-G's own rule (an INFO).
@@ -2241,7 +2267,7 @@ fn streamline_frame(
     false
 }
 
-/// CGBJ C3XEFG (docs/topics/xess-frame-generation.md): our
+/// C3XEFG (docs/topics/xess-frame-generation.md): our
 /// lists and HUD-less picture for XeSS-FG's tags, as [`SL_SIDE`]; the next
 /// frame starts its history anew; what was told for the last present; and the
 /// failures in a row.
@@ -2249,13 +2275,13 @@ static XE_SIDE: Mutex<Option<Presenting>> = Mutex::new(None);
 static XE_ANEW: AtomicBool = AtomicBool::new(true);
 static XE_TOLD: AtomicU32 = AtomicU32::new(XE_NONE);
 static XE_FAILURES: AtomicU32 = AtomicU32::new(0);
-/// CGBJ C3XELL: its presents of no game tick since the last line (among those
+/// C3XELL: its presents of no game tick since the last line (among those
 /// it was off for).
 static XE_NO_TICK: AtomicU64 = AtomicU64::new(0);
-/// CGBJ C3OPEN: its presents held until the frames are steady since the last
+/// C3OPEN: its presents held until the frames are steady since the last
 /// line (among those it was off for).
 static XE_HELD: AtomicU64 = AtomicU64::new(0);
-/// CGBJ C3OPEN: the flags of its swap chain for the inputs to come
+/// C3OPEN: the flags of its swap chain for the inputs to come
 /// ([`inputs_named`]).
 static XE_NAMED: AtomicU32 = AtomicU32::new(XE_UNNAMED);
 /// [`XE_NAMED`] before the title's first FidelityFX context: no flags of
@@ -2319,7 +2345,7 @@ static XE_SPAN: Mutex<(XeSpan, Option<Instant>)> = Mutex::new((
     None,
 ));
 
-/// CGBJ C3OPEN (docs/topics/xess-frame-generation.md "Switching on"): the title
+/// C3OPEN (docs/topics/xess-frame-generation.md "Switching on"): the title
 /// made a FidelityFX context, whose frames have such inputs. XeSS-FG's swap
 /// chain is made with these flags before any frame has had inputs, behind the
 /// loading picture. Told at every context: the title makes one anew at each
@@ -2355,7 +2381,7 @@ pub(crate) fn xess_wanted(host: &Host, format: DXGI_FORMAT) -> Option<u32> {
 /// before the title has made one, nor until its pipelines are compiled for them,
 /// which goes on beside the frames.
 ///
-/// CGBJ C3OPEN: not held until the frames are steady, which only the generating
+/// C3OPEN: not held until the frames are steady, which only the generating
 /// waits for ([`xess_frame`]): made then, the change of swap chain held the
 /// picture 2 to 3.5 s into the shown world at every start (c3xell2, c3xell3,
 /// c3playcheck2, c3front4: long frames of 752, 773, 674 and 742 ms).
@@ -2425,8 +2451,8 @@ fn xess_last_present() {
     let more = u64::from(status.presented.saturating_sub(1));
     PRESENTED.fetch_add(u64::from(status.presented), Relaxed);
     GENERATED[Generator::Xess.index()].fetch_add(more, Relaxed);
-    // The panel's shown rate (F9).
-    crate::overlay::perf::presented_more(more);
+    // The stats' shown rate (F3).
+    crate::overlay::stats::presented_more(more);
     if told == XE_ON && status.presented < 2 {
         static SAID: Mutex<Vec<i32>> = Mutex::new(Vec::new());
         let mut said = held(&SAID);
@@ -2520,7 +2546,7 @@ fn xess_frame(
         xess_given((crate::reflex::presenting_frame(), "off", false, [0; 2], [0; 2], false, None));
     };
     // Every present of a game tick carries its number, generated to or not;
-    // one of none has none, and it is off for it (CGBJ C3XELL:
+    // one of none has none, and it is off for it (C3XELL:
     // `crate::xess::id`).
     let frame = crate::reflex::presenting_frame();
     let id = crate::xess::id(frame);
@@ -2530,7 +2556,7 @@ fn xess_frame(
     {
         return xess_frame_failed(&why, off);
     }
-    // CGBJ C3OPEN: the generating alone waits for steady frames, no longer the
+    // C3OPEN: the generating alone waits for steady frames, no longer the
     // swap chain ([`xess_flags`]): switched on during the load, core 2 lost the
     // device (`crate::fgsettle`).
     if !crate::fgsettle::open() {
@@ -2634,7 +2660,7 @@ pub(crate) fn before_resize() {
             p.wait();
         }
     }
-    // CGBJ C3XEFG: its copies' lists have run; it starts anew at the new size.
+    // C3XEFG: its copies' lists have run; it starts anew at the new size.
     if let Some(p) = held(&XE_SIDE).as_ref() {
         p.wait();
         XE_ANEW.store(true, Relaxed);
@@ -2724,7 +2750,7 @@ pub(crate) fn report(frames: f64) {
 mod tests {
     #[test]
     fn the_camera_for_ray_reconstruction_looks_along_its_third_axis() {
-        // CGBJ C3RR. It looks along the world's x, z up: right is -y.
+        // C3RR. It looks along the world's x, z up: right is -y.
         use super::{Camera, View};
         let camera = Camera {
             matrix: [[0.0, -1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [10.0, 20.0, 30.0, 1.0]],
@@ -2751,12 +2777,13 @@ mod tests {
     fn turns_are_read_whole_or_not_at_all() {
         use super::turns;
         assert_eq!(turns("20:1,3"), Some((20, vec![1, 3])));
+        assert_eq!(turns("15:1,0,2"), Some((15, vec![1, 0, 2])));
         for bad in ["", "20", "0:1,3", "20:", "20:1,4", "x:1"] {
             assert_eq!(turns(bad), None, "{bad}");
         }
     }
 
-    /// CGBJ C3D5: with the generation off every present lets the inputs go:
+    /// C3D5: with the generation off every present lets the inputs go:
     /// the copies DLSS 5 takes are the same pair the next frame, and gone
     /// once it is off.
     #[test]
@@ -2788,7 +2815,7 @@ mod tests {
         assert!(held(&COPIES).is_none(), "kept though nothing takes them");
     }
 
-    /// CGBJ C3XEFG: XeSS's presents by kind add up, and only one told on that
+    /// C3XEFG: XeSS's presents by kind add up, and only one told on that
     /// showed a second frame counts as generated to.
     #[test]
     fn xess_presents_add_up_by_kind() {
@@ -2801,7 +2828,7 @@ mod tests {
         assert_eq!(s.off + s.reset + s.generated + s.missed, s.presents);
     }
 
-    /// CGBJ C3ERRORS: the line a DLSS-G skip gets names the last 16
+    /// C3ERRORS: the line a DLSS-G skip gets names the last 16
     /// presents, oldest first, with what DLSS-G was told for each.
     #[test]
     fn a_skip_names_the_last_presents() {
@@ -2815,7 +2842,7 @@ mod tests {
         assert!(line.contains("Reflex: last number given"), "{line}");
     }
 
-    /// CGBJ C3NORT errors71: a one-frame stretch's presents add up by kind,
+    /// C3NORT errors71: a one-frame stretch's presents add up by kind,
     /// its first present takes the gap before it and starts anew, and the
     /// words name each pacing kind.
     #[test]
@@ -2843,7 +2870,7 @@ mod tests {
         assert_eq!((again.one, again.zero, again.gap_before_ms), (1, 0, 0.0));
     }
 
-    /// CGBJ C3NORT errors77: a stretch whose presents all came while our window had not the focus is
+    /// C3NORT errors77: a stretch whose presents all came while our window had not the focus is
     /// DLSS-G's own focus rule (told at INFO); one begun with ours in front (errors77-check), in front
     /// again, or always in front, is not. Its unfocused presents never exceed its presents.
     #[test]
@@ -2880,7 +2907,7 @@ mod tests {
         assert!(super::UNFOCUSED.contains("window not focused"));
     }
 
-    /// CGBJ C3NORT errors76: a one-frame stretch is told once, at the
+    /// C3NORT errors76: a one-frame stretch is told once, at the
     /// [`super::SL_STUCK_AFTER`]-th present, in independent flip or out of it,
     /// however long it lasts, and DLSS-G is never switched off for it
     /// (c3nort74play: 12 of 19 off/on tries showed one frame again).
@@ -2902,7 +2929,7 @@ mod tests {
         assert_eq!(super::Stretch::new().rate(began), 0.0);
     }
 
-    /// CGBJ C3ERRORS (card): a present with no inputs of its own while DLSS-G
+    /// C3ERRORS (card): a present with no inputs of its own while DLSS-G
     /// is on carries the last present's, reset, on the same copies; while off
     /// it carries none (c3bench8's "4155 off: no inputs" before the skips).
     #[test]

@@ -358,7 +358,7 @@ pub fn ensure() -> Outcome {
     }
 }
 
-/// CGBJ C3DROPIT: a test that makes the host device and leaves the user's driver settings alone.
+/// C3DROPIT: a test that makes the host device and leaves the user's driver settings alone.
 #[cfg(test)]
 pub(crate) static LEAVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

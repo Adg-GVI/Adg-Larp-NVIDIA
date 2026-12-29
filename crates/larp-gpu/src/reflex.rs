@@ -151,7 +151,7 @@ pub fn set(mode: Mode) {
 /// For the settings menu: how the mode stands now.
 pub fn status() -> String {
     if crate::xess::live() {
-        return "Intel's XeLL does its work while XeSS generates frames.".to_owned(); // CGBJ C3XEFG
+        return "Intel's XeLL does its work while XeSS generates frames.".to_owned(); // C3XEFG
     }
     let wanted = WANTED.load(Relaxed);
     if GIVEN.load(Relaxed) != wanted {
@@ -171,7 +171,7 @@ pub fn status() -> String {
 enum Backend {
     Nvapi(&'static Api),
     Streamline,
-    /// CGBJ C3XEFG: Intel's XeLL, while XeSS frame generation has the swap
+    /// C3XEFG: Intel's XeLL, while XeSS frame generation has the swap
     /// chain (`crate::xess`: it runs with no other latency system).
     Xell,
 }
@@ -208,7 +208,7 @@ pub(crate) fn presenting_frame() -> u64 {
 fn give(wanted: u8) {
     static GIVING: Mutex<()> = Mutex::new(());
     let _one = GIVING.lock().unwrap_or_else(PoisonError::into_inner);
-    // CGBJ C3XEFG: a thread that asked right before XeLL took over.
+    // C3XEFG: a thread that asked right before XeLL took over.
     if GIVEN.load(Relaxed) == wanted || (crate::xess::live() && wanted != Mode::Off as u8) {
         return;
     }
@@ -273,7 +273,7 @@ fn give(wanted: u8) {
     GIVEN.store(wanted, Relaxed);
 }
 
-/// CGBJ C3XEFG: XeSS frame generation has the swap chain now
+/// C3XEFG: XeSS frame generation has the swap chain now
 /// (`crate::xess::live`): Reflex goes off, whatever is asked for.
 pub(crate) fn hand_over() {
     if GIVEN.load(Relaxed) != NONE {
@@ -281,7 +281,7 @@ pub(crate) fn hand_over() {
     }
 }
 
-/// CGBJ C3XEFG: XeSS frame generation let the swap chain go: the mode asked
+/// C3XEFG: XeSS frame generation let the swap chain go: the mode asked
 /// for is given to the driver again at the title's next frame.
 ///
 /// The swap chain changes inside a present, whose start was marked with XeLL:
@@ -428,7 +428,7 @@ fn mark(api: Backend, frame: u64, kind: Kind) {
 /// The title's update thread is about to run a game tick: the driver's
 /// sleep, then the simulation of a new frame begins.
 pub fn tick_begin() {
-    crate::sixty::tick_begin(); // CGBJ C3SIXTY
+    crate::sixty::tick_begin(); // C3SIXTY
     let Some(api) = api() else { return };
     // Numbered first: Streamline's sleep is for the frame about to begin.
     let frame = number();
@@ -445,7 +445,7 @@ pub fn tick_begin() {
             REFUSED.fetch_add(1, Relaxed);
         }
         let slept = before.elapsed().as_micros() as u64;
-        crate::sixty::reflex_slept(slept); // CGBJ C3SIXTY
+        crate::sixty::reflex_slept(slept); // C3SIXTY
         SLEEPS.fetch_add(1, Relaxed);
         SLEPT_US.fetch_add(slept, Relaxed);
         LONGEST_US.fetch_max(slept, Relaxed);
@@ -456,7 +456,7 @@ pub fn tick_begin() {
 
 /// The game tick [`tick_begin`] opened has returned.
 pub fn tick_end() {
-    crate::sixty::tick_end(); // CGBJ C3SIXTY
+    crate::sixty::tick_end(); // C3SIXTY
     let frame = TICK.swap(0, Relaxed);
     if frame != 0
         && let Some(api) = api()
@@ -518,7 +518,7 @@ pub(crate) fn present_begin() -> u64 {
     if ticked { &OF_A_TICK } else { &OF_THEIR_OWN }.fetch_add(1, Relaxed);
     mark(api, submitted, Kind::SubmitEnd);
     let frame = match api {
-        // CGBJ C3XELL: its numbers are its own (`crate::xess::id`), in the
+        // C3XELL: its numbers are its own (`crate::xess::id`), in the
         // ticks' order: one put in this frame's place would have none there.
         Backend::Xell => {
             PRESENTED.fetch_max(submitted, Relaxed);
@@ -531,13 +531,13 @@ pub(crate) fn present_begin() -> u64 {
     frame
 }
 
-/// CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): the last
+/// C3ERRORS (docs/topics/core3-additions.md "Errors"): the last
 /// present's frame number, and presents that came with a number not above
 /// it.
 static PRESENTED: AtomicU64 = AtomicU64::new(0);
 static RENUMBERED: AtomicU64 = AtomicU64::new(0);
 
-/// CGBJ C3ERRORS: the Reflex numbers as they stand, for a DLSS-G skip's line
+/// C3ERRORS: the Reflex numbers as they stand, for a DLSS-G skip's line
 /// (`crate::dlssfg::recent_presents`).
 pub(crate) fn numbers() -> String {
     format!(
@@ -578,7 +578,7 @@ fn after_the_last(frame: u64) -> u64 {
 /// run.
 const IN_FLIGHT: u64 = POSTED as u64 + 2;
 
-/// CGBJ C3NORT fg (docs/topics/core3-additions.md "Errors (C3ERRORS)"):
+/// C3NORT fg (docs/topics/core3-additions.md "Errors (C3ERRORS)"):
 /// `frame`, or where it is not above the last present's (`presented`) the
 /// number after that one, with the counter put past the frames in flight
 /// ([`IN_FLIGHT`]), so that every tick begun from then on is numbered above
@@ -609,7 +609,7 @@ pub(crate) fn present_end(frame: u64) {
 
 /// The log's line of what was counted since the last, while the mode is on.
 pub(crate) fn line() {
-    let xell = crate::xess::live(); // CGBJ C3XEFG
+    let xell = crate::xess::live(); // C3XEFG
     if !ACTIVE.load(Relaxed) && !xell {
         return;
     }
@@ -633,9 +633,147 @@ pub(crate) fn line() {
 #[cfg(test)]
 pub(crate) static NUMBERING: Mutex<()> = Mutex::new(());
 
+/// C3MENU3: for the F3 stats: which latency mode is in force and whether it is on ("Reflex on"); `None` where the
+/// card has none.
+pub(crate) fn in_force() -> Option<(&'static str, bool)> {
+    if crate::xess::live() {
+        return Some(("XeLL on", true));
+    }
+    interface().ok()?;
+    Some(match (ACTIVE.load(Relaxed), WANTED.load(Relaxed)) {
+        (true, w) if w == Mode::Boost as u8 => ("Reflex + boost", true),
+        (true, w) if w == Mode::On as u8 => ("Reflex on", true),
+        _ => ("Reflex off", false),
+    })
+}
+
+/// `NvAPI_D3D_GetLatency`.
+const GET_LATENCY: u32 = 0x1A58_7F9C;
+
+/// A frame of `NV_LATENCY_RESULT_PARAMS_V1`: when each of its stages began and ended, microseconds.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct FrameReport {
+    frame: u64,
+    input_sample: u64,
+    simulation: [u64; 2],
+    submit: [u64; 2],
+    present: [u64; 2],
+    driver: [u64; 2],
+    queue: [u64; 2],
+    card: [u64; 2],
+    card_active_us: u32,
+    card_frame_us: u32,
+    camera_constructed: u64,
+    cross_adapter_copy_us: u32,
+    generated_us: u32,
+    reserved: [u8; 104],
+}
+
+/// `NV_LATENCY_RESULT_PARAMS_V1`: the last 64 frames, the newest last; zeroes where the driver has no whole 64.
+#[repr(C)]
+struct LatencyResult {
+    version: u32,
+    frames: [FrameReport; 64],
+    reserved: [u8; 32],
+}
+
+const _: () = assert!(size_of::<FrameReport>() == 240 && size_of::<LatencyResult>() == 15_400);
+
+/// The stages of [`latency`], as the F3 stats name them.
+pub(crate) const STAGES: [&str; 6] = ["Sim", "Submit", "Present", "Driver", "Queue", "GPU"];
+
+/// C3MENU3: from the start of a frame's simulation to the card's end of it, as the driver measured the last frames
+/// by the markers given it: the milliseconds each of [`STAGES`] adds, on average. The stages overlap (the driver works
+/// while the title still submits), so each is counted from the latest end before it: they add up to the whole. `None`
+/// on another maker's card, while XeLL has the frames, and while the driver has no whole report.
+pub(crate) fn latency() -> Option<[f64; 6]> {
+    if crate::xess::live() {
+        return None;
+    }
+    let (status, result) = report(crate::host::host()?.device.as_raw())?;
+    if status == 0 { mean_stages(&result.frames) } else { None }
+}
+
+/// The driver's report for `device`, and its status (0: it is one).
+fn report(device: *mut c_void) -> Option<(i32, Box<LatencyResult>)> {
+    type Get = unsafe extern "C" fn(*mut c_void, *mut LatencyResult) -> i32;
+    static GET: OnceLock<Option<Get>> = OnceLock::new();
+    let get = (*GET.get_or_init(|| {
+        let query = interface().ok()?;
+        // SAFETY: NVAPI's export ([`Query`]); the function of that number has that signature.
+        unsafe { std::mem::transmute::<*mut c_void, Option<Get>>(query(GET_LATENCY)) }
+    }))?;
+    // SAFETY: plain numbers.
+    let mut result: Box<LatencyResult> = unsafe { Box::new(std::mem::zeroed()) };
+    result.version = version::<LatencyResult>();
+    // SAFETY: a live device of the caller's and a structure of the version it names.
+    let status = unsafe { get(device, &mut *result) };
+    Some((status, result))
+}
+
+/// The mean of the stages over the newest quarter of the reports that are whole.
+fn mean_stages(frames: &[FrameReport]) -> Option<[f64; 6]> {
+    let mut sum = [0.0; 6];
+    let mut n = 0u32;
+    for f in frames.iter().rev().take(16) {
+        let begun = f.simulation[0];
+        let ends = [f.simulation[1], f.submit[1], f.present[1], f.driver[1], f.queue[1], f.card[1]];
+        // (A report a second long is of a loading screen or a stopped window.)
+        if f.frame == 0 || begun == 0 || f.card[1] <= begun || f.card[1] - begun > 1_000_000 {
+            continue;
+        }
+        let mut at = begun;
+        for (sum, end) in sum.iter_mut().zip(ends) {
+            let to = end.clamp(at, f.card[1]);
+            *sum += (to - at) as f64 / 1e3;
+            at = to;
+        }
+        n += 1;
+    }
+    (n > 0).then(|| sum.map(|s| s / f64::from(n)))
+}
+
 #[cfg(test)]
 mod tests {
-    /// CGBJ C3ERRORS: a present's number never goes back: a lower or equal
+    /// C3MENU3: the driver takes the latency report's structure for one of its own; for a device that was given no
+    /// markers it has no frame to tell of.
+    #[test]
+    fn the_driver_knows_the_latency_report() {
+        use windows::core::Interface;
+        /// `NVAPI_INCOMPATIBLE_STRUCT_VERSION`.
+        const WRONG: i32 = -9;
+        let card = crate::ported::testcard::Card::new();
+        let Some((status, report)) = super::report(card.device.as_raw()) else { return };
+        println!("status {status}");
+        assert_ne!(status, WRONG);
+        assert_eq!(super::mean_stages(&report.frames), None);
+    }
+
+    /// C3MENU3: the stages add up to the frame's whole latency, though they overlap; a report without a frame is
+    /// left out.
+    #[test]
+    fn the_latencys_stages_make_up_the_whole() {
+        // SAFETY: plain numbers.
+        let empty: super::FrameReport = unsafe { std::mem::zeroed() };
+        assert_eq!(super::mean_stages(&[empty; 64]), None);
+        let mut f = empty;
+        f.frame = 7;
+        f.simulation = [1_000_000, 1_014_000];
+        f.submit = [1_010_000, 1_035_000];
+        f.present = [1_035_000, 1_035_400];
+        f.driver = [1_012_000, 1_034_000]; // done before the present: adds nothing
+        f.queue = [1_030_000, 1_080_000];
+        f.card = [1_080_000, 1_105_000];
+        let mut all = [empty; 64];
+        all[62] = f;
+        all[63] = f;
+        let stages = super::mean_stages(&all).unwrap();
+        assert_eq!(stages, [14.0, 21.0, 0.4, 0.0, 44.6, 25.0]);
+        assert!((stages.iter().sum::<f64>() - 105.0).abs() < 1e-9);
+    }
+
+    /// C3ERRORS: a present's number never goes back: a lower or equal
     /// one is given a new number above the last (DLSS-G skips the present
     /// otherwise: "Out of order frame").
     #[test]
@@ -652,7 +790,7 @@ mod tests {
         assert_eq!(super::after_the_last(next), next);
     }
 
-    /// CGBJ C3NORT fg: after one present out of order, renumbering ends once
+    /// C3NORT fg: after one present out of order, renumbering ends once
     /// the frames in flight are presented (to d79bd5e every present after it
     /// was renumbered: 349 of the next 350 in this loop).
     #[test]

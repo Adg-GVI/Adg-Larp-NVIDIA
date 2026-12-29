@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT: the cut `order` in the title: its recording threads take
+//! C3DROPIT: the cut `order` in the title: its recording threads take
 //! the heaviest items that wait on nothing first. From DropItLikeItsHot's
 //! `LARP_SUBRENDER_LPT` (github.com/RicerBoy/DropItLikeItsHot,
 //! `apps/larp/src/subrender/lpt.rs`), after LarpCeption
@@ -22,7 +22,7 @@
 //! calls are replaced only when the run asks for the cut in some pass; with
 //! it off then, each does what the title's did.
 //!
-//! CGBJ C3READY, the cut `ready`: each recording thread takes the ring's lock
+//! C3READY, the cut `ready`: each recording thread takes the ring's lock
 //! for its next item at title+0x43c42ac (`FUN_1443c4140`), and reads the
 //! place last read, the ring and the count again after it. There, under that
 //! lock, the item it should take is moved to the front of what is left of the
@@ -30,7 +30,7 @@
 //! ends a thread's batch. From LarpCeption's `lpt_worker_lock_and_pick`
 //! (GPL-3.0-or-later). A thread comes back here only once its item is done.
 //!
-//! CGBJ C3FREEZE: with either cut, the last thread free takes the earliest
+//! C3FREEZE: with either cut, the last thread free takes the earliest
 //! item there ([`larp_hle::itemorder::earliest_first`]): the items share
 //! command memory that only the earliest one's submission gives back.
 

@@ -1,5 +1,5 @@
 //! The benchmark's host side (docs/topics/benchmark.md): the built-in benchmark flies the same path
-//! through chosen spots every run (`VICTORY_BENCH=<plan>`, `mods/benchmark/src/bench.rs`) and
+//! through chosen spots every run (`VICTORY_BENCH=<plan>`, `Addons/benchmark/src/bench.rs`) and
 //! writes marks to its log; this module reads them as they are written (the title's debug output),
 //! times every present between them, and logs one `bench: result` line a segment and a summary at
 //! the end. It also tells the input layer to keep the user's input away from the game while a
@@ -46,7 +46,7 @@ const TARGET: &str = "bench";
 /// Whether `VICTORY_BENCH` asked for a benchmark: 0 not looked yet, 1 no, 2 yes.
 static ASKED: AtomicU8 = AtomicU8::new(0);
 static ENDED: AtomicBool = AtomicBool::new(false);
-/// CGBJ (the user, 2026-12-06: "the user should be able to manually benchmark as many times in a row
+/// Ours (the user, 2026-12-06: "the user should be able to manually benchmark as many times in a row
 /// as he wants"): the runs asked for in this session by [`request`]; 0 for one asked at launch. The
 /// flight reads it (`VICTORY_BENCH_RUN`) to tell a new request from the run it has finished.
 static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -56,8 +56,8 @@ static WATCHING: AtomicBool = AtomicBool::new(false);
 /// How the process ends after the benchmark (`VICTORY_BENCH_EXIT=1`): the HLE's clean end.
 static QUIT: OnceLock<fn(&'static str)> = OnceLock::new();
 
-/// Whether a benchmark is asked for: `VICTORY_BENCH` is set (at launch, or by the start screen's
-/// START BENCHMARK), and it has not ended.
+/// Whether a benchmark is asked for: `VICTORY_BENCH` is set (at launch, or by its
+/// page in F10), and it has not ended.
 pub fn active() -> bool {
     asked() && !ended()
 }
@@ -102,7 +102,7 @@ pub fn in_play() -> bool {
 /// flight reads it every step and finds it gone), the user's input comes back at once, and the
 /// menu may ask again.
 pub fn request_abort() {
-    // CGBJ C3BENCH (the user, 2026-12-06): asked for from F10 at the main menu, Esc only set the
+    // C3BENCH (the user, 2026-12-06): asked for from F10 at the main menu, Esc only set the
     // abort, which the flight reads in play, so the input stayed held for the session.
     if withdraw_now(asked(), in_play(), WATCHING.load(Relaxed)) {
         // SAFETY: from the input thread; the flight reads it at its next step.
@@ -113,6 +113,7 @@ pub fn request_abort() {
             std::env::set_var("VICTORY_BENCH_ABORT", "1");
         }
         ASKED.store(1, Relaxed);
+        crate::overlay::stats::bench(false); // C3MENU3
         tracing::info!(target: TARGET, "bench: withdrawn before the flight (the flight not in play yet); the input is the user's again");
         return;
     }
@@ -159,8 +160,7 @@ pub fn request(plan: &str) {
     if n > 1 {
         tracing::info!(target: TARGET, run = n, plan, "bench: another run asked for in this session");
     }
-    // CGBJ C3BENCH: the performance panel shows through every benchmark (the user, 2026-12-06).
-    crate::overlay::perf::show();
+    // C3BENCH, C3MENU3: with the stats (the user, 2026-12-06), which go back to what they were when it ends.
     crate::benchhud::start();
 }
 
@@ -171,14 +171,16 @@ pub fn note_line(line: &str) {
     if let Some(plan) = text.strip_prefix("start ") {
         crate::benchhud::note_start(plan);
     }
-    // CGBJ C3SIXTY round 5: a pass's cuts go on at its first mark (`LARP_SIXTY_CUTS=passes:..`).
-    if let Mark::Segment { pass, .. } = &mark {
+    // C3SIXTY round 5: a pass's cuts go on at its first mark (`LARP_SIXTY_CUTS=passes:..`).
+    if let Mark::Segment { pass, phase, .. } = &mark {
         crate::sixty::bench_pass(*pass);
-        crate::dlss::bench_pass(*pass); // CGBJ C3BV
-        // CGBJ C3VRAM: and the kept mips' cap (`LARP_KEPT_MIPS_MB=passes:..`).
+        crate::sixty::bench_flight(*pass, phase != "travel"); // C3CPU
+        crate::dlss::bench_pass(*pass); // C3BV
+        // C3VRAM: and the kept mips' cap (`LARP_KEPT_MIPS_MB=passes:..`).
         crate::mips::bench_pass(*pass);
-        // CGBJ C3NORT: and the programs skipped (`LARP_SKIP_PIPELINES=passes:..`).
+        // C3NORT: and the programs skipped (`LARP_SKIP_PIPELINES=passes:..`).
         crate::nort::bench_pass(*pass);
+        crate::titletune::bench_pass(*pass); // C3GAMECPU
     }
     let mut run = lock();
     let now = Instant::now();
@@ -191,7 +193,9 @@ pub fn note_line(line: &str) {
     run.note(mark, now);
     if ends && !ENDED.swap(true, Relaxed) {
         drop(run);
-        // CGBJ C3OPEN: the request is flown, so the variable goes, as when it is withdrawn: the mod menu's Freeze
+        crate::overlay::stats::bench(false); // C3MENU3
+        crate::sixty::bench_flight(0, false); // C3CPU
+        // C3OPEN: the request is flown, so the variable goes, as when it is withdrawn: the mod menu's Freeze
         // time leaves the clock to the benchmark while it is set (docs/topics/trainer.md "Freeze time").
         // SAFETY: as in `request_abort`; the flight starts nothing without it, and a new `request` sets it.
         unsafe { std::env::remove_var("VICTORY_BENCH") };
@@ -223,7 +227,7 @@ pub fn set_quit(quit: fn(&'static str)) {
 pub(crate) fn presented(shown: bool, sample: impl FnOnce() -> Sample) {
     // The swap chain's presents since the title's frame before (frame generation: more than one).
     static SWAPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
-    let swaps = crate::overlay::perf::presents();
+    let swaps = crate::overlay::stats::presents();
     let swaps_before = SWAPS.swap(swaps, Relaxed);
     if !WATCHING.load(Relaxed) && !(IN_PLAY.load(Relaxed) && !GO.load(Relaxed)) {
         return;
@@ -327,7 +331,7 @@ pub(crate) struct Extra {
     /// Whether our window was the foreground window at the present (`None`: no window yet).
     pub front: Option<bool>,
     /// The recording cuts on at the frame (`crate::sixty`, their bits).
-    pub cuts: u64,
+    pub cuts: crate::sixty::Cuts,
 }
 
 impl Extra {
@@ -532,9 +536,9 @@ pub(crate) enum Mark {
     InPlay,
     Segment { seq: u32, pass: u32, slug: String, phase: String, secs: f32 },
     End { seq: u32, verdict: Verdict },
-    /// CGBJ C3BENCH: `inside <seq> start=<0|1|-> checks=<k>/<n> cleared=<c> kept=<r> ...`, before
+    /// C3BENCH: `inside <seq> start=<0|1|-> checks=<k>/<n> cleared=<c> kept=<r> ...`, before
     /// the segment's end mark: the drawn camera inside a vehicle, and the vehicles removed from the
-    /// camera's path (mods/benchmark/src/stand.rs; docs/topics/benchmark-world.md "Out of vehicles").
+    /// camera's path (Addons/benchmark/src/stand.rs; docs/topics/benchmark-world.md "Out of vehicles").
     Inside { seq: u32, inside: Inside },
     Done { segments: u32 },
     Aborted { why: String },
@@ -550,7 +554,7 @@ pub(crate) enum Verdict {
     Unstated,
 }
 
-/// CGBJ C3BENCH: a segment's `inside` mark: whether the drawn camera was inside a vehicle at the
+/// C3BENCH: a segment's `inside` mark: whether the drawn camera was inside a vehicle at the
 /// segment's first check (`None`: travel, or no check), at how many of how many checks, and the
 /// vehicles removed from its path and those that could not be.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -600,7 +604,7 @@ pub(crate) fn parse_mark(text: &str) -> Option<Mark> {
             };
             Mark::End { seq, verdict }
         }
-        // CGBJ C3BENCH: the camera in vehicles (`mods/benchmark` `stand.rs`).
+        // C3BENCH: the camera in vehicles (`Addons/benchmark` `stand.rs`).
         "inside" => {
             let seq = rest.split_whitespace().next()?.parse().ok()?;
             let start = match mark_field(rest, "start") {
@@ -752,7 +756,7 @@ struct Seg {
     extra: Vec<Extra>,
     unshown: u32,
     first: Option<Sample>,
-    /// CGBJ C3BENCH: the flight's `inside` mark for it.
+    /// C3BENCH: the flight's `inside` mark for it.
     inside: Option<Inside>,
 }
 
@@ -766,7 +770,7 @@ pub(crate) struct Row {
     pub secs: f32,
     pub plan: PlanState,
     pub check_ok: bool,
-    /// CGBJ C3BENCH: the flight's `inside` mark for it.
+    /// C3BENCH: the flight's `inside` mark for it.
     pub inside: Option<Inside>,
     pub frames: Vec<(f32, f32)>,
     pub extra: Vec<Extra>,
@@ -834,7 +838,7 @@ impl Run {
                     inside: None,
                 });
             }
-            // CGBJ C3BENCH: kept for the segment's result line.
+            // C3BENCH: kept for the segment's result line.
             Mark::Inside { seq, inside } => match self.open.as_mut() {
                 Some(seg) if seg.seq == seq => seg.inside = Some(inside),
                 other => tracing::warn!(target: TARGET, seq, open = ?other.map(|s| s.seq), "inside mark of a segment not open"),
@@ -1011,7 +1015,7 @@ impl Run {
             ),
         ));
         fields.push(("plan", plan.name().to_owned()));
-        // CGBJ C3BENCH: the camera in vehicles (the flight's `inside` mark; after `plan`, so the
+        // C3BENCH: the camera in vehicles (the flight's `inside` mark; after `plan`, so the
         // earlier columns keep their places): inside one at the first check (0/1), at how many
         // checks (k/n), vehicles removed from its path and those that could not be ('-': no mark).
         let ins = seg.inside;
@@ -1064,7 +1068,7 @@ impl Run {
     /// (as `all`, its segments; C3BENCHHUD).
     pub(crate) fn summary(&self) -> Vec<String> {
         let count = |p: PlanState| self.rows.iter().filter(|r| r.plan == p).count();
-        // CGBJ C3BENCH: segments whose camera began inside a vehicle, checks inside one, vehicles
+        // C3BENCH: segments whose camera began inside a vehicle, checks inside one, vehicles
         // removed from the path and kept.
         let ins = |f: fn(&Inside) -> u32| self.rows.iter().filter_map(|r| r.inside.as_ref()).map(f).sum::<u32>();
         let mut out = vec![format!(
@@ -1383,7 +1387,7 @@ mod tests {
 
     #[test]
     fn a_stop_before_the_flight_withdraws_the_request() {
-        // CGBJ C3BENCH: asked for at the main menu, the flight not in play yet: Esc gives the input back.
+        // C3BENCH: asked for at the main menu, the flight not in play yet: Esc gives the input back.
         assert!(withdraw_now(true, false, false));
         // In play or timing: the flight is asked to end the flight instead.
         assert!(!withdraw_now(true, true, false));
@@ -1429,7 +1433,7 @@ mod tests {
         assert_eq!(mark_text("bench: whatever").and_then(parse_mark), None);
     }
 
-    /// CGBJ C3BENCH: the flight's `inside` line (`mods/benchmark` `stand.rs`) reaches its segment's result line
+    /// C3BENCH: the flight's `inside` line (`Addons/benchmark` `stand.rs`) reaches its segment's result line
     /// after `plan` (the earlier columns keep their places) and the run's summary; a segment without
     /// one says `-`; the flight's `clear` lines are not marks.
     #[test]

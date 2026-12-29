@@ -1,4 +1,4 @@
-// 2fe078146e7045ff, compute: CS_Primary_Shade, without ray tracing (CGBJ C3NORT r86; r87 switch bit 14 closedprimary
+// 2fe078146e7045ff, compute: CS_Primary_Shade, without ray tracing (C3NORT r86; r87 switch bit 14 closedprimary
 // with bit 13 roomprimary, icroom.hlsli, iproom.hlsli; docs/topics/ray-tracing-off.md "The primary probes' rooms").
 //
 // The run's translation (the set's README "The translation a run makes": larp translate with LARP_VIEW_LIMIT=999999 and
@@ -55,7 +55,7 @@ SamplerState _62 : register(s5, space0);
 SamplerState _63 : register(s6, space0);
 
 #ifdef LARP_COUNTS
-// CGBJ C3NORT r86: the counters' buffer (u252 space1, the .inputs' counts line), the switch's word (flags.hlsli).
+// C3NORT r86: the counters' buffer (u252 space1, the .inputs' counts line), the switch's word (flags.hlsli).
 globallycoherent RWByteAddressBuffer larp_counts : register(u252, space1);
 #define NORT_FLAGS_BUFFER larp_counts
 #include "flags.hlsli"
@@ -420,7 +420,7 @@ void comp_main()
         _1027 = 0u;
     }
     float _1035 = ((asuint(_740) & 2147483647u) == 0u) ? 0.0f : max(0.0f, _740);
-    // CGBJ C3NORT r87 switch bit 14: a light-form record (_794, bit 0) with a miss's distance (_1035) is 3592's room light.
+    // C3NORT r87 switch bit 14: a light-form record (_794, bit 0) with a miss's distance (_1035) is 3592's room light.
     bool p2fe_lit = false;
 #ifdef LARP_COUNTS
     p2fe_lit = nort_flag(NORT_FLAG_CLOSEDPRIMARY) && (_794 != 0u) && !(10000.0f > _1035);

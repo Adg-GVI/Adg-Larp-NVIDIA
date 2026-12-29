@@ -1,7 +1,7 @@
-// CGBJ C3DROPIT. SPDX-License-Identifier: GPL-3.0-or-later
+// C3DROPIT. SPDX-License-Identifier: GPL-3.0-or-later
 //! The placed textures a thread found before (cut `locks`,
-//! `crate::sixty::CUT_LOCKS`; docs/topics/dropit-ports.md "Lookups without a
-//! shared lock (locks)"). After DropItLikeItsHot's `LARP_TEXTURE_AT_CACHE`
+//! `crate::sixty::CUT_LOCKS`; docs/topics/dropit-ports.md "What is in"
+//! (`locks`)). After DropItLikeItsHot's `LARP_TEXTURE_AT_CACHE`
 //! (`resource.rs`), from gamingwithhomie #1291 and larpcity/larp 1.2.6-rc.1.
 //!
 //! `super::texture_at` asks one table for every recording thread, under one

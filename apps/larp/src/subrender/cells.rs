@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT: the added recording threads' lookups (`track_cell`,
+//! C3DROPIT: the added recording threads' lookups (`track_cell`,
 //! `shadow_view`) from a table of each thread's own first (part of the cut
 //! `locks`). From DropItLikeItsHot's `LARP_CELL_CACHE`
 //! (github.com/RicerBoy/DropItLikeItsHot, `apps/larp/src/subrender.rs`, by

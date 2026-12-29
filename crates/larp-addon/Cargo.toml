@@ -1,0 +1,16 @@
+[package]
+name = "larp-addon"
+description = "What an add-on is to the layer: its name, its switch, where it is put into the title, its page in the F10 menu, and the list of them all."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+larp-loader.workspace = true
+larp-ui.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -1,4 +1,4 @@
-// b1e1f8b58b12a8bb, compute: RTShadowTrace32TemporalHQFarOnly, without ray tracing (CGBJ C3NORT, sunshadows).
+// b1e1f8b58b12a8bb, compute: RTShadowTrace32TemporalHQFarOnly, without ray tracing (C3NORT, sunshadows).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/b1e1f8b58b12a8bb.compute.hlsl, made by a
 // script from it, with each of its 4 query sites' RayQuery (its trace, candidate loop and committed reads)

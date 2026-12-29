@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT, cut `lean` (`crate::sixty::CUT_LEAN`): less bookkeeping a
+//! C3DROPIT, cut `lean` (`crate::sixty::CUT_LEAN`): less bookkeeping a
 //! submission. docs/topics/dropit-ports.md "Second: processor time off a
 //! full processor".
 //!

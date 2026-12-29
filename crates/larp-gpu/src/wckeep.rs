@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT, the cut `tex`: the pages a free of the write-combined heap would give back stay
+//! C3DROPIT, the cut `tex`: the pages a free of the write-combined heap would give back stay
 //! committed ([`MOST`] bytes of them, the oldest given back past it), and an allocation whose pages
 //! are all committed makes no call of the host.
 //! Ported from GIMZZY's larp fork v3.0.0 (`LARP_WC_KEEP`), GPL-3.0-or-later:

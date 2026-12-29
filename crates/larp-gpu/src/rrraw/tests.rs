@@ -1,4 +1,4 @@
-//! CGBJ C3RAW: the passes on the card, on pictures whose answers are known. The ledger, its clock
+//! C3RAW: the passes on the card, on pictures whose answers are known. The ledger, its clock
 //! and the planes are the program's: one test at a time uses them ([`Bench`]).
 
 use std::mem::ManuallyDrop;
@@ -18,6 +18,8 @@ const WORD: DXGI_FORMAT = DXGI_FORMAT_R32_UINT;
 const PAIR: DXGI_FORMAT = DXGI_FORMAT_R32G32_FLOAT;
 const WORDS: DXGI_FORMAT = DXGI_FORMAT_R32G32_UINT;
 const BYTES: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
+/// C3LIGHT: the title's format for a surface's normal and roughness.
+const TURNED_BYTES: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
 const READ: D3D12_RESOURCE_STATES =
     D3D12_RESOURCE_STATES(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0 | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE.0);
 const WRITE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
@@ -294,6 +296,9 @@ fn frame(b: &mut Bench, words: bool) -> u64 {
     of[25 * 4] = 1f32.to_bits();
     of[9 * 4] = 1f32.to_bits();
     of[7 * 4 + 1] = 16f32.to_bits();
+    // How wide its filter is, as parts of the height: nothing on a mirror, all of it from a roughness of 0.125 on.
+    of[7 * 4 + 3] = 0.5f32.to_bits();
+    of[31 * 4 + 2] = 0.125f32.to_bits();
     of[42 * 4] = u32::from(words);
     b.constants(&of)
 }
@@ -312,6 +317,7 @@ struct Opaque<'a> {
     words: bool,
     gate: [Option<[u32; 3]>; 2],
     stale: bool,
+    roughness: f32,
 }
 
 /// The class numbers with a fade in the byte above each, taken: what the numbers are after it.
@@ -325,9 +331,14 @@ fn fades(b: &mut Bench, size: [u32; 2], room: [u32; 2], flags: u32, of: &dyn Fn(
 
 /// The opaque rays' passes in the title's order; both outputs.
 fn opaque(b: &mut Bench, o: &Opaque) -> [Copied; 2] {
-    let &Opaque { size, grid, samples, rays, words, gate, stale } = o;
+    opaque_with(b, o, [0.0; 3])
+}
+
+/// C3LIGHT: the same with a ceiling, the roughness from which the title's resolve (here: black) stays, and a limit for a lone sample.
+fn opaque_with(b: &mut Bench, o: &Opaque, [ceiling, from, stray]: [f32; 3]) -> [Copied; 2] {
+    let &Opaque { size, grid, samples, rays, words, gate, stale, roughness } = o;
     let color = b.texture(size, TEXEL, READ, |p| floats(&[samples(p); 4]));
-    let material = b.texture(size, TEXEL, READ, |_| wall(0.3));
+    let material = b.texture(size, TEXEL, READ, |_| wall(roughness));
     let exposure = b.texture([1, 1], TEXEL, READ, |_| floats(&[1.0; 4]));
     let before = b.texture(grid, WORD, WRITE, |_| vec![NONE]);
     let after = b.texture(grid, WORD, WRITE, |p| vec![rays(p)]);
@@ -348,7 +359,9 @@ fn opaque(b: &mut Bench, o: &Opaque) -> [Copied; 2] {
         b.tick();
     }
     let resolve = || {
-        let mut call = Call::new(Kind::Energy, set(shaders::FLAG_PACKED | shaders::FLAG_PLAIN));
+        let own = [ceiling, from].map(f32::to_bits);
+        let mut call =
+            Call::new(Kind::Energy, Set { own, spare_too: stray, ..set(shaders::FLAG_PACKED | shaders::FLAG_PLAIN) });
         call.srvs = [Source::Ours(&color, TEXEL), Source::Ours(&material, TEXEL), Source::Ours(&exposure, TEXEL), Source::None];
         call.uavs[0] = Source::Ours(&packed, WORD);
         call.uavs[1] = Source::Ours(&plain, TEXEL);
@@ -371,7 +384,7 @@ fn even_rays_keep_their_brightness_at_both_sizes_and_in_the_output_the_title_pic
     let mut b = Bench::new();
     let size = [40, 24];
     for (grid, words) in [(size, false), ([20, 12], false), (size, true)] {
-        let o = Opaque { size, grid, samples: &|_| 2.0, rays: &|_| OWN, words, gate: [None; 2], stale: false };
+        let o = Opaque { size, grid, samples: &|_| 2.0, rays: &|_| OWN, words, gate: [None; 2], stale: false, roughness: 0.3 };
         let [packed, plain] = opaque(&mut b, &o);
         for p in plain.all() {
             let (word, color) = (packed.words(p)[0], plain.floats(p));
@@ -392,7 +405,7 @@ fn a_reflection_is_dimmed_by_the_titles_fade_and_its_class_numbers_are_put_right
     let fade = |[x, y]: [u32; 2]| if x == 7 { 0 } else { [0, 51, 128, 254][(y / 6) as usize] };
     b.tick();
     let numbers = fades(&mut b, size, room, shaders::FLAG_FULL, &|p| number(p) | fade(p) << 8);
-    let o = Opaque { size, grid: size, samples: &|_| 2.0, rays: &|_| OWN, words: false, gate: [None; 2], stale: false };
+    let o = Opaque { size, grid: size, samples: &|_| 2.0, rays: &|_| OWN, words: false, gate: [None; 2], stale: false, roughness: 0.3 };
     let [_, dimmed] = opaque(&mut b, &o);
     let after = b.read(&numbers, WRITE);
     // Those of another view and those of the evaluation before dim nothing.
@@ -420,7 +433,7 @@ fn a_firefly_is_dimmed_filled_pixels_are_left_to_the_denoiser_and_others_stay() 
     let (firefly, filled, none) = ([24, 16], [30, 20], [10, 10]);
     let samples = |p| if p == firefly { 1000.0 } else { 1.0 };
     let rays = |p| if p == filled { FILLED } else if p == none { NONE } else { OWN };
-    let o = Opaque { size, grid: size, samples: &samples, rays: &rays, words: false, gate: [None; 2], stale: false };
+    let o = Opaque { size, grid: size, samples: &samples, rays: &rays, words: false, gate: [None; 2], stale: false, roughness: 0.3 };
     let [_, plain] = opaque(&mut b, &o);
     let at = |p| plain.floats(p)[0];
     assert!(at(firefly) > 1.5 && at(firefly) < 150.0, "the firefly: {} of 1500", at(firefly));
@@ -431,11 +444,158 @@ fn a_firefly_is_dimmed_filled_pixels_are_left_to_the_denoiser_and_others_stay() 
 }
 
 #[test]
+fn a_mirror_keeps_the_light_it_shows_and_a_rougher_surface_spreads_it() {
+    let size = [48, 32];
+    let lamp = [24, 16];
+    let shown = |roughness| {
+        let mut b = Bench::new();
+        let samples = |p| if p == lamp { 1000.0 } else { 1.0 };
+        let o = Opaque { size, grid: size, samples: &samples, rays: &|_| OWN, words: false, gate: [None; 2], stale: false, roughness };
+        opaque(&mut b, &o)[1].floats(lamp)[0]
+    };
+    let [mirror, polished, rough] = [0.0, 0.02, 0.3].map(shown);
+    assert!(near(mirror, 1500.0), "a mirror's lamp: {mirror} of 1500");
+    assert!(polished < 750.0 && rough < 150.0, "{polished} and {rough} of 1500");
+}
+
+/// C3LIGHT: a bright sample that stands alone on rough ground comes down; a lamp's picture, whose pixels have bright ones beside them,
+/// and a mirror's stay as they are.
+#[test]
+fn a_limit_cuts_a_sample_that_stands_alone_and_no_lamp() {
+    let size = [48, 32];
+    let at = [24, 16];
+    let shown = |wide: u32, roughness, stray| {
+        let mut b = Bench::new();
+        let samples = |[x, y]: [u32; 2]| if x.abs_diff(at[0]) <= wide && y.abs_diff(at[1]) <= wide { 1000.0 } else { 0.01 };
+        let o = Opaque { size, grid: size, samples: &samples, rays: &|_| OWN, words: false, gate: [None; 2], stale: false, roughness };
+        opaque_with(&mut b, &o, [0.0, 0.0, stray])[1].floats(at)[0]
+    };
+    let [free, cut] = [0.0, 6.0].map(|s| shown(0, 0.3, s));
+    assert!(cut > 0.0 && cut < 0.1 * free, "alone: {free}, with the limit {cut}");
+    assert_eq!(shown(1, 0.3, 6.0), shown(1, 0.3, 0.0), "a lamp's picture");
+    assert!(near(shown(0, 0.0, 6.0), 1500.0), "a mirror");
+}
+
+/// C3LIGHT: what is written comes no higher than the ceiling, and is as it was below half of it.
+#[test]
+fn a_soft_ceiling_holds_what_is_bright_and_leaves_the_rest() {
+    let size = [24, 16];
+    let shown = |sample: f32, ceiling| {
+        let mut b = Bench::new();
+        let roughness = 0.0;
+        let o = Opaque { size, grid: size, samples: &|_| sample, rays: &|_| OWN, words: false, gate: [None; 2], stale: false, roughness };
+        opaque_with(&mut b, &o, [ceiling, 0.0, 0.0])[1].floats([9, 7])[0]
+    };
+    // (In the frame's own light a sample counts half, and three times that light is written: a ceiling of 2 is 6.)
+    assert!(near(shown(1.8, 2.0), 2.7) && near(shown(1.8, 0.0), 2.7), "below half of it");
+    let [free, held, brighter] = [shown(8.0, 0.0), shown(8.0, 2.0), shown(1000.0, 2.0)];
+    assert!(near(free, 12.0) && (held - 5.25).abs() < 0.02, "{free}, held at {held}");
+    assert!(brighter > held && brighter <= 6.0, "{brighter}");
+}
+
+/// C3LIGHT: from a roughness on what the title's resolve wrote stays, dimmed by the fade as the bare samples are.
+#[test]
+fn the_titles_resolve_stays_from_a_roughness_on() {
+    let size = [24, 16];
+    let shown = |roughness, words| {
+        let mut b = Bench::new();
+        let o = Opaque { size, grid: size, samples: &|_| 2.0, rays: &|_| OWN, words, gate: [None; 2], stale: false, roughness };
+        let [packed, plain] = opaque_with(&mut b, &o, [0.0, 0.2, 0.0]);
+        if words { unpacked(packed.words([9, 7])[0])[0] } else { plain.floats([9, 7])[0] }
+    };
+    for words in [false, true] {
+        assert!(near(shown(0.1, words), 3.0), "smoother: the bare sample");
+        assert_eq!(shown(0.5, words), 0.0, "rougher: the title's, which is black here");
+    }
+}
+
+/// C3LIGHT: the texture the title has (2293 by 960 pixels, 87: BGRA bytes) is taken, and one that is not says why.
+#[test]
+fn the_layer_is_taken_from_the_titles_own_format() {
+    let render = [2288, 960];
+    let kind = |size, format| layer_kind(Some((size, format)), render);
+    assert_eq!([kind([2293, 960], 87), kind(render, 87), kind(render, 90), kind(render, 28)], [TAKEN; 4]);
+    assert_eq!([layer_kind(None, render), kind(render, 24), kind([1146, 480], 87)], [1, 2, 3]);
+}
+
+/// C3LIGHT: a wall of asphalt with a film of water over its left, and further on over every other pixel. The layer comes in the
+/// title's format, by the resolve.
+#[test]
+fn the_guides_get_the_surface_the_rays_left() {
+    let mut b = Bench::new();
+    let size = [24, 16];
+    let mixed = |[x, _]: [u32; 2]| x >= 14;
+    let film = move |[x, y]: [u32; 2]| x < 6 || (mixed([x, y]) && (x + y) % 2 == 0);
+    let told = |b: &mut Bench, mode: u32, stale: bool| {
+        // (Straight up z is 0x800800: red 0, green 8, blue 128; blue comes first in memory.)
+        let layer = b.texture(size, TURNED_BYTES, READ, |p| {
+            let rough = if film(p) { 26u32 } else { 204 };
+            vec![128 | 8 << 8 | rough << 24]
+        });
+        let samples = b.texture(size, TEXEL, READ, |_| floats(&[1.0; 4]));
+        let exposure = b.texture([1, 1], TEXEL, READ, |_| floats(&[1.0; 4]));
+        let words = b.texture(size, WORD, WRITE, |_| vec![OWN]);
+        let plain = b.zeros(size, TEXEL);
+        let constants = [Some(scales(b, [0.5, 3.0])), Some(frame(b, false))];
+        let set = Set { own: [mode, 0], ..camera(size, size, 0) };
+        let mut call = Call::new(Kind::Words, set);
+        call.uavs[0] = Source::Ours(&words, WORD);
+        b.call(call, size);
+        let flags = shaders::FLAG_FULL | shaders::FLAG_PLAIN | shaders::FLAG_LAYER;
+        let mut call = Call::new(Kind::Energy, Set { render: size, grid: size, flags, ..Set::default() });
+        call.srvs[0] = Source::Ours(&samples, TEXEL);
+        call.srvs[1] = Source::Ours(&layer, TURNED_BYTES);
+        call.srvs[2] = Source::Ours(&exposure, TEXEL);
+        call.uavs[1] = Source::Ours(&plain, TEXEL);
+        call.constants = constants;
+        b.call(call, size);
+        if stale {
+            b.tick();
+        }
+        let [normals, out] = [READ, WRITE].map(|state| b.texture(size, TEXEL, state, |_| floats(&[0.0, 0.0, 1.0, 0.8])));
+        let depth = b.texture(size, ONE, READ, |_| floats(&[NEAR / 10.0]));
+        let specular = b.texture(size, TEXEL, WRITE, |_| floats(&[0.02; 4]));
+        let mut call = Call::new(Kind::Surface, set);
+        call.srvs[0] = Source::Ours(&normals, TEXEL);
+        call.srvs[1] = Source::Ours(&depth, ONE);
+        call.uavs[0] = Source::Ours(&specular, TEXEL);
+        b.call(call, size);
+        let mut call = Call::new(Kind::SurfaceGuide, set);
+        call.uavs[0] = Source::Ours(&out, TEXEL);
+        b.call(call, size);
+        b.tick();
+        let read = [b.read(&out, WRITE), b.read(&specular, WRITE)];
+        b.run();
+        read
+    };
+    b.tick();
+    let [normals, specular] = told(&mut b, 1, false);
+    for p in normals.all() {
+        let [n, s] = [&normals, &specular].map(|t| t.floats(p));
+        assert!(n[2] > 0.999, "{p:?}: {n:?}");
+        match p[0] {
+            0..5 => assert!((n[3] - 0.1).abs() < 0.005 && s[0] > 0.04, "{p:?}, the film: {n:?} {s:?}"),
+            7..13 => assert!(near(n[3], 0.8) && near(s[0], 0.02), "{p:?}, no film: {n:?} {s:?}"),
+            // (Four or five of nine; at the picture's edges three of six or two of four.)
+            15..24 => assert!((0.40..0.50).contains(&n[3]) && s[0] > 0.03, "{p:?}, by its share: {n:?} {s:?}"),
+            _ => {}
+        }
+    }
+    for (mode, stale) in [(0, false), (1, true)] {
+        let [normals, specular] = told(&mut b, mode, stale);
+        assert!(normals.all().all(|p| near(normals.floats(p)[3], 0.8) && near(specular.floats(p)[0], 0.02)), "{mode} {stale}");
+    }
+    // One even wall has no spread: nothing is wider.
+    let [normals, _] = told(&mut b, 2, false);
+    assert!((normals.floats([2, 8])[3] - 0.1).abs() < 0.01 && near(normals.floats([10, 8])[3], 0.8));
+}
+
+#[test]
 fn nothing_is_written_from_old_rays_nor_where_the_titles_dispatch_had_no_groups() {
     let mut b = Bench::new();
     let size = [24, 16];
     let ran = |b: &mut Bench, gate, stale| {
-        let o = Opaque { size, grid: size, samples: &|_| 2.0, rays: &|_| OWN, words: false, gate, stale };
+        let o = Opaque { size, grid: size, samples: &|_| 2.0, rays: &|_| OWN, words: false, gate, stale, roughness: 0.3 };
         let [_, plain] = opaque(b, &o);
         let written = plain.all().filter(|p| plain.floats(*p) != [0.0; 4]).count();
         assert!(written == 0 || written == (size[0] * size[1]) as usize, "{written}");
@@ -477,11 +637,52 @@ fn a_layers_rays_are_written_as_they_are() {
         let at = |x| if words { unpacked(packed.words([x, 5])[0]) } else { plain.floats([x, 5])[..3].try_into().expect("three") };
         let like = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 0.02);
         assert!(like(at(0), [0.75, 1.5, 3.0]), "{:?}", at(0));
-        assert!(like(at(1), [0.0; 3]) && like(at(2), [0.0; 3]), "{:?} {:?}", at(1), at(2));
+        // C3NIGHT: a lamp in the glass stays a lamp; what is no number is 0, its channel alone.
+        assert!(like(at(1), [150.0, 1.5, 1.5]) && like(at(2), [0.0, 1.5, 1.5]), "{:?} {:?}", at(1), at(2));
         assert_eq!(at(3), [0.0; 3], "a pixel without a ray stays the title's");
         assert!(like(at(9), [3.0; 3]));
         assert!(plain.all().all(|p| words == (plain.floats(p) == [0.0; 4]) || p[0] <= 3));
     }
+}
+
+/// C3LIGHT: a lone lamp in the water is held down by the dark round it, an even light stays as it is, and what has no ray counts for
+/// nothing.
+#[test]
+fn c3light_a_lone_ray_of_the_water_is_held_down() {
+    let mut b = Bench::new();
+    let (size, k) = ([24, 16], 2.0f32);
+    let samples = b.texture(size, TEXEL, READ, |[x, y]| {
+        floats(&match [x, y] {
+            [4, 5] => [400.0, 400.0, 400.0, 0.0],
+            [x, _] if x >= 12 => [3.0, 3.0, 3.0, 0.0],
+            _ => [0.0; 4],
+        })
+    });
+    let owners = b.texture(size, WORD, READ, |[x, _]| vec![if x == 11 { NONE } else { OWN }]);
+    let exposure = b.texture([1, 1], TEXEL, READ, |_| floats(&[k, 0.0, 0.0, 0.0]));
+    let plain = b.zeros(size, TEXEL);
+    let packed = b.zeros(size, WORD);
+    let own = [3, 0.02f32.to_bits()];
+    let set = Set { render: size, grid: size, flags: shaders::FLAG_PACKED | shaders::FLAG_PLAIN | shaders::FLAG_WATER, own, ..Set::default() };
+    let mut call = Call::new(Kind::Layer, set);
+    let constants = frame(&mut b, false);
+    call.constants = [Some(scales(&mut b, [1.0, 1.0])), Some(constants)];
+    call.srvs[0] = Source::Ours(&samples, TEXEL);
+    call.srvs[1] = Source::Ours(&owners, WORD);
+    call.srvs[2] = Source::Ours(&exposure, TEXEL);
+    call.uavs[0] = Source::Ours(&packed, WORD);
+    call.uavs[1] = Source::Ours(&plain, TEXEL);
+    b.call(call, size);
+    let plain = b.read(&plain, WRITE);
+    b.run();
+    let at = |x, y| plain.floats([x, y])[0];
+    // It has almost the whole of 1 / k, and its own pixel 16 parts of 256 of that.
+    let lone = 400.0 / (1.0 + k * 400.0) * 16.0 / 256.0;
+    let lone = lone / (1.0 - k * lone);
+    assert!((at(4, 5) - lone).abs() < 0.1 * lone, "{} for {lone}", at(4, 5));
+    assert!(at(3, 5) > 0.2 * lone && at(3, 5) < lone && at(1, 5) < 0.1 * lone, "{} {}", at(3, 5), at(1, 5));
+    assert!(at(4, 9) == 0.0 && at(11, 5) == 0.0, "{} {}", at(4, 9), at(11, 5));
+    assert!((at(15, 5) - 3.0).abs() < 0.01 && (at(18, 9) - 3.0).abs() < 0.01, "{} {}", at(15, 5), at(18, 9));
 }
 
 /// The title's scales are elements of a structured buffer that its shaders write (run c3raw2 took
@@ -640,6 +841,20 @@ fn a_pixel_gets_its_own_rays_distance_or_its_surfaces_nearest() {
     assert_eq!((half.floats([14, 2])[0], half.floats([13, 13])[0], half.floats([6, 6])[0]), (5.0, 5.0, 65504.0));
 }
 
+/// C3LIGHT: where it is asked for, a rough surface's distance is short and a smooth one's stays.
+#[test]
+fn a_rough_surfaces_distance_is_short_where_that_is_asked_for() {
+    let mut b = Bench::new();
+    let size = [16, 16];
+    let near_too = Set { own: [1, 0], ..camera(size, size, 0) };
+    let hit = distances(&mut b, size, size, near_too, false);
+    // (The wall's roughness is 0.3, one pixel's 0.6; that one has a ray of its own at half size alone.)
+    assert_eq!((hit.floats([8, 8])[0], hit.floats([3, 3])[0]), (5.0, 65504.0));
+    let half = distances(&mut b, size, [8, 8], Set { own: [1, 0], ..camera(size, [8, 8], 0) }, false);
+    let [short, other] = [[9, 13], [8, 13]].map(|p| half.floats(p)[0]);
+    assert!((short - 0.01).abs() < 0.001 && other == 5.0, "{short} {other}");
+}
+
 #[test]
 fn a_trace_of_another_frame_camera_or_jitter_gives_no_distance() {
     let mut b = Bench::new();
@@ -728,6 +943,52 @@ fn water_and_glass_take_the_guides_where_they_stand_before_the_scene() {
     }
 }
 
+/// C3LIGHT: water as smooth as a mirror (no roughness in its six bits) is told of too; before, it was not.
+#[test]
+fn smooth_water_takes_the_guides_as_any_water() {
+    let mut b = Bench::new();
+    let size = [16, 16];
+    let up = 0x80_0800u32;
+    let water = b.texture(size, BYTES, READ, |[x, y]| vec![if x >= 12 { 0 } else if y < 8 { up } else { up | 32 << 24 }]);
+    let water_depth = b.texture(size, ONE, READ, |[x, _]| floats(&[if x < 12 { 0.02 } else { 0.0 }]));
+    let depth = b.texture(size, ONE, READ, |_| floats(&[0.01]));
+    let far = b.texture(size, PAIR, READ, |_| floats(&[7.0, 0.0]));
+    let owners = b.texture(size, WORD, READ, |_| vec![OWN]);
+    let mut surface = Call::new(Kind::WaterSurface, camera(size, size, 0));
+    surface.constants[1] = Some(b.constants(&[0u32; 43 * 4]));
+    surface.srvs[0] = Source::Ours(&water, BYTES);
+    surface.srvs[1] = Source::Ours(&water_depth, ONE);
+    b.call(surface, size);
+    let flags = shaders::PLANE_WATER_RAYS << shaders::PLANE_SHIFT | shaders::STAMP_WATER_RAYS << shaders::STAMP_SHIFT;
+    let mut rays = Call::new(Kind::Rays, camera(size, size, flags));
+    rays.srvs[0] = Source::Ours(&far, PAIR);
+    rays.srvs[1] = Source::Ours(&owners, WORD);
+    b.call(rays, size);
+    let read = [1u32, 0].map(|all| {
+        let guides = [TEXEL, TEXEL, ONE].map(|format| b.texture(size, format, WRITE, |_| floats(&vec![3.0; texel_bytes(format) / 4])));
+        let mut call = Call::new(Kind::WaterGuide, Set { own: [all, 0], ..camera(size, size, 0) });
+        call.srvs[0] = Source::Ours(&depth, ONE);
+        for ((to, texture), format) in call.uavs.iter_mut().zip(&guides).zip([TEXEL, TEXEL, ONE]) {
+            *to = Source::Ours(texture, format);
+        }
+        b.call(call, size);
+        [b.read(&guides[1], WRITE), b.read(&guides[2], WRITE)]
+    });
+    b.tick();
+    b.run();
+    for (all, [normals, hit]) in [true, false].into_iter().zip(&read) {
+        for p @ [x, y] in normals.all() {
+            let (roughness, distance) = (normals.floats(p)[3], hit.floats(p)[0]);
+            if x < 12 && (all || y >= 8) {
+                assert!(near(roughness, if y < 8 { 0.0 } else { 32.0 / 63.0 }), "{p:?}: {roughness}");
+                assert_eq!(distance, 7.0, "{p:?}");
+            } else {
+                assert_eq!((roughness, distance), (3.0, 3.0), "{p:?}: no water, or not told of");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_ledger_counts_what_ran() {
     let mut b = Bench::new();
@@ -739,7 +1000,7 @@ fn the_ledger_counts_what_ran() {
     assert!(first > 0);
     distances(&mut b, size, size, camera(size, size, 0), false);
     distances(&mut b, size, size, camera(size, size, 0), true);
-    let o = Opaque { size, grid: size, samples: &|_| 2.0, rays: &|_| OWN, words: false, gate: [None; 2], stale: false };
+    let o = Opaque { size, grid: size, samples: &|_| 2.0, rays: &|_| OWN, words: false, gate: [None; 2], stale: false, roughness: 0.3 };
     fades(&mut b, size, size, shaders::FLAG_FULL, &|_| 51 << 8);
     opaque(&mut b, &o);
     let words = b.texture(size, WORD, WRITE, |[x, _]| vec![if x < 4 { FILLED } else { OWN }]);
@@ -782,7 +1043,7 @@ fn the_weighting_keeps_as_much_light_as_the_titles_filter_would() {
     // One ray in four finds a light of 20, the others 0.1.
     let bright = |[x, y]: [u32; 2]| (x.wrapping_mul(0x9e37_79b1) ^ y.wrapping_mul(0x85eb_ca6b)).wrapping_mul(0xc2b2_ae35) >> 30 == 0;
     let samples = |p| if bright(p) { 40.0 } else { 0.2 };
-    let o = Opaque { size, grid: size, samples: &samples, rays: &|_| OWN, words: false, gate: [None; 2], stale: false };
+    let o = Opaque { size, grid: size, samples: &samples, rays: &|_| OWN, words: false, gate: [None; 2], stale: false, roughness: 0.3 };
     let [_, plain] = opaque(&mut b, &o);
     b.tick();
     pass::copy_back(&b.list);

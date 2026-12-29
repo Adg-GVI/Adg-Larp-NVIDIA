@@ -1,4 +1,4 @@
-//! CGBJ C3NORT: the title's ray tracing off, its trace programs run as replacement shaders that
+//! C3NORT: the title's ray tracing off, its trace programs run as replacement shaders that
 //! trace no rays (`docs/topics/ray-tracing-off.md`).
 //!
 //! The setting (`ray_tracing`, `LARP_RAY_TRACING`, the F10 menu's Ray tracing; on by default) is
@@ -117,7 +117,7 @@ pub fn status() -> String {
     }
 }
 
-/// CGBJ C3NORT (the user, 2026-12-10: "on launch it is detected if the card supports RT and if
+/// C3NORT (the user, 2026-12-10: "on launch it is detected if the card supports RT and if
 /// NOT, then raytracing = off automatically in settings"): the card's DirectX ray-tracing tier as
 /// the launch read it (`apps/larp` `rt-tier`, [`probe_tier`]), in tenths (11 = tier 1.1, 0 none);
 /// `u32::MAX` not read.

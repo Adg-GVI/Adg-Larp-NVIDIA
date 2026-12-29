@@ -1,4 +1,4 @@
-//! Ours (CGBJ, not larp's): a picture of the screen's shape (`VICTORY_WIDE`), so a 21:9
+//! Ours (not larp's): a picture of the screen's shape (`VICTORY_WIDE`), so a 21:9
 //! screen gets a 21:9 output instead of a 16:9 one stretched over it
 //! (docs/topics/display.md "Output and render sizes").
 //!
@@ -183,7 +183,7 @@ pub fn patch(base: usize) {
             tracing::info!(?size, "widescreen: LARP_RESOLUTION names the output; VICTORY_WIDE unset: the title's modes kept");
             return None;
         }
-        // CGBJ C3DISPLAY: else the settings menu's Display resolution (settings.ini
+        // C3DISPLAY: else the settings menu's Display resolution (settings.ini
         // `display_resolution`, read before this).
         let from_file = value.is_none();
         let value = value.or_else(crate::settings::display_choice);
@@ -294,7 +294,7 @@ mod tests {
 
     #[test]
     fn every_display_choice_is_a_size_the_block_holds() {
-        // CGBJ C3DISPLAY: the menu's sizes, as VICTORY_WIDE's words, each fitting the block.
+        // C3DISPLAY: the menu's sizes, as VICTORY_WIDE's words, each fitting the block.
         let def = larp_game::settings::SETTINGS.iter().find(|s| s.key == "display_resolution").unwrap();
         assert!(!def.at_launch(), "in the file and the menu");
         for c in def.choices {

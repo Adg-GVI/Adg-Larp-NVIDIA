@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT: the ray-tracing builds' scoped barriers: their values, the line, and real
+//! C3DROPIT: the ray-tracing builds' scoped barriers: their values, the line, and real
 //! builds on the card under D3D12's debug layer.
 
 use super::*;

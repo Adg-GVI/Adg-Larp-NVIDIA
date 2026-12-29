@@ -1,4 +1,4 @@
-// f607780aa8e502d0, compute: IrradianceCache_ShadowTrace_WithFar, without ray tracing (CGBJ C3NORT, sunshadows).
+// f607780aa8e502d0, compute: IrradianceCache_ShadowTrace_WithFar, without ray tracing (C3NORT, sunshadows).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/f607780aa8e502d0.compute.hlsl with its
 // two queries (near, then far from the near sphere's edge) replaced by a miss; the rest is that file's code, its comments below unchanged (they describe the
@@ -74,7 +74,7 @@ static uint _162;
 ByteAddressBuffer table_lists : register(t252, space1);
 ByteAddressBuffer view_shifts : register(t253, space1);
 
-// CGBJ C3NORT: the sun's cascades (the header). The .inputs' counts line makes the build define LARP_COUNTS and
+// C3NORT: the sun's cascades (the header). The .inputs' counts line makes the build define LARP_COUNTS and
 // larp bind u252; without it this file is the miss it was.
 #ifdef LARP_COUNTS
 globallycoherent RWByteAddressBuffer larp_counts : register(u252, space1);

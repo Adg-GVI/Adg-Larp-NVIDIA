@@ -2,6 +2,18 @@
 
 Newest first. One entry per item. Grep before trying something.
 
+## 2026-12-27 C3TU: stuck weather and a standing clock in the scripts of 1.0.2.1
+- From the notes of Rockstar's later updates back to the title's code: four ways a script's weather stays or keeps changing, and a hub
+  that leaves the time of day stopped ([title-update.md](../topics/title-update.md)).
+- Runs c3tu1-3 showed nothing of the weather: c3tu1 stood at the start screen (no `VICTORY_AUTOSTART=1`), in c3tu2-3 the trial waited in the
+  pending weather's step, which the title calls only while a weather is pending. c3tu4: all four states with ours off, none with it on.
+- Taken for wrong on the way: `shared.story000` `694BF`, six weathers in turn, is the weather cheat.
+- Then the other notes, script by script: 20 changes, each read again by a second reader and run old against new in an emulator of the script
+  machine. Refuted: the weapon wheel's prompt (the native calls its release itself).
+- Power Play, first try: a remark that ends with code 5 counts too. Useless: the title sends 6 right after every 5. The cause is a remark
+  that the mission pauses and forgets. A clock that ticks the item off after 45 s was refused: it also acts where the title means to wait.
+- c3tu5: the changed programs load and play; no counter moved in its four minutes.
+
 ## 2026-12-05 C2WARN round 2: queue slots 0x120 and 0x128
 - The queue table had 36 of d3d12_xs.h's 38 slots. EnableLiveDebuggingX (0x120) answers S_OK,
   WaitX (0x128) waits as Wait (GDK "WaitX").

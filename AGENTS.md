@@ -1,7 +1,10 @@
 # Rules for every session and agent working in this repository
 
-These apply to every Codex session and every subagent started in E:\CGBJ or one of its
+These apply to every Codex session and every subagent started in this repository or one of its
 worktrees. They come from things that went wrong here.
+
+Paths below are the main checkout's (its folder is the first line of `git worktree list`): from a worktree, put that folder
+before them. `<deps>` is the tools' folder beside it, its name with `-deps`. (No full paths: the section below.)
 
 ## How to work: code first, then confirm (the user, 2026-12-02)
 
@@ -36,6 +39,8 @@ cost the user's weekly usage.
 | Console D3D12 slots and offsets, GDK headers, docs, samples, DLL exports | `mcp__gdk__table_slot`, `function_table`, `read_header`, `search_docs`, `search_samples`, `lib_exports` |
 | Console runtime binaries (`d3d12_xs.dll`, `xgs12*.dll`, `XboxBvhBuilder.dll`) | the `rea` MCP (paths from `mcp__gdk__list_tools('gameKit/symbols', exe_only=False)`) |
 | The title's code | the `ghidra` MCP (below) |
+| The title's scripts (missions, stores, hubs: not in the executable) | `python Work\title-scripts\scr.py` (`docs/topics/workflow.md` "The title's scripts") |
+| What the running game shows, does or measures, right now | the `live` MCP ("Play the game live" below) |
 | A run's log | the `runlog` MCP (below) |
 | Live processes you started | the `x64dbg` MCP |
 
@@ -86,11 +91,49 @@ open since round 48.
   case on it.
 - **Tell the user only what the reproduction showed**, and name each fault it could not show.
 
-## Everything lives under E:\CGBJ (the user, 2026-12-06)
+## Play the game live, in your own runs (the user, 2026-12-28)
+
+The user: "current scripted tests are not cutting it and taking way too long", "main focus is on SPEED and accurate data collection",
+"taking screenshots is not optimal, you need realtime vision". `probes\live.py` plays and watches the running game at the game's own rate: code sees every
+present with what was measured in it, steers by it, teleports, makes cars, places the camera, holds the world still. It is
+there for every session's own runs. Read `docs/topics/live.md` first.
+
+- **First choice to find, reproduce and pin a fault, and to see that a fix acts.** Scripted runs are for A/B figures
+  (`Run-Bench`) and for what must be the same each time.
+- **Build with `probes\Build.ps1 -Dev -TargetDir Work\target-<line>`** (the user, 2026-12-28: "current dev builds take ages"): 10 s after
+  a change where a release build takes 95, the exe in `Work\target-<line>\quick\larp.exe`, and it alone has the monitors and tools below.
+  `-Test <crate>:<filter>` runs tests in the same turn at the lock. Release builds are for frame times and the play: **they have none of the
+  live line** (the user, 2026-12-29: "release should be clean"); `-Dev -Full` is the dev build at their speed, in `devrel\`.
+- **It finds and pins faults by itself** (`docs/topics/live.md` "Finding a fault by yourself"; `g.help()` lists all): `g.patrol()` hunts and
+  keeps what the monitors see, `g.check(fault)` goes back and measures it, `g.pin(fault)` finds the program behind it by leaving out groups,
+  `g.source(hash)` gives its code, `g.shader(hash, file)` tries a change without a build, `g.ab(a, b, meter)` compares with the noise, `g.recheck()` proves a build
+  against every fault kept; `g.perf()`, `g.cpu()`, `g.card()`, `g.memory()`, `g.errors()` for the rest. Do not write scripted runs or
+  scripts of your own for what these do.
+- **Flicker and all that lasts a frame: film it.** `g.film(4)` saves every present bit for bit and says where, when and in which rhythm it
+  flickers; every fault kept has a film. Look at films after `live_stop` (`live_film`, `live.py film <name>`): that needs no game and no lock.
+- **Extend it when your case needs something it cannot do** (the user, 2026-12-28): add the meter, monitor, tool or request in your own
+  branch (`docs/topics/live.md` "When it cannot do what you need: extend it"). Additions only: nothing that is there changes its name,
+  arguments or answer, and `python probes\test_live.py` passes. Whatever you add is in dev builds alone (features `dev`, `monitors`).
+- **How:** the `live` MCP server (`live_start`, `live_join`, `live_run`, `live_stop`, `live_film`; deferred: ToolSearch
+  `select:mcp__live__live_start,mcp__live__live_join,mcp__live__live_run,mcp__live__live_stop,mcp__live__live_film`), or by hand
+  `python probes\live.py start|wait|run|do|state|stop --tag <t>`, always the main checkout's file.
+  - **With your own build:** `live_start` with your tag, your `exe` (`Work\target-<line>\quick\larp.exe`) and your `worktree`.
+    It has to be a dev build, with main of 2026-12-28 or later merged in; one without the live line is refused at once.
+  - **In a run you script yourself:** `Run.ps1 -Live` or `Run-Bench.ps1 -Live`, then `live_join <tag>`. It is watched and measured,
+    never held; a benchmark takes no input from outside.
+- **Only your own run.** Runs are reached by their tag: never join, hold or stop another session's, nor the user's own game (`play`)
+  unless the user asks.
+- **The run holds the build lock.** Come with your questions ready, ask them all in one session, and `live_stop` at once
+  (20 minutes at most by default). Who may launch is as below: agents ask the orchestrating session.
+- **Let the code watch, not yourself:** a loop over `g.each()`, `g.when(...)` that stops the world at the fault, `g.measure()` for its
+  number. The rules on causes and on picture faults hold here too: a number for the fault, a switch that takes it away.
+- Afterwards read the run's errors and give it a row in your report, as any other run.
+
+## Everything lives in the main checkout's folder (the user, 2026-12-06)
 
 Core 3 (larp) is the only system: its workspace is the repository's root. Cores 1 and 2 left the
 tree on 2026-12-06 (git history keeps them; their docs are records). No project file is written
-outside `E:\CGBJ` (no `E:\VictoryRecord`, no scratch on `C:`), and nothing is written anywhere in
+outside it (no scratch on `C:`), and nothing is written anywhere in
 the tree but these gitignored folders ([docs/topics/workflow.md](docs/topics/workflow.md)
 "Where things live"):
 
@@ -99,25 +142,40 @@ the tree but these gitignored folders ([docs/topics/workflow.md](docs/topics/wor
 | `Cache\` | the play cache: compiled pipelines, the title's creation lists, shaders, images. **Never delete or copy over it**: it is what makes the next start warm. Runs use a copy in `Work\` |
 | `Data\` | the play data: the user's saves and `settings.ini` (`7952987A\`), `save-backups\`, `key-icons\`. Never swap or touch the saves |
 | `Logs\` | every run's log (`probe-<tag>.log`), bench CSVs and shots, `build-lock.log` |
-| `Work\` | `build.lock`, `device-lost.txt`, build folders per line (`target-<line>`), the bench's cache and data copies, agents' scratch (`tmp\`) |
-| `target\` | the play build (`target\release\larp.exe`, the user's warm exe); only `probes\Build.ps1 -TargetDir E:\CGBJ\target` writes it |
+| `Work\` | `build.lock`, `device-lost.txt`, build folders per line (`target-<line>`), the bench's cache and data copies, `title-scripts\` (the script reader: kept, never cleaned up), agents' scratch (`tmp\`) |
+| `target\` | the play build (`target\release\larp.exe`, the user's warm exe); only `probes\Build.ps1 -TargetDir target` writes it |
 
-Outside the tree and left as they are: `E:\GTA 6` (the game), `E:\CGBJ-deps` (tools, the Ghidra
-project), `E:\SDKs`.
+Outside the tree and left as they are: the game's folder, `<deps>` (tools, the Ghidra project), the
+SDKs' folder.
+
+## No full paths in tracked files (the user, 2026-12-27)
+
+- **No file git tracks holds a full path** (a drive letter and a folder, `/c/...`, a home folder), nor the name of one of the
+  user's folders or accounts: code, comments, tests, scripts, documents, run rows, commit messages and pull requests alike.
+- Write instead:
+  - in documents: the path from the main checkout (`Work\build.lock`), `<deps>\...` for the tools, "the game's folder";
+  - in scripts: `probes\paths.ps1` (`$Root`, `$Deps`, `Find-Game`), `probes\roots.py` (`ROOT`, `title()`), or a variable of
+    Windows (`$env:ProgramFiles`, `SystemRoot`);
+  - in Rust: a `LARP_*` variable; tests ask `larp-testkit` (`root`, `deps`, `title`);
+  - a made-up path for a test: a folder `EXAMPLE_FOLDERS` in `xtask/src/policy.rs` lists, such as `D:\Music`.
+- `cargo xtask policy` refuses a full path in a file at every commit. Do not add a real folder to its list to get past it. It does
+  not know the names of the user's folders and does not read commit messages: look for those yourself before you commit.
+- Files git ignores (the launcher, `.mcp.json`, `Work\`, `Logs\`) may hold full paths. Put none of them into git.
+- Our edits in larp's files are marked with the line of work alone: `C3MENU3`.
 
 ## Clean up after yourself
 
 E: ran completely full on 2026-11-30 (0 bytes free). Builds, tests and runs then failed
 half-way. Most of the space was build folders and run outputs that agents left behind.
 
-- **Temporary files go to `E:\CGBJ\Work\tmp\`**, never to `C:` (your session's scratchpad
+- **Temporary files go to `Work\tmp\`**, never to `C:` (your session's scratchpad
   included: write scripts and outputs you need to keep across tool calls to `Work\tmp\`).
 - **Build folders are kept per line of work (the user, 2026-12-05).** Agents build into
-  `E:\CGBJ\Work\target-<line>`, named after the line of work, not the round or the agent
+  `Work\target-<line>`, named after the line of work, not the round or the agent
   (`target-c3sixty`, `target-c3errors`), and leave it for the next round of that line: deleting
   it gained only disk space and cost every next round a cold build under the lock. Never into a
   worktree's own `target` (xtask included: pass your `--target-dir`), never into
-  `E:\CGBJ\target` (the play build). Two lines running at once never share one folder (one
+  the main checkout's `target\` (the play build). Two lines running at once never share one folder (one
   overwrites the other's same-named test programs). A line's folder goes when the
   orchestrating session closes that line, or at once when E: has less than 40 GB free.
 - **Before you finish or hand back, delete everything else you made that is not a deliverable:**
@@ -156,10 +214,11 @@ half-way. Most of the space was build folders and run outputs that agents left b
 
 ## One heavy job at a time
 
-- Take `E:\CGBJ\Work\build.lock` (`New-Item -ErrorAction Stop`, removed in a `finally` block)
+- Take `Work\build.lock` (`New-Item -ErrorAction Stop`, removed in a `finally` block)
   before any cargo command, and wait while it exists or any `larp.exe` runs.
 - Never build while a game runs.
-- Game runs are short: about 2 minutes. Only the orchestrating session launches the game.
+- Game runs are short: about 2 minutes; a live session lasts while it is being worked with, then `live_stop` at once. Only the
+  orchestrating session launches the game.
 - The same lock covers every other job that loads the machine: game launches
   (`probes\Run.ps1`, `Run-Bench.ps1`, `Play.ps1` and the user's `GTA6_Larp.bat` take it for
   you) and headless Ghidra runs (16 GB heap). Several sessions share this PC.
@@ -177,15 +236,15 @@ half-way. Most of the space was build folders and run outputs that agents left b
   - A test that fails now and passes on a rerun is flaky: do not rerun it until it passes.
     Name it in your report (test, filter, threads, how often) and go on.
   - Before taking the lock, write in it who you are and what for (`Set-Content`), and append
-    the same line with the time taken and released to `E:\CGBJ\Logs\build-lock.log`.
+    the same line with the time taken and released to `Logs\build-lock.log`.
 
 ## The title's code is already analysed
 
 A fully analysed Ghidra project of `game_scarlett_master.exe` is at
-`E:\CGBJ-deps\ghidra-proj2`. Read the title's code there before guessing at what it does.
+`<deps>\ghidra-proj2`. Read the title's code there before guessing at what it does.
 
 - **The query service.** It answers in about a second, needs no lock and writes no files:
-  `python E:\CGBJ-deps\ghidra-mcp\gq.py <op> <arg>`.
+  `python <deps>\ghidra-mcp\gq.py <op> <arg>`.
   - Ops: `decompile`, `disasm`, `xrefs`, `function`, `search`, `bytes`, `symbol`, `strings`.
   - Scans: `scan disp|call|imm <value>` find a structure field's users, calls through a table
     slot, and immediates.
@@ -194,7 +253,7 @@ A fully analysed Ghidra project of `game_scarlett_master.exe` is at
   `xrefs_to`, `function_info`, `search_functions`, `read_bytes`, `symbol`, `scan_operands`,
   `find_strings`. They are deferred tools: load them with ToolSearch
   (`select:mcp__ghidra__decompile,mcp__ghidra__scan_operands,...`). The headless scripts in
-  `E:\CGBJ-deps\ghidra-scripts` are no longer needed.
+  `<deps>\ghidra-scripts` are no longer needed.
 
 ## Reading a run
 
@@ -221,7 +280,7 @@ and the driver compiler's assertion (`first-chance exception ... nvgpucomp64.dll
   Never silence one, lower its level or raise its threshold to get there: if one is the title's
   own expected behaviour, prove it from the title's code and the run's data, make our handling
   correct, and only then drop the line.
-- Always the main checkout's runlog: `python E:\CGBJ\probes\runlog.py ...` or the MCP (it runs
+- Always the main checkout's `probes\runlog.py` or the MCP (it runs
   the file as it is on disk at each call), never a worktree's older copy.
 
 ## Documentation
@@ -237,7 +296,7 @@ and the driver compiler's assertion (`first-chance exception ... nvgpucomp64.dll
   your report, and the orchestrating session folds them in, so parallel branches do not collide.
 - Never create date-named, handoff or prompt files under `docs/`; a plan is a topic section or
   a next step in `docs/status.md`. The old docs (before 2026-12-02) are in
-  `E:\CGBJ-deps\archive\docs-before-restructure-2026-12-02.zip`.
+  `<deps>\archive\docs-before-restructure-2026-12-02.zip`.
 - Code comments cite `docs/topics/<area>.md` and a section name, never line numbers.
 - Reading the title, the console runtime and the MCP tools: `docs/topics/title.md` and
   `docs/topics/workflow.md`. `python probes\doccheck.py` checks the tree.

@@ -1,4 +1,4 @@
-// 32ed072b9f845048, compute: LaserLightShadowRaytracing, without ray tracing (CGBJ C3NORT).
+// 32ed072b9f845048, compute: LaserLightShadowRaytracing, without ray tracing (C3NORT).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/32ed072b9f845048.compute.hlsl
 // with its one ray query (site 1) taken out. Per thread the console program traces a ray from a laser

@@ -441,7 +441,8 @@ pub(crate) fn forget(resource: usize) {
 
 /// The buffers to copy behind a submission of `runs`: of each texture the
 /// runs' lists moved into a write state, and each asked for since the last
-/// submission with a host copy already made.
+/// submission with a host copy already made. Those wait for a submission to the graphics queue (C4ASYNC): the
+/// texture may rest in a layout a compute list may not name.
 pub(super) fn written(runs: &[&HostList]) -> Vec<(Arc<Kept>, Arc<HostTexture>)> {
     let mut work: Vec<(Arc<Kept>, Arc<HostTexture>)> = Vec::new();
     let any_first = {
@@ -458,7 +459,7 @@ pub(super) fn written(runs: &[&HostList]) -> Vec<(Arc<Kept>, Arc<HostTexture>)> 
                 }
             }
         }
-        !kepts.first.is_empty()
+        !kepts.first.is_empty() && runs.last().is_none_or(|r| r.kind() != crate::allocators::COMPUTE)
     };
     if any_first {
         let mut first = std::mem::take(&mut kept_mut().first);

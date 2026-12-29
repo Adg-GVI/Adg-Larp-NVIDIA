@@ -1,4 +1,4 @@
-// CGBJ C3BV. SPDX-License-Identifier: GPL-3.0-or-later
+// C3BV. SPDX-License-Identifier: GPL-3.0-or-later
 //! Whether a read of title memory meets a taken buffer, answered from the
 //! thread's own last answers (cut `gap`, `crate::sixty::CUT_GAP`;
 //! docs/topics/bv-ports.md "The gap between taken buffers"). After vodka's

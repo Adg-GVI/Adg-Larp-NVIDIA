@@ -1,4 +1,4 @@
-// lightshadows.hlsli (CGBJ C3NORT, family "lightshadows"): what stands in for the shadow rays of local lights
+// lightshadows.hlsli (C3NORT, family "lightshadows"): what stands in for the shadow rays of local lights
 // (CS_TraceShadowRays_*) and of the sun's distant shadow (CS_RTDistantShadowTrace*) when ray tracing is off: a
 // march along the ray through the screen's depth buffer (README.md beside this file).
 //

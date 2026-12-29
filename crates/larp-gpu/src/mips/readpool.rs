@@ -1,6 +1,6 @@
 //! The bytes of a transient buffer ([`super::Buffer`]): the destination of one read of a mip handle.
 //!
-//! CGBJ C3BV (`sixty::CUT_SCRATCH`): with the cut they come from blocks earlier reads gave back, by size class, and are
+//! C3BV (`sixty::CUT_SCRATCH`): with the cut they come from blocks earlier reads gave back, by size class, and are
 //! not zeroed again. Streaming reads 70-85 MB a second into them, every page of it new, cleared, written once and given
 //! back to Windows. What a block held before is never seen: a buffer is read only once each of its bytes has landed
 //! without a failed request, and the storage side clears what a request leaves of its own (`larp_hle` dstorage,

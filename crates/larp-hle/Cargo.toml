@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 larp-gpu.workspace = true
+larp-ui.workspace = true
+larp-addon.workspace = true
 larp-loader.workspace = true
 larp-pe.workspace = true
 larp-formats.workspace = true
@@ -23,7 +25,7 @@ blake3.workspace = true
 tracing.workspace = true
 larp-tracy.workspace = true
 windows-sys = { workspace = true, features = [
-    # CGBJ (C3INPUT): PlayStation pads over HID (`modules::vinput`).
+    # C3INPUT: PlayStation pads over HID (`modules::vinput`).
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_HumanInterfaceDevice",
     "Win32_System_IO",
@@ -38,6 +40,7 @@ windows-sys = { workspace = true, features = [
     "Win32_System_Diagnostics_Debug",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
+    "Win32_System_Performance",
     "Win32_System_Power",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
@@ -48,11 +51,17 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[dev-dependencies]
+larp-testkit.workspace = true
+
 [features]
 # Debugging switches (scripted keys and the like).
 diagnostics = ["capture", "larp-gpu/diagnostics", "larp-loader/diagnostics"]
 # Frame capture alone: the F7 key (`larp-gpu` `capture.rs`).
 capture = ["larp-gpu/capture"]
+# C3LIVE: the live line's share of a dev build (`larp-gpu`'s `monitors`; the pad and keys it holds, options set and the
+# clock run on while the game runs). Never in a release build.
+monitors = ["capture", "larp-gpu/monitors"]
 # NVIDIA's Aftermath (`larp-gpu` `aftermath.rs`).
 aftermath = ["larp-gpu/aftermath"]
 

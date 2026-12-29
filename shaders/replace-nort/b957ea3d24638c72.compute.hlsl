@@ -1,4 +1,4 @@
-// b957ea3d24638c72, compute: CS_LightMixer_SampleIrradianceCache, without ray tracing (CGBJ C3NORT r87; switch bit 11
+// b957ea3d24638c72, compute: CS_LightMixer_SampleIrradianceCache, without ray tracing (C3NORT r87; switch bit 11
 // nodayb48d's day gate, icroom.hlsli, roomcells.hlsli nort_daygate; docs/topics/ray-tracing-off.md "The day gate").
 //
 // The run's translation (the set's README "The translation a run makes": larp translate with LARP_VIEW_LIMIT=999999 and
@@ -41,7 +41,7 @@ RWByteAddressBuffer heap_RWByteAddressBuffer(uint i) { RWByteAddressBuffer r = R
 SamplerState _34 : register(s0, space0);
 
 #ifdef LARP_COUNTS
-// CGBJ C3NORT r87: the counters' buffer (u252 space1, the .inputs' counts line), the switch's word (flags.hlsli), the
+// C3NORT r87: the counters' buffer (u252 space1, the .inputs' counts line), the switch's word (flags.hlsli), the
 // camera's room (icroom.hlsli).
 globallycoherent RWByteAddressBuffer larp_counts : register(u252, space1);
 #define NORT_FLAGS_BUFFER larp_counts

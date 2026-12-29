@@ -122,7 +122,7 @@ impl Validator {
         if let Some(p) = std::env::var_os("LARP_DXIL") {
             return Some(p.into());
         }
-        let kits = PathBuf::from(r"C:\Program Files (x86)\Windows Kits\10\bin");
+        let kits = PathBuf::from(std::env::var_os("ProgramFiles(x86)").unwrap_or_default()).join(r"Windows Kits\10\bin");
         let mut versions: Vec<PathBuf> = std::fs::read_dir(&kits)
             .ok()?
             .filter_map(Result::ok)

@@ -101,6 +101,19 @@ pub fn decode(code: &[u8]) -> Result<Vec<Instruction>, ShaderError> {
     Ok(list)
 }
 
+/// C3LIGHT: whether a jump of `list` ([`decode`]'s, of a program of `len` bytes) goes where its code does not say, so that
+/// more may run than the list has. The far jumps compilers emit are followed, and so go nowhere unknown.
+pub fn jumps_away(list: &[Instruction], len: usize) -> bool {
+    list.iter().any(|inst| match (inst.encoding, inst.name()) {
+        (Encoding::Sop1, Some("s_swappc_b64")) => true,
+        (Encoding::Sop1, Some("s_setpc_b64")) => {
+            let before = |at: usize| list[..list.partition_point(|i| i.offset < at)].last();
+            !matches!(control(inst, len, before), Ok(Flow::Jump(_)))
+        }
+        _ => false,
+    })
+}
+
 /// Where execution goes after an instruction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Flow {
@@ -328,4 +341,32 @@ fn name(encoding: Encoding, opcode: u16) -> Option<&'static str> {
 
 fn isa(offset: usize, reason: &'static str) -> ShaderError {
     ShaderError::Isa { offset, reason }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code(words: &[u32]) -> Vec<u8> {
+        words.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    /// C3LIGHT: a compiler's jump beyond a branch's reach against one to where registers say.
+    #[test]
+    fn a_far_jump_stays_a_jump_by_registers_leaves() {
+        const SETPC: u32 = 0xBE80_2004; // s_setpc_b64 s[4:5]
+        let far = code(&[
+            0xBE84_1F00, // 00 s_getpc_b64 s[4:5]
+            0x8004_FF04, 0x14, // 04 s_add_u32 s4, s4, 0x14
+            0x8205_8005, // 0c s_addc_u32 s5, s5, 0
+            SETPC,       // 10
+            0xBF80_0000, // 14 never run
+            0xBF81_0000, // 18 s_endpgm
+        ]);
+        let list = decode(&far).unwrap();
+        assert_eq!(list.last().unwrap().offset, 0x18, "followed");
+        assert!(!jumps_away(&list, far.len()));
+        let away = code(&[0xBF80_0000, SETPC]);
+        assert!(jumps_away(&decode(&away).unwrap(), away.len()));
+    }
 }

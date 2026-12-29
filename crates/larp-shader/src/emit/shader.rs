@@ -12,6 +12,19 @@ pub const SAMPLER_SPACE: u32 = 0;
 /// Where root CBVs and SRVs are bound: `b<root parameter index>` and
 /// `t<root parameter index>` in this space.
 pub const ROOT_CBV_SPACE: u32 = 1;
+/// C4SECOND: the first register of the constant views of the title's tables bound as root constant buffers of the
+/// host's ([`super::HostShader::rooted`]): `b<ROOTED_CBV + k>` in [`ROOT_CBV_SPACE`]. The title's own are below it.
+pub const ROOTED_CBV: u8 = 128;
+/// C4SECOND: the entry of [`super::HostShader::rooted`] that stands for a table's list itself ([`SLOT_TABLES`]): the root
+/// constant buffer shows [`LIST_LEAD`] dwords of the views' shifts, then the list's dwords. (Darner's 72c9f222, trustno1-coder,
+/// GPL-3.0-or-later.)
+pub const WHOLE_LIST: u32 = u32::MAX;
+/// C4SECOND: the dwords before a table's list that hold the shift ([`SLOT_SHIFTS`]) of each view it names, in dwords: two
+/// bits an entry, the first in the lowest bits, of its first [`LIST_LEAD`]` * 16` entries; 0 for one that names bytes by their
+/// place ([`BYTES_IN_HEAP`]).
+pub const LIST_LEAD: u32 = 64;
+/// C4SECOND: the entries of a list a root constant buffer shows with what stands before them.
+pub(super) const LISTED: u32 = (1 << 14) - LIST_LEAD;
 
 /// The root SRV `t<SLOT_STRIDES>` in [`ROOT_CBV_SPACE`] of a shader that
 /// reads buffers through descriptors it picks from the view heap at an
@@ -27,6 +40,10 @@ pub const SLOT_STRIDES: u8 = 255;
 /// Dwords of the [`SLOT_STRIDES`] buffer: heap indices are clamped to it.
 pub const SLOT_STRIDES_COUNT: u32 = 1 << 21;
 
+/// The byte offset every buffer access is clamped to: past every host buffer
+/// ([`CONSTANTS_REACH`] is the longest), and far from 2^32 (`Shader::op`).
+pub const OFFSET_LIMIT: u32 = 0x7fff_ffc0;
+
 /// The root SRV `t<SLOT_SHIFTS>` in [`ROOT_CBV_SPACE`] of a shader that
 /// reads a buffer through a descriptor from a table or the view heap: a raw
 /// buffer of [`SLOT_STRIDES_COUNT`] dwords the host keeps, dword `i` the
@@ -41,6 +58,15 @@ pub const SLOT_STRIDES_COUNT: u32 = 1 << 21;
 /// it from the bytes a size query reports. Root views have their own
 /// dword for it ([`USER_VIEW_BIAS`]).
 pub const SLOT_SHIFTS: u8 = 253;
+
+/// C3LIGHT: the dword of [`SLOT_SHIFTS`] of a slot that shows a host
+/// ray-tracing structure (`larp_gpu::rt::show`), and of no other slot. A
+/// replacement that picks a structure from the view heap by a slot it reads
+/// from memory (a light record's) traces only a slot with it
+/// (`shaders/replace/trace_shadow_rays.hlsli` `shows_structure`): another
+/// kind of view read as a structure is undefined. No raw read goes through
+/// such a slot, so no offset takes it as a shift. After Tequila (GPL-3.0).
+pub const SHIFT_STRUCTURE: u32 = 0x80;
 
 /// `t<SLOT_TABLES>` in [`ROOT_CBV_SPACE`] is a raw buffer of host view
 /// slots the host binds for the stage: a view table's user-data dword is
@@ -178,6 +204,22 @@ pub const USER_GROUP_BASE: u32 = 0x104;
 /// without one gets in its variant (`super::quad_mask_ps`).
 /// (`sites::USER_RTAS` takes 0x105 to 0x108.)
 pub const USER_QUAD_MASK: u32 = 0x109;
+/// C3LIGHT: `RootType::Other` codes of the three user-data dwords the replaced programs of the sun's shadow by rays read
+/// (`shaders/replace/sun_*.hlsli`): [`SUN_RR_ON`] while Ray Reconstruction takes the frame, its seed, and the rays beside the
+/// title's one.
+pub const USER_SUN_RR: u32 = 0x110;
+pub const USER_SUN_SEED: u32 = 0x111;
+pub const USER_SUN_RAYS: u32 = 0x113;
+/// C3LIGHT: the word of the programs of `by_hash/sway.rs`: not 0, their previous position has the last frame's sway.
+pub const USER_LEAF_SWAY: u32 = 0x114;
+/// C3LIGHT: the word of the programs of `by_hash/farcut.rs`: 0, they cut what is see-through by the title's lot; else an f32, the
+/// part of a wave from one pixel to the one below.
+pub const USER_FAR_CUT: u32 = 0x115;
+/// C3LIGHT: the word of the programs of `by_hash/leafcut.rs`: 0, their leaves fade as the title has it; else an f32, how many times
+/// steeper.
+pub const USER_LEAF_CUT: u32 = 0x116;
+/// The word that says Ray Reconstruction takes the frame.
+pub const SUN_RR_ON: u32 = 0x5252_3173;
 
 /// `ShaderFlags` bits (metadata) and their `SFI0` feature bits.
 pub(crate) mod flags {
@@ -411,6 +453,45 @@ impl Shader {
         Ok(())
     }
 
+    /// C4MESH: the finished mesh program as a vertex program, three vertices a thread of its group
+    /// ([`super::bitcode`]'s `unmesh`), or why it stays as it is.
+    /// The clean-up `passes` have run, and run again after it.
+    fn unmesh(&mut self, passes: u32) -> Result<(), &'static str> {
+        if self.mesh.is_none() || !self.inputs.is_empty() {
+            return Err("no mesh program");
+        }
+        if !self.prims.is_empty() {
+            return Err("outputs of a primitive");
+        }
+        let position = self.outputs.iter().position(|o| o.kind == 3).ok_or("no position")? as u32;
+        let of = self.m.of_mesh()?;
+        self.inputs = vec![Self::number("SV_VertexID", 1, 0), Self::number(super::GROUP_SEMANTIC, 0, 1)];
+        let start = self.m.new_block();
+        let [vertex, group] = [0, 1].map(|id| {
+            let args = [self.m.i32(id), self.m.i32(0), self.m.i8(0), self.m.undef(self.t.i32)];
+            self.op(start, "loadInput.i32", Attr::ReadNone, self.t.i32, 4, &args)
+        });
+        let culled = self.m.unmesh(of, start, vertex, group);
+        // Past the right, upper and far side, all three corners: nothing of it is drawn.
+        for (col, x) in [2.0f32, 2.0, 2.0, 1.0].into_iter().enumerate() {
+            let args = [self.m.i32(position), self.m.i32(0), self.m.i8(col as u8), self.m.f32(x.to_bits())];
+            self.op(culled, "storeOutput.f32", Attr::NoUnwind, self.t.void, 5, &args);
+        }
+        self.m.terminate(culled, super::bitcode::Term::Ret);
+        // (Reads that are the lane's own now leave loops with nothing to do, and those go in the second round.)
+        for _ in 0..2 {
+            self.m.drop_idle();
+            self.m.optimise(passes);
+        }
+        (self.mesh, self.threads, self.lds_dwords) = (None, None, 0);
+        Ok(())
+    }
+
+    /// A number as an input: a system value (`kind`) or of the title's draw.
+    fn number(name: &str, kind: u8, row: u32) -> SigElement {
+        SigElement { name: name.into(), index: 0, kind, comp: 5, interp: 0, row: Some(row), col: 0, cols: 1, usage: 1, half: false }
+    }
+
     /// The thread-group shared memory: `[lds_dwords x i32]` in address
     /// space 3.
     pub fn lds(&mut self) -> V {
@@ -451,7 +532,7 @@ impl Shader {
             // the first coordinate.
             139 | 140 | 68 | 69 | 79 | 78 => {
                 let at = if opcode == 78 { 2 } else { 1 };
-                let most = if matches!(opcode, 68 | 69) { 0x07ff_ffff } else { 0x7fff_ffc0 };
+                let most = if matches!(opcode, 68 | 69) { 0x07ff_ffff } else { OFFSET_LIMIT };
                 let i32t = self.t.i32;
                 if args.len() > at && self.m.type_of(args[at]) == i32t {
                     let last = self.m.i32(most);
@@ -749,8 +830,18 @@ impl Shader {
         // feature whose last use it removed must not be declared (the
         // validator compares the flags with what the code uses).
         let passes = super::shader_opt() & super::bitcode::opt::MODULE;
+        // C4MESH: one that cannot be a vertex program stays what it is.
+        let vertices = super::shader_opt() & super::bitcode::opt::VERTEX != 0 && self.mesh.is_some();
+        if vertices {
+            self.m.reverse_constants();
+        }
+        self.m.optimise(passes);
+        if vertices {
+            let _made = self.unmesh(passes);
+            #[cfg(test)]
+            super::bitcode::sameness::UNMESHED.set(_made.err().unwrap_or("a vertex program"));
+        }
         if passes != 0 {
-            self.m.optimise(passes);
             let used = self.m.usage();
             for (flag, used) in [
                 (flags::WAVE_OPS, used.wave_ops),
@@ -765,6 +856,12 @@ impl Shader {
                 }
             }
         }
+        if super::shader_opt() & super::bitcode::opt::FAST != 0 {
+            let strict = self.outputs.iter().enumerate().filter(|(_, o)| super::bitcode::strict_kind(o.kind));
+            self.m.set_fast(strict.map(|(id, _)| id as u32).collect());
+        }
+        #[cfg(test)]
+        super::bitcode::sameness::seen(&self.m);
         let mut resources = None;
         let mut bindings = Vec::new();
         let i32c = |s: &mut Self, v: u32| {

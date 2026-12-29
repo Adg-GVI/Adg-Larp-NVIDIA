@@ -1,4 +1,4 @@
-//! CGBJ C3OPEN (docs/topics/workflow.md "The window watch"): the game apart from its console's window.
+//! C3OPEN (docs/topics/workflow.md "The window watch"): the game apart from its console's window.
 //!
 //! Windows counts a classic console's window as a window of the first program in it: `larp.exe`, started by a
 //! double click where conhost is the default (Windows 10). While that window is in front, NVIDIA's driver takes

@@ -1,4 +1,4 @@
-// 191ecaed66eea3b1, compute: CS_ShadowRenderTiledCascades, without ray tracing (CGBJ C3NORT, cascade family).
+// 191ecaed66eea3b1, compute: CS_ShadowRenderTiledCascades, without ray tracing (C3NORT, cascade family).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/191ecaed66eea3b1.compute.hlsl, its
 // code and results unchanged, plus two things that only write the layer's counters' buffer (u252 space1; the
@@ -292,7 +292,7 @@ uint med3_i32(uint a, uint b, uint c) { return uint(med3_i32_(int(a), int(b), in
 uint mul_hi_u32(uint a, uint b) { return uint((uint64_t(a) * uint64_t(b)) >> 32u); }
 
 // ---------------------------------------------------------------------------------------------------
-// CGBJ C3NORT: the cascade constants' copy and the white balance's counters (the header's first part).
+// C3NORT: the cascade constants' copy and the white balance's counters (the header's first part).
 
 #ifdef LARP_COUNTS
 globallycoherent RWByteAddressBuffer larp_counts : register(u252, space1);
@@ -486,7 +486,7 @@ void main(uint3 group_id : SV_GroupID, uint gi : SV_GroupIndex)
     uint sh_1_80 = view_shift(e_1_80);
 
 #ifdef LARP_COUNTS
-    // CGBJ C3NORT: the dispatch's group 0 (with Other(260): the first group of the whole dispatch) copies the
+    // C3NORT: the dispatch's group 0 (with Other(260): the first group of the whole dispatch) copies the
     // cascade constants as this program reads them (cbv_at, view_dword) and adds to the stamp; its first thread
     // counts the white balance's texels and the copies whose gate word 60 (0x1380: 0 skips the cascades) is set.
     // Writes to u252 only: nothing below reads them.

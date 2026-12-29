@@ -1,4 +1,4 @@
-//! CGBJ C3NORT (`docs/topics/ray-tracing-off.md` "Indoors", "Counters"): tests, on the card, of the
+//! C3NORT (`docs/topics/ray-tracing-off.md` "Indoors", "Counters"): tests, on the card, of the
 //! set without ray tracing's own code for rooms, compiled from `shaders/replace-nort` as
 //! `apps/larp/build.rs` compiles it: the wave operations dxc leaves in the counting files, the
 //! room's mean light (gi.hlsli `gi_room_put`), the room map and the camera's room
@@ -4225,7 +4225,7 @@ fn a_lamp_s_cell_gives_its_room_s_light_times_four_at_most_by_night() {
     }
 }
 
-/// r97, switch bit 7 (roomcells.hlsli `rc_settle`, RC_LIT_INSIDE; docs/topics/ray-tracing-off.md "The settled daylight"): with the
+/// r97, switch bit 7 (roomcells.hlsli `rc_settle`, RC_LIT_INSIDE; docs/topics/ray-tracing-off.md "Indoors"): with the
 /// camera in a room a cell answers by day only once it got light 480 frames or more after the camera came in or the day gate
 /// opened, and then holds that light alone: not a day load's hot first seconds'. From the open gate to a shut one nothing
 /// waits; a doorway, a gate not known yet or another room's leave the state. From outside the cells answer by the light they got
@@ -5332,4 +5332,60 @@ fn a_bright_thing_the_ray_passes_behind_lights_nothing() {
         let text = std::fs::read_to_string(set().join(format!("{hash}.compute.hlsl"))).expect("the file");
         assert!(text.contains("#include \"gi.hlsli\"") && text.contains("gi_march("), "{hash}");
     }
+}
+
+/// C4SECOND: what the translator's pass `short` takes the card's own conversion and maximum for (`larp-shader`
+/// `emit/lower.rs`, `f16_bits` and `max_min`; docs/topics/core3-card.md "A second form of the programs").
+#[test]
+fn c4second_the_card_s_short_forms() {
+    const N: usize = 65536;
+    let source = "cbuffer C : register(b0, space0) { uint4 tables; uint4 more; };\n\
+         [WaveSize(32)] [numthreads(32, 1, 1)] void main(uint3 t : SV_DispatchThreadID) {\n\
+           ByteAddressBuffer v = ResourceDescriptorHeap[3];\n\
+           RWByteAddressBuffer o = ResourceDescriptorHeap[4];\n\
+           float x = asfloat(v.Load(4 * t.x)), y = asfloat(v.Load(4 * ((t.x + 1) & 65535)));\n\
+           precise float rounded = mad(x, 0.000338450772, x);\n\
+           o.Store4(16 * t.x, uint4(f32tof16(rounded), f32tof16(x), asuint(max(x, y)), asuint(min(x, y))));\n\
+         }\n";
+    let widened = |h: u32| -> f64 {
+        let (e, m) = (h >> 10 & 31, f64::from(h & 1023));
+        let size = if e == 0 { m * 2f64.powi(-24) } else { (1024.0 + m) * 2f64.powi(e as i32 - 25) };
+        if h & 0x8000 != 0 { -size } else { size }
+    };
+    // Both zeros, no number and the infinities; every finite half; then floats from below the least half to the greatest.
+    let mut words = vec![0x8000_0000u32, 0, 0x8000_0000, 0x8000_0000, 0x7fc0_0000, 0x7f80_0000, 0xff80_0000, 0x3f80_0000];
+    let halves = words.len()..words.len() + 0x7c00;
+    words.extend((0..0x7c00).map(|h| (widened(h) as f32).to_bits()));
+    let floats = words.len()..N;
+    let (from, to) = (0x3300_0000u32, 0x477f_e000u32);
+    let step = (to - from) / floats.len() as u32;
+    words.extend(floats.clone().enumerate().map(|(k, _)| (from + k as u32 * step) | (k as u32 & 1) << 31));
+    let mut rig = Rig::new();
+    let pso = rig.pso(&dxc(source, true).0);
+    rig.buffer_in(3, true, &words);
+    let out = rig.buffer_out(4, true, 4 * N as u32);
+    rig.run(&pso, [0; 8], [N as u32 / 32, 1, 1], 1);
+    let got = |k: usize| -> [u32; 4] { std::array::from_fn(|w| word(out, 4 * k + w)) };
+    assert_eq!([got(0)[2], got(1)[2], got(2)[2]], [0, 0, 0x8000_0000], "the greater of two zeros");
+    assert_eq!([got(0)[3], got(1)[3]], [0x8000_0000, 0x8000_0000], "the lesser of two zeros");
+    assert!(got(4)[0] & 0x7fff > 0x7c00, "no number stays none");
+    assert_eq!([got(5)[0], got(6)[0]], [0x7c00, 0xfc00], "the infinities");
+    for k in halves.clone() {
+        let h = (k - halves.start) as u32;
+        assert_eq!(got(k)[..2], [h, h], "a half stays as it is");
+    }
+    // Of the normal halves and of the denormal ones: how far off on average and at most, and how far the cut alone.
+    let mut all = [[0f64; 4]; 2];
+    for k in floats.clone() {
+        let x = f64::from(f32::from_bits(words[k]));
+        let unit = 2f64.powi((x.abs().log2().floor() as i32).max(-14) - 10);
+        let off = |h: u32| (widened(h) - x) / unit * x.signum();
+        assert!((-1.0..=0.0).contains(&off(got(k)[1])), "the card cuts: {x} {:#x}", got(k)[1]);
+        let by = off(got(k)[0]);
+        let of = &mut all[usize::from(x.abs() < 2f64.powi(-14))];
+        *of = [of[0] + by, of[1].max(by.abs()), of[2] + off(got(k)[1]), of[3] + 1.0];
+    }
+    let [normal, small] = all.map(|[sum, most, cut, n]| [sum / n, most, cut / n]);
+    println!("off in the last bit on average, at most, the card's cut on average: normal halves {normal:.3?}, denormal {small:.3?}");
+    assert!(normal[1] < 0.7 && normal[0].abs() < 0.02 && small[1] < 1.0, "{normal:?} {small:?}");
 }

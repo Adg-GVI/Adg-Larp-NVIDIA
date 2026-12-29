@@ -6,7 +6,7 @@
 //! here so that no build of the program leaves them out or behind their
 //! sources: each `<16 hex>.<stage>.hlsl` into `<16 hex>.<stage>.dxil` when
 //! that is missing or older than the source or than any include (`*.hlsli`,
-//! `*.h` under `shaders/`); and a `.views`, `.interface` or `.inputs` (CGBJ C3NORT) file beside a
+//! `*.h` under `shaders/`); and a `.views`, `.interface` or `.inputs` (C3NORT) file beside a
 //! source is copied beside the output, and taken out of it once its source is gone; a source whose `.inputs` file has a `counts` line is
 //! compiled with `LARP_COUNTS` defined (and again when that file changes). A file that fails, or is misnamed,
 //! fails the build.
@@ -33,7 +33,7 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKVersion,DATA");
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA");
     }
-    // CGBJ C3NORT: and the set without ray tracing (`shaders/replace-nort`).
+    // C3NORT: and the set without ray tracing (`shaders/replace-nort`).
     for (set, folder, slice) in [
         ("replace", "shader-replace", "replacements.rs"),
         ("replace-nort", "shader-replace-nort", "replacements_nort.rs"),
@@ -120,7 +120,7 @@ fn dxc() -> PathBuf {
     }
     #[cfg(windows)]
     {
-        let kits = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
+        let kits = Path::new(&std::env::var_os("ProgramFiles(x86)").unwrap_or_default()).join(r"Windows Kits\10\bin");
         let mut found: Vec<PathBuf> = std::fs::read_dir(kits)
             .into_iter()
             .flatten()
@@ -154,7 +154,7 @@ fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str, defines: &[&str]) 
     std::fs::rename(&part, to).map_err(|e| format!("{}: {e}", to.display()))
 }
 
-/// CGBJ C3NORT: whether an `.inputs` file has a `counts` line (the layer reads the rest).
+/// C3NORT: whether an `.inputs` file has a `counts` line (the layer reads the rest).
 fn counts(path: &Path) -> bool {
     std::fs::read_to_string(path).is_ok_and(|text| {
         text.lines().any(|l| l.split('#').next().unwrap_or_default().split_whitespace().next() == Some("counts"))
@@ -173,7 +173,7 @@ fn replacements(set: &str, folder: &str) {
     let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
     files.sort();
     std::fs::create_dir_all(&out).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
-    // CGBJ C3NORT r97: a copied `.views`, `.interface` or `.inputs` whose source is gone while its program's `.hlsl` stays is
+    // C3NORT r97: a copied `.views`, `.interface` or `.inputs` whose source is gone while its program's `.hlsl` stays is
     // taken out: an old `.inputs` would still declare its counters' bytes, another file's by now (0873f80dd84a3c5c's).
     for made in std::fs::read_dir(&out).into_iter().flatten().flatten().map(|e| e.path()) {
         if matches!(made.extension().and_then(|e| e.to_str()), Some("views" | "interface" | "inputs"))
@@ -211,7 +211,7 @@ fn replacements(set: &str, folder: &str) {
             }
             continue;
         }
-        // CGBJ C3NORT: a source whose `.inputs` file has a `counts` line is compiled with
+        // C3NORT: a source whose `.inputs` file has a `counts` line is compiled with
         // `LARP_COUNTS` defined (docs/topics/ray-tracing-off.md "Counters"), and again when that
         // file changes.
         let declarations = path.with_extension("inputs");

@@ -258,7 +258,7 @@ class Light(unittest.TestCase):
                      'values="2/176/25/0x123/0.5000/4500.0000 1/90/0/0x0/0.0000/0.3000"')
         lines.append(f'{stamp(80)}  {gpu} replacement counters: the room\'s mean light, about once a second since the last line (ray '
                      f'tracing off: the luma) n=3 values="0.5 0.6 0.7"')
-        lines.append(f'{stamp(80)}  {gpu} replacement counters: the light on the screen, about once a second since the last line (CGBJ C3NORT '
+        lines.append(f'{stamp(80)}  {gpu} replacement counters: the light on the screen, about once a second since the last line (C3NORT '
                      f'meter.hlsli: geometric means) n=30 means="{means}" points="10/11/12/13/14"')
         lines.append(f'{stamp(81)}  {gpu} replacement counters: the room\'s mean light, about once a second since the last line (x) n=4 values="9 9 9"')
         lines.append(f'{stamp(81)}  {gpu} replacement counters: the rooms\' cells, about once a second since the last line (x) n=0 jumps=5 far=2 '
@@ -321,7 +321,7 @@ class Light(unittest.TestCase):
 class Counters(unittest.TestCase):
     """(ghost59) `runlog.counters`: a check across two blocks of one hash (34fb's 0x478 and 0x638)."""
 
-    LINE = ("{t}  INFO larp_gpu::shader_replace: replacement counters since the start (CGBJ C3NORT): the sums a replacement "
+    LINE = ("{t}  INFO larp_gpu::shader_replace: replacement counters since the start (C3NORT): the sums a replacement "
             "added, by name, and its self-checks hash=34fb51b8a0312e82 stage=\"compute\" byte={byte} binds=215 sums={sums} "
             "checks=none stated")
 
@@ -408,6 +408,22 @@ class Dropit(unittest.TestCase):
         self.assertIn("cpu audio:", s)
         self.assertNotIn("late", s)
         self.assertIn("did not say ok: 1", s)
+
+class Where(unittest.TestCase):
+    """C3LIGHT: a picture's time names its place."""
+
+    def test_a_picture_s_time_names_its_place(self):
+        line = ("{t}  INFO larp_hle::exposure: exposure: no load's clock, world clock 08:00, EV -11.205 (higher is brighter), multiplier 1; "
+                "the override's weights 0 0; camera {x},2.00,3.00,90.0,-5.0 fov 50.0")
+        path = log([line.format(t=stamp(s), x="1.00" if s < 8 else f"{s * 10}.00") for s in range(1, 12)])
+        try:
+            said = runlog.where(path, ["03:00:05"], offset=7200)
+            self.assertIn("VICTORY_PROBE_VIEW=1.00,2.00,3.00,90.0,-5.0 fov 50.0, world clock 08:00", said)
+            self.assertIn("03:00:05 (4 s)", said)
+            self.assertIn("s off: no line nearer", runlog.where(path, ["03-10-00"], offset=7200))
+            self.assertIn("11 places, 1 stops", runlog.where(path, [], offset=7200))
+        finally:
+            os.remove(path)
 
 
 if __name__ == "__main__":

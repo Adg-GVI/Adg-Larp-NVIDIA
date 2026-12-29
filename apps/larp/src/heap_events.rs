@@ -194,7 +194,7 @@ extern "system" fn written_back(address: usize, len: usize) -> u64 {
                 MARKS.job_wrote(i, base, address + len);
             }
         }
-        // CGBJ C3V9 (cut `clwb`): all the function does is write the range's cache lines back (title+0x4e4b670:
+        // C3V9 (cut `clwb`): all the function does is write the range's cache lines back (title+0x4e4b670:
         // `lea rax, [rdx+rcx-1]`, then `clwb` line by line). The bytes are announced, and this PC's card and
         // processor see one memory: what is left of it is what it returns.
         if larp_hle::sixty::cut(larp_hle::sixty::CUT_CLWB) {

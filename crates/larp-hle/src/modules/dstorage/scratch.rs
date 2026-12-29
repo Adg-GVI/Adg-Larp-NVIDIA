@@ -1,4 +1,4 @@
-//! CGBJ C3BV (`sixty::CUT_SCRATCH`): the buffers a request's bytes pass
+//! C3BV (`sixty::CUT_SCRATCH`): the buffers a request's bytes pass
 //! through on their way (the source read from the file, the stage between
 //! zlib and BCPack, a plain read's copy beside its destination), kept by the
 //! worker for its next request. They were made for each request, zeroed, and

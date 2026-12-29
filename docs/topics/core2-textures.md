@@ -224,7 +224,7 @@ Reference: c1nobvh (core 1, balcony save). Core 2 runs with RT on from 2026-12-0
 - `_NO_DEPTH=<hash prefixes>`: no depth test (`ALWAYS`); `_VIEWS=<root parameter>:<dword>,...`: the
   2D textures those entries name, before and after ("a view the pass's table names");
   `_BUFFERS=<root parameter>:<dword>:<field byte>,...`: the buffer, card vs CPU ("snapshot buffer
-  field"). With `VICTORY_CAPTURE`/`_GO`; outputs in `E:\VictoryRecord\<tag>`, deleted once read. (code snap)
+  field"). With `VICTORY_CAPTURE`/`_GO`; outputs in `<tag>`, deleted once read. (code snap)
 
 #### Pass strips (`VICTORY_SNAP_STRIP`, C2PIC)
 

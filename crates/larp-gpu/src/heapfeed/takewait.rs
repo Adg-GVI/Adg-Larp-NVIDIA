@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT, cut `lean` (`crate::sixty::CUT_LEAN`): a send that waits
+//! C3DROPIT, cut `lean` (`crate::sixty::CUT_LEAN`): a send that waits
 //! for other threads' bytes (the feed's copies made with its lock let go,
 //! the writes in place of `super::place`) spins 64 times and then sleeps
 //! until the last is made, instead of yielding in a loop. On Windows a yield

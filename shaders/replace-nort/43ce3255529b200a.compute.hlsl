@@ -1,4 +1,4 @@
-// 43ce3255529b200a, compute: RTShadowTrace32TemporalHQ, without ray tracing (CGBJ C3NORT, sunshadows).
+// 43ce3255529b200a, compute: RTShadowTrace32TemporalHQ, without ray tracing (C3NORT, sunshadows).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/43ce3255529b200a.compute.hlsl, made by a
 // script from it, with each of its 12 query sites' RayQuery (its trace, candidate loop and committed reads)

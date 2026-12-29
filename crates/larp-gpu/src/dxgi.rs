@@ -92,31 +92,31 @@ fn query(kind: usize, iid: *const Iid, known: &[Iid], found: This, out: *mut Thi
 
 /// The DXGI device also answers for the D3D12 device.
 extern "system" fn device_query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {
-    let _api = api!("dxgi::device_query"); // CGBJ C3MAP
+    let _api = api!("dxgi::device_query"); // C3MAP
     if crate::device::is_device(iid) {
         return object::answer(DXGI_DEVICE, iid, Some(crate::device::device()), out);
     }
     query(DXGI_DEVICE, iid, &DEVICE_IIDS, this, out)
 }
 extern "system" fn device_parent(_: This, iid: *const Iid, out: *mut This) -> HRESULT {
-    let _api = api!("dxgi::device_parent"); // CGBJ C3MAP
+    let _api = api!("dxgi::device_parent"); // C3MAP
     query(DXGI_DEVICE, iid, &ADAPTER_IIDS, &ADAPTER_OBJECT, out)
 }
 extern "system" fn device_adapter(_: This, out: *mut This) -> HRESULT {
-    let _api = api!("dxgi::device_adapter"); // CGBJ C3MAP
+    let _api = api!("dxgi::device_adapter"); // C3MAP
     object::answer(DXGI_DEVICE, &ADAPTER_IIDS[0], Some(&ADAPTER_OBJECT), out)
 }
 
 extern "system" fn adapter_query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {
-    let _api = api!("dxgi::adapter_query"); // CGBJ C3MAP
+    let _api = api!("dxgi::adapter_query"); // C3MAP
     query(ADAPTER, iid, &ADAPTER_IIDS, this, out)
 }
 extern "system" fn adapter_parent(_: This, iid: *const Iid, out: *mut This) -> HRESULT {
-    let _api = api!("dxgi::adapter_parent"); // CGBJ C3MAP
+    let _api = api!("dxgi::adapter_parent"); // C3MAP
     query(ADAPTER, iid, &FACTORY_IIDS, &FACTORY_OBJECT, out)
 }
 extern "system" fn adapter_outputs(_: This, index: u32, out: *mut This) -> HRESULT {
-    let _api = api!("dxgi::adapter_outputs"); // CGBJ C3MAP
+    let _api = api!("dxgi::adapter_outputs"); // C3MAP
     if index != 0 {
         return NOT_FOUND;
     }
@@ -140,7 +140,7 @@ const _: () = assert!(size_of::<AdapterDescription>() == 0x130);
 const AMD: u32 = 0x1002;
 
 extern "system" fn adapter_description(_: This, out: *mut AdapterDescription) -> HRESULT {
-    let _api = api!("dxgi::adapter_description"); // CGBJ C3MAP
+    let _api = api!("dxgi::adapter_description"); // C3MAP
     if out.is_null() {
         return E_INVALIDARG;
     }
@@ -168,11 +168,11 @@ extern "system" fn adapter_description(_: This, out: *mut AdapterDescription) ->
 }
 
 extern "system" fn factory_query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {
-    let _api = api!("dxgi::factory_query"); // CGBJ C3MAP
+    let _api = api!("dxgi::factory_query"); // C3MAP
     query(FACTORY, iid, &FACTORY_IIDS, this, out)
 }
 extern "system" fn factory_adapters(_: This, index: u32, out: *mut This) -> HRESULT {
-    let _api = api!("dxgi::factory_adapters"); // CGBJ C3MAP
+    let _api = api!("dxgi::factory_adapters"); // C3MAP
     if index != 0 {
         return NOT_FOUND;
     }
@@ -180,11 +180,11 @@ extern "system" fn factory_adapters(_: This, index: u32, out: *mut This) -> HRES
 }
 
 extern "system" fn output_query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {
-    let _api = api!("dxgi::output_query"); // CGBJ C3MAP
+    let _api = api!("dxgi::output_query"); // C3MAP
     query(OUTPUT, iid, &OUTPUT_IIDS, this, out)
 }
 extern "system" fn output_parent(_: This, iid: *const Iid, out: *mut This) -> HRESULT {
-    let _api = api!("dxgi::output_parent"); // CGBJ C3MAP
+    let _api = api!("dxgi::output_parent"); // C3MAP
     query(OUTPUT, iid, &ADAPTER_IIDS, &ADAPTER_OBJECT, out)
 }
 
@@ -255,7 +255,7 @@ extern "system" fn modes(
     count: *mut u32,
     out: *mut Mode,
 ) -> HRESULT {
-    let _api = api!("dxgi::modes"); // CGBJ C3MAP
+    let _api = api!("dxgi::modes"); // C3MAP
     // SAFETY: the title passes its count (null is tolerated).
     let Some(count) = (unsafe { count.as_mut() }) else {
         return E_INVALIDARG;

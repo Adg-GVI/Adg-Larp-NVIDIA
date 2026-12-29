@@ -1,4 +1,4 @@
-//! CGBJ C3DLSS5: DLSS 5, NVIDIA's 3D-guided neural rendering, on the
+//! C3DLSS5: DLSS 5, NVIDIA's 3D-guided neural rendering, on the
 //! picture the title's tone mapping made (off by default; the layer's
 //! settings, [`set`]).
 //!
@@ -42,12 +42,38 @@
 //! 2. behind the composite pass's draw (`crate::draw`), if its one target is
 //!    of DLSS's output size, `encode` copies the picture for the model and
 //!    writes the control mask (all ones: the effect everywhere, as the
-//!    settings ask). An HDR10 picture is brought into a display's range
-//!    first (203 nits is 1, a shoulder from 0.75);
+//!    settings ask). Of an HDR picture it is shown the SDR rendition (below);
 //! 3. NGX evaluates DLSSNR from that into a texture of ours;
-//! 4. `decode` brings the result to the picture's format (HDR10: back
-//!    through the same curve) and it is copied over the picture. It sums
-//!    how far the picture moved, at every 8th pixel of every 8th row.
+//! 4. `decode` brings the result to the picture's format (HDR: through the
+//!    gain map, below) and it is copied over the picture. It sums how far
+//!    the picture moved, at every 8th pixel of every 8th row.
+//!
+//! # HDR pictures (C3HDR5)
+//!
+//! The model knows SDR pictures alone. So an HDR one is taken apart as gain
+//! map formats do (ISO 21496-1, Google's libultrahdr): into an SDR rendition
+//! and, for each pixel, the gain that makes the HDR picture of it. The model
+//! works on the rendition, and the ORIGINAL picture's gain is put on what
+//! comes back: highlights keep the light the title gave them, and what the
+//! model changes in them changes in proportion.
+//!
+//! - The picture's light ([`Coding`]), as run c3hdr5b recorded it where the
+//!   title was told its display is in HDR: linear, in ACEScg's primaries
+//!   (AP1), 1 as one of the title's nits, in R11G11B10_FLOAT. The title's last
+//!   pass (`PS_BlitHDRACES`) makes HDR10 of it, behind the interface. It is
+//!   taken in the title's own paper white (`crate::hdr::levels`) and in BT.709.
+//! - The rendition: that light as it is up to half of paper white, so the
+//!   model sees the levels an SDR display shows; above, the brightest channel
+//!   goes through libultrahdr's tone curve (Reinhard's, extended) from there
+//!   to 1 at the title's peak, the others with it (no hue moves).
+//! - The gain is one number a pixel, 1 up to half of paper white. The formats
+//!   store it in 8 bits beside a JPEG; here both passes work it out from the
+//!   original picture in full floats.
+//! - The way back is `picture + (model's light - rendition's light) * gain`:
+//!   the model's picture times the gain, and exactly the title's where the
+//!   model changed nothing, light outside BT.709 included. The target's six
+//!   and five bits are rounded to by chance in proportion (a fixed pattern),
+//!   so a change smaller than a step is there on average, and none is added.
 //!
 //! The sums are read back some frames later ([`measured`]) for the log and
 //! the menu's line: "on" is what the picture shows, not that NGX was called.
@@ -311,22 +337,24 @@ const SOURCE: &str = r#"
 cbuffer Constants : register(b0) {
     uint2 size;       // the picture's
     uint2 mask_size;  // the inputs'
-    uint flags;       // 1: the picture is HDR10 (PQ)
+    uint flags;       // the picture: 0 a display's values, 1 light (linear, AP1, in nits), 2 light in R11G11B10_FLOAT
     uint serial;      // the run's number
-    float scale;      // `fill`: how bright
-    uint unused;
+    float scale;      // `fill`, `change`: how much
+    float white;      // HDR: the title's paper white, in nits
+    float headroom;   // HDR: the title's peak, in paper whites
 };
 Texture2D<float4> picture : register(t0);
 RWTexture2D<float4> result : register(u0);
 RWTexture2D<float4> model_in : register(u1);
 RWTexture2D<float4> mask : register(u2);
 RWTexture2D<float4> model_out : register(u3);
-// 0: sum of |the picture after - before| * 4096; 4: sum of its level before
-// * 4096; 8: pixels in both; 12: serial.
+// 0: sum of |the picture after - before| * 4096, as the model sees them; 4: sum of its level before * 4096; 8: pixels in
+// all sums; 12: serial. HDR: 16: pixels brighter than paper white; 20: the brightest channel, in nits; 24: sum of the
+// luminance before, in eighths of a nit; 28: after.
 RWByteAddressBuffer meters : register(u4);
 
 static const uint STEP = 8;  // every 8th pixel of every 8th row is metered
-static const float KNEE = 0.75;  // HDR10: where the shoulder begins
+static const float KNEE = 0.5;  // HDR: up to here (in paper whites) the rendition is the picture
 
 bool3 not_finite(float3 c) {
     return (asuint(c) & 0x7F800000) == 0x7F800000;
@@ -337,59 +365,110 @@ float3 to_display(float3 c) {
 float3 to_linear(float3 c) {
     return c <= 0.04045 ? c / 12.92 : pow(max((c + 0.055) / 1.055, 1.0e-8), 2.4);
 }
-// HDR10 to and from linear, 203 nits as 1.
-float3 from_pq(float3 c) {
-    float3 p = pow(max(c, 0.0), 1.0 / 78.84375);
-    return pow(max(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p), 1.0 / 0.1593017578125) * (10000.0 / 203.0);
+// AP1 light (ACEScg, its white at D60) in BT.709 (D65) and back, the white adapted by Bradford's matrix.
+static const float3x3 TO_709 = {
+    1.705051, -0.621792, -0.083259,
+    -0.130256, 1.140805, -0.010548,
+    -0.024003, -0.128969, 1.152972
+};
+static const float3x3 TO_AP1 = {
+    0.613097, 0.339523, 0.047379,
+    0.070194, 0.916354, 0.013452,
+    0.020616, 0.109570, 0.869815
+};
+// An HDR picture's light, in paper whites and BT.709 (a colour outside it has a channel below 0).
+float3 light(float3 c) {
+    return mul(TO_709, c) / white;
 }
-float3 to_pq(float3 x) {
-    float3 p = pow(max(x, 0.0) * (203.0 / 10000.0), 0.1593017578125);
-    return pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), 78.84375);
+float chance(float2 p) {
+    return min(frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715)))), 0.99);
 }
-// The picture as a display shows it, 0 to 1.
-float3 shown(float3 c) {
-    c = not_finite(c) ? 0.0 : saturate(c);
-    if (flags & 1) {
-        float3 x = from_pq(c);
-        float3 t = max(x - KNEE, 0.0) / (1.0 - KNEE);
-        c = to_display(x <= KNEE ? x : KNEE + (1.0 - KNEE) * t / (1.0 + t));
-    }
-    return c;
+// `n` as R11G11B10_FLOAT holds it (six, six and five bits): the step below or above, the nearer the likelier, and
+// a value the format has as it is. (The card's own rounding would go one way over a whole surface.)
+float3 in_small_floats(uint2 p, float3 n) {
+    n = clamp(n, 0.0, 64512.0);
+    int3 e = max(int3(asuint(n) >> 23) - 127, -14) - int3(6, 6, 5);
+    float3 steps = asfloat(uint3(e + 127) << 23);
+    float2 at = float2(p);
+    float3 by = float3(chance(at), chance(at + float2(47.0, 17.0)), chance(at + float2(23.0, 71.0)));
+    return min(floor(n / steps + by) * steps, 64512.0);
 }
-// What gives `s` when shown.
-float3 unshown(float3 s) {
-    if (flags & 1) {
-        float3 y = to_linear(s);
-        float3 u = clamp((y - KNEE) / (1.0 - KNEE), 0.0, 0.98);
-        s = to_pq(y <= KNEE ? y : KNEE + (1.0 - KNEE) * u / (1.0 - u));
-    }
-    return s;
+// The picture's values `c` at `p` with light `d` (as above) more: in the picture's own primaries, so that no light more
+// is exactly `c`.
+float3 with_light(uint2 p, float3 c, float3 d) {
+    float3 n = c + mul(TO_AP1, d) * white;
+    return flags == 2 ? in_small_floats(p, n) : n;
+}
+float most(float3 x) {
+    return max(x.r, max(x.g, x.b));
+}
+// The gain map at light `x`: how much brighter it is than its SDR rendition, which is x / gain.
+float gain(float3 x) {
+    float m = most(x);
+    if (m <= KNEE) return 1.0;
+    float t = (m - KNEE) / (1.0 - KNEE);
+    float end = max((headroom - KNEE) / (1.0 - KNEE), 1.0);
+    return m / (t >= end ? 1.0 : KNEE + (1.0 - KNEE) * t * (1.0 + t / (end * end)) / (1.0 + t));
+}
+float3 title_picture(uint2 p) {
+    float3 c = picture[p].rgb;
+    return not_finite(c) ? 0.0 : c;
 }
 
 [numthreads(8, 8, 1)]
 void encode(uint3 id : SV_DispatchThreadID) {
     uint2 p = id.xy;
-    if (all(p == 0)) meters.Store4(0, uint4(0, 0, 0, serial));
+    if (all(p == 0)) {
+        meters.Store4(0, uint4(0, 0, 0, serial));
+        meters.Store4(16, uint4(0, 0, 0, 0));
+    }
     if (all(p < mask_size)) mask[p] = float4(1.0, 1.0, 1.0, 1.0);
     if (any(p >= size)) return;
-    model_in[p] = float4(shown(picture[p].rgb), 1.0);
+    float3 s = title_picture(p);
+    if (flags != 0) {
+        float3 x = light(s);
+        s = to_display(saturate(x / gain(x)));
+    }
+    model_in[p] = float4(saturate(s), 1.0);
 }
 
 [numthreads(8, 8, 1)]
 void decode(uint3 id : SV_DispatchThreadID) {
     uint2 p = id.xy;
     if (any(p >= size)) return;
-    float4 c = picture[p];
     float3 before = model_in[p].rgb;
     float3 s = model_out[p].rgb;
     s = any(not_finite(s)) ? before : saturate(s);
-    result[p] = float4(unshown(s), c.a);
-    if (all(p % STEP == STEP / 2)) {
-        uint was;
+    bool metered = all(p % STEP == STEP / 2);
+    uint was;
+    float3 after = s;
+    if (flags != 0) {
+        float3 c = title_picture(p);
+        float3 x = light(c);
+        float3 d = (to_linear(s) - to_linear(before)) * gain(x);
+        after = with_light(p, c, d);
+        if (metered) {
+            const float3 luminance = float3(0.2126, 0.7152, 0.0722);
+            float2 nits = clamp(float2(dot(x, luminance), dot(x + d, luminance)) * white, 0.0, 3000.0);
+            if (most(c) > white) meters.InterlockedAdd(16, 1, was);
+            meters.InterlockedMax(20, uint(clamp(most(c), 0.0, 1.0e6) + 0.5), was);
+            meters.InterlockedAdd(24, uint(nits.x * 8.0 + 0.5), was);
+            meters.InterlockedAdd(28, uint(nits.y * 8.0 + 0.5), was);
+        }
+    }
+    result[p] = float4(after, picture[p].a);
+    if (metered) {
         meters.InterlockedAdd(0, uint(dot(abs(s - before), 1.0 / 3.0) * 4096.0 + 0.5), was);
         meters.InterlockedAdd(4, uint(dot(before, 1.0 / 3.0) * 4096.0 + 0.5), was);
         meters.InterlockedAdd(8, 1, was);
     }
+}
+
+// The tests' model: every value of its input times `scale`.
+[numthreads(8, 8, 1)]
+void change(uint3 id : SV_DispatchThreadID) {
+    uint2 p = id.xy;
+    if (all(p < size)) model_out[p] = float4(model_in[p].rgb * scale, 1.0);
 }
 
 // The tests' picture: a colour ramp with some detail, `scale` bright.
@@ -404,11 +483,14 @@ void fill(uint3 id : SV_DispatchThreadID) {
 "#;
 
 /// The passes' entries, in the order of [`Pass::pipelines`].
-const ENTRIES: [windows::core::PCSTR; 3] = [windows::core::s!("encode"), windows::core::s!("decode"), windows::core::s!("fill")];
+const ENTRIES: [windows::core::PCSTR; 4] =
+    [windows::core::s!("encode"), windows::core::s!("decode"), windows::core::s!("fill"), windows::core::s!("change")];
 const ENCODE: usize = 0;
 const DECODE: usize = 1;
 #[cfg(test)]
 const FILL: usize = 2;
+#[cfg(test)]
+const CHANGE: usize = 3;
 
 /// The constants (`cbuffer Constants`).
 #[repr(C)]
@@ -419,11 +501,41 @@ struct Constants {
     flags: u32,
     serial: u32,
     scale: f32,
-    unused: u32,
+    white: f32,
+    headroom: f32,
 }
 const CONSTANTS: u32 = (size_of::<Constants>() / 4) as u32;
-const _: () = assert!(CONSTANTS == 8);
-const PQ: u32 = 1;
+const _: () = assert!(CONSTANTS == 9);
+
+/// How the picture the composite pass made holds its light (the shader's `flags`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Coding {
+    /// SDR: a display's values.
+    Display = 0,
+    /// HDR: linear light in AP1, 1 as one of the title's nits.
+    Light = 1,
+    /// The same in R11G11B10_FLOAT, the title's own target (run c3hdr5b).
+    SmallLight = 2,
+}
+
+/// The coding of a composite pass's picture of `format` (as [`viewed`]), where the title was told its display is in HDR
+/// or not. None: a target no float under HDR, which the title has not shown: what it holds is not known.
+/// (Not `crate::hdr::presenting_pq`: that says what the last present was, none before the first.)
+fn coding(format: DXGI_FORMAT, hdr: bool) -> Option<Coding> {
+    match format {
+        _ if !hdr => Some(Coding::Display),
+        DXGI_FORMAT_R11G11B10_FLOAT => Some(Coding::SmallLight),
+        DXGI_FORMAT_R16G16B16A16_FLOAT | DXGI_FORMAT_R32G32B32A32_FLOAT => Some(Coding::Light),
+        _ => None,
+    }
+}
+
+/// A picture's light: its coding, and the title's levels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Light {
+    coding: Coding,
+    levels: crate::hdr::Levels,
+}
 /// Every how many pixels one is metered, each way (the shader's `STEP`).
 const STEP: u32 = 8;
 
@@ -435,7 +547,7 @@ const RUNS: u32 = 16;
 /// in flight.
 const READ_AFTER: u32 = 8;
 /// Bytes of the meters' buffer (the shader's `meters`).
-const METERS: u64 = 16;
+const METERS: u64 = 32;
 
 /// Why DLSS 5 was given up for the run.
 static GIVEN_UP: OnceLock<String> = OnceLock::new();
@@ -735,16 +847,25 @@ pub(crate) struct Measured {
     pub(crate) change: f32,
     /// The pixels metered.
     pub(crate) pixels: u32,
+    /// Of an HDR picture (all 0 of another): the share of its pixels brighter than paper white, its brightest channel,
+    /// and its mean luminance before and after, in nits.
+    pub(crate) above_white: f32,
+    pub(crate) brightest: u32,
+    pub(crate) nits: [f32; 2],
 }
 
 /// The meters `words` of run `serial`; none if they are another run's or
 /// hold no pixel.
-fn measure(words: [u32; 4], serial: u32) -> Option<Measured> {
+fn measure(words: [u32; (METERS / 4) as usize], serial: u32) -> Option<Measured> {
     let pixels = words[2];
+    let mean = |sum: u32, unit: f64| (f64::from(sum) / unit / f64::from(pixels)) as f32;
     (words[3] == serial && pixels > 0).then(|| Measured {
-        level: (f64::from(words[1]) / 4096.0 / f64::from(pixels)) as f32,
-        change: (f64::from(words[0]) / 4096.0 / f64::from(pixels)) as f32,
+        level: mean(words[1], 4096.0),
+        change: mean(words[0], 4096.0),
         pixels,
+        above_white: mean(words[4], 1.0),
+        brightest: words[5],
+        nits: [mean(words[6], 8.0), mean(words[7], 8.0)],
     })
 }
 
@@ -829,6 +950,86 @@ struct Guides {
     frame: u64,
 }
 
+/// One run of our passes: its number, its views' place in the heap, and its constants.
+struct Turn {
+    serial: u32,
+    slot: u32,
+    constants: Constants,
+}
+
+impl Turn {
+    /// The next run, on `picture` with `kit`'s textures: its views written.
+    fn new(device: &ID3D12Device, pass: &Pass, kit: &Kit, picture: &ID3D12Resource, light: Light) -> Turn {
+        let serial = pass.next.fetch_add(1, Relaxed);
+        let slot = serial % RUNS * PER_RUN;
+        let cpu = |at: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + ((slot + at) * pass.step) as usize };
+        let uav = |format| D3D12_UNORDERED_ACCESS_VIEW_DESC {
+            Format: format,
+            ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
+            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV { MipSlice: 0, PlaneSlice: 0 } },
+        };
+        let srv = |format| D3D12_SHADER_RESOURCE_VIEW_DESC {
+            Format: format,
+            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                Texture2D: D3D12_TEX2D_SRV { MostDetailedMip: 0, MipLevels: 1, ..Default::default() },
+            },
+        };
+        // SAFETY: slots of our heap and live resources.
+        unsafe {
+            device.CreateShaderResourceView(picture, Some(&srv(kit.format)), cpu(0));
+            device.CreateUnorderedAccessView(&kit.result, None::<&ID3D12Resource>, Some(&uav(kit.format)), cpu(1));
+            device.CreateUnorderedAccessView(&kit.model_in, None::<&ID3D12Resource>, Some(&uav(DXGI_FORMAT_R16G16B16A16_FLOAT)), cpu(2));
+            device.CreateUnorderedAccessView(&kit.mask, None::<&ID3D12Resource>, Some(&uav(DXGI_FORMAT_R8G8B8A8_UNORM)), cpu(3));
+            device.CreateUnorderedAccessView(&kit.model_out, None::<&ID3D12Resource>, Some(&uav(DXGI_FORMAT_R16G16B16A16_FLOAT)), cpu(4));
+            let raw = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+                Format: DXGI_FORMAT_R32_TYPELESS,
+                ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
+                Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
+                    Buffer: D3D12_BUFFER_UAV {
+                        NumElements: (METERS / 4) as u32,
+                        Flags: D3D12_BUFFER_UAV_FLAG_RAW,
+                        ..Default::default()
+                    },
+                },
+            };
+            device.CreateUnorderedAccessView(&pass.meters, None::<&ID3D12Resource>, Some(&raw), cpu(5));
+        }
+        crate::shows::wrote(cpu(0), Some(picture), "as DLSS 5's view of the title's picture");
+        crate::shows::wrote(cpu(1), Some(&kit.result), "as DLSS 5's view of its result");
+        crate::shows::wrote(cpu(2), Some(&kit.model_in), "as DLSS 5's view of the model's input");
+        crate::shows::wrote(cpu(3), Some(&kit.mask), "as DLSS 5's view of its control mask");
+        crate::shows::wrote(cpu(4), Some(&kit.model_out), "as DLSS 5's view of the model's output");
+        crate::shows::wrote(cpu(5), Some(&pass.meters), "as DLSS 5's view of its meters");
+        let constants = Constants {
+            size: kit.size,
+            mask_size: kit.mask_size,
+            flags: light.coding as u32,
+            serial,
+            scale: 1.0,
+            white: light.levels.white,
+            headroom: light.levels.peak / light.levels.white,
+        };
+        Turn { serial, slot, constants }
+    }
+
+    /// Records `pipeline` over every pixel of `size`.
+    fn dispatch(&self, list: &ID3D12GraphicsCommandList, pass: &Pass, pipeline: &ID3D12PipelineState, size: [u32; 2]) {
+        let table = D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(self.slot * pass.step) };
+        // SAFETY: an open list; our heap, root signature and pipeline, live
+        // as long as the process; constants of the root signature's count.
+        unsafe {
+            list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
+            list.SetComputeRootSignature(&pass.root);
+            list.SetPipelineState(pipeline);
+            list.SetComputeRoot32BitConstants(0, CONSTANTS, (&raw const self.constants).cast(), 0);
+            list.SetComputeRootDescriptorTable(1, table);
+            list.Dispatch(size[0].div_ceil(8), size[1].div_ceil(8), 1);
+        }
+    }
+}
+
 /// Records `encode`, the feature's evaluation and `decode` into open list
 /// `list` (its `ID3D12GraphicsCommandList7` form `list7`), from and back into
 /// `picture`, which a use before left in `layout`. NGX's result.
@@ -844,85 +1045,21 @@ fn run(
     guides: &Guides,
     picture: &ID3D12Resource,
     layout: u32,
-    pq: bool,
+    light: Light,
     reset: bool,
 ) -> u32 {
     let [Some(encode), Some(decode)] = [ENCODE, DECODE].map(|e| pass.pipeline(device, e)) else {
         return 0xBAD0_0000;
     };
-    let serial = pass.next.fetch_add(1, Relaxed);
-    let slot = serial % RUNS * PER_RUN;
-    let cpu = |at: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + ((slot + at) * pass.step) as usize };
-    let uav = |format| D3D12_UNORDERED_ACCESS_VIEW_DESC {
-        Format: format,
-        ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
-        Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV { MipSlice: 0, PlaneSlice: 0 } },
-    };
-    let srv = |format| D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: format,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_SRV { MostDetailedMip: 0, MipLevels: 1, ..Default::default() },
-        },
-    };
-    let constants = Constants {
-        size: kit.size,
-        mask_size: kit.mask_size,
-        flags: if pq { PQ } else { 0 },
-        serial,
-        scale: 0.0,
-        unused: 0,
-    };
-    let table = D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) };
-    let groups = |size: [u32; 2]| (size[0].div_ceil(8), size[1].div_ceil(8));
-    let start = |pipeline: &ID3D12PipelineState| {
-        // SAFETY: an open list; our heap, root signature and pipeline, live
-        // as long as the process; constants of the root signature's count.
-        unsafe {
-            list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
-            list.SetComputeRootSignature(&pass.root);
-            list.SetPipelineState(pipeline);
-            list.SetComputeRoot32BitConstants(0, CONSTANTS, (&raw const constants).cast(), 0);
-            list.SetComputeRootDescriptorTable(1, table);
-        }
-    };
-    // SAFETY: slots of our heap and live resources.
-    unsafe {
-        device.CreateShaderResourceView(picture, Some(&srv(kit.format)), cpu(0));
-        device.CreateUnorderedAccessView(&kit.result, None::<&ID3D12Resource>, Some(&uav(kit.format)), cpu(1));
-        device.CreateUnorderedAccessView(&kit.model_in, None::<&ID3D12Resource>, Some(&uav(DXGI_FORMAT_R16G16B16A16_FLOAT)), cpu(2));
-        device.CreateUnorderedAccessView(&kit.mask, None::<&ID3D12Resource>, Some(&uav(DXGI_FORMAT_R8G8B8A8_UNORM)), cpu(3));
-        device.CreateUnorderedAccessView(&kit.model_out, None::<&ID3D12Resource>, Some(&uav(DXGI_FORMAT_R16G16B16A16_FLOAT)), cpu(4));
-        let raw = D3D12_UNORDERED_ACCESS_VIEW_DESC {
-            Format: DXGI_FORMAT_R32_TYPELESS,
-            ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
-            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
-                Buffer: D3D12_BUFFER_UAV {
-                    NumElements: (METERS / 4) as u32,
-                    Flags: D3D12_BUFFER_UAV_FLAG_RAW,
-                    ..Default::default()
-                },
-            },
-        };
-        device.CreateUnorderedAccessView(&pass.meters, None::<&ID3D12Resource>, Some(&raw), cpu(5));
-    }
-    crate::shows::wrote(cpu(0), Some(picture), "as DLSS 5's view of the title's picture");
-    crate::shows::wrote(cpu(1), Some(&kit.result), "as DLSS 5's view of its result");
-    crate::shows::wrote(cpu(2), Some(&kit.model_in), "as DLSS 5's view of the model's input");
-    crate::shows::wrote(cpu(3), Some(&kit.mask), "as DLSS 5's view of its control mask");
-    crate::shows::wrote(cpu(4), Some(&kit.model_out), "as DLSS 5's view of the model's output");
-    crate::shows::wrote(cpu(5), Some(&pass.meters), "as DLSS 5's view of its meters");
+    let turn = Turn::new(device, pass, kit, picture, light);
+    let serial = turn.serial;
     let whole = [kit.size[0].max(kit.mask_size[0]), kit.size[1].max(kit.mask_size[1])];
     let first = [0; 6];
     let [read, unread] = crate::barriers::around(picture, first, layout, crate::barriers::ACCESS_SHADER_RESOURCE);
     let [write, unwritten] = crate::barriers::around(picture, first, layout, crate::barriers::ACCESS_COPY_DEST);
     crate::barriers::record_textures(list, &[read]);
     flush(list7);
-    start(encode);
-    let (x, y) = groups(whole);
-    // SAFETY: an open list with our pipeline bound.
-    unsafe { list.Dispatch(x, y, 1) };
+    turn.dispatch(list, pass, encode, whole);
     flush(list7);
     let result = {
         let _held = crate::dlss::lock();
@@ -991,10 +1128,7 @@ fn run(
     };
     flush(list7);
     if succeeded(result) {
-        start(decode);
-        let (x, y) = groups(kit.size);
-        // SAFETY: an open list with our pipeline bound.
-        unsafe { list.Dispatch(x, y, 1) };
+        turn.dispatch(list, pass, decode, kit.size);
         flush(list7);
         // SAFETY: an open list; the picture in a copy's layout for the copy
         // of our result, of its size and format's family, over it.
@@ -1013,7 +1147,7 @@ fn run(
         unsafe { list.CopyBufferRegion(&pass.back, u64::from(serial % RUNS) * METERS, &pass.meters, 0, METERS) };
         flush(list7);
         if let Some(m) = serial.checked_sub(READ_AFTER).and_then(|s| pass.measured(s)) {
-            say_measured(m, kit.size);
+            say_measured(m, kit.size, light);
         }
     } else {
         crate::barriers::record_textures(list, &[unread]);
@@ -1047,7 +1181,7 @@ const SAY_EVERY: u64 = 600;
 
 /// A run's meters came back: kept for [`status`], said at the 60th and every
 /// [`SAY_EVERY`] after.
-fn say_measured(m: Measured, size: [u32; 2]) {
+fn say_measured(m: Measured, size: [u32; 2], light: Light) {
     *MEASURED.lock().unwrap_or_else(|e| e.into_inner()) = Some(m);
     let n = MEASURES.fetch_add(1, Relaxed) + 1;
     if n == 60 || n % SAY_EVERY == 0 {
@@ -1059,6 +1193,18 @@ fn say_measured(m: Measured, size: [u32; 2]) {
             evaluations = n,
             "DLSS 5: what it did to the picture (the shown picture's mean change, of full scale)"
         );
+        if light.coding != Coding::Display {
+            tracing::info!(
+                coding = ?light.coding,
+                white_nits = light.levels.white,
+                peak_nits = light.levels.peak,
+                above_white_percent = format_args!("{:.2}", m.above_white * 100.0),
+                brightest_nits = m.brightest,
+                mean_nits_before = format_args!("{:.2}", m.nits[0]),
+                mean_nits_after = format_args!("{:.2}", m.nits[1]),
+                "DLSS 5: the HDR picture it worked on, through its SDR rendition and gain map"
+            );
+        }
     }
 }
 
@@ -1152,6 +1298,10 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, target: us
         give_up(format!("shaders cannot read and write the picture's format {} on this host", desc.Format.0));
         return skip();
     }
+    let Some(coding) = coding(format, crate::hdr::on()) else {
+        give_up(format!("the title renders HDR, and its picture is no light in floats (format {})", desc.Format.0));
+        return skip();
+    };
     let Some(pass) = pass(&host.device) else { return skip() };
     let Some(kit) = pass.kit(&host.device, size, guides.inputs, format) else { return skip() };
     let raw = list.list.as_raw();
@@ -1171,8 +1321,8 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, target: us
     #[cfg(feature = "diagnostics")]
     list.note_op(|| "DLSS 5 (ours): the title's tone-mapped picture through NVIDIA's DLSSNR".to_owned());
     let layout = crate::barriers::LAYOUT_RENDER_TARGET;
-    let pq = crate::hdr::presenting_pq();
-    let result = run(&host.device, &list.list, list.list.seven(), pass, &kit, &feature, ngx, &guides, picture, layout, pq, reset);
+    let light = Light { coding, levels: crate::hdr::levels() };
+    let result = run(&host.device, &list.list, list.list.seven(), pass, &kit, &feature, ngx, &guides, picture, layout, light, reset);
     state.after_foreign(list);
     list.keep(&kit.model_in);
     list.keep(&kit.model_out);
@@ -1187,7 +1337,10 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, target: us
                 output = format_args!("{}x{}", size[0], size[1]),
                 format = desc.Format.0,
                 inputs = format_args!("{}x{}", guides.inputs[0], guides.inputs[1]),
-                hdr10 = pq,
+                hdr = crate::hdr::on(),
+                coding = ?light.coding,
+                white_nits = light.levels.white,
+                peak_nits = light.levels.peak,
                 intensity = knob(Knob::Intensity),
                 structure = knob(Knob::Structure),
                 tone = knob(Knob::Tone),
@@ -1263,12 +1416,13 @@ mod tests {
     /// none; the count is the shader's (pixel 4 of every 8, each way).
     #[test]
     fn the_meters_are_read_as_the_shader_writes_them() {
-        let words = [4096, 4096 * 5, 10, 7];
+        let words = [4096, 4096 * 5, 10, 7, 3, 900, 8 * 250, 8 * 240];
         let m = measure(words, 7).expect("run 7's");
         assert_eq!(m.pixels, 10);
         assert!((m.change - 0.1).abs() < 1e-6 && (m.level - 0.5).abs() < 1e-6);
+        assert!((m.above_white - 0.3).abs() < 1e-6 && m.brightest == 900 && m.nits == [25.0, 24.0]);
         assert_eq!(measure(words, 8), None);
-        assert_eq!(measure([0, 0, 0, 7], 7), None);
+        assert_eq!(measure([0, 0, 0, 7, 0, 0, 0, 0], 7), None);
         for n in 1..40u32 {
             assert_eq!(metered([n, 8]), (0..n).filter(|p| p % STEP == STEP / 2).count() as u32);
         }
@@ -1282,20 +1436,274 @@ mod tests {
         assert!(!tone_maps("7c649c422f6208e") && !tone_maps("7affbd5bbaa830f3") && !tone_maps(""));
     }
 
+    /// The picture's light goes by its format, and only where the title was told of HDR.
+    #[test]
+    fn a_pictures_coding_is_its_formats_under_hdr() {
+        for format in [DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM] {
+            assert_eq!(coding(format, false), Some(Coding::Display));
+        }
+        assert_eq!(coding(DXGI_FORMAT_R11G11B10_FLOAT, true), Some(Coding::SmallLight));
+        assert_eq!(coding(viewed(DXGI_FORMAT_R16G16B16A16_TYPELESS), true), Some(Coding::Light));
+        assert_eq!(coding(viewed(DXGI_FORMAT_R10G10B10A2_TYPELESS), true), None);
+        assert_eq!(coding(DXGI_FORMAT_R8G8B8A8_UNORM, true), None);
+    }
+
+    /// The shader's arithmetic again, for what the card should give.
+    mod mirror {
+        pub(super) const TO_709: [[f64; 3]; 3] =
+            [[1.705051, -0.621792, -0.083259], [-0.130256, 1.140805, -0.010548], [-0.024003, -0.128969, 1.152972]];
+        pub(super) const TO_AP1: [[f64; 3]; 3] =
+            [[0.613097, 0.339523, 0.047379], [0.070194, 0.916354, 0.013452], [0.020616, 0.109570, 0.869815]];
+        pub(super) fn mul(m: [[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
+            m.map(|r| r[0] * v[0] + r[1] * v[1] + r[2] * v[2])
+        }
+        pub(super) fn display(x: f64) -> f64 {
+            if x <= 0.0031308 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 }
+        }
+        pub(super) fn linear(s: f64) -> f64 {
+            if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+        }
+        /// Google's `ReinhardMap(y, H)` = y (1 + y / H^2) / (1 + y), from the knee at a half on.
+        pub(super) fn gain(x: [f64; 3], headroom: f64) -> f64 {
+            let m = x[0].max(x[1]).max(x[2]);
+            if m <= 0.5 {
+                return 1.0;
+            }
+            let (t, end) = ((m - 0.5) / 0.5, ((headroom - 0.5) / 0.5).max(1.0));
+            m / if t >= end { 1.0 } else { 0.5 + 0.5 * t * (1.0 + t / (end * end)) / (1.0 + t) }
+        }
+    }
+
+    /// `f` as half floats hold it, and back.
+    fn half(f: f32) -> u16 {
+        let b = f.to_bits();
+        let sign = (b >> 16 & 0x8000) as u16;
+        let v = f.abs();
+        if v < 6.103_515_6e-5 {
+            return sign | (v * 16_777_216.0).round_ties_even() as u16;
+        }
+        let rounded = (b & 0x7FFF_FFFF) + 0x0FFF + (b >> 13 & 1);
+        sign | ((rounded >> 13) - (112 << 10)) as u16
+    }
+    fn unhalf(h: u16) -> f32 {
+        let v = u32::from(h & 0x7FFF);
+        let f = if v < 0x400 { v as f32 / 16_777_216.0 } else { f32::from_bits((v + (112 << 10)) << 13) };
+        if h & 0x8000 != 0 { -f } else { f }
+    }
+    /// A word of R11G11B10_FLOAT: halves without a sign and their last four or five bits.
+    fn small(rgb: [f32; 3]) -> u32 {
+        let [r, g, b] = rgb.map(|f| u32::from(half(f.max(0.0))));
+        r >> 4 | (g >> 4) << 11 | (b >> 5) << 22
+    }
+    fn unsmall(w: u32) -> [f32; 3] {
+        [(w & 0x7FF) << 4, (w >> 11 & 0x7FF) << 4, (w >> 22) << 5].map(|h| unhalf(h as u16))
+    }
+
+    /// The matrices are each other's inverse and keep white, and the small floats' words read back as written.
+    #[test]
+    fn the_tests_own_arithmetic_holds() {
+        for v in [[1.0, 1.0, 1.0], [0.9, 0.2, 0.1], [0.0, 0.3, 1.0]] {
+            let back = mirror::mul(mirror::TO_709, mirror::mul(mirror::TO_AP1, v));
+            assert!((0..3).all(|i| (back[i] - v[i]).abs() < 1.0e-5), "{v:?}: {back:?}");
+        }
+        assert!(mirror::mul(mirror::TO_AP1, [1.0; 3]).iter().all(|c| (c - 1.0).abs() < 2.0e-6));
+        for v in [[968.0, 1.0, 0.0], [300.0, 0.015625, 64512.0], [65024.0, 1.984375, 0.5]] {
+            assert_eq!(unsmall(small(v)), v);
+        }
+    }
+
+    /// On the card, our two passes around a model of the test's own, on HDR pictures as the title makes them (light in AP1,
+    /// in R11G11B10_FLOAT) and in halves, from black to 4000 nits, greys and strong colours, some outside BT.709:
+    /// - what the model is shown is the SDR rendition: the picture itself up to half of paper white, never above 1;
+    /// - a model that changes nothing leaves the picture exactly as it was, highlights and all;
+    /// - one that darkens it by a fifth darkens each highlight in proportion, through the original's gain, as the same
+    ///   arithmetic on the processor says, to a step of the format, and on average without the steps;
+    /// - the meters say what the picture holds.
+    #[test]
+    fn an_hdr_picture_keeps_its_light_through_the_gain_map_on_the_card() {
+        const SIZE: [u32; 2] = [256, 128];
+        let levels = crate::hdr::Levels { white: 300.0, peak: 1000.0 };
+        let headroom = f64::from(levels.peak / levels.white);
+        // Strong colours, in light of BT.709; the last two lie outside it.
+        const COLOURS: [[f64; 3]; 8] = [
+            [1.0, 1.0, 1.0],
+            [1.0, 0.1, 0.05],
+            [0.1, 1.0, 0.1],
+            [0.05, 0.1, 1.0],
+            [1.0, 0.7, 0.5],
+            [0.4, 0.6, 1.0],
+            [-0.05, 1.0, -0.02],
+            [1.0, -0.04, 0.1],
+        ];
+        let nits_at = |x: u32| if x == 0 { 0.0 } else { 0.01 * 400_000f64.powf(f64::from(x) / f64::from(SIZE[0] - 1)) };
+        for (kind, format, bytes) in
+            [(Coding::SmallLight, DXGI_FORMAT_R11G11B10_FLOAT, 4u32), (Coding::Light, DXGI_FORMAT_R16G16B16A16_FLOAT, 8)]
+        {
+            let mut card = crate::ported::testcard::Card::new();
+            let device = card.device.clone();
+            let list7: ID3D12GraphicsCommandList7 = card.list.cast().expect("ID3D12GraphicsCommandList7");
+            let pass = Pass::new(&device).expect("our heap and root signature");
+            let kit = pass.kit(&device, SIZE, [64, 64], format).expect("our textures");
+            let picture = texture(&device, SIZE, format).expect("a picture");
+            // The picture's values as its format holds them, in nits and AP1.
+            let mut texels = vec![0u8; (SIZE[0] * SIZE[1] * bytes) as usize];
+            let mut held = Vec::new();
+            for y in 0..SIZE[1] {
+                for x in 0..SIZE[0] {
+                    let light = mirror::mul(mirror::TO_AP1, COLOURS[(y / 16) as usize].map(|c| c * nits_at(x))).map(|n| n as f32);
+                    let at = ((y * SIZE[0] + x) * bytes) as usize;
+                    held.push(if kind == Coding::SmallLight {
+                        let word = small(light);
+                        texels[at..at + 4].copy_from_slice(&word.to_le_bytes());
+                        unsmall(word).map(f64::from)
+                    } else {
+                        let halves = light.map(half);
+                        for (i, h) in halves.into_iter().chain([half(0.5)]).enumerate() {
+                            texels[at + 2 * i..at + 2 * i + 2].copy_from_slice(&h.to_le_bytes());
+                        }
+                        halves.map(|h| f64::from(unhalf(h)))
+                    });
+                }
+            }
+            // Between a texture and a buffer of its rows (256 texels of 4 or 8 bytes: a pitch D3D12 takes).
+            let pitch = SIZE[0] * bytes;
+            let rows = |buffer: &ID3D12Resource, format| D3D12_TEXTURE_COPY_LOCATION {
+                // SAFETY: borrowed for the copy's recording.
+                pResource: unsafe { std::mem::transmute_copy(buffer) },
+                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                    PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                        Offset: 0,
+                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                            Format: format,
+                            Width: SIZE[0],
+                            Height: SIZE[1],
+                            Depth: 1,
+                            RowPitch: if format == DXGI_FORMAT_R16G16B16A16_FLOAT { SIZE[0] * 8 } else { pitch },
+                        },
+                    },
+                },
+            };
+            let whole = |texture: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION {
+                // SAFETY: as above.
+                pResource: unsafe { std::mem::transmute_copy(texture) },
+                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            };
+            let (up, mapped, _) = card.shared(texels.len() as u64);
+            let (down, out, _) = card.shared(texels.len() as u64);
+            let (seen, shown, _) = card.shared(u64::from(SIZE[0] * SIZE[1] * 8));
+            // SAFETY: the mapping holds the texels; an open list, live resources in the common layout.
+            unsafe {
+                std::ptr::copy_nonoverlapping(texels.as_ptr(), mapped, texels.len());
+                card.list.CopyTextureRegion(&whole(&picture), 0, 0, 0, &rows(&up, format), None);
+            }
+            card.run();
+            let light = Light { coding: kind, levels };
+            for scale in [1.0f32, 0.8] {
+                let mut turn = Turn::new(&device, &pass, &kit, &picture, light);
+                turn.constants.scale = scale;
+                for (entry, size) in [(ENCODE, SIZE), (CHANGE, SIZE), (DECODE, SIZE)] {
+                    turn.dispatch(&card.list, &pass, pass.pipeline(&device, entry).expect("a pipeline"), size);
+                    flush(&list7);
+                }
+                // SAFETY: an open list, live resources in the common layout, buffers of the rows' size.
+                unsafe {
+                    card.list.CopyTextureRegion(&rows(&down, format), 0, 0, 0, &whole(&kit.result), None);
+                    card.list.CopyTextureRegion(&rows(&seen, DXGI_FORMAT_R16G16B16A16_FLOAT), 0, 0, 0, &whole(&kit.model_in), None);
+                    card.list.CopyBufferRegion(&pass.back, u64::from(turn.serial % RUNS) * METERS, &pass.meters, 0, METERS);
+                }
+                card.run();
+                // SAFETY: the mappings, whole; the card is done with them.
+                let (after, model) = unsafe {
+                    (
+                        std::slice::from_raw_parts(out, texels.len()),
+                        std::slice::from_raw_parts(shown.cast::<[u16; 4]>(), held.len()),
+                    )
+                };
+                let half_at = |b: &[u8], at: usize| unhalf(u16::from_le_bytes([b[at], b[at + 1]]));
+                let mut worst = 0.0f64;
+                // Of what is brighter than a nit: what came back over what should have, by channel.
+                let mut sums = [[0.0f64; 2]; 3];
+                for (i, own) in held.iter().enumerate() {
+                    let at = i * bytes as usize;
+                    let x = &mirror::mul(mirror::TO_709, *own).map(|n| n / 300.0);
+                    let gain = mirror::gain(*x, headroom);
+                    let sdr = x.map(|v| (v / gain).clamp(0.0, 1.0));
+                    // What the model is shown.
+                    for c in 0..3 {
+                        let got = f64::from(unhalf(model[i][c]));
+                        let want = mirror::display(sdr[c]);
+                        assert!((got - want).abs() < 2.0e-3, "{kind:?} texel {i} ({x:?}): the model is shown {got}, not {want}");
+                        assert!((0.0..=1.0).contains(&got));
+                    }
+                    // What comes back: the light the model's change is worth, more or less.
+                    let more = sdr.map(|v| (mirror::linear(mirror::display(v) * f64::from(scale)) - v) * gain);
+                    let more = mirror::mul(mirror::TO_AP1, more).map(|v| v * 300.0);
+                    let most = own[0].max(own[1]).max(own[2]);
+                    let got = if kind == Coding::SmallLight {
+                        unsmall(u32::from_le_bytes([after[at], after[at + 1], after[at + 2], after[at + 3]])).map(f64::from)
+                    } else {
+                        assert_eq!(half_at(after, at + 6), 0.5, "alpha");
+                        [0, 1, 2].map(|c| f64::from(half_at(after, at + 2 * c)))
+                    };
+                    for c in 0..3 {
+                        let (was, got, want) = (own[c], got[c], own[c] + more[c]);
+                        // A step of the format there, and the model's halves (0.2 % of the brightest channel).
+                        let step = if kind == Coding::SmallLight { [64.0, 64.0, 32.0][c] } else { 1024.0 };
+                        let step = 2.0f64.powf(want.abs().max(6.2e-5).log2().floor()) / step;
+                        let off = (got - want).abs() / (step + most * 2.0e-3 + 1.0e-4);
+                        worst = worst.max(off);
+                        let fine = if scale == 1.0 { got == was } else { off <= 1.0 };
+                        assert!(fine, "{kind:?} x{scale} texel {i} ({own:?}) channel {c}: {got} of {was}, not {want}");
+                        if want > 1.0 {
+                            sums[c][0] += got / want;
+                            sums[c][1] += 1.0;
+                        }
+                    }
+                }
+                let mean = sums.map(|[got, n]| got / n);
+                assert!(mean.iter().all(|m| (m - 1.0).abs() < 1.5e-3), "{kind:?} x{scale}: on average {mean:?} of what it should be");
+                let m = pass.measured(turn.serial).expect("the run's meters");
+                eprintln!("{kind:?} x{scale}: worst {worst:.5} of a step and the halves; on average {mean:?}; {m:?}");
+                let metered_light: Vec<_> = (0..SIZE[1])
+                    .flat_map(|y| (0..SIZE[0]).map(move |x| (x, y)))
+                    .filter(|(x, y)| x % STEP == STEP / 2 && y % STEP == STEP / 2)
+                    .map(|(x, y)| held[(y * SIZE[0] + x) as usize])
+                    .collect();
+                assert_eq!(m.pixels as usize, metered_light.len());
+                let most = |x: &[f64; 3]| x[0].max(x[1]).max(x[2]);
+                let above = metered_light.iter().filter(|x| most(x) > 300.0).count() as f32 / m.pixels as f32;
+                let brightest = metered_light.iter().map(most).fold(0.0, f64::max);
+                assert!((m.above_white - above).abs() < 0.01, "{} above paper white, not {above}", m.above_white);
+                assert!((f64::from(m.brightest) - brightest).abs() < brightest * 0.01, "{} nits, not {brightest}", m.brightest);
+                if scale == 1.0 {
+                    assert!(m.change < 1.0e-3 && (m.nits[0] - m.nits[1]).abs() < 0.2, "nothing was changed: {m:?}");
+                } else {
+                    // A fifth off a display's value is 40 % off its light, here as in the highlights.
+                    let kept = m.nits[1] / m.nits[0];
+                    assert!((0.55..0.7).contains(&kept), "the light left of a picture darkened by a fifth: {kept}");
+                }
+            }
+        }
+    }
+
     /// On the card: NGX finds NVIDIA's DLSSNR runtime, answers its
     /// availability, makes the feature for this PC's picture (3440x1440
     /// from 2288x960 inputs) and runs it with our passes over twelve frames
     /// of a test picture in the title's format, R10G10B10A2. Prints the
     /// card's time for the model and for the whole. The model is shown the
     /// picture's own level; at intensity 0 the picture comes back as it was
-    /// to a step of its format, also as HDR10, and at intensity 1 it moves
+    /// to a step of its format, also an HDR one (light in the title's
+    /// R11G11B10_FLOAT), and at intensity 1 it moves
     /// far more. With LARP_STREAMLINE_DIR set NGX is started by Streamline,
     /// as in the game, where the runtime was not found until 2026-12-10.
     #[test]
     #[ignore = "the card and NVIDIA's runtimes: LARP_DLSS_PATH (DLSS), LARP_DLSS5_PATH (DLSSNR), LARP_STREAMLINE_DIR (as the game); --test-threads 1"]
     fn dlss5_answers_and_runs_on_the_card() {
         const LAYOUT: u32 = crate::barriers::LAYOUT_UNORDERED_ACCESS;
-        const PICTURE: DXGI_FORMAT = DXGI_FORMAT_R10G10B10A2_UNORM;
+        // An SDR picture's format and an HDR one's.
+        const PICTURES: [DXGI_FORMAT; 2] = [DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R11G11B10_FLOAT];
         let host = crate::host::host().expect("a host device");
         let device = &host.device;
         let prepared = crate::dlss::prepare();
@@ -1311,8 +1719,8 @@ mod tests {
         let pass = pass(device).expect("our heap and root signature");
         let size = [3440u32, 1440];
         let inputs = [2288u32, 960];
-        assert!(loads_and_stores(device, PICTURE));
-        let kit = pass.kit(device, size, inputs, PICTURE).expect("our textures");
+        assert!(PICTURES.iter().all(|f| loads_and_stores(device, *f)));
+        let kits = PICTURES.map(|f| pass.kit(device, size, inputs, f).expect("our textures"));
         // SAFETY: plain object creation; the test's own queue, lists and
         // fence; each list is closed before it runs and waited for.
         unsafe {
@@ -1333,7 +1741,7 @@ mod tests {
                 device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, None, &mut made).expect("a texture");
                 made.expect("a texture")
             };
-            let picture = make(size, PICTURE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            let pictures = PICTURES.map(|f| make(size, f, D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
             let guides = Guides {
                 copies: Arc::new(crate::dlssfg::InputCopies {
                     depth: make(inputs, DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
@@ -1418,11 +1826,12 @@ mod tests {
             };
             // The test picture, by our `fill`, as bright as `scale` says.
             let fill = pass.pipeline(device, FILL).expect("the fill pipeline");
-            let filled = |scale: f32| {
+            let filled = |picture: &ID3D12Resource, scale: f32| {
                 let slot = pass.next.fetch_add(1, Relaxed) % RUNS * PER_RUN;
                 let cpu = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + ((slot + 1) * pass.step) as usize };
-                device.CreateUnorderedAccessView(&picture, None::<&ID3D12Resource>, None, cpu);
-                let constants = Constants { size, mask_size: inputs, flags: 0, serial: 0, scale, unused: 0 };
+                device.CreateUnorderedAccessView(picture, None::<&ID3D12Resource>, None, cpu);
+                let constants =
+                    Constants { size, mask_size: inputs, flags: 0, serial: 0, scale, white: 1.0, headroom: 1.0 };
                 list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
                 list.SetComputeRootSignature(&pass.root);
                 list.SetPipelineState(fill);
@@ -1434,8 +1843,9 @@ mod tests {
             // The picture as it is on the card, and one of ours to compare.
             let pitch = u64::from(size[0] * 4).next_multiple_of(256);
             let read = back(pitch * u64::from(size[1]));
-            let texels = || -> Vec<[f32; 3]> {
-                let [there, home] = crate::barriers::around(&picture, [0; 6], LAYOUT, crate::barriers::ACCESS_COPY_SOURCE);
+            let texels = |hdr: bool| -> Vec<[f32; 3]> {
+                let picture = &pictures[usize::from(hdr)];
+                let [there, home] = crate::barriers::around(picture, [0; 6], LAYOUT, crate::barriers::ACCESS_COPY_SOURCE);
                 crate::barriers::record_textures(&list, &[there]);
                 let dst = D3D12_TEXTURE_COPY_LOCATION {
                     pResource: std::mem::transmute_copy(&read),
@@ -1444,7 +1854,7 @@ mod tests {
                         PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
                             Offset: 0,
                             Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
-                                Format: PICTURE,
+                                Format: PICTURES[usize::from(hdr)],
                                 Width: size[0],
                                 Height: size[1],
                                 Depth: 1,
@@ -1454,7 +1864,7 @@ mod tests {
                     },
                 };
                 let src = D3D12_TEXTURE_COPY_LOCATION {
-                    pResource: std::mem::transmute_copy(&picture),
+                    pResource: std::mem::transmute_copy(picture),
                     Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
                     Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
                 };
@@ -1468,7 +1878,12 @@ mod tests {
                 for y in (0..size[1] as usize).step_by(7) {
                     for x in (0..size[0] as usize).step_by(11) {
                         let w = words[y * (pitch / 4) as usize + x];
-                        out.push([w & 1023, w >> 10 & 1023, w >> 20 & 1023].map(|v| v as f32 / 1023.0));
+                        // (HDR: in the 1000 nits of the title's peak.)
+                        out.push(if hdr {
+                            unsmall(w).map(|v| v / 1000.0)
+                        } else {
+                            [w & 1023, w >> 10 & 1023, w >> 20 & 1023].map(|v| v as f32 / 1023.0)
+                        });
                     }
                 }
                 read.Unmap(0, None);
@@ -1477,15 +1892,18 @@ mod tests {
             // Twelve frames at an intensity: what the meters say of the last,
             // the times of all, and how far the read-back is from the fill.
             const FRAMES: u32 = 12;
-            let at = |intensity: f64, scale: f32, pq: bool| {
+            let at = |intensity: f64, scale: f32, coding: Coding| {
+                let light = Light { coding, levels: crate::hdr::Levels { white: 300.0, peak: 1000.0 } };
+                let hdr = coding != Coding::Display;
+                let (picture, kit) = (&pictures[usize::from(hdr)], &kits[usize::from(hdr)]);
                 set(Knob::Intensity, Some(intensity));
-                filled(scale);
-                let before = texels();
+                filled(picture, scale);
+                let before = texels(hdr);
                 let mut ms = Vec::new();
                 for frame in 0..FRAMES {
-                    filled(scale);
+                    filled(picture, scale);
                     list.EndQuery(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 0);
-                    let result = run(device, &list, &list7, pass, &kit, &feature, ngx, &guides, &picture, LAYOUT, pq, frame == 0);
+                    let result = run(device, &list, &list7, pass, kit, &feature, ngx, &guides, picture, LAYOUT, light, frame == 0);
                     assert!(succeeded(result), "NGX's evaluation failed: {result:#x}");
                     list.EndQuery(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 1);
                     list.ResolveQueryData(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, &times, 0);
@@ -1494,20 +1912,20 @@ mod tests {
                 }
                 let m = pass.measured(pass.next.load(Relaxed) - 1).expect("the last run's meters");
                 assert_eq!(m.pixels, metered(size), "pixels metered");
-                let after = texels();
+                let after = texels(hdr);
                 let far = before.iter().zip(&after).flat_map(|(b, a)| (0..3).map(move |i| (b[i] - a[i]).abs()));
                 let (sum, most) = far.fold((0.0, 0.0f32), |(sum, most), d| (sum + f64::from(d), most.max(d)));
                 let mean = sum / (before.len() * 3) as f64;
                 let level = before.iter().flatten().map(|v| f64::from(*v)).sum::<f64>() / (before.len() * 3) as f64;
                 eprintln!(
-                    "DLSS 5 at intensity {intensity}, picture x{scale}, HDR10 {pq}: {m:?}; read back: level before {level:.4}, moved \
+                    "DLSS 5 at intensity {intensity}, picture x{scale}, {coding:?}: {m:?}; read back: level before {level:.4}, moved \
                      {mean:.5} on average, {most:.5} at most; {:.3} ms with our passes",
                     median(ms)
                 );
                 (m, level, mean, most)
             };
             // The model's own time.
-            let _ = at(1.0, 0.5, false);
+            let _ = at(1.0, 0.5, Coding::Display);
             let mut alone = Vec::new();
             for _ in 0..FRAMES {
                 list.EndQuery(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 0);
@@ -1528,13 +1946,17 @@ mod tests {
                 preset(),
                 median(alone)
             );
-            let (none, hdr10, full, dim) = (at(0.0, 0.5, false), at(0.0, 0.7, true), at(1.0, 0.5, false), at(1.0, 0.1, false));
+            let (none, full, dim) = (at(0.0, 0.5, Coding::Display), at(1.0, 0.5, Coding::Display), at(1.0, 0.1, Coding::Display));
+            // Light up to 900 nits.
+            let (hdr, hdr_full) = (at(0.0, 900.0, Coding::SmallLight), at(1.0, 900.0, Coding::SmallLight));
             set(Knob::Intensity, None);
             // One step of the format, and half a step more for the halves the
-            // model's textures hold (HDR10: its shoulder there and back, steeper).
+            // model's textures hold.
             assert!(none.3 < 1.6 / 1023.0, "intensity 0 moved the picture: {none:?}");
-            assert!(hdr10.3 < 5.0 / 1023.0, "intensity 0 moved an HDR10 picture: {hdr10:?}");
+            // (A step of the blue between 512 and 1000 nits is 16.)
+            assert!(hdr.3 < 16.1 / 1000.0 && hdr.2 < 1.0e-4, "intensity 0 moved an HDR picture: {hdr:?}");
             assert!(full.2 > none.2.max(1.0e-4) * 5.0, "the model's work does not reach the picture: {full:?} against {none:?}");
+            assert!(hdr_full.2 > hdr.2.max(1.0e-4) * 5.0, "nor an HDR one: {hdr_full:?} against {hdr:?}");
             for m in [&none, &full, &dim] {
                 assert!((f64::from(m.0.level) - m.1).abs() < 0.01, "the model was shown another level than the picture's: {m:?}");
             }

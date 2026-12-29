@@ -6,24 +6,29 @@ in the tree since 2026-12-06; how cores 1 and 2 were worked on is archived in
 
 ## Where things live
 
-Everything of the project is under `E:\CGBJ` (the user, 2026-12-06). The four output folders and
+Everything of the project is in the main checkout's folder (the user, 2026-12-06). The four output folders and
 `target\` are in `.gitignore`; nothing else in the tree is written by a build, a run or an agent.
+
+No tracked file holds a full path or the name of one of the user's folders (the user, 2026-12-27). Paths in the documents are the main
+checkout's; `<deps>` is the tools' folder beside it, its name with `-deps`. The scripts in `probes\` ask git, from a worktree too:
+`paths.ps1` (`$Root`, `$Deps`, `Find-Game`; a relative `-TargetDir` or `-Exe` is the main checkout's) and `roots.py`; the Rust tests
+`larp-testkit`. The game's folder is the one `LARP_GAME_DIR` names, else the one beside the main checkout that holds its executable.
 
 | Folder | Holds | Who writes it |
 |---|---|---|
 | `Cache\` | the play cache (`LARP_CACHE_DIR`): `pipelines\blobs` (compiled pipelines, one file each), the lists of the title's creations queued at each start, `shaders`, `images`, `dstorage`, `streamline-plugins` | the user's play (`GTA6_Larp.bat`, `probes\Play.ps1`); never a test run |
 | `Data\` | the play data (`LARP_DATA_DIR`): `7952987A\` (saves, `settings.ini`, storage, `crashes.log`); `save-backups\` (earlier saves, kept); `key-icons\` (`key-icons` pictures, made from the game's font) | the user's play |
 | `Logs\` | every run's log (`probe-<tag>.log`, `probe-play.log`, `play-<time>.log`), bench CSVs and shot folders (`bench-<tag>-*`), `stalls.log`, `build-lock.log` | the scripts in `probes\`, the launcher |
-| `Work\` | `build.lock` and `device-lost.txt`; build folders per line of work (`target-<line>`); the bench's copies of the cache and data (`cache-bench`, `data-bench`, `data-bench-base`); agents' scratch (`tmp\`) | agents and the scripts |
-| `target\` | the play build (`target\release\larp.exe`, the exe the NVIDIA profile and the user's launcher name) and `target\shader-replace` (the replacement shaders `apps/larp/build.rs` compiles) | `probes\Build.ps1 -TargetDir E:\CGBJ\target` |
+| `Work\` | `build.lock` and `device-lost.txt`; build folders per line of work (`target-<line>`); the bench's copies of the cache and data (`cache-bench`, `data-bench`, `data-bench-base`); `title-scripts` (the reader of the title's scripts, kept: "The title's scripts" below); agents' scratch (`tmp\`) | agents and the scripts |
+| `target\` | the play build (`target\release\larp.exe`, the exe the NVIDIA profile and the user's launcher name) and `target\shader-replace` (the replacement shaders `apps/larp/build.rs` compiles) | `probes\Build.ps1 -TargetDir target` |
 
 - larp refuses game-derived output inside a source tree (`larp-core` `policy.rs`) except in
   these four output folders (`OUTPUT_FOLDERS`).
-- Outside the tree, and not ours to move: `E:\GTA 6` (the game), `E:\CGBJ-deps` (dxc 1.10,
+- Outside the tree, and not ours to move: the game's folder, `<deps>` (dxc 1.10,
   Streamline, NGX for DLSS 5, the author's zip records and their `shader-replace`, the Ghidra
-  project and its MCP server, vicerpf; the user, 2026-12-06: it stays), `E:\SDKs` (the GDK and its
+  project and its MCP server, vicerpf; the user, 2026-12-06: it stays), the SDKs' folder (the GDK and its
   MCP server), NVIDIA's own shader cache (`%LOCALAPPDATA%\NVIDIA\DXCache`) and the system's D3D
-  shader cache (`E:\ShaderCache`).
+  shader cache.
 - Agents' scratch files go to `Work\tmp\`, never to `C:` (see `CLAUDE.md` "Clean up after
   yourself").
 
@@ -31,13 +36,13 @@ Everything of the project is under `E:\CGBJ` (the user, 2026-12-06). The four ou
 
 - From the repository root: `powershell -NoProfile -File probes\Build.ps1 -TargetDir <dir>
   [-Diag | -Capture] [-Who <who>]`. It waits for the lock, refuses under 20 GB free on E:, sets `DXC` to
-  `E:\CGBJ-deps\dxc-1.10.2611\bin\x64\dxc.exe` (the Windows Kits' dxc 1.6 refuses two replacement
+  `<deps>\dxc-1.10.2611\bin\x64\dxc.exe` (the Windows Kits' dxc 1.6 refuses two replacement
   shaders) and runs `cargo build --release -p larp` (`--profile diag --features diagnostics` with
   `-Diag`; `--profile capture --features capture` with `-Capture`, replay.md "The capture build").
   (code Build.ps1)
-- `<dir>`: `E:\CGBJ\target` for the play build; `E:\CGBJ\Work\target-<line>` for an agent's line
-  of work, kept between rounds of that line. Two lines never share one folder,
-  and only the main checkout builds into `target\`: cargo keeps a worktree's build scripts there, and runs them again.
+- `<dir>`: `target` for the play build; `Work\target-<line>` for an agent's line of work, kept between rounds of that line. Two lines never share
+  one folder, and only the main checkout builds into `target\`: cargo keeps a worktree's build scripts there, and runs them again.
+- **`-Dev`** for all but the play and frame times: 10 s after a change instead of 95, with the live line, which no other build has ([live.md](live.md) "The dev build").
 - The lock: `Work\build.lock`, made with `New-Item -ErrorAction Stop`, who and why written in it,
   taken/released lines appended to `Logs\build-lock.log`, removed in a `finally`. Wait while it
   exists or any `larp.exe` runs, inside one command (a loop, as `Build.ps1` does). A waiter
@@ -47,8 +52,8 @@ Everything of the project is under `E:\CGBJ` (the user, 2026-12-06). The four ou
 
 ## Game runs and A/B judging
 
-- Only the orchestrating session launches the game; runs are short (~2 min); never build while a
-  game runs. Background apps move release frames 5+ ms run to run: judge only A/B pairs of one
+- **To find, pin, look at or prove a fault: `python probes\live.py`** ([live.md](live.md)), the game played and watched as it runs; `-Live` lets a scripted run or a benchmark be joined. Only the
+  orchestrating session launches the game; runs are short (~2 min); never build while a game runs. Background apps move release frames 5+ ms run to run: judge only A/B pairs of one
   sitting (`Run-Bench -Cuts`, A B B A).
 - **One run:** `probes\Run.ps1 -Tag <t> -Exe <larp.exe> [-Wait s] [-Extra 'A=1;B=2']`. Its own
   cache (`Work\cache-bench`, copied once from `Cache\`) and data (`Work\data-bench`, put back
@@ -64,7 +69,7 @@ Everything of the project is under `E:\CGBJ` (the user, 2026-12-06). The four ou
 - **The benchmark:** `probes\Run-Bench.ps1 -Tag <t> [-TargetDir dir] [-NoBuild] [-Spots ..]
   [-Shots] [-Cuts ..]` ([benchmark.md](benchmark.md)): builds (unless `-NoBuild`), then `Run.ps1`
   with the benchmark's flight; `Logs\bench-<t>-segments.csv`, `-frames.csv`, `-shots\`.
-- **Play:** the user starts `E:\CGBJ\GTA6_Larp.bat` (gitignored, like every root `.bat`): the
+- **Play:** the user starts `GTA6_Larp.bat` (gitignored, like every root `.bat`): the
   play build with `Cache\` and `Data\`, in its own console, holding the lock until no larp runs;
   its log is `Logs\probe-play.log` (the one before, `probe-play-prev.log`). `probes\Play.ps1`
   is the same for a session we start.
@@ -124,7 +129,7 @@ What each of the three scene-light words is has not been shown. Read them with `
 (`ev_held`: the most seconds of 5 its bits held), the light on the screen, the room's mean, the camera's cuts (`far`:
 those over 4 m) and the openings, by seconds after the load.
 
-## The window watch (`crates/larp-gpu/src/windowwatch.rs`, CGBJ C3NORT round 3)
+## The window watch (`crates/larp-gpu/src/windowwatch.rs`, C3NORT round 3)
 
 The process may have two visible top-level windows when the swap chain is made: the title's (`sgaWindowClass`) and
 the shell's `PseudoConsoleWindow` (c3nort6). `title_window` takes the window `larp-hle`'s hook marked
@@ -134,21 +139,38 @@ the window in front. The console's, asked, hands the front to the terminal and t
 The input goes by the same mark: [controls.md](controls.md) "The game's window".
 - At the swap chain's making: `window: the swap chain presents to this window` (handle, thread, `same_thread`, class,
   whose, and the process's visible top-level windows then).
-- `larp-window-watch` (below normal priority) sends it `WM_NULL` every 2 s (`SendMessageTimeoutW`, abort if hung, 1 s).
-  An episode's first unanswered ask is a WARN `window: its thread has not answered an ask for N s` (thread,
-  `IsHungAppWindow`, 16 frames `module+0xrva`, `crate::sixty::stack_text`). From then it is asked every 0.1 s, until
-  `... answers again after N s`. Eight said, later counted. N counts from the unanswered ask: the first line says about
-  1.0 s, the second how long the thread was silent less the up to 2 s before it was asked. (Logs before C3OPEN count from
-  the last answer: 3.0 and 5.0 s are their smallest figures, whatever the silence.)
+- **The window answers while its thread waits** (`windowwait.rs`, C3LOOSE). The title's Render thread owns the window and looks
+  for its messages once a frame (FUN_1424846d0). Where it waited longer, for another thread's lock while the game loads, Windows
+  and every other program found a window that did not respond. On that thread alone its `WaitForSingleObject` and `Sleep`
+  (`larp-hle` `waits.rs`) now have the messages *sent* to the window handled every 250 ms; keys and a close stay queued for the
+  title, whose window procedure is `DefWindowProcA`. (test windowwait::tests; c3loose2: 335 asks in 10 min of loading, all answered)
+- `larp-window-watch` (below normal priority) sends it `WM_NULL` every 2 s (`SendMessageTimeoutW`, abort if hung, 1 s), and every
+  0.1 s while the title does not come to it. An answer from a wait is not the title's (`answered_in_waits`): the title came if its
+  own look answered, or if it looked between two asks (`PeekMessageA`, counted in `lifecycle.rs`).
+- An episode is an ask nobody answered, or a title away from its messages for 1 s: a WARN `window: its thread has not answered an
+  ask for N s` or `... has not come to its messages for N s (its waits answer them)` with the thread, `IsHungAppWindow` and 16
+  frames `module+0xrva` (`crate::sixty::stack_text`); where it waits for one of two known locks of the title's, also who holds it,
+  with that thread's stack. At its end `... answers again after N s` and the modules loaded meanwhile. Eight said, later
+  counted. N counts from the first ask the title did not come to, up to 2 s after its last look.
 - Where the innermost title frame is FUN_140126820 (errors77) the line is an INFO: the title parks its window thread
   there on purpose (`Sleep(1)` on DAT_14745563c while FUN_143239250's init step runs; c3nort76play 15 s, 5.0 s),
   unless `IsHungAppWindow` already says hung; a park that turns hung later is one WARN `Windows counts it hung`.
+- So it is where the thread waits in FUN_14525f3c0 for the title's lock at 0x14999a0f8 and the holder is in the title's
+  blocking load (C3LOOSE; FUN_14059dd40 takes the lock, runs FUN_141c82b20 and FUN_141e10090, `Sleep` until nothing is left to
+  load, and only then lets go), as long as the thread's waits answer: `the title's own load`. It was fidlast2's WARN;
+  in c3loose3 and 5 the same wait, 1.1 and 1.4 s, had every ask answered. Any other lock, holder or an ask not answered stays
+  a WARN, also later in the same episode: the stacks of a park or a load are read again every 0.5 s, and a thread that has been
+  elsewhere for 1 s, still not at its messages, is said with `it was in the title's own wait before`.
+  (c3loose6 has a WARN, 1.5 s: the thread waited in FUN_140cd7320 for the present, which the diagnostics build's own report held
+  up for 1.4 s.)
 - The WARN ends in `during the title's frame reset, asked for by a changed setting` while such a reset is on (its frame
   and the next, `reset_on`): it runs on the title's Render thread, which owns the window. It stays a WARN: how the reset's
   1.5-3.2 s (the user's play) divide between the title's work, larp and D3D12 is not measured.
-- Every 30 s: `window watch since the start` (asks, unanswered, episodes with their seconds).
+- A stack in `LoadLibraryExW` below `KiUserCallbackDispatcher` (most runs' WARN 1-14 s after the window came, C4MESH) is Windows loading
+  the library of another program's window hook on the window's thread, which waits for that file or for other libraries being loaded.
+- Every 30 s: `window watch since the start` (asks, unanswered, answered in waits, episodes with their seconds).
 
-## The console's window apart (`apps/larp/src/console.rs`, CGBJ C3OPEN)
+## The console's window apart (`apps/larp/src/console.rs`, C3OPEN)
 
 Windows counts a classic console's window (`ConsoleWindowClass`) as a window of the first program in it. A double-clicked
 `larp.exe` is that program where conhost is the default (Windows 10); from `GTA6_Larp.bat` it is cmd.exe.
@@ -164,6 +186,24 @@ Windows counts a classic console's window (`ConsoleWindowClass`) as a window of 
 - To reproduce: `Run.ps1 -ClassicConsole` with `probes/focusflip.py <tag>` beside it, which puts the console, a window
   beside the picture and windows over it in front by turns, and samples who has the front and the mouse.
 
+## Pictures held at Present (`windowwatch::present_took`, C3CPU)
+
+- c3rr1 and c3cpu1 showed 3.6 pictures a second from the menu on, whatever the card and the processor did: every other `Present`
+  returned after 300 to 540 ms. 2 of 420 kept runs; the next run of the same exe was normal (c3rr2). Neither ever had independent
+  flip, but four runs without it were quick (c3ch3run4-6, c3front3). Not a console's window in front: c3rr1 had the game's in front in
+  1293 of 1293 frames. Not the first run of a new exe's path: 33 others were quick. The cause is not known. c3cpu5, c3cpu6 and c3cpu8 had it for
+  one span on the loading screen (5 or 6 calls of about 0.3 s), the focus ours, nothing over the window, the screen at its 144 Hz; then it went by itself.
+- So the log says it now: a span of 5 s with five calls of 200 ms and more is a WARN `window: the picture is held at Present` (how many,
+  the longest, the focus, the windows over ours, how often the screen itself refreshed since); after 20 s in a row
+  `... has been held at Present for 20 s`, at which `Run.ps1` ends the run (exit 10); an INFO when it is free again.
+
+## A remote session under a running game (C3CPU)
+
+- Connecting with Parsec switches the display's mode. The card then stands within 10 to 20 s and Windows resets it: 4 of 4 runs (c3bv6,
+  c3raw1, c3raw3, c3cpu1), none of the other 142 kept ones since 2026-12-22. Why is not known; the user counts it as no fault of ours.
+- `Run.ps1` waits for the end of an open session into this PC (one from here to another PC does not count); at `window: the display is now WxH` it ends the run (exit 9) while the card answers.
+- Nothing guards the user's own play: a session opened under a running game loses the card there too.
+
 ## Tests on the card
 
 - The rule (the user, 2026-12-01; in `CLAUDE.md`): tests run on the RTX 5090 by default, no
@@ -174,18 +214,19 @@ Windows counts a classic console's window (`ConsoleWindowClass`) as a window of 
   test that fails on WARP and passes on the card is WARP's problem.
 - `LARP_D3D12_DEBUG=1`: the debug layer for tests and runs. (code emit/host.rs)
 - From the root: `cargo test -p <crate> --release <filter> -- --test-threads 4`, with
-  `--target-dir E:\CGBJ\Work\target-<line>`. `cargo test -p xtask` checks the asset policy.
+  `--target-dir <main checkout>\Work\target-<line>`: cargo takes a relative folder from where you stand, not as `Build.ps1` does.
+  `cargo test -p xtask` checks the asset policy.
 
 ## Reading code: the MCP servers and their CLI forms
 
-The `ghidra`, `runlog`, `gdk`, `rea`, `x64dbg` and `vicerpf` servers are in `.mcp.json` (local,
+The `ghidra`, `runlog`, `live`, `gdk`, `rea`, `x64dbg` and `vicerpf` servers are in `.mcp.json` (local,
 gitignored). Their tools are deferred: load them with ToolSearch (`select:mcp__ghidra__decompile,...`)
 before calling. (code .mcp.json)
 
 - **ghidra** (the title's executable only; [title.md](title.md)): `decompile`, `disassemble`,
   `xrefs_to`, `function_info`, `search_functions`, `read_bytes`, `symbol`, `scan_operands` (`disp`
   a structure field's users, `call` calls through a table slot, `imm` an immediate), `find_strings`.
-  - CLI: `python E:\CGBJ-deps\ghidra-mcp\gq.py decompile|disasm|xrefs|function|search|bytes|symbol|strings <arg>`
+  - CLI: `python <deps>\ghidra-mcp\gq.py decompile|disasm|xrefs|function|search|bytes|symbol|strings <arg>`
     and `gq.py scan disp|call|imm <value> [limit]`; `gq.py stop` ends the service.
   - The service (pyghidra, a private read-only copy of the project) answers on 127.0.0.1:9095,
     starts hidden on first use (~10 s), ~1 s an answer; no lock, writes nothing. Leave it running.
@@ -193,7 +234,7 @@ before calling. (code .mcp.json)
 - **runlog** (game-run logs, [runs.md](../runs.md)): `run_summary`, `run_series`, `run_compare`,
   `run_grep`, `run_list`, `run_bench`, `run_bench_compare`, `run_sixty`, `run_sixty_passes`,
   `run_named`, `run_beat`, `run_light`. (code runlog.py)
-  - CLI: `python E:\CGBJ\probes\runlog.py summary|series|compare|grep|runs|bench|sixty|light ...`. It
+  - CLI: `python probes\runlog.py summary|series|compare|grep|runs|bench|sixty|light ...`. It
     reads `Logs\probe-<tag>.log`; never read or grep such a log (3-4 MB of long lines) whole.
     Extend `runlog.py` when a new line matters (tests: `python probes\test_runlog_larp.py`).
 - **rea**: other binaries only, i.e. the console runtime DLLs (`XboxBvhBuilder.dll` in the game
@@ -202,9 +243,34 @@ before calling. (code .mcp.json)
   (`table_slot`, `function_table`), samples, texture layouts (`xg`), BVH tools (`bvh`), PIX
   captures (`pixtool`); runtime binaries for REA via `list_tools('gameKit/symbols',
   exe_only=False)`. GDK text never goes into the repository (NDA).
-- **x64dbg** (`C:\Tools\x64dbg` + plugin; a bridge starts headless x64dbg on 127.0.0.1:9094): live
+- **x64dbg** (with a plugin; a bridge starts headless x64dbg on 127.0.0.1:9094): live
   questions about processes you started yourself.
 - **vicerpf**: the game's RPF9 archives (list, find, read, extract, convert).
+
+## The title's scripts: `Work\title-scripts`
+
+Missions, stores, hubs, the weather a mission sets and the like are not in the executable but in 745 script programs
+(compiled C#, run by the title's own script machine), which Ghidra does not show. `Work\title-scripts` reads them:
+disassembler, decompiler, index, patch assembler and emulator, made for C3TU ([title-update.md](title-update.md)) from the
+script machine's code in 1.0.2.1. About 1 GB. **Keep it, and never commit any of it**: it holds the title's code.
+
+- `python Work\title-scripts\scr.py <command>`, with the main checkout's folder before it from elsewhere; no lock, no game, seconds an answer. A module is named by its
+  name or a part of it (`storyhubs`, `highcashier`) or its hash; places are hex offsets.
+  - Find: `list [text]`, `grep <regex> [module]` (over all the decompiled code), `strings <module>`, `funcs <module>`.
+  - Read: `dec <module> <offset>` (decompiled), `dis <module> <offset>` (exact instructions; a patch needs these).
+  - Follow: `callers <module>:<offset>`, `static <module> <offset>` (who reads and writes a global), `impl`, `class`,
+    `native <name|hash>` (where a native is called, and the title's function behind it: open that in Ghidra).
+  - Try: `asm` (bytes for a patch), `emu <module> <offset> [args]` (runs one function; natives answer what you tell them).
+- `README.txt` there has every option, how to read the decompiled code, and the limits; `MAP.md` how missions, hubs, autosave and the
+  claims on stores and prompts work; `CHANGELOG.md` the notes of Rockstar's later updates in our words.
+- For the fixes in `titleupdate.rs`: `programs.py` writes the programs they change to `programs\` for the ignored Rust test
+  (title-update.md "Checks"), whose output `check_new.py` and `emu_new.py`, `emu_more.py`, `emu_hubs.py` then check, old against new.
+- What to trust: the flow of the decompiled code was checked against the bytecode, its expressions were not. Few natives have names (219 of
+  6,800), and those are ours. The emulator runs no threads, no waits and no time: a hang there means only "does not return with these
+  answers". A finding from it is a reading of the code until a run shows it.
+- To make it again, or for other game files: `scr\` is `pack\story000\story000_script.rpf` and `anim_x\` is `script.rpf` of the game folder,
+  unpacked with `vicerpf`; `mk_natives.py`, then `scr.py build` (3-7 min) and `scrcheck.py` (its own checks). `native` and `mk_natives.py` read
+  the executable through `exedis.py` (capstone in `<deps>\pylibs`). Another version's script machine may number its instructions otherwise.
 
 ## Upstream's debugging switches
 
@@ -231,4 +297,4 @@ variables ([core3.md](core3.md) "What larp does differently"); ours on core 3 ke
   handler writes 0x4d8bd421 to address 0 (title+0x23cf683, "GPU Loc Sig"). An access violation
   writing 0x0 there is a hang of 30 s, not a title bug. (title code)
 - Long frames and stalls: `stall.rs` appends what the title's threads waited on to
-  `stalls.log` in the data folder ([core3-additions.md](core3-additions.md) "Long frames").
+  `stalls.log` in the data folder ([core3-additions.md](core3-additions.md) "Errors (C3ERRORS)").

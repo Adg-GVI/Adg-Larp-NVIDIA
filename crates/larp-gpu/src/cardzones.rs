@@ -105,6 +105,10 @@ pub(crate) const START: &str = "list start, before a draw or dispatch";
 /// Whether the card's time is summed by what ran (`LARP_CARD_TIMES`
 /// set and not 0).
 pub(crate) fn times() -> bool {
+    #[cfg(feature = "monitors")] // C3LIVE
+    if LIVE.load(Ordering::Relaxed) {
+        return true;
+    }
     static ON: crate::apart::Apart<OnceLock<bool>> = crate::apart::Apart(OnceLock::new());
     *ON.get_or_init(|| std::env::var("LARP_CARD_TIMES").is_ok_and(|value| !value.is_empty() && value != "0"))
 }
@@ -140,6 +144,7 @@ static FRAMES: AtomicU64 = AtomicU64::new(0);
 pub(crate) fn frame() {
     if times() {
         FRAMES.fetch_add(1, Ordering::Relaxed);
+        crate::cardorder::frame(); // C4CARD
     }
 }
 
@@ -209,7 +214,8 @@ impl OnList {
 
     /// For a list taken into use again.
     pub(crate) fn reset(&self) {
-        if !on() {
+        // (C3LIVE: in a dev build it may have been on when the list was recorded last.)
+        if !on() && !(cfg!(feature = "monitors") && self.key.load(Ordering::Relaxed) != 0) {
             return;
         }
         self.key.store(0, Ordering::Relaxed);
@@ -632,6 +638,7 @@ fn landed_on(queue: usize, zones: &OnList, sent: Sending) {
     let t = unsafe { std::slice::from_raw_parts(stamps.at, m.closed + usize::from(m.probed)) };
     if times() {
         sum(queue, &m.marks, t);
+        crate::cardorder::landed(queue, m.marks.iter().map(|m| m.name.as_ref()), &t[..m.closed], sent.submission); // C4CARD
         // The list's end: its close, or behind the read-back a close that
         // measured it took first, so that the time to the next list holds
         // one read-back as any list's does.
@@ -829,6 +836,10 @@ fn between(queue: usize, late: u64) -> Gaps {
 /// summed over all pipelines by the program of their last stage, the
 /// heaviest thirty.
 pub(crate) fn report() {
+    #[cfg(feature = "monitors")] // C3LIVE: who switched it on takes the sums.
+    if LIVE.load(Ordering::Relaxed) {
+        return;
+    }
     if !times() {
         return;
     }
@@ -933,6 +944,44 @@ pub(crate) fn report() {
             stood.join("; ")
         );
     }
+    crate::cardorder::reported(); // C4CARD
+}
+
+/// C3LIVE: the sums switched on and off while the game runs, in a dev build ([`card_times`]).
+#[cfg(feature = "monitors")]
+static LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sums the card's time by program from here on, or no more. A list recorded before is not in it.
+#[cfg(feature = "monitors")]
+pub fn card_times(on: bool) {
+    if on {
+        let _ = take_card_times();
+    }
+    LIVE.store(on, Ordering::Relaxed);
+}
+
+/// The card's time since the last asking: `frames <n>`, then for each queue `queue <n> <ms a frame in its lists> <ms a frame it
+/// had nothing to run>`, then a line a kind of work: `<queue> <ms a frame> <stretches a frame> <the longest, ms> <name>`.
+#[cfg(feature = "monitors")]
+pub fn take_card_times() -> String {
+    use std::fmt::Write;
+    let count = FRAMES.swap(0, Ordering::Relaxed);
+    let frames = count.max(1) as f64;
+    let (mut head, mut rows) = (format!("frames {count}\n"), String::new());
+    for queue in 0..2 {
+        let hz = crate::host::host().and_then(|h| h.queue_clock(queue)).map(|(_, hz)| hz).filter(|&hz| hz != 0);
+        let gaps = between(queue, hz.map_or(0, |hz| hz * SENT_LATE_MS / 1000));
+        let _ = std::mem::take(&mut *READ_BACKS[queue].lock().unwrap_or_else(|e| e.into_inner()));
+        let sums = SUMS[queue].lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
+        let Some(hz) = hz else { continue };
+        let ms = |ticks: u64| ticks as f64 * 1e3 / hz as f64;
+        let all = sums.values().map(|s| ms(s.ticks)).sum::<f64>() / frames;
+        let _ = writeln!(head, "queue {queue} {all:.3} {:.3}", ms(gaps.unsent.ticks) / frames);
+        for (name, s) in &sums {
+            let _ = writeln!(rows, "{queue} {:.4} {:.2} {:.3} {name}", ms(s.ticks) / frames, s.stretches as f64 / frames, ms(s.longest));
+        }
+    }
+    head + &rows
 }
 
 /// What the name of a graphics pipeline's work starts with ([`pipeline`];

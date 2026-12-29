@@ -1,4 +1,4 @@
-//! CGBJ C3LMB, part `keep` of the cut `lmb`: what a zlib request made is
+//! C3LMB, part `keep` of the cut `lmb`: what a zlib request made is
 //! kept in memory and copied when the title asks for the same block again.
 //! After larp-more-better's `inflate_cache.rs` (GPL-3.0-or-later); the code
 //! is ours. `docs/topics/lmb-ports.md` "The cut `lmb`".

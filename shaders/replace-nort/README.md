@@ -1,4 +1,4 @@
-# Replacement shaders without ray tracing (CGBJ C3NORT)
+# Replacement shaders without ray tracing (C3NORT)
 
 The second set of replacement shaders: the title's programs as they run with the F10 menu's **Ray
 tracing off** (`ray_tracing` in `settings.ini`, `LARP_RAY_TRACING=0`). With it off the layer makes no
@@ -49,8 +49,8 @@ into HLSL, the way the first set's files were made:
    bytes; the program's hash is the first 16 hex digits of the container's BLAKE3).
 2. Its translation: `LARP_SHADER_REPLACE=<the first set's folder> LARP_EMIT_DUMP=<folder> larp
    translate <hash>.compute.cdxil --list` writes it as `<...>_Cs.dxil` and prints its interface.
-3. `E:\CGBJ-deps\dxil-spirv\build\dxil-spirv.exe <dxil> --output <spv>`, then
-   `E:\CGBJ-deps\dxil-spirv\third_party\SPIRV-Cross\build\spirv-cross.exe <spv> --hlsl
+3. `<deps>\dxil-spirv\build\dxil-spirv.exe <dxil> --output <spv>`, then
+   `<deps>\dxil-spirv\third_party\SPIRV-Cross\build\spirv-cross.exe <spv> --hlsl
    --shader-model 66 --output <hlsl>` (both built from their official sources, 2026-12-09).
 4. Its bindings restored as the translation makes them (`../replace/README.md` "Bindings": the
    heap arrays as `ResourceDescriptorHeap` reads, t252/t253 as raw buffers, user data at b0).

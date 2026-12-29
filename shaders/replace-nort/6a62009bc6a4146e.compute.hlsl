@@ -1,4 +1,4 @@
-// 6a62009bc6a4146e, compute: LightMixOutputCS_Scene_Emitters, without ray tracing (CGBJ C3NORT phone65-67,
+// 6a62009bc6a4146e, compute: LightMixOutputCS_Scene_Emitters, without ray tracing (C3NORT phone65-67,
 // docs/topics/ray-tracing-off.md "Indoors", the emitters).
 //
 // The title's pass that writes the emitters' brightness palette: one thread per emitter record (128 bytes, its table 1

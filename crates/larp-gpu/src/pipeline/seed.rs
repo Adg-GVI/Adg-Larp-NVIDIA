@@ -1,4 +1,4 @@
-//! CGBJ C3COLD (docs/topics/pipelines.md "The first launch"): all of the title's pipelines, known
+//! C3COLD (docs/topics/pipelines.md "The first launch"): all of the title's pipelines, known
 //! before it creates them, so that a PC's first launch makes them at the menu in one go.
 //!
 //! The title creates its pipelines in batches: one on the way to its menu, one on the loading
@@ -17,7 +17,9 @@
 //! the executable for a few ([`read_game`]). What it does not have (another version of the title)
 //! is passed over, and the title's own creations bring what the files lack, as without them.
 //!
-//! All three are written by the ignored test `write_the_seeds` from a cache's lists.
+//! All three are written by the ignored test `write_the_seeds` from a cache's lists and the files
+//! as they were: many of their pipelines come from the game's files and stand in no cache's list
+//! (docs/topics/pipeline-count.md).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -288,11 +290,11 @@ mod tests {
         );
     }
 
-    /// `LARP_TEST_GAME`: the title's executable.
+    /// The title's executable is found by `larp-testkit`.
     #[test]
     #[ignore = "reads the user's copy of the game"]
     fn the_game_has_every_program() {
-        let Some(exe) = std::env::var_os("LARP_TEST_GAME") else { return };
+        let Some(exe) = larp_testkit::title() else { return };
         let seed = parse(PROGRAMS, PIPELINES);
         let wanted: HashSet<u64> = seed.programs.iter().map(|&(_, p)| p).collect();
         let began = Instant::now();
@@ -301,12 +303,128 @@ mod tests {
         assert_eq!(found.len(), wanted.len());
     }
 
-    /// Writes the three files from `LARP_CENSUS_DIR` (a cache's `pipelines` folder, only read).
+    /// C3LIGHT: the title's programs with far jumps, and that none of them counts as one that may write anywhere for it.
+    #[test]
+    #[ignore = "reads the user's copy of the game"]
+    fn a_far_jump_is_no_unknown_code() {
+        use larp_shader::gfx10::{decode, jumps_away};
+        use larp_shader::{Container, FourCC};
+        let exe = larp_testkit::title().expect("the title's executable: LARP_GAME_DIR names its folder");
+        let wanted: HashSet<u64> = parse(PROGRAMS, PIPELINES).programs.iter().map(|&(_, p)| p).collect();
+        let (mut far, mut away) = (Vec::new(), Vec::new());
+        for (p, container) in read_game(&exe, &wanted) {
+            let c = Container::parse(&container).expect("a container");
+            for program in c.part(FourCC::DXIL).map_or_else(Vec::new, |d| larp_shader::native_programs(d.data).expect("programs")) {
+                let Ok(code) = decode(&program.code) else { continue };
+                if !code.iter().any(|i| i.name() == Some("s_setpc_b64")) {
+                    continue;
+                }
+                if jumps_away(&code, program.code.len()) {
+                    away.push(format!("{p:012x} {:?}", program.stage));
+                } else {
+                    let ways = (super::super::stores(&program), super::super::stores_by_address(&program));
+                    far.push((p, format!("{p:012x} {:?} stores {} by address {}", program.stage, ways.0, ways.1)));
+                }
+            }
+        }
+        far.sort();
+        away.sort();
+        println!("{} with far jumps:", far.len());
+        far.iter().for_each(|f| println!("  {}", f.1));
+        println!("{} that jump away, {:?}", away.len(), away.iter().take(20).collect::<Vec<_>>());
+        // The sun's traced shadows, near and by tiles: they store to textures alone.
+        for tiled in [0xffd9788ba9fe_u64, 0x693d1d787d4a, 0x7ec122fc9eed] {
+            let own = far.iter().find(|f| f.0 == tiled).expect("one of the title's");
+            assert!(own.1.ends_with("stores false by address false"), "{}", own.1);
+        }
+    }
+
+    /// C4MESH: the title's mesh programs that stay mesh programs, with the depth tests of their pipelines. A surface that is
+    /// drawn at the very depth another program wrote wants both of one kind (docs/topics/core3-card.md "Mesh programs as vertex
+    /// programs"). `LARP_MESH_OUT`: a folder that gets all mesh programs'
+    /// containers as a cache has them, for the translator's own tests (`LARP_CENSUS_DIR`); of the game, to be deleted.
+    #[test]
+    #[ignore = "reads the user's copy of the game; a minute of the whole processor"]
+    fn c4mesh_which_programs_stay() {
+        use std::collections::BTreeMap;
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        let exe = larp_testkit::title().expect("the title's executable: LARP_GAME_DIR names its folder");
+        let seed = parse(PROGRAMS, PIPELINES);
+        let meshes: HashSet<u64> = seed.programs.iter().filter(|p| p.0 == "mesh").map(|p| p.1).collect();
+        let found: Vec<(u64, Vec<u8>)> = read_game(&exe, &meshes).into_iter().collect();
+        if let Some(to) = std::env::var_os("LARP_MESH_OUT").map(PathBuf::from) {
+            let mut all = vec![0; 8];
+            for (_, c) in &found {
+                all.extend((c.len() as u32).to_le_bytes());
+                all.extend(c);
+            }
+            std::fs::write(to.join("created-shaders.bin"), all).expect("written");
+        }
+        let host = crate::host::host().expect("a card");
+        assert!(host.mesh_shaders() && larp_shader::emit::host_uses_wave32(), "the forms are the card's");
+        let (next, stay, none) = (AtomicUsize::new(0), Mutex::new(HashSet::new()), AtomicUsize::new(0));
+        std::thread::scope(|s| {
+            for _ in 0..12 {
+                std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(s, || {
+                    while let Some((p, c)) = found.get(next.fetch_add(1, Relaxed)) {
+                        match larp_shader::emit::translate(c) {
+                            Ok(t) if larp_shader::emit::is_vertex(&t.dxil) => {}
+                            Ok(_) => _ = stay.lock().unwrap().insert(*p),
+                            Err(_) => _ = none.fetch_add(1, Relaxed),
+                        }
+                    }
+                }).unwrap();
+            }
+        });
+        let stay = stay.into_inner().unwrap();
+        println!("{} mesh programs of the seed, {} in the game, {} do not translate, {} stay", meshes.len(), found.len(), none.into_inner(), stay.len());
+        // By the comparison (3: equal) and whether depth is written: pipelines of programs that stay, of the others.
+        let mut tests = BTreeMap::<(Option<i32>, bool, bool), [(usize, HashSet<u64>); 2]>::new();
+        for (state, of) in &seed.pipelines {
+            let Some(p) = of.iter().map(|&i| seed.programs[i]).find(|p| p.0 == "mesh").map(|p| p.1) else { continue };
+            let (test, writes) = state.map_or((None, false), |s| seed.state(s).depth_test());
+            let pixel = of.iter().any(|&i| seed.programs[i].0 == "pixel");
+            let one = &mut tests.entry((test, writes, pixel)).or_default()[usize::from(!stay.contains(&p))];
+            one.0 += 1;
+            one.1.insert(p);
+        }
+        for ((test, writes, pixel), [a, b]) in &tests {
+            println!("programs by depth: test {test:?}, writes {writes}, pixel stage {pixel}: stay {} pipelines of {}, others {} of {}", a.0, a.1.len(), b.0, b.1.len());
+            let mut names: Vec<String> = a.1.iter().map(|p| format!("{p:012x}")).collect();
+            names.sort_unstable();
+            names.chunks(12).for_each(|n| println!("  programs {}", n.join(" ")));
+        }
+        assert_eq!(found.len(), meshes.len());
+    }
+
+    /// Writes the three files from `LARP_CENSUS_DIR` (a cache's `pipelines` folder, only read; a relative one is the main checkout's) and
+    /// from what they have beyond it, whose programs' whole hashes the game says (`LARP_TEST_GAME`,
+    /// its executable). A program neither has goes, with its pipelines.
     #[test]
     #[ignore = "reads the user's pipeline lists and writes the seeds"]
     fn write_the_seeds() {
-        let Some(dir) = std::env::var_os("LARP_CENSUS_DIR").map(PathBuf::from) else { return };
-        let list = super::super::created::list_of(&dir);
+        let Some(dir) = std::env::var_os("LARP_CENSUS_DIR").map(|d| larp_testkit::root().join(d)) else { return };
+        let mut list = super::super::created::list_of(&dir);
+        use_game(larp_testkit::title().expect("the title's executable: LARP_GAME_DIR names its folder"));
+        let own: HashSet<String> = list.iter().map(|l| l.key()).collect();
+        let before = parse(PROGRAMS, PIPELINES);
+        let shaders = before.shaders(&super::super::created::containers_of(&dir));
+        let (listed, mut gone) = (list.len(), 0);
+        for (state, of) in &before.pipelines {
+            let Some(of) = of.iter().map(|&i| shaders[i].as_ref().map(|s| (before.programs[i].0, s.hash.clone()))).collect() else {
+                gone += 1;
+                continue;
+            };
+            let one = super::super::created::Listed::of(of, state.map(|s| before.states[s].clone()));
+            if !own.contains(&one.key()) {
+                list.push(one);
+            }
+        }
+        println!(
+            "seed: {} pipelines before, {} of them not in the list of {listed}, {gone} without a program",
+            before.pipelines.len(),
+            list.len() - listed
+        );
         let at = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/pipeline/seed");
 
         // Each key of this PC with the one of every PC, variants and shadow twins included.
@@ -330,7 +448,10 @@ mod tests {
         let mut drawn: Vec<&str> = keys.lines().filter_map(|k| Some(&anywhere.get(k)?[..16])).collect();
         drawn.sort_unstable();
         drawn.dedup();
-        println!("drawn: {} keys, {} of them pipelines of the list", keys.lines().count(), drawn.len());
+        println!("drawn: {} keys, {} of them pipelines of the list, {} before", keys.lines().count(), drawn.len(), DRAWN.lines().count());
+        drawn.extend(DRAWN.lines());
+        drawn.sort_unstable();
+        drawn.dedup();
 
         // What `queue_others` (`super::make`) makes of another one is left out.
         let kept: Vec<_> = list.iter().filter(|l| !twins.contains(&l.key())).collect();

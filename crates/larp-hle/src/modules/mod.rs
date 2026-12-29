@@ -10,7 +10,7 @@
 
 pub mod apu;
 pub mod audio;
-mod bv_cpu; // CGBJ C3BV
+mod bv_cpu; // C3BV
 pub mod d3d12x;
 pub mod display;
 mod dropit_cpu;
@@ -23,10 +23,10 @@ pub mod lifecycle;
 pub mod media;
 pub mod net;
 pub mod placement;
-pub mod rpcrt4; // CGBJ C3ERRORS
+pub mod rpcrt4; // C3ERRORS
 pub mod speech;
 pub mod storage;
-// CGBJ (C3INPUT): our input, the default (docs/topics/core3-additions.md, "Our input on core 3").
+// C3INPUT: our input, the default (docs/topics/core3-additions.md, "Our input on core 3").
 pub mod vinput;
 pub mod waits;
 pub mod xasync;
@@ -48,7 +48,7 @@ pub(crate) fn all() -> Vec<HleModule> {
     vec![
         kernel::module(),
         xgameruntime::module(),
-        // CGBJ (C3INPUT): ours unless VICTORY_INPUT=larp.
+        // C3INPUT: ours unless VICTORY_INPUT=larp.
         if vinput::ours() { vinput::gameinput::module() } else { gameinput::module() },
         d3d12x::module(),
         audio::module(),
@@ -61,7 +61,7 @@ pub(crate) fn all() -> Vec<HleModule> {
         lifecycle::module(),
         net::module(),
         placement::module(),
-        rpcrt4::module(), // CGBJ C3ERRORS
+        rpcrt4::module(), // C3ERRORS
         waits::module(),
         xmem::module(),
         xsystem::module(),

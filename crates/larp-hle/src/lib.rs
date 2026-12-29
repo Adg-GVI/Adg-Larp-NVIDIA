@@ -14,40 +14,52 @@
 mod host;
 // (ours, C3BENCH) The benchmark's input side, the unattended run's window and crash dialog.
 pub mod bench;
-// (ours, C3MENU) The mod menu's link setting, the F10 menu's Mods and Keys pages.
-pub mod modmenu;
+pub mod modview; // C3MENU3: the Z-ROX menu, drawn by the layer
 pub mod modules;
 pub mod mouselook;
 mod registry;
 pub mod rainrange;
 pub mod runtime;
 pub mod settings;
-// C3EXTRAS (ours, CGBJ): the world clock (`VICTORY_CLOCK`), the game step's ceiling and the
+// C3EXTRAS (ours): the world clock (`VICTORY_CLOCK`), the game step's ceiling and the
 // game-speed meter (`VICTORY_GAME_TIME`), the screen's shape (`VICTORY_WIDE`).
 pub mod gameclock;
 pub mod gametime;
-pub mod exposure; // CGBJ C3NORT
-pub mod openings; // CGBJ C3NORT
-pub mod joinwake; // CGBJ C3DROPIT
-pub mod rtscene; // CGBJ C3NORT
-pub mod lastcascade; // CGBJ C3NORT shadow77
-pub mod rrtitle; // CGBJ C3RAW
-pub mod water_order; // CGBJ C3LMB
-pub mod lmb; // CGBJ C3LMB
-pub mod bvpatch; // CGBJ C3BV
-pub mod ch3fix; // CGBJ C3CH3
-pub mod drawnlist; // CGBJ C3CH3
-pub mod fpv; // CGBJ C3FPV
-mod occlusion; // CGBJ C3LMB
-mod loads; // CGBJ C3LMB
-mod steps; // CGBJ C3LMB
-mod texkeep; // CGBJ C3LMB
+pub mod exposure; // C3NORT
+pub mod openings; // C3NORT
+pub mod joinwake; // C3DROPIT
+pub mod rtscene; // C3NORT, C3LIGHT
+pub mod lastcascade; // C3NORT shadow77
+pub mod rrtitle; // C3RAW
+pub mod bars; // C3FIDELITY
+pub mod nearcorners; // C3FIDELITY
+pub mod water_order; // C3LMB
+pub mod lmb; // C3LMB
+pub mod bvpatch; // C3BV
+pub mod headlights; // C3LIGHT
+pub mod sunmaps; // C3LIGHT
+pub mod probegrid; // C3LIGHT
+pub mod keylight; // C3PT
+pub mod listcuts; // C4STEPS
+pub mod jobpools; // C4STEPS
+pub mod ch3fix; // C3CH3
+pub mod animblock; // C3CRASH
+pub mod scriptfix; // C3TU
+pub mod titleupdate; // C3TU
+pub mod pausemenu; // C3MENU3
+mod weatherfix; // C3TU
+pub mod drawnlist; // C3CH3
+mod occlusion; // C3LMB
+mod loads; // C3LMB
+mod steps; // C3LMB
+mod texkeep; // C3LMB
 pub mod widescreen;
 
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};
 pub use larp_gpu::bvh;
-pub use larp_gpu::v09; // CGBJ C3V9
+pub use larp_gpu::v09; // C3V9
+pub use larp_gpu::titletune; // C3GAMECPU
 pub use larp_gpu::cardmem;
 pub use larp_gpu::cardzones;
 pub use larp_gpu::dlss;
@@ -57,15 +69,16 @@ pub use larp_gpu::fsr;
 pub use larp_gpu::sharpen;
 pub use larp_gpu::console;
 pub use larp_gpu::copyback;
-pub use larp_gpu::descriptor::title_view_heap_at; // CGBJ C3ERRORS
+pub use larp_gpu::descriptor::title_view_heap_at; // C3ERRORS
 pub use larp_gpu::descriptor::translate_as_host;
 pub use larp_gpu::reflex;
-pub use larp_gpu::sixty; // CGBJ C3SIXTY
-pub use larp_gpu::bindcount; // CGBJ C3DROPIT
-pub use larp_gpu::{itemorder, threadset}; // CGBJ C3DROPIT
-pub use larp_gpu::frame; // CGBJ C3HANG
+pub use larp_gpu::sixty; // C3SIXTY
+pub use larp_gpu::trial; // C3LIGHT
+pub use larp_gpu::bindcount; // C3DROPIT
+pub use larp_gpu::{itemorder, threadset}; // C3DROPIT
+pub use larp_gpu::frame; // C3HANG
 pub use larp_gpu::nvprofile;
-pub use larp_gpu::nort; // CGBJ C3NORT
+pub use larp_gpu::nort; // C3NORT
 pub use modules::xmem::alias_pool_pages;
 pub use larp_gpu::title_wc_heap;
 pub use larp_gpu::wcdemand;

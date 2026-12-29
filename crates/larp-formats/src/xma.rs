@@ -13,7 +13,7 @@
 
 mod fast;
 mod tables;
-mod wide; // CGBJ C3BV
+mod wide; // C3BV
 
 use std::sync::OnceLock;
 
@@ -379,7 +379,7 @@ impl Twiddles {
 }
 
 /// The twiddles of the block lengths 512, 256 and 128 (`FRAME_SAMPLES >> i`).
-/// CGBJ C3SIXTY round 10: computed once; the transform took two `sin_cos` a
+/// C3SIXTY round 10: computed once; the transform took two `sin_cos` a
 /// coefficient on every subframe of every voice, on the decoder thread that
 /// was the busiest of larp's own (c3bench13 `host_top`).
 fn twiddles(n: usize) -> &'static Twiddles {
@@ -525,7 +525,7 @@ pub struct Decoder {
     /// C3DROPIT (`cpu`): decode with `fast.rs`'s ways: the same samples. May
     /// change between frames.
     pub fast: bool,
-    /// CGBJ C3BV (`xma`): decode with `wide.rs`'s ways: the same samples. May
+    /// C3BV (`xma`): decode with `wide.rs`'s ways: the same samples. May
     /// change between frames.
     pub wide: bool,
 }

@@ -1,4 +1,4 @@
-//! CGBJ C3BV: a card that stands or is gone is said when it happens, in every build.
+//! C3BV: a card that stands or is gone is said when it happens, in every build.
 //!
 //! Without this a release build waits for a standing card without a limit, takes a removed device's fences for
 //! reached, and the calls that would find the removal stand in the kernel, so the log names neither

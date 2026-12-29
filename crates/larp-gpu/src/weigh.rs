@@ -1,4 +1,4 @@
-//! CGBJ C3BV: which recording items the cut `long` queues, by what they
+//! C3BV: which recording items the cut `long` queues, by what they
 //! weigh ([`crate::sixty::CUT_WEIGH`]), and the thread of an item the frame
 //! waits for raised while it runs it ([`crate::sixty::CUT_BOOST`]).
 //! `docs/topics/bv-ports.md`.
@@ -21,6 +21,13 @@
 //! instances' item stands over every other of the process for that item. The
 //! record side is at highest already (`crate::threadset`, `side`), so this is
 //! the one level above it, for two threads at most and some 25 ms each.
+//!
+//! **`heavy`** (C4CARD). Where `side` holds every recording thread at
+//! highest all the time, this raises one to it only while it records a list
+//! that takes [`HEAVY_US`] or more of its processor ([`crate::itemorder`]'s
+//! mean): those set how long the frame records, and the light lists leave
+//! the processors to the jobs of the title's update, which run beside them.
+//! For runs with `side` off.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -31,7 +38,8 @@ use windows_sys::Win32::System::Threading::{
     THREAD_PRIORITY_TIME_CRITICAL,
 };
 
-use crate::sixty::{CUT_BOOST, CUT_WEIGH, cut, cut_asked};
+use crate::itemorder::HEAVY_US;
+use crate::sixty::{CUT_BOOST, CUT_HEAVY, CUT_WEIGH, cut, cut_asked};
 use crate::threadset::Held;
 
 /// The functions (offsets in the title's image) whose items the frame waits
@@ -264,28 +272,44 @@ pub(crate) struct Above {
     own: Option<i32>,
 }
 
+/// C4CARD: items [`CUT_HEAVY`] raised its thread for.
+static HEAVY: AtomicU64 = AtomicU64::new(0);
+
+/// The priority an item runs at if one is asked for it: `critical` by [`CUT_BOOST`], one that takes `us` by [`CUT_HEAVY`].
+fn asked(critical: bool, us: u32, boost: bool, heavy: bool) -> Option<i32> {
+    if critical && boost {
+        Some(THREAD_PRIORITY_TIME_CRITICAL)
+    } else if heavy && us >= HEAVY_US {
+        Some(THREAD_PRIORITY_HIGHEST)
+    } else {
+        None
+    }
+}
+
 /// With [`CUT_BOOST`], this thread raised for the item of the list `key`, if
-/// the frame waits for that one.
+/// the frame waits for that one; with [`CUT_HEAVY`], if it is a heavy one.
 pub(crate) fn above(key: u64) -> Option<Above> {
-    critical(key)?;
-    if !cut(CUT_BOOST) {
+    let (boost, heavy) = (cut(CUT_BOOST), cut(CUT_HEAVY));
+    if key == 0 || !(boost || heavy) {
         return None;
     }
+    let to = asked(critical(key).is_some(), if heavy { crate::itemorder::weight(key) } else { 0 }, boost, heavy)?;
     // SAFETY: no arguments.
     let this = unsafe { GetCurrentThreadId() };
     crate::threadset::with_own(this, |own| {
         // SAFETY: this thread's pseudo handle.
         let before = unsafe { GetThreadPriority(GetCurrentThread()) };
         // (An error's answer is over it too.)
-        if before >= THREAD_PRIORITY_TIME_CRITICAL {
+        if before >= to {
             return None;
         }
         // SAFETY: as above.
-        if unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) } == 0 {
+        if unsafe { SetThreadPriority(GetCurrentThread(), to) } == 0 {
             REFUSED.fetch_add(1, Relaxed);
             return None;
         }
-        RAISED.fetch_add(1, Relaxed);
+        let raised = if to == THREAD_PRIORITY_HIGHEST { &HEAVY } else { &RAISED };
+        raised.fetch_add(1, Relaxed);
         Some(Above { before, own })
     })
 }
@@ -328,6 +352,9 @@ pub(crate) fn placed() {
     if cut_asked(CUT_WEIGH | CUT_BOOST) {
         crate::threadset::each_step(critical_line);
     }
+    if cut_asked(CUT_HEAVY) {
+        crate::threadset::each_step(heavy_line);
+    }
 }
 
 fn weigh_line() {
@@ -360,6 +387,17 @@ fn weigh_line() {
          lists={lists} marked={}",
         held.len(),
         if names.is_empty() { "-".to_owned() } else { names.join(",") },
+    );
+}
+
+fn heavy_line() {
+    static HELD: Held = Held::new();
+    let on = HELD.over(CUT_HEAVY);
+    tracing::info!(
+        target: "larp_gpu::dropit",
+        "c4card heavy: cut={on} raised={} refused={}",
+        HEAVY.swap(0, Relaxed),
+        REFUSED.swap(0, Relaxed),
     );
 }
 
@@ -408,6 +446,16 @@ mod tests {
             }
         }
         queued
+    }
+
+    #[test]
+    fn c4card_heavy_raises_what_weighs_and_boost_goes_over_it() {
+        let highest = Some(THREAD_PRIORITY_HIGHEST);
+        assert_eq!(asked(false, HEAVY_US, false, true), highest);
+        assert_eq!(asked(false, HEAVY_US - 1, false, true), None);
+        assert_eq!(asked(true, HEAVY_US, false, true), highest);
+        assert_eq!(asked(true, 0, true, true), Some(THREAD_PRIORITY_TIME_CRITICAL));
+        assert_eq!(asked(false, HEAVY_US, true, false), None);
     }
 
     #[test]

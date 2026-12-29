@@ -5,7 +5,7 @@
 //! titles use are implemented here, and everything else stays refused as
 //! before.
 //!
-//! CGBJ C3ERRORS: brought over from the main tree's `victory-hle`. The
+//! C3ERRORS: brought over from the main tree's `victory-hle`. The
 //! title's crash handler (`FUN_1455e86a0`) loads `rpcrt4.dll` beside
 //! `dbghelp.dll` and takes `UuidCreate` from it; larp refused the DLL
 //! ("host DLL: outside the host policy, refused dll=rpcrt4.dll").

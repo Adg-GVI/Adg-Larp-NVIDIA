@@ -187,7 +187,7 @@ pub fn title() -> Title {
 /// a desktop process waits in 15.6 ms ticks unless it asks for finer ones,
 /// and Windows 11 drops that request while the window is hidden unless the
 /// process opts out. The same for the processor's speed, which Windows may
-/// lower for a process whose window is behind (CGBJ C3BV, bandaid's
+/// lower for a process whose window is behind (C3BV, bandaid's
 /// `LARP_QOS=high`). Process-wide, for the whole run.
 pub fn use_console_timers() {
     use windows_sys::Win32::Media::timeBeginPeriod;

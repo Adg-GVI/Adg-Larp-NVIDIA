@@ -8,7 +8,7 @@
 //! The one place inside a source tree that may hold it: the folders in
 //! [`OUTPUT_FOLDERS`] at its root, which `.gitignore` keeps out of git and
 //! the asset policy (`cargo xtask policy`) never sees (the user,
-//! 2026-12-06: every cache, data and log of the project under `E:\CGBJ`;
+//! 2026-12-06: every cache, data and log of the project in its own folder;
 //! docs/topics/asset-policy.md "Output folders").
 
 use std::path::{Component, Path, PathBuf};

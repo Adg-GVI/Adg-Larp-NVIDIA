@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT, cut `objplace` (`crate::sixty::CUT_OBJ_PLACE`): a buffer object's
+//! C3DROPIT, cut `objplace` (`crate::sixty::CUT_OBJ_PLACE`): a buffer object's
 //! copy in card memory the CPU maps (`Shadow::uploaded_copy`), and the whole
 //! object written there in place at a write lock's close, where that is as
 //! safe as the queued upload it replaces. After `LARP_OBJECT_DIRECT` of

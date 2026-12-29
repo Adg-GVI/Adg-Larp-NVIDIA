@@ -1,4 +1,4 @@
-//! CGBJ C3LMB: the parts of the cut `lmb` that lie in this crate, as
+//! C3LMB: the parts of the cut `lmb` that lie in this crate, as
 //! `larp_hle::lmb` has them on now: told once a frame, read by one load.
 //! `docs/topics/lmb-ports.md` "The cut `lmb`".
 

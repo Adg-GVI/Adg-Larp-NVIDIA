@@ -25,6 +25,9 @@ build, below) and `passrec` (chosen programs, diagnostics) ([core3-additions.md]
   written. `LARP_CAPTURE_FRAMES=<n>` is both a run of n frames after the key and frame n listed.
   F7 is blanked while a benchmark holds the input and, with `VICTORY_KEYS_FROM=load`, scripted keys start
   after the load; the file `now` works in both.
+- The rays of the bounced light (C3NIGHT, `raysave.rs`): each captured frame also gets `frame-<n>-rays-<pass>-<name>.bin`, whole buffers of three
+  programs of the screen probes (directions, light, distances, what was hit; where each lies is in the file's head). A change to those
+  programs can be worked out on them before it is built.
 - Cost outside a captured frame: each command asks `armed` (the folder, `LARP_CAPTURE_WORLD`, the
   listed frames, the key's window) and builds no text; a draw looks at no target.
 - Left out without diagnostics (their lines are diagnostics-only): dropped draws, barriers, pipeline
@@ -59,7 +62,11 @@ build, below) and `passrec` (chosen programs, diagnostics) ([core3-additions.md]
   when the toggle is off and their copies are written. A list that copied into a chunk keeps
   its buffer until its reset. The report line ends with the pool's MiB, chunks made, given back
   and not made for the commit, and what the PC has left to commit.
-- `LARP_RECORD_BUFFERS=<most bytes a view>` (default 0: none, every record as before; CGBJ
+- `LARP_RECORD_TARGETS=1` (default 0; C3LOOSE): the color targets as they were before the execution
+  too, `role in place target <n> before`: against `role out place target <n>` they show what the
+  execution itself changed. A target's copies are of the level and slice its view names, said behind
+  the place where they are not the first (`target 0 before level 1`).
+- `LARP_RECORD_BUFFERS=<most bytes a view>` (default 0: none, every record as before;
   C3NORT, for the light palette of 1cd9bc634417a981 and its writers): every shader resource and
   unordered access view of buffer memory the tables name, each title range once, is copied byte
   for byte before the execution, and the unordered ones again after it, from the host buffer
@@ -94,7 +101,7 @@ build, below) and `passrec` (chosen programs, diagnostics) ([core3-additions.md]
 - `Record-Frame.bat` runs the diagnostics build armed; the user presses Ctrl+F9 at the shot (bugs
   the probe save cannot reach). Ask before rebuilding runner exes. (unverified)
 - Cost on a made-up frame of a title's size: +3-10 ms a frame, a 5.4 s stand-still, ~9 GB. (unverified)
-- Kept recording: `E:\VictoryRecord\capture-1` (the boat frame).
+- Kept recording: `capture-1` (the boat frame).
 
 ### Running it (`victory replay <folder>`)
 
@@ -130,7 +137,7 @@ build, below) and `passrec` (chosen programs, diagnostics) ([core3-additions.md]
 | `VICTORY_PIX=1` or `<path>` | load PIX's `WinPixGpuCapturer.dll` (newest installed, PIX 2611.19) before the device (code pix.rs) |
 | F7, or file `pix-go` in `VICTORY_DATA_DIR` | capture the next frames (its first line names the capture) (code pix.rs) |
 | `VICTORY_PIX_COUNT=<n>` | frames (1, at most 16) (code pix.rs) |
-| `VICTORY_PIX_OUT=<folder>` | output (runs: `E:\VictoryRecord\pix`) (code pix.rs) |
+| `VICTORY_PIX_OUT=<folder>` | output (runs: `pix`) (code pix.rs) |
 | `VICTORY_PIX_FRAMES=<n>,..` | diagnostics: frames from the world's first (`VICTORY_CAPTURE_WORLD=1`) (code pix.rs) |
 | `VICTORY_PIX_FIX` | on: patch PIX's 32-bit count of a reserved buffer's mapped tiles to 64 bits (code pix.rs) |
 | `VICTORY_PIX_PLACE` | on (core 2): programmatic capture; the arena's CPU buffers let go before and placed again after (code pix.rs) |
@@ -251,7 +258,7 @@ build, below) and `passrec` (chosen programs, diagnostics) ([core3-additions.md]
 - Tests: `cargo test -p victory-gpu --features "diagnostics victory-shader/host" --lib tcap --
   --test-threads 1`.
 - State (unverified why): tcap-1 (2026-12-01) plays in ~33 s through core 1, picture black;
-  tcap5 (2026-12-02, with `card.bin`, `E:\VictoryRecord\tcap-run2\tcap-1`) flat dark gray (PSNR
+  tcap5 (2026-12-02, with `card.bin`, `tcap-run2\tcap-1`) flat dark gray (PSNR
   6.6 dB): most draws run bound but write nothing; a list recorded once and resubmitted every
   frame ran empty (lists now keep calls from set-up; needs a new capture); 332 textures in
   swizzle mode 24 not tiled (`victory-formats` lacks it). Core 1 itself runs such a resubmitted
@@ -260,6 +267,6 @@ build, below) and `passrec` (chosen programs, diagnostics) ([core3-additions.md]
 ## Offline questions that came after replay
 
 The CPU reference executor against a recorded dispatch (`exec::tests::recorded_group`,
-`VICTORY_EXEC_GROUP`, input `E:\VictoryRecord\exec226`); a lane-trace variant of a translated
+`VICTORY_EXEC_GROUP`, input `exec226`); a lane-trace variant of a translated
 program run through `--shaders`. Found this way: black beach sand, the blocky band, the water
 boxes (history/picture.md). (unverified)

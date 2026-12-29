@@ -1,4 +1,4 @@
-//! CGBJ C3LMB: what comes in frame by frame along a flight (`LARP_STEPS=<csv>`).
+//! C3LMB: what comes in frame by frame along a flight (`LARP_STEPS=<csv>`).
 //!
 //! The world is seen to sharpen in steps of so many metres while the camera
 //! moves. A line a frame says where the title's camera is, where the title

@@ -50,7 +50,7 @@ const HEADERS_VERSION: u32 = (4 << 22) | 2;
 
 /// `FfxApiBackbufferTransferFunction`.
 const TRANSFER_SRGB: u32 = 0;
-/// CGBJ C3HDR: HDR10's PQ.
+/// C3HDR: HDR10's PQ.
 const TRANSFER_PQ: u32 = 1;
 const TRANSFER_SCRGB: u32 = 2;
 
@@ -175,7 +175,7 @@ fn hdr(picture: DXGI_FORMAT) -> bool {
     picture == DXGI_FORMAT_R16G16B16A16_FLOAT || pq(picture)
 }
 
-/// CGBJ C3HDR: a 10-bit picture the swap chain shows as HDR10 (`crate::hdr`).
+/// C3HDR: a 10-bit picture the swap chain shows as HDR10 (`crate::hdr`).
 fn pq(picture: DXGI_FORMAT) -> bool {
     picture == DXGI_FORMAT_R10G10B10A2_UNORM && crate::hdr::presenting_pq()
 }
@@ -339,7 +339,7 @@ impl Context {
             reset: f.reset,
             // scRGB's 1.0 is 80 nits: a range of 0 to 80 leaves its values
             // as they are in the runtime's linear colour.
-            // CGBJ C3HDR: HDR10 with the display's range.
+            // C3HDR: HDR10 with the display's range.
             transfer: if pq(f.format) {
                 TRANSFER_PQ
             } else if hdr {

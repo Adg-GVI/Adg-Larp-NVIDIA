@@ -451,34 +451,6 @@ unsafe impl std::alloc::GlobalAlloc for Counting {
 #[global_allocator]
 static HEAP: Counting = Counting;
 
-/// The process's memory in bytes: in physical memory, and committed
-/// (private bytes).
-fn process_memory() -> (u64, u64) {
-    use windows_sys::Win32::System::ProcessStatus::{
-        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
-    };
-    use windows_sys::Win32::System::Threading::GetCurrentProcess;
-    let mut c = PROCESS_MEMORY_COUNTERS {
-        cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: our own process and a sized structure.
-    unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) };
-    (c.WorkingSetSize as u64, c.PagefileUsage as u64)
-}
-
-/// The PC's memory in bytes: physical memory free, and what is left to
-/// commit.
-fn system_memory() -> (u64, u64) {
-    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    // SAFETY: plain data the call fills in.
-    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
-    m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
-    // SAFETY: a sized structure.
-    unsafe { GlobalMemoryStatusEx(&mut m) };
-    (m.ullAvailPhys, m.ullAvailPageFile)
-}
-
 /// Asks which of the pages in `asked` (address, answer) are in physical
 /// memory and adds the bytes each stands for (kind, bytes) to its kind.
 fn in_memory(asked: &mut Vec<[usize; 2]>, stands: &mut Vec<(usize, u64)>, present: &mut [u64; 10]) {
@@ -669,8 +641,8 @@ fn log_memory_map() {
 fn log_memory() {
     use std::sync::atomic::Ordering::Relaxed;
     let mb = |v: u64| v as f64 / (1 << 20) as f64;
-    let (working, private) = process_memory();
-    let (free, left) = system_memory();
+    let (working, private) = crate::hostmem::process_memory();
+    let (free, left) = crate::hostmem::system_memory();
     let copies = crate::shadow::memory();
     let textures = [0, 1].map(|i| crate::resource::HOST_TEXTURES[i].load(Relaxed));
     let made: Vec<u64> = crate::host::MADE.iter().map(|m| m.load(Relaxed)).collect();
@@ -1373,7 +1345,7 @@ pub(crate) fn log(frames: f64) {
     crate::pieces::report(frames);
     crate::bvh::report(frames);
     crate::dlss::report(frames);
-    crate::dlss5::report(frames); // CGBJ C3DLSS5
+    crate::dlss5::report(frames); // C3DLSS5
     crate::sharpen::report(frames);
     crate::dlssfg::report(frames);
     crate::rt::report(frames);
@@ -1381,7 +1353,7 @@ pub(crate) fn log(frames: f64) {
     crate::query::report(frames);
     crate::texevents::report(frames);
     crate::formatviews::report(frames);
-    crate::descriptor::host::report(); // CGBJ C3ERRORS
+    crate::descriptor::host::report(); // C3ERRORS
     crate::halves::report(frames);
     crate::copyback::report(frames);
     // What is compared after submissions, largest first, and how much of

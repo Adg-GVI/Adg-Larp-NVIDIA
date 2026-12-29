@@ -1,4 +1,4 @@
-//! CGBJ C3NORT: the openings of the title's rooms to the outside, for b48d48f8304e5bd3's missed rays
+//! C3NORT: the openings of the title's rooms to the outside, for b48d48f8304e5bd3's missed rays
 //! (`docs/topics/ray-tracing-off.md` "Indoors"). `larp-hle` finds them in the title's interior
 //! instances ([`set`]); a bind of a replacement whose `.inputs` file has the line `openings` gets
 //! them as they are then, relative to the camera, at `t244 space1` (`crate::shader_replace::SLOT_OPENINGS`,

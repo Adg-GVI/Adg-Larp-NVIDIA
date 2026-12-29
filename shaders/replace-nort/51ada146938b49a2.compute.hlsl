@@ -1,4 +1,4 @@
-// 51ada146938b49a2, compute: RaytraceShadows_Shared, without ray tracing (CGBJ C3NORT, sunshadows).
+// 51ada146938b49a2, compute: RaytraceShadows_Shared, without ray tracing (C3NORT, sunshadows).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/51ada146938b49a2.compute.hlsl with its three
 // queries replaced (a script, then checked by hand); the rest is that file's code, its comments below unchanged

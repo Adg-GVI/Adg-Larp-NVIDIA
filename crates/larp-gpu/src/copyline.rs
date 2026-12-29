@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT: the counts of the cuts `slabs`, `ahead` and `sweep`
+//! C3DROPIT: the counts of the cuts `slabs`, `ahead` and `sweep`
 //! (`docs/topics/dropit-ports.md` "Third: long frames while the city streams
 //! in") and their line, every 5 s while the run asks for one of them in any
 //! pass: `c3dropit copies: key=value ...`.

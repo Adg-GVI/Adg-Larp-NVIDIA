@@ -1,4 +1,4 @@
-// gi.hlsli: the screen-space march of the miss passes in the set without ray tracing (CGBJ C3NORT, gi family):
+// gi.hlsli: the screen-space march of the miss passes in the set without ray tracing (C3NORT, gi family):
 // CS_ScreenProbe_RayMiss (b48d48f8304e5bd3, the screen probes' diffuse rays: bounce light) and CS_RayMiss
 // (06bb6e728c7c99bf, the reflections' rays). Topic: docs/topics/ray-tracing-off.md "The programs and their
 // stand-ins".
@@ -160,7 +160,7 @@ struct GiHit
 
 // The view heap's places as the runtime's translations clamp to them (../replace/README.md "Bindings"): the
 // heap's null slot, and the heap view (the title's graphics heap in place, read by the top bit) at the slot
-// after the null slot that ends the title's slots. CGBJ C3NORT (`docs/topics/ray-tracing-off.md` "The dark
+// after the null slot that ends the title's slots. C3NORT (`docs/topics/ray-tracing-off.md` "The dark
 // shade"): the miss passes came from an offline translation without these (the heap view at slot 1), so
 // every read of a constant by its place went to slot 1's view.
 #define GI_NULL_SLOT 999999u
@@ -512,7 +512,7 @@ GiHit gi_march(GiCtx c, float3 origin, float3 direction, float t0, float t1, flo
     r.sky = false;
     r.in_room = false;
 #ifdef GI_PLAIN
-    // CGBJ C3NORT: the plain translation (`docs/topics/ray-tracing-off.md` "State"): no march, every
+    // C3NORT: the plain translation (`docs/topics/ray-tracing-off.md` "State"): no march, every
     // ray keeps the title's own value, and the inputs, unread, leave the compiled program.
     return r;
 #endif
@@ -1100,7 +1100,7 @@ void gi_count(GiHit h, float3 stored_hit, float3 stored_title)
     }
 }
 
-// CGBJ C3NORT round 3: at the very top of the pass, before any branch: 8 every thread, 9 those that pass the
+// C3NORT round 3: at the very top of the pass, before any branch: 8 every thread, 9 those that pass the
 // title's first ray-count test (a ray to shade). Self-check: 9 <= 8.
 void gi_count_entry(bool with_ray)
 {

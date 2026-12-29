@@ -96,7 +96,7 @@
 // - the float mode of the adds of the eight reads: a lane that stored at once gives its neighbours a register that
 //   is no float of the program's (0x650), which the host adds with its own denormal handling;
 // - the 4 x F32 type of each typed view and the raw view of the tile records are the translation's.
-// CGBJ C3LAMP, a correction of the above: the byte is 6 bits round(63 v) of the visibility, above 2 bits of history,
+// C3LAMP, a correction of the above: the byte is 6 bits round(63 v) of the visibility, above 2 bits of history,
 // stored inverted (lamp_atlas.hlsli; docs/topics/lamp-shadows.md "The atlas's byte"), with no square root; and the
 // lanes of the eight reads store the mean of the nine values (their sum times 1/9), as the console's code does.
 

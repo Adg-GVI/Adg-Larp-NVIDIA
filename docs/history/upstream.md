@@ -29,7 +29,7 @@ Newest first. One entry per item. Grep before trying something.
 ## 2026-11-27 Upstream merge (codec-d/cool_fox)
 - Three-way merge (base = cool_fox zip, ours, upstream); CRLF normalised to LF first (`*.cmd`,
   `*.ps1` stay CRLF). 57 files took upstream, 17 new, 21 merged. Rule from the user: on a real
-  conflict upstream wins. Backup and `merge-report.txt` in `E:\CGBJ\backup\pre-upstream-merge-20261127\`.
+  conflict upstream wins. Backup and `merge-report.txt` in `backup\pre-upstream-merge-20261127\`.
 - In: precompiled pipelines (0x1c8, 0x218, 0x1b8), the cache keyed by `TRANSLATOR_VERSION`
   (`VICTORY_SHADER_FRESH`, `VICTORY_SHADER_KEY=source`), `VICTORY_PROBLEMS`, `VICTORY_FAULTS[_ALL]`,
   `VICTORY_SKIP_MOVIES`, `VICTORY_CAMERA_LOG`/`_PLAYER_LOG`, `VICTORY_HELD_CENSUS`, renderer ports

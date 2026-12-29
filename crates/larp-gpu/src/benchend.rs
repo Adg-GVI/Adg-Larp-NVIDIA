@@ -187,7 +187,7 @@ pub fn panel(r: &Report) -> Panel {
     let lines = &r.lines;
     let mut title = vec![span(1, if stopped(lines) { "Benchmark stopped" } else { "Benchmark" }, Tone::Heading)];
     if let Some(p) = &r.plan {
-        title.push(span(20, if p.world == "clean" { "Deterministic world" } else { "Living world" }, Tone::Value));
+        title.push(span(20, if p.world == "clean" { "Empty world" } else { "Living world" }, Tone::Value));
     }
     title.push(right(COLUMNS, 1, r.setup.clone(), Tone::Dim));
     let mut rows = vec![Row { band: Band::Title, spans: title }];
@@ -316,7 +316,7 @@ mod tests {
         for (k, s) in slugs.iter().enumerate() {
             lines.push(format!("summary spot={s} segments=2 used=2 secs=15.0 frames=400 avg_ms={}.00 p99_ms=50.00 max_ms=1120.40 low1_fps=118.2 hitch100=123", 8 + 12 * k));
         }
-        lines.push("files E:\\CGBJ\\Logs\\bench-12-segments.csv E:\\CGBJ\\Logs\\bench-12-frames.csv".to_owned());
+        lines.push("files E:\\larp\\Logs\\bench-12-segments.csv E:\\larp\\Logs\\bench-12-frames.csv".to_owned());
         Report {
             lines,
             plan: benchhud::plan(START),
@@ -367,7 +367,7 @@ mod tests {
     fn the_end_screen_says_how_it_went() {
         let mut r = report(&["downtown", "suburbs-south"]);
         let t = text(&panel(&r));
-        assert_eq!(t[0], "Benchmark|Deterministic world|DLSS 50%, RT on");
+        assert_eq!(t[0], "Benchmark|Empty world|DLSS 50%, RT on");
         assert_eq!(t[1], "40.0 fps|1% low 13.7|longest 1254 ms");
         // 600 frames at 8 ms (125 fps) and 600 at 20 ms (50 fps): 4.8 s of 16.8 over 60.
         assert_eq!(t[2], "under 30: 0%|30 to 60: 71%|60 and over: 29%|80 with FG");
@@ -375,7 +375,7 @@ mod tests {
         assert_eq!(t[5], "fps|1% low|longest|>100ms");
         assert_eq!(t[6], "1|Downtown (south)|125.0|118.2|1120 ms|123");
         assert_eq!(t[8], "settle|71|look|50|route|38|climb|31|circle|26|dash|23");
-        assert_eq!(t[9], "E:\\CGBJ\\Logs\\bench-12-segments.csv");
+        assert_eq!(t[9], "E:\\larp\\Logs\\bench-12-segments.csv");
         assert_eq!(t.len(), 10);
         // With a run before it: the change, and what it ran with where that differs.
         r.before = Some(Past { key: String::new(), setup: "DLSS 67%, RT on".into(), fps: 36.0, spots: vec![("downtown".into(), 126.0), ("suburbs-south".into(), 60.0)] });
@@ -411,6 +411,7 @@ mod tests {
         let p = panel(&r);
         benchhud::fits(&p);
         assert!(crate::overlay::fits_whole(&p, 1280, 720));
+        crate::overlay::keep_picture("bench-end", &p);
         assert_eq!(text(&p)[4], "1|2|3|4|5|6|7|8|9|10");
     }
 

@@ -1,4 +1,4 @@
-// sunshadows.hlsli: what stands in for a shadow ray in the set without ray tracing (CGBJ C3NORT),
+// sunshadows.hlsli: what stands in for a shadow ray in the set without ray tracing (C3NORT),
 // for the sun's and the lights' shadow programs of this folder (RTShadowTrace32*, RaytraceShadows_*,
 // TraceShadowRays_Fullres / _Checkerboard). Topic: docs/topics/ray-tracing-off.md "The programs and
 // their stand-ins".

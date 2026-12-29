@@ -1,4 +1,4 @@
-// 5f13c9550dc4ab39, compute: IrradianceCache_ShadowTrace, without ray tracing (CGBJ C3NORT, sunshadows).
+// 5f13c9550dc4ab39, compute: IrradianceCache_ShadowTrace, without ray tracing (C3NORT, sunshadows).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/5f13c9550dc4ab39.compute.hlsl with its
 // query replaced by a miss; the rest is that file's code, its comments below unchanged (they describe the

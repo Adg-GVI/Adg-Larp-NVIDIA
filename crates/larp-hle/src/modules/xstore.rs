@@ -1,7 +1,7 @@
 //! XStore as an offline console answers it: the game's own licence is
 //! local and active (a full, owned game); the user owns no add-ons but
-//! those named in `owned_addons` of `settings.ini` or in `LARP_OWNED`
-//! (durables the user bought on their console account, whose licences are
+//! those switched on in the F10 menu's Addons tab (`Addons/owned`: durables
+//! the user bought on their console account, whose licences are
 //! then valid; docs/topics/ultimate.md); what
 //! needs the store service (catalog, consumables, purchase and update
 //! pages, collection ids, update checks) fails with the documented store
@@ -9,6 +9,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::{c_char, c_void};
+use std::sync::{Mutex, PoisonError};
 
 use super::xasync::{self, AsyncBlock, E_ILLEGAL_METHOD_CALL};
 use super::xgameruntime::{
@@ -144,79 +145,26 @@ extern "system" fn license_for_package_async(
     let ours = text(package).is_some_and(|p| p == xpackage::identifier());
     license_for(ours, block)
 }
-/// `settings.ini`'s key for the add-ons the user owns, in its `[game]`
-/// section ([`owned_from_file`]).
-pub const OWNED_KEY: &str = "owned_addons";
-/// The variable that wins over the file's key.
-pub const OWNED_ENV: &str = "LARP_OWNED";
-/// The word for a GTA+ subscription among them: no store id, the title
-/// asks Rockstar's service for it (`apps/larp` `gtaplus.rs`).
-pub const GTA_PLUS: &str = "GTAPLUS";
-/// The ids the settings file names.
-static OWNED_FILE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// The store ids of the durables the user owns on their console account: the switches of `Addons/owned` that are on.
+static OWNED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
-/// The store ids in a list separated by commas, in capitals, each once; and
-/// the words that are neither a store id (12 letters and digits) nor
-/// [`GTA_PLUS`] (`gta+` too). Empty or `default`: none.
-pub fn store_ids(list: &str) -> (Vec<String>, Vec<String>) {
-    let (mut ids, mut bad) = (Vec::new(), Vec::new());
-    if list.trim().eq_ignore_ascii_case("default") {
-        return (ids, bad);
+/// The switch of the durable `id`, at any time: the title gets the new answer when it asks next.
+pub fn set_owned(id: &'static str, owned: bool) {
+    let mut ids = OWNED.lock().unwrap_or_else(PoisonError::into_inner);
+    ids.retain(|o| *o != id);
+    if owned {
+        ids.push(id);
     }
-    for word in list.split(',').map(str::trim).filter(|w| !w.is_empty()) {
-        let id = if word.eq_ignore_ascii_case("gta+") { GTA_PLUS.to_owned() } else { word.to_ascii_uppercase() };
-        if id != GTA_PLUS && (id.len() != 12 || !id.bytes().all(|b| b.is_ascii_alphanumeric())) {
-            bad.push(word.to_owned());
-            continue;
-        }
-        if !ids.contains(&id) {
-            ids.push(id);
-        }
-    }
-    (ids, bad)
 }
 
-/// Takes the settings file's [`OWNED_KEY`] (`crate::settings::load`, before
-/// the title runs); the words in it that are not a store id.
-pub fn owned_from_file(value: &str) -> Vec<String> {
-    let (ids, bad) = store_ids(value);
-    *OWNED_FILE.lock().unwrap_or_else(|e| e.into_inner()) = ids;
-    bad
+/// Whether the user owns the durable `id`. Only one switched on is; nothing is granted by pattern or to every id asked.
+fn owns(id: &str) -> bool {
+    OWNED.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|o| o.eq_ignore_ascii_case(id))
 }
 
-/// The store ids of add-ons the user owns on their console account, as the
-/// store names them: [`OWNED_ENV`], else the settings file's
-/// [`OWNED_KEY`]. Neither set: none. Only durables named here get a valid
-/// licence; nothing is granted by pattern or to every id asked.
-fn owned_ids() -> &'static [String] {
-    static OWNED: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    OWNED.get_or_init(|| {
-        let (ids, from) = match std::env::var(OWNED_ENV) {
-            Ok(list) => {
-                let (ids, bad) = store_ids(&list);
-                if !bad.is_empty() {
-                    tracing::warn!(?bad, "store: {OWNED_ENV}: not store ids, ignored");
-                }
-                (ids, OWNED_ENV)
-            }
-            Err(_) => (
-                OWNED_FILE.lock().unwrap_or_else(|e| e.into_inner()).clone(),
-                OWNED_KEY,
-            ),
-        };
-        tracing::info!(owned = ?ids, from, "store: add-ons the user owns");
-        ids
-    })
-}
-
-/// Whether the user named `id` ([`owned_ids`]), in capitals.
-pub fn owns(id: &str) -> bool {
-    owned_ids().iter().any(|o| o == id)
-}
-
-/// A durable's licence is valid if the user owns it ([`owned_ids`]). Every
-/// id asked is said once, with the answer, so the ids a title asks for can
-/// be read from the log.
+/// A durable's licence is valid if the user owns it ([`set_owned`]). Every
+/// id asked is said with the answer, once and when the answer is another,
+/// so the ids a title asks for can be read from the log.
 extern "system" fn license_for_durables_async(
     _: This,
     _: Handle,
@@ -224,14 +172,17 @@ extern "system" fn license_for_durables_async(
     block: *mut AsyncBlock,
 ) -> HRESULT {
     let id = text(store_id).unwrap_or_default();
-    let owned = owned_ids().iter().any(|o| o.eq_ignore_ascii_case(&id));
-    static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-    if !said.iter().any(|s| s.eq_ignore_ascii_case(&id)) {
-        said.push(id.to_string());
+    let owned = owns(&id);
+    static SAID: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    let last = said.iter().position(|s| s.0.eq_ignore_ascii_case(&id));
+    if last.is_none_or(|i| said[i].1 != owned) {
         tracing::info!(store_id = %id, owned, "store: durable licence asked");
+        last.map(|i| said.remove(i));
+        said.push((id.to_string(), owned));
     }
     drop(said);
+    crate::settings::title_left("it asks for the add-ons' licences"); // C3MENU3
     license_for(owned, block)
 }
 extern "system" fn license_result(_: This, block: *mut AsyncBlock, out: *mut Handle) -> HRESULT {
@@ -495,19 +446,14 @@ static VTABLE: Methods<76> = Methods([
 mod tests {
     use super::*;
 
-    /// As users write the line: small letters, spaces, a comma at the end.
+    /// None is owned but one switched on, whatever letters the title asks in, and none after it is off again.
     #[test]
-    fn owned_addons_reads_store_ids() {
-        let ids = |s: &str| store_ids(s).0;
-        assert_eq!(
-            ids("9pn4llbr8rch, 9plvssh8849x   , "),
-            ["9PN4LLBR8RCH", "9PLVSSH8849X"]
-        );
-        assert_eq!(ids("9PN4LLBR8RCH,9pn4llbr8rch"), ["9PN4LLBR8RCH"]);
-        assert!(ids("").is_empty() && ids(" default ").is_empty());
-        assert_eq!(ids("gtaplus, GTA+, 9pn4llbr8rch"), [GTA_PLUS, "9PN4LLBR8RCH"]);
-        let (ids, bad) = store_ids("all, *, 9PN4LLBR8RCH, 9PN4-LBR8RCH");
-        assert_eq!(ids, ["9PN4LLBR8RCH"]);
-        assert_eq!(bad, ["all", "*", "9PN4-LBR8RCH"]);
+    fn a_durable_is_owned_while_its_switch_is_on() {
+        assert!(!owns("9PN4LLBR8RCH") && !owns(""));
+        set_owned("9PN4LLBR8RCH", true);
+        set_owned("9PN4LLBR8RCH", true);
+        assert!(owns("9pn4llbr8rch") && !owns("9PLVSSH8849X") && !owns(""));
+        set_owned("9PN4LLBR8RCH", false);
+        assert!(!owns("9PN4LLBR8RCH"));
     }
 }

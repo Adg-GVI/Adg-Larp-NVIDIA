@@ -1,4 +1,4 @@
-// d50c03da6d935d87, compute: RTShadowTrace32TemporalHQ_OneOver8RPP, without ray tracing (CGBJ C3NORT, sunshadows).
+// d50c03da6d935d87, compute: RTShadowTrace32TemporalHQ_OneOver8RPP, without ray tracing (C3NORT, sunshadows).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/d50c03da6d935d87.compute.hlsl, made by a
 // script from it, with each of its 6 query sites' RayQuery (its trace, candidate loop and committed reads)

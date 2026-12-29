@@ -55,7 +55,7 @@ mod off {
         pub(crate) fn now() -> Stamp {
             Stamp(std::time::Instant::now())
         }
-        /// CGBJ C3V9: how long ago.
+        /// C3V9: how long ago.
         pub(crate) fn waited(&self) -> std::time::Duration {
             self.0.elapsed()
         }
@@ -89,7 +89,7 @@ mod on {
         pub(crate) fn now() -> Stamp {
             Stamp(Instant::now())
         }
-        /// CGBJ C3V9: how long ago.
+        /// C3V9: how long ago.
         pub(crate) fn waited(&self) -> std::time::Duration {
             self.0.elapsed()
         }

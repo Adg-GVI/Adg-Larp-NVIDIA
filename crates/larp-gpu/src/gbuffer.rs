@@ -1,4 +1,4 @@
-//! CGBJ C3RR (docs/topics/ray-reconstruction.md): the title's G-buffer, watched while DLSS Ray
+//! C3RR (docs/topics/ray-reconstruction.md): the title's G-buffer, watched while DLSS Ray
 //! Reconstruction is the upscaler (`crate::rr`): its guides (diffuse and specular albedo,
 //! normals, roughness) come from the targets of the title's opaque deferred pass.
 //! Ported from larp-more-better's `gbuffer.rs` (GPL-3.0-or-later).
@@ -17,7 +17,7 @@
 //! ray reconstruction.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use crate::object::This;
 
@@ -37,6 +37,23 @@ const GUIDE_SLOTS: [usize; 3] = [0, 1, 2];
 /// same textures from frame to frame; this drops a set the title stopped
 /// binding: a menu, a load).
 pub(crate) const FRESH_FRAMES: u64 = 1;
+
+/// C3LIGHT: frames old the dispatch's own pass may be. The title records a frame's passes beside the last one's upscaling, and
+/// the count of frames (`crate::frame::current`) goes on as its waits end: a frame's own G-buffer can be counted two frames
+/// before its upscaling. In c3light11 and c3light12 that left 42 of 33,204 and 140 of 38,228 upscalings without their guides:
+/// single frames made with the last frame's surfaces. `LARP_RR_LATE_GUIDES=0` has [`FRESH_FRAMES`] alone again.
+/// (This and [`Sighting::since`] are Beer 0.15.5's as LMB-Smoove has them, GPL-3.0-or-later.)
+const OWN_FRAMES: u64 = 2;
+/// The same of a pass bound since the upscaling before: it can only be this one's.
+const SINCE_FRAMES: u64 = 8;
+
+/// Upscalings that asked for their guides so far: tells a pass bound since the last one.
+static LOOKUPS: AtomicU64 = AtomicU64::new(0);
+
+fn late_guides() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_RR_LATE_GUIDES").map_or(true, |v| v.trim() != "0"))
+}
 
 /// Whether a render target set (eight colour formats, then depth's) is the
 /// title's G-buffer: RGBA8 (sRGB or not) in slots 0 to 3 and 5, RG16F in
@@ -99,6 +116,8 @@ struct Seen {
     frame: u64,
     vectors: usize,
     depth: usize,
+    /// [`LOOKUPS`] when it was bound.
+    mark: u64,
 }
 
 const KEPT: usize = 8;
@@ -124,6 +143,7 @@ pub(crate) fn targets_bound(formats: &[u32; 9], slots: &[usize; 8], depth: usize
         frame: crate::frame::current(),
         vectors: slots[MOTION_SLOT],
         depth,
+        mark: LOOKUPS.load(Relaxed),
     };
     let mut all = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     if all.is_empty() {
@@ -186,6 +206,8 @@ struct Sighting {
     frame: u64,
     size: [u32; 2],
     own: bool,
+    /// Bound since the upscaling before.
+    since: bool,
 }
 
 fn pick(seen: &[Sighting], now: u64, render: [u32; 2]) -> Result<usize, &'static str> {
@@ -212,6 +234,25 @@ fn pick(seen: &[Sighting], now: u64, render: [u32; 2]) -> Result<usize, &'static
         .ok_or("no G-buffer pass wrote the dispatch's motion vectors and depth")
 }
 
+/// The dispatch's own pass where [`pick`] found it too old by the count: the newest bound since the upscaling before, else, on a
+/// frame that goes on from the last (no `reset`), one [`OWN_FRAMES`] old. Never a pass that is not its own.
+fn late(seen: &[Sighting], now: u64, render: [u32; 2], reset: bool) -> Option<usize> {
+    let most = |s: &Sighting| {
+        if s.since {
+            SINCE_FRAMES
+        } else if reset {
+            FRESH_FRAMES
+        } else {
+            OWN_FRAMES
+        }
+    };
+    seen.iter()
+        .enumerate()
+        .filter(|(_, s)| s.own && now.saturating_sub(s.frame) <= most(s) && s.size[0] >= render[0] && s.size[1] >= render[1])
+        .max_by_key(|(_, s)| (s.since, s.frame))
+        .map(|(at, _)| at)
+}
+
 static GUIDE_TARGETS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 
 /// Whether the guides are read from title texture `resource` (one bound in a guide slot of the
@@ -233,10 +274,13 @@ pub(crate) struct Guides {
     /// The pass wrote the dispatch's own motion vectors and depth; else the freshest, largest
     /// pass was taken.
     pub own: bool,
+    /// C3LIGHT: too old by the count of frames, and its own all the same ([`late`]).
+    pub late: bool,
 }
 
 /// The guides for a `render`-sized scene; why not if there are none.
-pub(crate) fn guides(render: [u32; 2], vectors: usize, depth: usize) -> Result<Guides, &'static str> {
+pub(crate) fn guides(render: [u32; 2], vectors: usize, depth: usize, reset: bool) -> Result<Guides, &'static str> {
+    let mark = LOOKUPS.fetch_add(1, Relaxed);
     let all = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     let sightings: Vec<Sighting> = all
         .iter()
@@ -244,9 +288,20 @@ pub(crate) fn guides(render: [u32; 2], vectors: usize, depth: usize) -> Result<G
             frame: s.frame,
             size: s.size,
             own: pairs((s.vectors, s.depth), (vectors, depth)),
+            since: s.mark >= mark,
         })
         .collect();
-    let at = pick(&sightings, crate::frame::current(), render)?;
+    let now = crate::frame::current();
+    let (at, late) = match pick(&sightings, now, render) {
+        Ok(at) => (at, false),
+        Err(why) => match late(&sightings, now, render, reset).filter(|_| late_guides()) {
+            Some(at) => (at, true),
+            None => {
+                missed(&sightings, now, reset, why);
+                return Err(why);
+            }
+        },
+    };
     let seen = &all[at];
     let targets = seen.slots.map(|s| s as This);
     if targets.iter().any(|&t| !crate::resource::is_resource(t)) {
@@ -259,7 +314,19 @@ pub(crate) fn guides(render: [u32; 2], vectors: usize, depth: usize) -> Result<G
         targets,
         albedo_srgb: seen.albedo_srgb,
         own: sightings[at].own,
+        late,
     })
+}
+
+/// C3LIGHT: a dispatch without a G-buffer: how old its own newest pass is. (The first 16, then at each doubling.)
+fn missed(seen: &[Sighting], now: u64, reset: bool, why: &str) {
+    static MISSED: AtomicU64 = AtomicU64::new(0);
+    let missed = MISSED.fetch_add(1, Relaxed) + 1;
+    if missed <= 16 || missed.is_power_of_two() {
+        let own = seen.iter().filter(|s| s.own).max_by_key(|s| s.frame);
+        let (age, since) = (own.map(|s| now.saturating_sub(s.frame)), own.is_some_and(|s| s.since));
+        tracing::info!(?age, since, reset, passes = seen.len(), why, missed, "DLSS Ray Reconstruction: no G-buffer for a dispatch");
+    }
 }
 
 #[cfg(test)]
@@ -311,7 +378,7 @@ mod tests {
     #[test]
     fn an_own_pass_beats_a_newer_or_larger_pass_that_is_not_own() {
         let render = [1707, 960];
-        let at = |frame, size, own| Sighting { frame, size, own };
+        let at = |frame, size, own| Sighting { frame, size, own, since: false };
         assert_eq!(pick(&[at(100, [2560, 1440], false), at(100, [1707, 960], true)], 100, render), Ok(1));
         assert_eq!(pick(&[at(100, [3840, 2160], false), at(100, [2560, 1440], true)], 100, render), Ok(1));
         assert_eq!(pick(&[at(99, [2560, 1440], true), at(100, [2560, 1440], false)], 100, render), Ok(0));
@@ -321,7 +388,7 @@ mod tests {
     #[test]
     fn without_any_own_pass_the_freshest_largest_fitting_pass_is_taken() {
         let render = [1707, 960];
-        let at = |frame, size, own| Sighting { frame, size, own };
+        let at = |frame, size, own| Sighting { frame, size, own, since: false };
         let probe = at(100, [512, 512], false);
         let mirror = at(100, [1707, 960], false);
         let resolve = at(100, [2560, 1440], false);
@@ -337,7 +404,7 @@ mod tests {
     #[test]
     fn a_dispatch_takes_only_a_fresh_pass_of_its_own_vectors_and_depth() {
         let render = [1707, 960];
-        let at = |frame, size, own| Sighting { frame, size, own };
+        let at = |frame, size, own| Sighting { frame, size, own, since: false };
         let mirror = at(100, [2560, 1440], false);
         let scene = at(100, [2560, 1440], true);
         let probe = at(100, [512, 512], false);
@@ -350,8 +417,22 @@ mod tests {
         assert!(pick(&[at(100, [1280, 720], true)], 100, render).is_err());
     }
 
+    /// c3light12: the count went on by two between a frame's G-buffer and its upscaling.
+    #[test]
+    fn c3light_a_pass_counted_too_early_is_still_its_dispatchs_own() {
+        let render = [2288, 960];
+        let at = |frame, size, own, since| Sighting { frame, size, own, since };
+        assert_eq!(late(&[at(98, render, true, false)], 100, render, false), Some(0));
+        assert_eq!(late(&[at(97, render, true, false)], 100, render, false), None);
+        // Bound since the last upscaling it is this one's however far the count went, also at a cut.
+        assert_eq!(late(&[at(95, render, true, true)], 100, render, true), Some(0));
+        assert_eq!(late(&[at(98, render, true, false)], 100, render, true), None);
+        assert_eq!(late(&[at(98, render, true, false), at(97, render, true, true)], 100, render, false), Some(1));
+        assert_eq!(late(&[at(98, render, false, true), at(98, [1144, 480], true, true)], 100, render, false), None);
+    }
+
     fn pass(frame: u64, size: [u32; 2], vectors: usize) -> Seen {
-        Seen { slots: [vectors + 1, vectors + 2, vectors + 3], albedo_srgb: true, size, frame, vectors, depth: vectors + 4 }
+        Seen { slots: [vectors + 1, vectors + 2, vectors + 3], albedo_srgb: true, size, frame, vectors, depth: vectors + 4, mark: 0 }
     }
 
     #[test]

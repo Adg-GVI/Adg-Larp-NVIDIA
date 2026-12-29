@@ -2,6 +2,373 @@
 
 Newest first. One entry per item. Grep before trying something.
 
+## 2026-12-29 C3CRASH: animation records written over other memory
+
+- **The cause is the title's:** `FUN_144da2e30` counts a block's room in 32 bits and stores 16; the 1365th mark of a clip goes 65,296 bytes before the block. Four dumps hold it, one of them
+  of the build of 2026-12-28 (c3fpsoldnight2). [Topic](../topics/chapter3-play.md)
+- **Wrong first ideas:** a map zone unloaded too early (only its first 48 bytes were foreign), a double release, the add-ons (c3crash2 fell without them), our structure pool.
+- **Guard:** `animblock.rs`; 40 jumps without a crash twice (c3crash3, c3crash4), 12 and 26 without it.
+
+## 2026-12-29 C3LIGHT: the frame rate measured against the play build before it
+
+- **Far lists of plants in the ray-tracing scene cost 4.4 to 5 ms:** objects, dummies and trees alone now, 45.0 to 40.5 ms downtown (c3fpsturn3), 41.85 to 36.93 over the day's flight.
+- **A rule by descriptors** was taken out again: it did not follow the time. [Topic](../topics/lamp-shadows.md)
+
+## 2026-12-29 C3LIGHT: the lamps' shadows by rays, hair in them
+
+- **`rt_local_shadows` High is our default:** at the title's Low the shadows are drawn maps without hair (c3light46). By rays three people's hair is in them, five places
+  are calmer (0.4 to 3.2 % of the tiles for 1.4 to 5.2), the card takes 2.6 ms more (c3light47 to 49). [Topic](../topics/lamp-shadows.md)
+- **No fault:** the road in a passing car's headlights looks coarse and is: contrast 34 to 36 % for 28 to 30 % in the same place seen 5.5 times nearer and averaged over each
+  pixel; the title's own upscaler shows 20 %. NVIDIA's models D, E and F alike (c3light48). A first figure of 12 % came of a too wide mean.
+- **No fault:** the shadow of a railing in the moving picture; the one blink measured was a bird landing in it (c3light46).
+- **Not written:** far textures asked for earlier: no more detail (c3light46). [Topic](../topics/smoove-ports.md)
+
+## 2026-12-29 C3LIGHT: the grain over the picture, and what boiled
+
+- **One net over everything:** the title dithers its picture twice with the same noise. Moving 1.37 to 0.72 of 255, standing 0.54 to 0.27 with one (c3light15). [Topic](../topics/grain.md)
+- **Lit walls at night:** `ultra`, our default from C3NIGHT, was the speckle: `medium` again; its light's memory is gradual, openings 2.40 to 0.42 % (c3light16). The title's last step
+  draws one probe of four by dice for each pixel: the mean of the four now, 1.38 to 0.78, the wall's own 0.77 (c3light26, 27). [Topic](../topics/bounced-light.md)
+- **Far nets:** cut by lot for each pixel, and DLSS keeps the dots. By waves now, in 422 programs: 10.3 to 3.3, the true picture has 2.8. Leaves: the lot rules only the
+  middle eighth of their fade, 1.57 to 1.27 (c3light30 to 37). [Topic](../topics/grain.md)
+- **Water:** Ray Reconstruction was told of a third of it, all now (c3light17); its lamps are held down by the title's own rule, which the bare rays went round: steps
+  over 60 of 255 from picture to picture 260, 306 to 98, 117, the title's own 90, 98 (c3light40 to 45). [Topic](../topics/ray-reconstruction.md)
+- **Kept for a small gain:** four rays to a lamp's shadow, the jitter's order by fours (slow boiling at night 0.25 to 0.20), the plants' sway (a bush -16 %).
+- **Tried without gain, taken out:** a mask for leaves, reflections' motion, colour cleaning, guards for wet roads, cars kept farther, hair's rows and gap, one-row tables, NVIDIA's
+  other models, the relief's lot taken out of the dust pass, the dither behind DLSS 5. The hunt over 24 views finds nothing with the camera still (c3light19, 23).
+
+## 2026-12-29 C3PT: path tracing, second level: long rays with colour, sun and lamps
+
+- `path_tracing=full`: two rays for each 2 x 2 pixels to 10 km in the title's light's place, one strike a block kept over the frames and shared with
+  neighbours (ReSTIR GI), a radiance cache by cells of the world. [Topic](../topics/path-tracing.md)
+- **Where a material's colour lies differs by class**, so one fixed place would have read wrong ones: the table was read out of all 277 classes' hit
+  programs. 165 are known; grounds of layers, people, weapons and vehicles are not, and have a grey.
+- The lamps are the title's own grid for its hits, eight a cell, in place of Tequila's uncapped list.
+- **In the game** (c3light25, 29): at first most strikes had no colour and no lamp. The material table lacked 64 classes and all with layers, and the title keeps a second
+  list, the lamps about the camera, which had not been read. With both: colour 28 to 60 % by day and 86 % by night, lamps 0.4 to 25 % of the strikes; flicker against
+  the title's own light 0.994 by day, 0.945 at night (1.064 before), its light 1.004 and 0.989 of the title's.
+
+## 2026-12-29 C3PT: path tracing for the bounced light, first level, from Tequila
+
+- Its contact rays (by thefrizzynero and recompdev, after larp-more-better) as an option of ours, `path_tracing`, off: two rays a pixel ahead of the bounced
+  light's temporal resolve, with the title's irradiance cache and the sun at what they strike. [Topic](../topics/path-tracing.md)
+- Tequila's hooks belong to another engine. Ours stands on the resolves' own tables, which hold all it reads at the same places in all six, and on the
+  near structure a tracing program bound last.
+- Missing: the two resolves of half the pixels; what a ray strikes has no colour of its own.
+- In the game (c3light25, 29): flicker 0.970 to 1.020 of off, light 1.001, 0.24 ms of the card.
+
+## 2026-12-29 C3LIGHT: leaves whose motion leaves the wind out
+
+- 49 of the title's mesh programs, 21 of them for plants without bones, give this frame's swayed place as the last frame's too: a leaf in the wind has no motion
+  for the upscaler. The time and the wind before are in the buffers they read, and the title's other plants use them.
+- The translator runs that stretch twice (`emit/by_hash/sway.rs`, `LARP_LEAF_SWAY`, trial `leafsway`). [Topic](../topics/grain.md)
+- An earlier reading of ours, that these programs work the last wind out by themselves, was wrong. A bush in the wind flickers a sixth less, palms the same (c3light22).
+
+## 2026-12-29 C3LIGHT: window panes that blazed green once Ray Reconstruction was switched off
+
+- Seen live: `dlss rr`, then `dlss` or `off`: panes green, balconies without a reflection or red and green, for good; not after a start without it (c3light18, 19).
+- **The title's own shortcut, which a console never walks back:** for whole textures its two lists of tiles a layer become one buffer, and back at half it makes both
+  again in that one. Its pool said so: 648 objects under `off` where the start had whole textures, 651 where it had half ones, the three lists.
+- The layer gives the second lists back ahead of the reset (`rrtitle.rs` `lists`, `LARP_RR_LISTS`). [Topic](../topics/ray-reconstruction.md)
+- **The dots of fading objects** turn by fours, the jitter's places too: each pixel saw such an object in one quarter of its width only. The jitter's order
+  now fits both ([lamp-shadows.md](../topics/lamp-shadows.md)). By arithmetic; no such dots are to be seen with either order (c3light22).
+- **Tried without gain, not kept:** the title's history kept for the water alone (steps over 25: 39.6 and 29.6 against 32.4 and 41.9 with the bare rays); whole
+  motion vectors for the leaves near the camera, which the title shortens (0.000 % of the picture has any).
+
+## 2026-12-29 C3LIVE: the live line in dev builds alone
+
+- The user: "make sure this toolset only appears under addons in dev builds and not for release". Until then the monitors were a dev build's,
+  but the add-on, its port, the pad and picture hooks and the trainer's commands were in every build since 14feebf5 (no play build or release had been made).
+- Now all of it hangs on `larp`'s feature `dev`; `Build.ps1` and `Package.ps1` look for `LARP_LIVE` in the finished exe. [Topic](../topics/live.md)
+- Of 156 strings of the line's own files the release exe holds the 27 everyday ones a play build from before the line holds too; the last
+  release with it held 120. The dev exe plays as before and has the add-on in F10 (c3live14, c3live15).
+- `larp-live` asks the layer for the tools, so a bare `cargo build --release` would have put them into larp.exe too: `default-members` is `larp` alone.
+
+## 2026-12-28 C3LIGHT: the user's eight light and shadow faults, and why the console has none
+
+- The console's picture is clean; what broke it here was mostly ours. **Textures read a level finer** than the picture's lines ask for: rings on roads, sparks in
+  the headlights' light ([lmb-ports.md](../topics/lmb-ports.md)). **Raw reflections** in place of the water's own smoothing: lamps flickered on water
+  ([ray-reconstruction.md](../topics/ray-reconstruction.md)). **A far jump taken for unknown code:** 65 ms of the processor for the traced sun, which so looked out of reach.
+- The sun's near shadows by rays by default: bumps along an edge 0.63 to 0.27 pixels, 0 to 3 ms; small things keep their shadow farther out; the player's
+  headlights take the sharp maps ([lamp-shadows.md](../topics/lamp-shadows.md)). F10 has presets ([presets.md](../topics/presets.md)), an add-on keeps the radio station.
+- Two options did nothing without a frame reset that the title does not ask for; the layer asks now.
+- **The flash beside a lit window at night** (first not reproduced): a thin edge pulsed with the upscaler's 32 steps, as the title forgets its light there. A longer
+  memory: its worst 15 to 3 % in one weather, 15 to 14 in another (c3light12; [bounced-light.md](../topics/bounced-light.md)). LMB-Smoove's fixes: [smoove-ports.md](../topics/smoove-ports.md).
+- **Tried without gain, not kept:** the lamps' masks for every pixel, sun maps of 4096, another filter for the drawn sun, the water's rays spread over their neighbours, the bounced
+  light's scale and curve, finer depth maps for its probes. Runs c3light1 to c3light12, by turns inside each.
+
+## 2026-12-28 C3GTAP: what the three "What you own" switches give and take
+
+- Asked of the title itself, live, item by item (c3gtap1 to c3gtap5). GTA+: a tenth off 22,949 of 25,038 prices and three free
+  rentals, gone when it is off, back when it is on. The garage's door did not open: the claim is not seen.
+- **Our text was wrong:** a pack switched off does not stay in the save. The title takes it out, in the running game and at a start
+  (Ultimate 296 items to 4, Vintage 3 to 0). On again, the title gave back all but the Vintage garage, its mark and one item: its
+  taking award names them, its giving one leaves them out.
+- `again.rs` has the title give them by the awards the save counts as given. The same reproduction then has 296 and 3 again, from a
+  start with the packs off and after off and on in the running game (c3gtap4, c3gtap5). [Topic](../topics/ultimate.md)
+- A row of F10 is only selected by a click: Enter flips it, F applies it. Two rounds were void before that was seen.
+
+## 2026-12-28 C3LIVE: a dev build that finds, pins, films and proves faults by itself
+
+- The user: "all kinds of monitoring (toggleable) in dev builds", "true automatic debugging/data collection toolset". `Build.ps1 -Dev`: 10 s after a
+  change in `larp-gpu` (release 95), 126 s cold. Monitors, switches and films are behind the features `dev`/`monitors`: in no release. [Topic](../topics/live.md)
+- Pinning one program after another took 10 s each, 1,302 in a view (c3live10); by groups 60 tries for 1,235 (c3live11). Leaving out the
+  exposure's own store whitens the picture for 20 s, whatever is done: such programs are tried last.
+- A program as HLSL and back: SPIRV-Cross loses the heap's views, the wave size, the tables between stages and their packing; 43 % of the first
+  sample compiled again, 93 % with those put back (149 of 160). Loosely compiled a vertex program put back was 2.39 levels off, with `-Gis` 0.3.
+- A teleport while our camera is far never ended: the world loaded round the camera. A monitor's lone catch past a gliding camera is mostly
+  nothing: `patrol` looks twice, and single tiles count only where the camera stands still.
+
+## 2026-12-28 C3LIVE: the card lost at the first picture without Streamline
+- c3live9 (`LARP_STREAMLINE_DIR=none`, the first run without Streamline since C3PICTURE of 2026-12-07) lost the device 23 s in: 0x887A002B
+  (access denied), "landing at the removal, submission 4: the layer's own, as the present's copy", `present_queue=true`.
+- The swap chain was made on the present queue whoever made it, and the graphics queue writes its buffers. Streamline's allows that,
+  the system's takes writes from the queue it was made on alone. In every build since C3PICTURE, for whoever has no Streamline.
+- Now only Streamline's goes by the present queue (`Presenter::paced`); the system's is made on and presented from the graphics queue.
+  Card test `xess::tests::a_plain_swap_chain_takes_writes_from_its_own_queue_alone` (ignored: it removes its device): the same 0x887A002B.
+
+## 2026-12-28 C3LIVE: the game played and watched in real time from outside
+
+- The user: scripted runs are too slow, screenshots are no vision. The add-on "Live line" and `probes\live.py`: a loop outside gets every present's picture
+  with what was measured in it, steers by it, and has the trainer do the rest. [Topic](../topics/live.md)
+- c3live1: every present seen at 35 a second, none missed; a picture 26 ms old in hand; stick to changed picture 95 to 157 ms; anywhere on the map in 0.3 to 2 s,
+  loaded after 4 to 8; a car in 0.4 s; the feed 0.3 to 0.9 ms of 42.
+- c3live2: `g.when` stopped the world at the first picture with flicker over 12. **No key had ever reached the game:** the line's greeting was named `key`, as the
+  request is, and every request `key` was answered as a greeting. It is `hello` now, with a test; F10, F3 and W work (c3live4).
+- **A build's first start took 160 s, its next 64 to 78:** the list of pipelines known to be on disk is one build's, and two lines that take turns wrote over each
+  other's. The six newest are kept (`ready.rs`).
+- **For every session's runs** (the user: "other sessions can use the tool in their session runs"): each run by its tag, `Run.ps1 -Live`, `Run-Bench.ps1 -Live`,
+  the `live` MCP server. c3live8: a benchmark joined, 340 presents seen, none missed, not held. In play is after the opening scene (c3live5 to 7).
+
+## 2026-12-28 C3DLAA: DLAA by its name; the tensor cores measured
+
+- DLAA was there since C3DISPLAY as the render size "native", which nobody could find by its name. The menu says `native (DLAA)` now, F3 "DLAA", and
+  `settings.ini` takes `dlaa`. Outputs above 4096 pixels a side are told that theirs is upscaled.
+- **The network runs on the tensor cores** (Nsight Systems' samples beside a card test, with the user's OK): 42.7 % busy at DLAA, 47.3 % with Ray
+  Reconstruction, 0.00 % in the steps without a network. By itself DLAA costs 2.2 ms with model M, 5.0 ms with Ray Reconstruction (Quality 1.2, 2.4).
+- **Ray Reconstruction at DLAA, never made in the game before, works** (c3dlaa2): 10 ms more card than Quality, 1 to 2 ms more frame. c3dlaa1 was
+  wasted: the benchmark's settings ask for 4296x1800, which is no DLAA. [Topic](../topics/dlaa.md)
+- `Run.ps1` waited for nobody, and would have for its two hours: it took Parsec's own start line ("IPC AS Client Connected.") for a guest. Only a guest's line counts now, and
+  a start of Parsec ends the session before it. A session from this PC to another one never counted.
+
+## 2026-12-28 C3NIGHT: walls that flashed at night, openings that crawled, Esc in the radio, Spotify's level
+
+- From a play at an apartment building at midnight. **Walls:** one ray in a thousand hit one lamp's texel of a room behind a window and lit a whole wall for a
+  frame. `room_cone.rs`: the room is read as wide as the ray is; spread below and above 2.45, 5.97 to 0.72, 0.68 (c3night14, 16).
+- **Openings:** the console's level gathers light 32 pixels apart. The title's `ultra` is our default now: noise there halved, what is left is its film
+  grain (c3night17); 0.4 to 0.75 ms of card. Reflections keep their size with it. [Topic](../topics/bounced-light.md)
+- **Windows' glow:** a cube read with gradients lost its least level. **Reflections:** raw ones on mirrors no longer weighed against
+  their neighbours, 80-83 to 91-93 % of their light kept (c3night24, 22). [Topic](../topics/ray-reconstruction.md)
+- **Refuted on the way:** a wrong marker at the probes' corners; raw reflections as the openings' grain; a filter of ours. Two launches wasted: an
+  old exe after a failed build (c3night15), a cold cache (c3night18).
+- Esc closes the vehicle and radio menu (`TOGGLE all off (its closing key)`, c3night21, 22; the menu itself never came up in a scripted run).
+
+## 2026-12-27 C3SPOTIFY: the crash as the phone's app closes; the logo on the wheel
+- The user's play crashed 5 min in (c4crash1): "the app closes: the phone shows something else", then a read of 0 at `0x4d9f055` under the drawing
+  of the phone's screens, then 0.49 s after the closing our own WARN that the picture was gone.
+- Read in the code: a closing app drew the picture it had for 0.5 s more; one on its way replaced it, and it was let go after 0.3 s. A list of
+  drawings holds the texture itself. Now the newest picture is drawn, and a replaced one stays 4 frames too. [Topic](../topics/spotify.md)
+- **Not seen gone in a run:** a scripted one (c4crash2) stayed at the start screen and showed nothing; the user tries it. The counters to look at:
+  `without its picture` 0, `pictures as it closed` above 0.
+- The station's picture on the wheel is the logo, never the cover (the user: hard to find otherwise).
+
+## 2026-12-27 The play build's profile counted the start 2^20 times and more
+- The flight of a new profile (c4pgo1, 26 min, most of it making pipelines for the first time) gave one that LLVM would not merge: counts of
+  2^64 - 1. `__llvm_profile_write_file` adds the file to the counters before it writes (`%m` in the name), and we call it every 20 s: each call
+  doubled what was there, 80 times over in that run, some 23 times in the flights before. Shown in a program of 25 lines: 100 calls counted 51,200.
+- So the profiles of c3lmb36, c3v9, c3open and c3spotpgo had the start as their hot code. The counters now go back to 0 after each write;
+  `-Merge` refuses impossible counts. New profile c4pgo2: [lmb-ports.md](../topics/lmb-ports.md) "Built from a profile".
+
+## 2026-12-27 The user's folders out of the tree; the documents checked against C3MENU3
+
+- A line of work's mark is `C3...` alone, and no file names a full path: documents name what is in the main checkout, `<deps>` the tools; scripts
+  and tests ask git and look for the game beside it (`probes\paths.ps1`, `roots.py`, `larp-testkit`), and `cargo xtask policy` refuses a new one.
+- Every document and the comments that cite one read against the code after C3MENU3: 79 places named a page, a file or a section that is gone
+  (F10 > Keys is Controls, the Benchmark page is under Addons, `modmenu.rs`, sections of dropit-ports.md). 36 were confirmed by a second
+  reader; the other 43 by looking each target up.
+- The benchmark's end page says "Empty world", as its page does. `pausemenu/edit.rs`'s test on the title's own files is `#[ignore]` without `LARP_UI_FILES`:
+  it passed before without looking.
+
+## 2026-12-27 C3MENU3: Spotify's own station; what the player owns and Spotify's set-up under Addons
+- The user: not "Radio LARP" on WKTT's place but "Spotify", one more on the wheel; the launcher's questions into F10. The title's own
+  constructor makes the station from a record without tracks (c3menu4). [Topic](../topics/spotify.md) "The station"
+- Its tile was empty and without a name (c3menu4, 5): the wheel takes words only with a loaded file of texts behind them, and draws a picture only
+  with a texture of its key that has a size. Both now go as another station's. A first fix (0c84d05) read the code wrong: `0 names`, no picture. Seen right in c3menu7.
+- Ultimate Edition, Vintage Vice City Pack and GTA+ go on and off in the running game: 42 to 86 ms each (c3menu4), once the title is told
+  that its products changed. [ultimate.md](../topics/ultimate.md)
+- Spotify's key and Client ID are pasted on its page and tried at once; a key that is not taken falls back to the one before.
+
+## 2026-12-27 C3MENU3: one interface: the F10 menu, the F3 stats, the Z-ROX and the first-person menu
+- The user: the "console look" of F10 was awful, Apply hard to reach, Start game left the title screen on. Now one look for all, for pad, keys
+  and mouse, every size; Enter game goes on into the game; two entries of ours in the title's pause menu. [design.md](../topics/design.md)
+- The add-ons moved to `Addons/<name>/` with one list, one switch each and shared hooks. [addons.md](../topics/addons.md)
+- F3: off, minimal, standard, full. No cost to be seen: 33.1-34.4 fps off, 32.7-34.2 full, by turns in one run (c3menu3).
+- c3menu1 showed the menu up to a second late and a benchmark begun behind the pause menu: the first drawing is made ahead, and what needs the
+  game leaves the pause menu first.
+- A review of the branch found six faults, mended before the merge: "Back to the game" with changes waiting left the pause menu open.
+
+## 2026-12-27 C3LOOSE: what C3FIDELITY left open: decorations, the window while it loads, the probe's landing
+- The user: "Fix the open stuff". Color exports go to a program's declared targets in order: 221 programs wrote a layer to the wrong
+  target or to none (c3loose6: target 4 never, 6 passes of 6; c3loose5, 7: in 6 of 6). [Topic](../topics/fidelity-ports.md) "Color exports"
+- The window answers while the title makes its thread wait: 0 of 1,113 asks unanswered in six runs. fidlast2's WARN was the title's own load,
+  with a lock held; the watch says so now, by the holder's stack. [workflow.md](../topics/workflow.md) "The window watch"
+- The probe views' player is sent on with the title's own warp, again until he stays: the second landing held in five runs of five,
+  without the warp the fourteenth (c3loose3). What draws him back is not known. [trainer.md](../topics/trainer.md) "Probe views"
+- A sampler heap's slots past the title's have their linear sampler (they were made null, a point sampler, right after).
+- A wrong turn: the pass recorder copied level 0 whatever the target's view names, so c3loose2 to 4 seemed to show passes that
+  change nothing. It copies the view's level and slice now (`target 0 level 3`).
+
+## 2026-12-27 C3HDR5: the three frame generators under HDR, with DLSS 5
+- The user: make sure everything works with all three. It does (c3hdr5f, g, i): one generated to each frame, none failed, the light
+  of the generated frames alone within 1 % of the title's own (FSR's in its last turn; before it both varied by up to 4 %).
+- Two faults mended: a swap chain made after a present that could make none did not get HDR10's colour space (found in the code, not
+  seen in a run); Streamline's "Invalid backbuffer resource extent" as XeSS was first chosen (c3hdr5f: 1, c3hdr5i: 0).
+- FSR could not be chosen in our own runs or play: no script named AMD's runtime. `Run.ps1` and `Play.ps1` do now.
+- New: `LARP_ONLY_GENERATED=1`, and 0 (none) among `LARP_FRAME_GENERATOR_TURNS`.
+- FSR doubles the turning minimap's icons, in SDR alike (c3hdr5h): not HDR's, not looked into. Open: a display in HDR.
+  [Topic](../topics/hdr.md)
+
+## 2026-12-27 C3HDR5: DLSS 5 under HDR, by a gain map
+- The user: make HDR and DLSS 5 work together as libultrahdr does it: SDR and a gain map, the model on the SDR, the original's gain
+  map back on. Done per pixel in our own two passes; the library is processor code around JPEG and is not used.
+- The conversion of before (PQ, tested on the card only) never fitted: at this pass the title gives linear light in small floats.
+- First try wrong too, though its card tests passed: 1 taken as 100 nits and BT.709. c3hdr5b's recording: 1 is one of the title's nits,
+  AP1; the model had been shown a level of 0.83 to 0.95. Corrected: 0.307 against SDR's 0.326 at one view (c3hdr5d, c3hdr5e), moved by
+  1.25 % in both, darkened alike. `LARP_HDR_FORCE=1` makes the title render HDR on a display that is not in it.
+- c3hdr5a never left the menu: a fresh checkout's first run looks up every pipeline again. Open: a display in HDR.
+  [Topic](../topics/hdr.md)
+
+## 2026-12-27 C3FIDELITY: Fidelity's own fixes, each looked for here first
+- The user: "yes, go ahead with Fidelity's own fixes in this branch", after a video of Hustler (its renderer is C4NATIVE's line). Six
+  faults, each looked for in a run of ours with a number of its own; what did not show got no fix.
+- Taken: near things that blink out with a still camera (fidstill1: missing in 29 to 31 of 44 pictures, now 0 of 47); the setting
+  "Black bars in cutscenes" (fidbars1: 79 to 80 black rows, 0 with it off); AMD's RCAS for NIS under DLSS (fidnight1: a line in beads).
+- Not visible, on `claude/c3fidelity-not-shown` only: road specks, decal squares, lamps past the sixteenth in a tile (fidlamps2:
+  60,897 such tiles, no box in any picture). The rule for the dark road squares was here already.
+- The probe views' placement: the player was held in the air or far off in three runs; now he must have landed near the place, else he
+  is teleported again. Something draws him back after a landing (fidlast1: 4 of 4); clearing his tasks did not stop it (fidlast2).
+  [Topic](../topics/fidelity-ports.md)
+## 2026-12-27 C4SHARE: each vertex of a mesh group worked out once, by an index buffer the card writes: slower, taken out
+- The card test promised -1.3 to -2.5 ms a frame. In the game the mesh draws gained 0.23 ms and writing the indices cost 0.66: the card's work
+  +0.47 +- 0.09 ms, the frame +0.52 (c4share1). The programs drew the same triangles (6,395 of 6,685 can have it).
+- A more powerful processor changes nothing here: it is the card's time. [core3-card.md](../topics/core3-card.md) "Each vertex of a group once"
+
+## 2026-12-27 C4MEETS, C4WHOLE, C4STEPS: more passes for named programs: the card's work 0.4 ms less
+- 13 compute programs are translated without a meeting before each write of the same constant, with halves kept halves, or with a loop's views
+  read ahead of it: all stretches 18.65 to 18.25 ms (-0.397 +- 0.152, c4meets1). `LARP_MORE_PASSES=0` takes it back.
+- The same passes over every program gained nothing. [core3-card.md](../topics/core3-card.md) "Programs with more passes of their own"
+
+## 2026-12-27 C4RTJOIN: ray-tracing builds of one call after the other go to the card together
+- Builds and position copies 0.817 to 0.536 ms of the card (-0.281 +- 0.020, the second c4steps1). On by default with `rtwaits`.
+  [core3-card.md](../topics/core3-card.md) "Ray-tracing builds joined"
+
+## 2026-12-27 C4MESH: the title's mesh programs are vertex programs: the card is busy 2 ms less a frame
+- 8,594 of 8,681 programs, both forms run on the same input, none different. Card busy -2.20 +- 0.30 ms of 21.1 (c4vertex1); the frame, which
+  the processor sets, -0.40 +- 0.52.
+- It cost the recording threads +5.89 ms in its first run and nothing by the fourth: the driver compiles each pipeline a second time in the
+  background. Asked to finish that at once it took 11 to 94 s and wanted more every time (c4finish1); with it off both forms cost twice as
+  much (c4still1). The pipeline's object asked for ahead: no gain (c4early1). Both taken out.
+- A review before it became the default found that a PC without resizable BAR would have lost every mesh draw. The tables lie in the PC's
+  memory there. [core3-card.md](../topics/core3-card.md) "Mesh programs as vertex programs"
+
+## 2026-12-27 C4BIGPAGES: the streamed geometry on 2 MiB pages of the card: no gain, taken out
+- A card test had reads all over 16 MB 2.4 times as fast where a reserved buffer's pieces lie on 2 MiB in the heap too. In the game 2.0 GB of
+  chunks moved on it and 64 KiB past it by turns: card +0.16 +- 0.46 ms, frame +0.28 +- 0.66 (c4big1).
+- Reads over 1 GB cost the same either way in the test already (1.06 times): the test at the game's own reach was the one to believe.
+  [core3-card.md](../topics/core3-card.md) "Pieces on 2 MiB"
+
+## 2026-12-27 C4ASYNC: the title's async compute on a queue of its own: they overlap, and nothing is won
+- Built whole (own queue, waits by name or by the title's fences, transitions a compute list cannot make handed to the graphics queue). Both
+  queues at work at once 1.38 ms a frame, the card busy just as long: +0.03 +- 0.29 ms (c4async1). The submission costs 2.26 ms more.
+- It needs the title's own five recording threads; with our eight its async compute is off. Off by default.
+  [core3-card.md](../topics/core3-card.md) "The title's compute queue"
+
+## 2026-12-27 C4SECOND: Darner's changes to the translated programs beside ours in one run: no gain
+- Loops, the zero rule, tables' constants and lists as root buffers, fast math, exact mesh counts: +0.89 +- 0.92, +0.08 +- 0.65 and
+  +0.22 +- 0.66 ms (c4second2, c4fast3, c4churn1). Its authors' gains were on an RTX 2080 Ti and an RTX 5070.
+- A change of pipeline costs the card 0.12 us in the game, not the 0.1-1.6 us of the card test. [core3-card.md](../topics/core3-card.md)
+
+## 2026-12-26 C4CARD: what the card waits for; heavy lists first; things to draw by pipeline: no gain
+- The card works 20-22 ms a frame with its shader units held 14 % of the time (c4card1's counters). Not its clock (2.94 GHz), not the
+  starting of draws (9-10 ns each, 25-35 a dispatch, card test): the programs' own reads that wait for each other (inferred).
+- `heavy`, a thread raised only for a list that was long last time, took `side`'s place: -0.87 +- 0.43 ms (c4group1), -0.43 +- 0.75 (c4skip1).
+- Things to draw grouped by pipeline (5,761 runs of one pipeline a frame, 976 possible): -0.04 +- 0.72 ms (c4group1). Taken out.
+- The eight heaviest programs left out: 1.75 +- 0.43 ms less of the card's 20.6 (c4skip1).
+- c4order1's busy copy queue was our own times being read back. [core3-card.md](../topics/core3-card.md)
+
+## 2026-12-26 C4UNSEEN: draws of nothing left out on the processor: too few found, taken out
+- 3,902 of 6,299 recorded draws of instance batches are empty. The card's planes, distances and levels tested before a batch's packet find
+  494 a frame for 2.7 ms of thread time (c4unseen2, nothing left out in it), and four times called empty what was drawn.
+- The rest is hidden behind something (main view) or lies in another shadow cascade: at most 5 ms of thread time there, not built.
+- c4unseen1's 40 wrong ones with counts of billions: the title had used the arguments' memory again. A copy counts only with the packet's
+  own words in it. [core3-cpu.md](../topics/core3-cpu.md) "Batches a view shows nothing of"
+
+## 2026-12-26 C4STEPS: Darner's draws and dispatches in our build: right, and no gain
+- Its 16 replaced draws and dispatches all go through four functions of the title's. Three stand in larp now (`roots`, `compute`), and a
+  pipeline's bind in one flat block (`steps`): c4steps1 and c4steps2, 0.00 +- 0.56, +0.10 +- 0.68 and +0.10 +- 1.02 ms. All off.
+- c4steps1 had shown -0.82 +- 0.56 for `roots`: our own timer of the title's calls, which it saves. `LARP_APITIME=0` leaves it out.
+- What did gain of Darner's: its tables (`native`, -1.28 +- 0.68, c4tables2) and lists not cut at each group (-1.39 +- 0.73, c4prof4).
+- Other programs beside the game (c4steps2, 228 s): 3.2 of 16 threads, the largest 0.93, our own
+  run's script and Windows' counters 0.25. [core3-cpu.md](../topics/core3-cpu.md)
+
+## 2026-12-26 C3CPU: 2 MiB pages for the title's heaps and program: no gain
+- The title asks for them, the console gives them, and the user gave the account the right. Moved between two frames of a bench, all threads
+  standing: -0.49 +- 1.12, -0.54 +- 0.85 and, with all three heaps, -0.25 +- 0.67 ms a frame (c3cpu17 to 19). Taken out.
+- c3cpu16 died at the first move: the program has a section that may not be read. The loader's test had used another module, which has none.
+- c3cpu17 looked like -1.4 ms until more was left out after each change: the way back to small pages is the dearer one.
+- Its moves made the 19 silent periods of the sound and 116 of the 117 long frames. The last (c3cpu19, 0.3 s: the submitting thread preparing
+  a submission) is not explained; none like it in c3cpu13 to c3cpu18. [core3-cpu.md](../topics/core3-cpu.md) "2 MiB pages"
+
+## 2026-12-26 C3CPU: threads that waited for nothing; every pipeline of the title's files; smaller shaders
+- `apart`: announcements into the fed heap stood for each other at a lock per 4 KiB. Now only where bytes meet: 23.3 to 10.7 ms a frame of the
+  title's threads there (c3cpu14). `holds`: more table entries named in one place. With `long` off -2.66 +- 1.31 ms a frame (c3cpu15).
+- `fetch`, larp's own loops for the title's objects and packets with prefetches: no gain, taken out (c3cpu13).
+- 4,708 sets of programs no play had asked for, from the title's files; first launch 121,593 pipelines in 16 min 47 s instead of 102,843 in
+  38 (c3cpu12): fewer instructions, the driver's disk flush put off, the menu at four pictures a second.
+- Not reached: larp's own part halved (168 of 543 ms, flat), 20 ms a frame. [core3-cpu.md](../topics/core3-cpu.md)
+
+## 2026-12-26 C3CPU: the whole picture of the processor time; `long` off; 20 ms is not there to be had
+- c3cpu2 (Windows' trace beside our timers): 614 ms of processor time a frame of 47.5, 262 of it the title's, 157 ours. The tick's chain of
+  jobs sets the frame. All figures, the simulation and why 20 ms is out of reach at this spot: [core3-cpu.md](../topics/core3-cpu.md).
+- `long` off by default: -1.91 +- 0.89, -2.55 +- 0.84 and -1.96 +- 1.01 ms a frame, p99 5 to 9 ms lower, more even frames (c3cpu4, c3cpu6, c3cpu8).
+- Built, flown and taken out again: moving a woken thread to processors with room (`spread`, `early`), waking a worker for 4 units (`wakes`).
+- A fault of our own measuring: with states every 5 s, `side` and `wake` were switched one window late, so c3cpu3's -2.22 ms for the job
+  workers' own priority was `side`'s. Found by `rec_off` standing with the wrong state in c3cpu5; fixed, shown right in c3cpu6 and c3cpu8.
+- c3cpu3 ran the title's 13 job workers above normal, against decisions.md "Safety of the PC" on too wide a reading of it; not done again.
+
+## 2026-12-25 C3CPU: a remote session under a running game loses the card
+- c3cpu1 (the job timer's first run) was reset by Windows at 393 s, 30 s after Parsec connected and switched the display. So were c3bv6,
+  c3raw1 and c3raw3: 4 of 4; none of the other 142 kept runs since 2026-12-22 lost the card. Why the card stands: not known.
+- Now `Run.ps1` waits for the end of an open session before a run and ends a run at the display's change (exit 9); c3cpu1 would have ended
+  18 s before the card stood. Checked against the logs, not yet in a run.
+- c3cpu1 was also slow from its start: every other `Present` held for 300 to 540 ms, as in c3rr1, which had none of C3CPU's hooks. The cause
+  is not known and its log could not tell: now it names the windows over ours and the screen's beat, and such a run ends after 20 s of it
+  (exit 10). [workflow.md](../topics/workflow.md) "Pictures held at Present", "A remote session under a running game"
+
+## 2026-12-25 C3CPU: where the processor time goes, from the exact counters only (the user's question; read, no run)
+- c3v9b, medians, ms a frame of 44.5: process 505. Job workers 244, recording threads 93, companions 62, host 60 (the driver's compiler
+  25 of it), submit 18, the title's other threads 15, render 10, relay, land and pipelines 4, update 1. The groups add up to 507.
+- The update tick is the frame (44.5): 1.0 of its own work, 43.7 waiting, 31.5 at title+0x509898d and 6.3 at +0x5df645, both for jobs.
+  The render thread stands 16.0 at title+0x23cf5b9 once its lists are recorded; the throttle is 0.1.
+- The job workers' 244 by function: not known. The sampler sees little of them and almost nothing of the recording since 2026-12-11
+  ([core3-sixty-line.md](../topics/core3-sixty-line.md) "The sampler is starved"). FUN_14221c1f0 runs every job through one indirect
+  call, so each could be timed by its function there. Not built.
+
+## 2026-12-25 C3SPOTIFY: the readme's step 2 and the launcher's question for the key
+- The readmes of v2026.12.25 said, after W: Enter, then paste. The launcher waited for the key already: that Enter went back to
+  the question, where the pasted key stood on the screen and was no answer. Reproduced in a real console with the exe of 20:33.
+- The readmes say: paste straight away. The launcher goes on waiting after an Enter too many, and takes a key pasted at the
+  question (`ask_key`, test `an_enter_too_many_still_waits_for_the_key`; the same console run). W itself was not pressed there.
+- Pushed to GitHub as d1f13aa; the zip of v2026.12.25 keeps the old text and launcher. [spotify.md](../topics/spotify.md)
+
+## 2026-12-25 C3RELEASE: the fifth release, v2026.12.25
+- The user: commit everything, push both origins by the rules, publish a new release; and Spotify's setup documented in the README.
+- Source f54e685 (main 500f514). Left out of the repository: local tool settings and a stray empty shader file in the root.
+- c3release5: the zip from a new folder to the end of a benchmark flight, 193 s at the menu, no warning and no error. Spotify's question
+  seen in a real console window for the first time, answered no. Not tried: setting Spotify up with it from start to end.
+- A test build's `xtask policy` failed in a build folder that a deleted worktree had used: it carries its checkout's path, as larp's
+  build script did. The hook's own (`target\debug`) is main's.
+  [release.md](../topics/release.md)
+
 ## 2026-12-25 C3XE2X: the menu offers only off and 2x with XeSS
 - The user: "Fix xess 3x framegen (still only works as 2x)". It cannot be: Intel's library makes one frame on cards not Intel's, its guide
   says so, 3.0.2 is the newest, and its licence forbids changing how it runs. The user chose: with XeSS the menu offers off and 2x.
@@ -287,8 +654,8 @@ Newest first. One entry per item. Grep before trying something.
 
 ## 2026-12-17 C3RELEASE: the second release, v2026.12.17
 - The user, 2026-12-17: "create a release on github". Source 1686d55 (main 2f2279f), the package named by it.
-- `Package.ps1` rewrites the libraries' paths (`--remap-path-prefix`): v2026.12.08's larp.exe held
-  the builder's account folder 233 times, this one none; the script refuses a larp.exe that names it.
+- `Package.ps1` rewrites the libraries' paths (`--remap-path-prefix`); the script refuses a larp.exe that names
+  the builder's account folder.
 - Run c3release2 (the zip unpacked in a fresh folder, no arguments, no LARP_ variables, the cache
   cache-bench): replacements usable=85 and 76, add-ons asked (none), 102,903 pipelines ready 3 min 8 s
   after they were queued (8,837 made, all with their blob, 0 compiled; known=0: a new exe checks them all), the world,
@@ -1543,7 +1910,7 @@ Newest first. One entry per item. Grep before trying something.
 - Refuted by the 20:15 play: texture 3440x1440 (= view, no scaling), reticle on the cursor (21
   checks, 0.0 px), destination still off for the user. C3MAPDEST logs each destination set.
 
-## 2026-12-06 The cleanup: core 3 only, everything under E:\CGBJ
+## 2026-12-06 The cleanup: core 3 only, everything under one folder
 - Cores 1-2 left the tree (git history keeps them); larp moved from `core3\` to the root. Play
   cache `Cache\`, data `Data\`, logs `Logs\`, scratch and run copies `Work\`, play build `target\`
   (all gitignored); `larp_core::ensure_outside_repo` allows those four folders (`OUTPUT_FOLDERS`).
@@ -1961,7 +2328,7 @@ Newest first. One entry per item. Grep before trying something.
 - Unit tests and the meters' card test; no game run yet.
 
 ## 2026-12-06 DLSS 5 (DLSSNR through NGX) and the frame generation steady-frames gate (C3DLSS5)
-- Runtime: NVIDIA's signed `nvngx_dlssnr.dll` 310.9.16.0 from RTX Remix's public package (`E:\CGBJ-deps\ngx-sdk-dlnr-2`, SOURCE.txt); the official DLSS 5 SDK is not public.
+- Runtime: NVIDIA's signed `nvngx_dlssnr.dll` 310.9.16.0 from RTX Remix's public package (`<deps>\ngx-sdk-dlnr-2`, SOURCE.txt); the official DLSS 5 SDK is not public.
 - Card test `dlss5_answers_and_runs_on_the_card` (RTX 5090, measured): "DLSS 5: available true" (FeatureInitResult 0x1, driver at least 615.0); 3840x2160 from 1920x1080, preset B: model 5.35 ms (median of 12), model with our encode/decode passes 4.83 ms (median of 12; clocks differ between the two loops); 5546 of 5546 texels finite, mean change 0.0070.
 - Not run in the game yet. Not known: whether the title's exposure and motion-vector scale are what DLSSNR wants.
 - `fgsettle.rs`: frame generation switches on only after 2 s of presents under 100 ms apart, with no pipeline being made, at start and after each of the layer's switch-offs (larpplay3 had it on 1 s in, during the pipeline load).
@@ -1971,7 +2338,7 @@ Newest first. One entry per item. Grep before trying something.
   `modules/vinput/` (gameinput hub, sony, kbm, camlook, mapcursor, vehicle, keyglyphs) and
   `larp-formats` `keyglyphs`; a small `glue.rs` stands in for victory-core/gpu (F10 menu keys,
   perf panel on F3, larp's frame count, input switches from `settings.toml`).
-- larp's input stays compiled; five marked `CGBJ (C3INPUT)` edits choose ours unless
+- larp's input stays compiled; five marked `C3INPUT` edits choose ours unless
   `VICTORY_INPUT=larp`. Our hooks go through larp's `detour`; every hook head checked in Ghidra.
 - Key glyphs are on by default on core 3 (`VICTORY_KEY_GLYPHS=0` turns them off).
 - Not a game run yet: what the first run checks is in controls.md "Core 3: our input is the default".

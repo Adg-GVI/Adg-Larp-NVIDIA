@@ -2,7 +2,7 @@
 
 What the benchmark ([benchmark.md](benchmark.md)) does to the world's traffic, parked vehicles and
 people, how to compare runs of the real world, and how the camera is kept out of vehicles. Code:
-`mods/benchmark/src/` `bench.rs` (`World`, `OutOfVehicles`), `population.rs`, `stand.rs`; the host's side
+`Addons/benchmark/src/` `bench.rs` (`World`, `OutOfVehicles`), `population.rs`, `stand.rs`; the host's side
 `crates/larp-gpu/src/benchrun.rs`.
 
 ## Real and clean
@@ -17,7 +17,7 @@ when playing. `VICTORY_BENCH_WORLD` (`World`; Run-Bench `-World`):
   0x143109200) writes a cap at 0x14a4a7d1c, RESET (0x144a7f920 → 0x144abbb10) 1.0 to 0x145fc6ed8,
   the parked pair likewise (RESET 0x144a7fb90 → 0x144abb880); the one reader 0x14513f300 takes
   the least of the multipliers and the cap; 0x144abb7a0 starts both at 1.0 (the game's own).
-- **clean** (or `deterministic`; F10 > Benchmark > *Deterministic world*, the user, 2026-12-10: people
+- **clean** (or `deterministic`; F10 > Addons > Benchmark > *Empty world*, the user, 2026-12-10: people
   and traffic the same in each run, none if that cannot be): none. The game's own cannot repeat: who
   appears follows streaming and frame times. All phases by default; `world=clean traffic=0 parked=0
   people=0`. `population.rs` `Held`, put back to 0 at every step, given back at the end:

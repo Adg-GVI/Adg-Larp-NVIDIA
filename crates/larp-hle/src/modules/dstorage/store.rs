@@ -57,7 +57,7 @@ const RECORD_MAGIC: u32 = u32::from_le_bytes(*b"LDSR");
 const RECORD_HEAD: usize = 4 + 4 + KEY;
 /// Decoded bytes waiting for the writer.
 const QUEUE_BYTES: u64 = 256 << 20;
-/// CGBJ C3V9 (after vodka 0.9's 53c629f): 256 before, with no look at the disk; two months of play here made 8.
+/// C3V9 (after vodka 0.9's 53c629f): 256 before, with no look at the disk; two months of play here made 8.
 const DEFAULT_CAP_GB: u64 = 32;
 /// The disk keeps this much free whatever the cap, looked at once every [`LOOK_BYTES`] written.
 const KEEP_FREE: u64 = 20 << 30;

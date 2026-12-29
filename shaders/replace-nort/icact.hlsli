@@ -1,4 +1,4 @@
-// CGBJ C3NORT icact.hlsli (docs/topics/ray-tracing-off.md "Primary rays from the cascades"): the irradiance-cache cell
+// C3NORT icact.hlsli (docs/topics/ray-tracing-off.md "Primary rays from the cascades"): the irradiance-cache cell
 // the title asks for where a probe's ray hits, as both gathers (Primary_GatherVBuffer_WithFar 3592426e3e9142d8 and
 // IrradianceCache_GatherVBuffer_WithFar b58eb3ca6ee46427, the block after each file's distance tile) choose it for a
 // traced hit, written once so that a hit of the cascades' march asks for the same one. CS_Primary_Shade

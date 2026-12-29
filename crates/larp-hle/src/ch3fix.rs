@@ -1,4 +1,4 @@
-//! CGBJ C3CH3: the faults of the user's play of 2026-12-24 (chapter 3, two hours), on the one build whose bytes these
+//! C3CH3: the faults of the user's play of 2026-12-24 (chapter 3, two hours), on the one build whose bytes these
 //! are, placed before the title runs. `docs/topics/chapter3-play.md`.
 //!
 //! **The pool of instance data** ([`install`]'s first part). Every drawn entity has an entry of 0x30 bytes in one pool,

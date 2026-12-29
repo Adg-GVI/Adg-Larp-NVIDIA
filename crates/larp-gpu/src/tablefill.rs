@@ -26,7 +26,7 @@
 //! (`State::table_lists`), which drops a draw that reads a table nothing
 //! described: there is no derivation from title memory to fall back on.
 //!
-//! CGBJ C3OPEN (docs/topics/card-memory.md "Views of released buffers in the
+//! C3OPEN (docs/topics/card-memory.md "Views of released buffers in the
 //! persistent tables"): no index names an entry of a persistent table, so the
 //! pass over the views that shaders pick by index leaves them out
 //! ([`persistent_slots`]); what they still hold of released buffers is
@@ -34,7 +34,7 @@
 
 use std::cell::Cell;
 use std::ops::Range;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 use std::sync::{Mutex, OnceLock};
 
 /// What describes a table bound by address.
@@ -97,12 +97,12 @@ pub fn filled(table: u64, layout: u64) {
             });
         }
     }
-    // CGBJ C3DEFER: the bind that takes the note runs on this thread's
+    // C3DEFER: the bind that takes the note runs on this thread's
     // companion when the title's list calls are queued there.
     crate::defer::thread_op(move || NOTE.set((table, layout)));
 }
 
-/// CGBJ C3HELP: puts `note` as the calling thread's fill note and returns
+/// C3HELP: puts `note` as the calling thread's fill note and returns
 /// the one it had: a companion's queue is run by whoever holds it
 /// (`crate::defer`), and the note its calls left goes with the queue.
 pub(crate) fn note_swap(note: (u64, u64)) -> (u64, u64) {
@@ -205,12 +205,18 @@ struct Table {
     index: u32,
 }
 
+/// C4NATIVE: a table's count of writes, on a line of memory of its own (every bind of the table reads it: a write of
+/// one table is not to take the line from the readers of seven others).
+#[derive(Default)]
+#[repr(align(64))]
+struct Writes(AtomicU64);
+
 /// The persistent tables, by address, and by its index in the title's
 /// array each one's layout (0: no table there) and count of writes.
 struct Persistent {
     tables: Vec<Table>,
     layouts: Box<[u64]>,
-    writes: Box<[AtomicU64]>,
+    writes: Box<[Writes]>,
     /// The first table's start and the last one's end.
     low: u64,
     high: u64,
@@ -260,7 +266,7 @@ fn persistent() -> Option<&'static Persistent> {
     }
     tables.sort_by_key(|t| t.start);
     let (low, high) = (tables.first().map_or(0, |t| t.start), tables.iter().map(|t| t.end).max().unwrap_or(0));
-    let writes = (0..count).map(|_| AtomicU64::new(0)).collect();
+    let writes = (0..count).map(|_| Writes::default()).collect();
     let p = PERSISTENT.get_or_init(|| Persistent { tables, layouts, writes, low, high });
     tracing::debug!(
         tables = p.tables.len(),
@@ -271,7 +277,7 @@ fn persistent() -> Option<&'static Persistent> {
     Some(p)
 }
 
-/// CGBJ C3OPEN (docs/topics/card-memory.md "Views of released buffers in
+/// C3OPEN (docs/topics/card-memory.md "Views of released buffers in
 /// the persistent tables"): the slots of `heap` from the first persistent
 /// table's first one to the last table's end; none before the title has
 /// made them, or if they lie in another heap. The title carves this region
@@ -283,11 +289,11 @@ pub(crate) fn persistent_slots(heap: &crate::descriptor::Heap) -> Option<Range<u
     Some(heap.index(p.low)?..heap.index(p.high.checked_sub(32)?)? + 1)
 }
 
-/// CGBJ C3OPEN: entries of the persistent tables that `crate::draw`'s heap
+/// C3OPEN: entries of the persistent tables that `crate::draw`'s heap
 /// pass had named to it and left out, since the start.
 pub(crate) static LEFT_OUT: AtomicU64 = AtomicU64::new(0);
 
-/// CGBJ C3OPEN: a heap pass left out `slots` (in order, not empty), entries
+/// C3OPEN: a heap pass left out `slots` (in order, not empty), entries
 /// of the persistent tables at the slots `tables` ([`persistent_slots`]).
 /// Said at the first and at each doubling of their count.
 pub(crate) fn left_out(slots: &[u32], tables: &Range<u32>) {
@@ -308,7 +314,7 @@ pub(crate) fn left_out(slots: &[u32], tables: &Range<u32>) {
     }
 }
 
-/// CGBJ C3OPEN: what the persistent tables' entries hold ([`stale`]).
+/// C3OPEN: what the persistent tables' entries hold ([`stale`]).
 #[derive(Default)]
 pub(crate) struct Stale {
     /// Entries that hold a view of a placed buffer.
@@ -323,7 +329,7 @@ pub(crate) struct Stale {
     pub(crate) named: Vec<String>,
 }
 
-/// CGBJ C3OPEN: a look at every entry of the persistent tables (some
+/// C3OPEN: a look at every entry of the persistent tables (some
 /// 14,000). None before anything asked for the tables. A placed view's
 /// record holds the view whole (of memory below 1 TB, as the title's is), so
 /// the look takes no lock the title's threads write views under; the let-gos
@@ -371,7 +377,7 @@ pub(crate) fn stale() -> Option<Stale> {
     Some(found)
 }
 
-/// CGBJ C3OPEN: the line of [`stale`], every 5 s on the thread of the
+/// C3OPEN: the line of [`stale`], every 5 s on the thread of the
 /// reports (`crate::threadset`): with `released` above 0 the run had what
 /// the heap pass's leaving out ([`left_out`]) is for.
 fn census() {
@@ -390,12 +396,12 @@ fn census() {
     );
 }
 
-/// The count of writes into persistent table `i` so far.
+/// The count of writes into persistent table `i` so far: what is read of its records after this look is at least as new.
 pub(crate) fn writes(i: u32) -> u64 {
-    PERSISTENT.get().and_then(|p| p.writes.get(i as usize)).map_or(0, |w| w.load(Relaxed))
+    PERSISTENT.get().and_then(|p| p.writes.get(i as usize)).map_or(0, |w| w.0.load(Acquire))
 }
 
-/// The device wrote the view descriptors `[dst, dst + len)` (bytes): each
+/// The device wrote the view descriptors `[dst, dst + len)` (bytes; they are written before this is told): each
 /// persistent table it meets has its count of writes moved.
 pub(crate) fn written(dst: u64, len: u64) {
     let Some(p) = PERSISTENT.get() else {
@@ -409,7 +415,7 @@ pub(crate) fn written(dst: u64, len: u64) {
     let from = p.tables.partition_point(|t| t.start <= dst).saturating_sub(1);
     for t in p.tables[from..].iter().take_while(|t| t.start < end) {
         if t.end > dst {
-            p.writes[t.index as usize].fetch_add(1, Relaxed);
+            p.writes[t.index as usize].0.fetch_add(1, Release);
         }
     }
 }

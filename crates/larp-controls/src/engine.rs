@@ -297,7 +297,7 @@ struct Controls {
     cable_watch_ms: u64,
     /// When the pressure actions' states were last looked up.
     pressure_states_ms: u64,
-    /// CGBJ C3FPV: when the pedals' states were looked up.
+    /// C3FPV: when the pedals' states were looked up.
     pedals_ms: u64,
     /// The meter on the game's own UI (ui.rs).
     meter_ui: crate::ui::Meter,
@@ -437,7 +437,7 @@ static PRESSURE_ALT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// The step wants the Windows cursor out (a menu, `[mouse] menu_cursor`); the window procedure
 /// (on the window's thread, which owns the cursor's show count) does it and notes it in CURSOR_OUT.
 static CURSOR_WANT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// CGBJ C3FPV: a menu of ours wants it ([`crate::set_pointer`]).
+/// C3FPV: a menu of ours wants it ([`crate::set_pointer`]).
 pub(crate) static POINTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static CURSOR_OUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -479,6 +479,19 @@ pub fn window_message(hwnd: host::os::Hwnd, msg: u32, wparam: usize, lparam: isi
         });
     }
     None
+}
+
+/// C3MENU3: whether there is a player character: the title's world is loaded.
+pub fn world() -> bool {
+    let base = host::hooks::game_base();
+    // SAFETY: the supported image is mapped at its base (0: none is), a plain read of its data.
+    base != 0 && unsafe { !((base + LOCAL_PLAYER) as *const *const u8).read().is_null() }
+}
+
+/// C3MENU3: whether the title's pause menu is open.
+pub fn in_pause_menu() -> bool {
+    let base = host::hooks::game_base();
+    base != 0 && crate::menu::pause_menu_open(base)
 }
 
 /// A menu has the cursor: it is out, or about to be.
@@ -1391,6 +1404,11 @@ fn tick(k: &mut Controls) {
         k.wheel_key_ms = now;
     }
     let aim = aim && !wheel_key;
+    // C3NIGHT: Esc in the radio menu (closing.rs).
+    if crate::closing::take_asked() && !k.toggled.is_empty() {
+        k.toggled.clear();
+        k.log.line("TOGGLE all off (its closing key)");
+    }
     // `layer:` sections: from toggles that are on, then from held keys.
     let mut layers: Vec<String> = Vec::new();
     for (_, ts) in &k.toggled {
@@ -1400,6 +1418,7 @@ fn tick(k: &mut Controls) {
             }
         }
     }
+    crate::closing::set(&k.cfg.closers(&layers));
     // The world map and the lockpick minigames have sections of their own, as layers.
     for (on, n) in [(on_map, "map"), (minigame, "minigame")] {
         if on && k.cfg.has_section(n) && !layers.iter().any(|l| l == n) {
@@ -1475,6 +1494,7 @@ fn tick(k: &mut Controls) {
         virt.push(enter);
     }
     let mut weapon_ops: Vec<config::WeaponOp> = Vec::new();
+    let mut close = false;
     if now < k.shop_confirm_until {
         virt.push(enter); // The shop's native accept key.
     }
@@ -1529,9 +1549,15 @@ fn tick(k: &mut Controls) {
                 (What::Key(c), false) => virt.push(*c),
                 (What::Key(c), true) if pressed => k.key_taps.push((*c, on, off)),
                 (What::Weapon(op), _) if pressed => weapon_ops.push(*op),
+                // (A mouse button: a key never gets here, closing.rs has it.)
+                (What::Close, _) if pressed => close = true,
                 _ => {}
             }
         }
+    }
+    if close {
+        k.toggled.clear();
+        k.log.line("TOGGLE all off (its closing button)");
     }
     for (_, ts) in &k.toggled {
         for t in ts {
@@ -1707,7 +1733,7 @@ fn tick(k: &mut Controls) {
         hooks::set_pressure_states(&states);
     }
 
-    // CGBJ C3FPV: the keys' pedals go through our gearbox while no pad is played with.
+    // C3FPV: the keys' pedals go through our gearbox while no pad is played with.
     if crate::pedals::routed() {
         crate::pedals::tick();
         if k.pad {

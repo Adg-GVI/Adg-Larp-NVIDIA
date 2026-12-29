@@ -1,4 +1,4 @@
-//! CGBJ C3BV: two settings of the title's own code after bandaid
+//! C3BV: two settings of the title's own code after bandaid
 //! (github.com/dasidk/bandaid, GPL-3.0-or-later; `docs/topics/bv-ports.md`),
 //! placed before the title runs, on the one build whose bytes they are.
 //!
@@ -41,7 +41,7 @@ const PAGES_ASKED: u32 = 384;
 /// hold the shared fifth and its rank's part, 206 of 512.
 const PAGES_MOST: u32 = 600;
 
-/// CGBJ C3V9 (vodka 0.9, `apps/larp/src/batch_contexts.rs`, #4882, GPL-3.0-or-later): the pool of contexts the title
+/// C3V9 (vodka 0.9, `apps/larp/src/batch_contexts.rs`, #4882, GPL-3.0-or-later): the pool of contexts the title
 /// builds its frame's batches of jobs in. Its count comes from a table of pool sizes: the call and the function it names
 /// (`FUN_1450cef40`: the table, its buckets, the pool, the count without an entry), whose answer goes to
 /// `FUN_1416cbe00` with 0x9660 bytes each. The title has 3; who finds none left crashes (`FUN_1408f65b0` has no answer to

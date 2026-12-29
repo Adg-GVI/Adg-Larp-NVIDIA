@@ -22,6 +22,7 @@
 //!    on, pass every thread start and end on to the attached images.
 
 pub mod callhook;
+pub mod chain; // C3MENU3
 mod console_insn;
 mod crash;
 mod detour;

@@ -1,4 +1,4 @@
-//! Ours (CGBJ, not larp's): a fixed game clock for runs (`VICTORY_CLOCK=HH:MM`,
+//! Ours (not larp's): a fixed game clock for runs (`VICTORY_CLOCK=HH:MM`,
 //! docs/topics/workflow.md "A fixed game clock"). larp has nothing that sets the world's time
 //! of day. Hooks through larp's `larp_loader::detour`; every site is checked byte for byte.
 //!
@@ -29,7 +29,7 @@
 //! is held (the setter keeps the clock's own time, the move becomes 0). After
 //! that the title's time changes go through untouched.
 //!
-//! `VICTORY_CLOCK_STEPS=60=19:00,105=00:00` (CGBJ C3NORT, with `VICTORY_CLOCK`): the clock changed
+//! `VICTORY_CLOCK_STEPS=60=19:00,105=00:00` (C3NORT, with `VICTORY_CLOCK`): the clock changed
 //! during the run as the mod menu's time rows change it: the title's setter with that hour and
 //! minute, so many seconds after the load's clock was applied, called from the title's own clock
 //! update (FUN_1415120b0, once a frame). The mod menu's freeze puts the time it holds back twice a

@@ -87,6 +87,9 @@
 //   after a far site reads past the record R[contribution + geometry] (the readers' [I]).
 // The rest is the translation as it came: every name is a number of the decompile.
 
+#include "hair_receiver.hlsli"
+#include "sun_rr.hlsli"
+
 static uint _1122;
 static bool _81760;
 
@@ -140,9 +143,23 @@ float2 spvUnpackHalf2x16(uint value)
     return f16tof32(uint2(value & 0xffff, value >> 16));
 }
 
+// The sun's alpha test, an addition of ours and not the console's (sun_leaf_alpha.hlsli says what it
+// reads): each body below gives it the console's decision for a candidate of its second or third path
+// (R[r] +4 bit 5 clear: commit whole where R[r] & 7 == 3, else reject), and where the test is made the
+// candidate's alpha decides for either. The candidate's primitive index and barycentrics are taken from
+// the query by the bodies' calls.
+#include "sun_leaf_alpha.hlsli"
+
+// Four rays for each pixel's sun shadow, an addition of ours and not the console's (sun_supersample.hlsli
+// says how, and which groups): at the first site of each group whose decision is the pixel's visibility,
+// three more rays toward the directions of the next three active lanes, traced as the group traces the
+// pixel's; at the group's decision the visibility is the mean of the four. Those first sites:
+// 0, 1, 4, 5, 8, 9.
+#include "sun_supersample.hlsli"
+
 // The candidate body of site 0 (console C 0x2960 .. J 0x2ba4): the walk's, as the translation has it,
 // with what it reads of the walk from the query (header). Arguments: a0 _133, a1 _1948, a2 _3694, a3 _1952, a4 _3696, a5 _1963, a6 _3695, a7 _68.
-bool site0_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
+bool site0_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint cand_primitive, float2 cand_bary, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
 {
     bool b0 = 0u != 1u;
     bool b1 = 1u != 0u;
@@ -172,7 +189,7 @@ bool site0_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
         uint b15 = min(b14, 999999u);
         uint b16 = asuint(asfloat(view_shifts.Load<uint>((min((min(b14, 2097151u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
         uint b17 = b9 + b16;
-        b13 = (true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))) ? 4294967295u : 0u;
+        b13 = sun_alpha_commits((true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))), b15, b9, cand_primitive, cand_bary, a7) ? 4294967295u : 0u;
     }
     else
     {
@@ -265,7 +282,7 @@ bool site0_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
 
 // The candidate body of site 1 (console C 0x46e0 .. J 0x4924): the walk's, as the translation has it,
 // with what it reads of the walk from the query (header). Arguments: a0 _133, a1 _8320, a2 _8720, a3 _8324, a4 _8722, a5 _8315, a6 _8721, a7 _68.
-bool site1_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
+bool site1_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint cand_primitive, float2 cand_bary, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
 {
     bool b0 = 0u != 1u;
     bool b1 = 1u != 0u;
@@ -295,7 +312,7 @@ bool site1_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
         uint b15 = min(b14, 999999u);
         uint b16 = asuint(asfloat(view_shifts.Load<uint>((min((min(b14, 2097151u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
         uint b17 = b9 + b16;
-        b13 = (true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))) ? 4294967295u : 0u;
+        b13 = sun_alpha_commits((true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))), b15, b9, cand_primitive, cand_bary, a7) ? 4294967295u : 0u;
     }
     else
     {
@@ -388,7 +405,7 @@ bool site1_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
 
 // The candidate body of site 2 (console C 0x79b0 .. J 0x7bf4): the walk's, as the translation has it,
 // with what it reads of the walk from the query (header). Arguments: a0 _133, a1 _14374, a2 _15944, a3 _14377, a4 _15946, a5 _14386, a6 _15945, a7 _68.
-bool site2_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
+bool site2_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint cand_primitive, float2 cand_bary, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
 {
     bool b0 = 0u != 1u;
     bool b1 = 1u != 0u;
@@ -418,7 +435,7 @@ bool site2_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
         uint b15 = min(b14, 999999u);
         uint b16 = asuint(asfloat(view_shifts.Load<uint>((min((min(b14, 2097151u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
         uint b17 = b9 + b16;
-        b13 = (true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))) ? 4294967295u : 0u;
+        b13 = sun_alpha_commits((true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))), b15, b9, cand_primitive, cand_bary, a7) ? 4294967295u : 0u;
     }
     else
     {
@@ -511,7 +528,7 @@ bool site2_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
 
 // The candidate body of site 3 (console C 0x9668 .. J 0x98ac): the walk's, as the translation has it,
 // with what it reads of the walk from the query (header). Arguments: a0 _133, a1 _20554, a2 _20942, a3 _20558, a4 _20944, a5 _20549, a6 _20943, a7 _68.
-bool site3_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
+bool site3_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint cand_primitive, float2 cand_bary, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
 {
     bool b0 = 0u != 1u;
     bool b1 = 1u != 0u;
@@ -541,7 +558,7 @@ bool site3_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
         uint b15 = min(b14, 999999u);
         uint b16 = asuint(asfloat(view_shifts.Load<uint>((min((min(b14, 2097151u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
         uint b17 = b9 + b16;
-        b13 = (true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))) ? 4294967295u : 0u;
+        b13 = sun_alpha_commits((true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))), b15, b9, cand_primitive, cand_bary, a7) ? 4294967295u : 0u;
     }
     else
     {
@@ -634,7 +651,7 @@ bool site3_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
 
 // The candidate body of site 4 (console C 0xd3a0 .. J 0xd5e4): the walk's, as the translation has it,
 // with what it reads of the walk from the query (header). Arguments: a0 _133, a1 _27825, a2 _29491, a3 _27829, a4 _29493, a5 _27840, a6 _29492, a7 _68.
-bool site4_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
+bool site4_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint cand_primitive, float2 cand_bary, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
 {
     bool b0 = 0u != 1u;
     bool b1 = 1u != 0u;
@@ -664,7 +681,7 @@ bool site4_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
         uint b15 = min(b14, 999999u);
         uint b16 = asuint(asfloat(view_shifts.Load<uint>((min((min(b14, 2097151u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
         uint b17 = b9 + b16;
-        b13 = (true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))) ? 4294967295u : 0u;
+        b13 = sun_alpha_commits((true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))), b15, b9, cand_primitive, cand_bary, a7) ? 4294967295u : 0u;
     }
     else
     {
@@ -757,7 +774,7 @@ bool site4_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
 
 // The candidate body of site 5 (console C 0xf110 .. J 0xf354): the walk's, as the translation has it,
 // with what it reads of the walk from the query (header). Arguments: a0 _133, a1 _34057, a2 _34457, a3 _34061, a4 _34459, a5 _34052, a6 _34458, a7 _68.
-bool site5_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
+bool site5_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint cand_primitive, float2 cand_bary, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
 {
     bool b0 = 0u != 1u;
     bool b1 = 1u != 0u;
@@ -787,7 +804,7 @@ bool site5_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
         uint b15 = min(b14, 999999u);
         uint b16 = asuint(asfloat(view_shifts.Load<uint>((min((min(b14, 2097151u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
         uint b17 = b9 + b16;
-        b13 = (true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))) ? 4294967295u : 0u;
+        b13 = sun_alpha_commits((true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))), b15, b9, cand_primitive, cand_bary, a7) ? 4294967295u : 0u;
     }
     else
     {
@@ -880,7 +897,7 @@ bool site5_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
 
 // The candidate body of site 6 (console C 0x123e8 .. J 0x1262c): the walk's, as the translation has it,
 // with what it reads of the walk from the query (header). Arguments: a0 _133, a1 _40101, a2 _41674, a3 _40107, a4 _41676, a5 _40104, a6 _41675, a7 _68.
-bool site6_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
+bool site6_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint cand_primitive, float2 cand_bary, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
 {
     bool b0 = 0u != 1u;
     bool b1 = 1u != 0u;
@@ -910,7 +927,7 @@ bool site6_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
         uint b15 = min(b14, 999999u);
         uint b16 = asuint(asfloat(view_shifts.Load<uint>((min((min(b14, 2097151u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
         uint b17 = b9 + b16;
-        b13 = (true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))) ? 4294967295u : 0u;
+        b13 = sun_alpha_commits((true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))), b15, b9, cand_primitive, cand_bary, a7) ? 4294967295u : 0u;
     }
     else
     {
@@ -1004,7 +1021,7 @@ bool site6_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
 
 // The candidate body of site 7 (console C 0x14090 .. J 0x142d4): the walk's, as the translation has it,
 // with what it reads of the walk from the query (header). Arguments: a0 _133, a1 _46286, a2 _46674, a3 _46290, a4 _46676, a5 _46281, a6 _46675, a7 _68.
-bool site7_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
+bool site7_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint cand_primitive, float2 cand_bary, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
 {
     bool b0 = 0u != 1u;
     bool b1 = 1u != 0u;
@@ -1034,7 +1051,7 @@ bool site7_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
         uint b15 = min(b14, 999999u);
         uint b16 = asuint(asfloat(view_shifts.Load<uint>((min((min(b14, 2097151u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
         uint b17 = b9 + b16;
-        b13 = (true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))) ? 4294967295u : 0u;
+        b13 = sun_alpha_commits((true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))), b15, b9, cand_primitive, cand_bary, a7) ? 4294967295u : 0u;
     }
     else
     {
@@ -1127,7 +1144,7 @@ bool site7_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
 
 // The candidate body of site 8 (console C 0x17d40 .. J 0x17f84): the walk's, as the translation has it,
 // with what it reads of the walk from the query (header). Arguments: a0 _133, a1 _53509, a2 _55172, a3 _53499, a4 _55173, a5 _53495, a6 _55171, a7 _68.
-bool site8_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
+bool site8_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint cand_primitive, float2 cand_bary, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
 {
     bool b0 = 0u != 1u;
     bool b1 = 1u != 0u;
@@ -1157,7 +1174,7 @@ bool site8_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
         uint b15 = min(b14, 999999u);
         uint b16 = asuint(asfloat(view_shifts.Load<uint>((min((min(b14, 2097151u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
         uint b17 = b9 + b16;
-        b13 = (true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))) ? 4294967295u : 0u;
+        b13 = sun_alpha_commits((true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))), b15, b9, cand_primitive, cand_bary, a7) ? 4294967295u : 0u;
     }
     else
     {
@@ -1250,7 +1267,7 @@ bool site8_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
 
 // The candidate body of site 9 (console C 0x19ab0 .. J 0x19cf4): the walk's, as the translation has it,
 // with what it reads of the walk from the query (header). Arguments: a0 _133, a1 _59735, a2 _60141, a3 _59744, a4 _60142, a5 _59740, a6 _60140, a7 _68.
-bool site9_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
+bool site9_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint cand_primitive, float2 cand_bary, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
 {
     bool b0 = 0u != 1u;
     bool b1 = 1u != 0u;
@@ -1280,7 +1297,7 @@ bool site9_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
         uint b15 = min(b14, 999999u);
         uint b16 = asuint(asfloat(view_shifts.Load<uint>((min((min(b14, 2097151u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
         uint b17 = b9 + b16;
-        b13 = (true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))) ? 4294967295u : 0u;
+        b13 = sun_alpha_commits((true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))), b15, b9, cand_primitive, cand_bary, a7) ? 4294967295u : 0u;
     }
     else
     {
@@ -1373,7 +1390,7 @@ bool site9_commits(float cand_t, uint cand_instance_id, uint cand_contribution, 
 
 // The candidate body of site 10 (console C 0x1cd80 .. J 0x1cfc4): the walk's, as the translation has it,
 // with what it reads of the walk from the query (header). Arguments: a0 _133, a1 _65782, a2 _67343, a3 _65795, a4 _67345, a5 _65788, a6 _67342, a7 _68.
-bool site10_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
+bool site10_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint cand_primitive, float2 cand_bary, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
 {
     bool b0 = 0u != 1u;
     bool b1 = 1u != 0u;
@@ -1403,7 +1420,7 @@ bool site10_commits(float cand_t, uint cand_instance_id, uint cand_contribution,
         uint b15 = min(b14, 999999u);
         uint b16 = asuint(asfloat(view_shifts.Load<uint>((min((min(b14, 2097151u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
         uint b17 = b9 + b16;
-        b13 = (true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))) ? 4294967295u : 0u;
+        b13 = sun_alpha_commits((true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))), b15, b9, cand_primitive, cand_bary, a7) ? 4294967295u : 0u;
     }
     else
     {
@@ -1497,7 +1514,7 @@ bool site10_commits(float cand_t, uint cand_instance_id, uint cand_contribution,
 
 // The candidate body of site 11 (console C 0x1ea28 .. J 0x1ec6c): the walk's, as the translation has it,
 // with what it reads of the walk from the query (header). Arguments: a0 _133, a1 _71951, a2 _72344, a3 _71960, a4 _72345, a5 _71956, a6 _72343, a7 _68.
-bool site11_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
+bool site11_commits(float cand_t, uint cand_instance_id, uint cand_contribution, uint cand_geometry, uint cand_primitive, float2 cand_bary, uint a0, float a1, uint a2, float a3, uint a4, float a5, uint a6, SamplerState a7)
 {
     bool b0 = 0u != 1u;
     bool b1 = 1u != 0u;
@@ -1527,7 +1544,7 @@ bool site11_commits(float cand_t, uint cand_instance_id, uint cand_contribution,
         uint b15 = min(b14, 999999u);
         uint b16 = asuint(asfloat(view_shifts.Load<uint>((min((min(b14, 2097151u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
         uint b17 = b9 + b16;
-        b13 = (true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))) ? 4294967295u : 0u;
+        b13 = sun_alpha_commits((true && (true && (true && (3u == (7u & asuint(asfloat(heap_ByteAddressBuffer(b15).Load<uint>((min(((b17 < b16) ? b9 : b17), 2147483584u) >> 2u) * 4 + 0)))))))), b15, b9, cand_primitive, cand_bary, a7) ? 4294967295u : 0u;
     }
     else
     {
@@ -1618,7 +1635,9 @@ bool site11_commits(float cand_t, uint cand_instance_id, uint cand_contribution,
     return 4294967295u == b18;
 }
 
-void comp_main()
+#include "sun_block.hlsli"
+
+void comp_main(inout SunBlock metadata)
 {
     uint4 _85 = asuint(_62_m0[1u]);
     uint _87 = gl_WorkGroupID.x + _85.w;
@@ -1750,7 +1769,7 @@ void comp_main()
                 bool _85144;
                 if (_488)
                 {
-                    heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((_292 >> 2u) * 4 + 0))), 999999u))[uint2(_302, _303)] = 0.0f.xxxx;
+                    sun_block_clear(metadata, uint2(_302, _303));
                     uint _84185;
                     bool _85143;
                     bool _85201;
@@ -2188,8 +2207,8 @@ void comp_main()
                         bool _1691 = (_1689 >> 31u) != 0u;
                         uint _1695 = min((_1691 ? 606783u : _1689), 999999u);
                         uint _1711 = min((((_133 + 576u) >> 5u) << 2u), 2147483584u);
-                        uint _1725 = _325 ? 0u : ((asuint(asfloat(uint4(_1122, _1122, _1122, heap_ByteAddressBuffer(_1695).Load<uint>(((min(((_1691 ? (_1689 << 4u) : 0u) + 208u), 2147483584u) >> 2u) + 3u) * 4 + 0))).w) << 14u) & 114688u);
-                        uint _1731 = asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((_1711 >> 2u) * 4 + 0))), 999999u)).Load(min((((127u & _485) | _1725) | (16256u & (_486 << 7u))), 134217727u)).x);
+                        uint _1725 = sun_rr_same_noise(asuint(_62_m0[0u].x), _325) ? 0u : ((asuint(asfloat(uint4(_1122, _1122, _1122, heap_ByteAddressBuffer(_1695).Load<uint>(((min(((_1691 ? (_1689 << 4u) : 0u) + 208u), 2147483584u) >> 2u) + 3u) * 4 + 0))).w) << 14u) & 114688u);
+                        uint _1731 = asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((_1711 >> 2u) * 4 + 0))), 999999u)).Load(min(sun_rr_noise(asuint(_62_m0[0u].x), asuint(_62_m0[0u].y), (((127u & _485) | _1725) | (16256u & (_486 << 7u))), _485, _486), 134217727u)).x);
                         precise float _1740 = 0.5f + float(_1731 & 255u);
                         precise float _1741 = 0.5f + float((_1731 >> 8u) & 255u);
                         precise float _1742 = 0.5f + float((_1731 >> 16u) & 255u);
@@ -3833,7 +3852,7 @@ void comp_main()
                                         _3680 = _3373 ? 1022739087u : 1036831949u;
                                     }
                                     precise float _3681 = (-0.0f) - _1229;
-                                    float _3682 = asfloat(_3680);
+                                    float _3682 = hair_through(asfloat(_3680), _1965);
                                     precise float _3683 = _3681 * _3682;
                                     precise float _3684 = _3683 + _1223;
                                     precise float _3686 = (-0.0f) - _1227;
@@ -3933,8 +3952,8 @@ void comp_main()
                                             }
                                             rq_count = rq_count + 1u;
                                             // a non-opaque candidate: the body decides; its commit ends the walk (accept-first)
-                                            if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && site0_commits(rq.CandidateTriangleRayT(),
-                                                rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), _133, _1948, _3694, _1952, _3696, _1963, _3695, _68))
+                                            if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(rq.CandidateTriangleFrontFace()) && site0_commits(rq.CandidateTriangleRayT(),
+                                                rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), rq.CandidatePrimitiveIndex(), rq.CandidateTriangleBarycentrics(), _133, _1948, _3694, _1952, _3696, _1963, _3695, _68))
                                             {
                                                 rq.CommitNonOpaqueTriangleHit();
                                                 break;
@@ -3968,6 +3987,52 @@ void comp_main()
                                     _7355 = _3233; // the walk's scratch: its value at E
                                     _85123 = false; // as at a walk left normally
                                     _81751 = true; // as at a walk left normally
+                                    // 4x (sun_supersample.hlsli), an addition of ours: three more rays of this pixel from its origin, toward
+                                    // the directions the next three active lanes drew (three other points of the sun's disc), each traced
+                                    // as this group traces the pixel's (this site).
+                                    // The group's decision takes the mean of the four (sun_ss_mix).
+                                    {
+                                        // While Ray Reconstruction takes the frames, the three are this pixel's own point turned round the disc's centre (sun_rr.hlsli).
+                                        uint4 ss_lanes = WaveActiveBallot(true);
+                                        float3 ss_d1 = sun_ss_direction(asuint(_62_m0[0u].x), float3(_1947, _1962, _1951), rq_direction, ss_lanes, 1u);
+                                        float3 ss_d2 = sun_ss_direction(asuint(_62_m0[0u].x), float3(_1947, _1962, _1951), rq_direction, ss_lanes, 2u);
+                                        float3 ss_d3 = sun_ss_direction(asuint(_62_m0[0u].x), float3(_1947, _1962, _1951), rq_direction, ss_lanes, 3u);
+                                        sun_ss_reset();
+                                        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> ss_far;
+                                        [loop]
+                                        for (uint ss_k = 0u; ss_k < sun_ss_rays(_62_m0[0u]); ss_k++)
+                                        {
+                                            float3 ss_d = (0u == ss_k) ? ss_d1 : ((1u == ss_k) ? ss_d2 : ss_d3);
+                                            bool ss_hit = false;
+                                            uint ss_count = 0u;
+                                            if ((rq_tmin < rq_tmax) && !isnan(_3805) && !any(isnan(rq_origin)) && !any(isnan(ss_d)))
+                                            {
+                                                RayDesc ss_ray = { rq_origin, rq_tmin, ss_d, rq_tmax };
+                                                ss_far.TraceRayInline(scene0, _3793, 0xA0u, ss_ray);
+                                                while (ss_far.Proceed())
+                                                {
+                                                    if (!(65535u > ss_count))
+                                                    {
+                                                        ss_far.Abort();
+                                                        break;
+                                                    }
+                                                    ss_count = ss_count + 1u;
+                                                    if ((ss_far.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(ss_far.CandidateTriangleFrontFace()) && site0_commits(ss_far.CandidateTriangleRayT(),
+                                                        ss_far.CandidateInstanceID(), ss_far.CandidateInstanceContributionToHitGroupIndex(), ss_far.CandidateGeometryIndex(), ss_far.CandidatePrimitiveIndex(), ss_far.CandidateTriangleBarycentrics(), _133, ss_d.x, asuint(rq_origin.x), ss_d.z, asuint(rq_origin.z), ss_d.y, asuint(rq_origin.y), _68))
+                                                    {
+                                                        ss_far.CommitNonOpaqueTriangleHit();
+                                                        break;
+                                                    }
+                                                }
+                                                ss_hit = ss_far.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+                                            }
+                                            // as the code after the group takes the pixel's ray: shadowed where it hit or its last walk stopped
+                                            if (!any(isnan(ss_d)))
+                                            {
+                                                sun_ss_add(!(ss_hit || (65534u < ss_count)));
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             else
@@ -4532,7 +4597,7 @@ void comp_main()
                                     _84799 = _7341;
                                     _84801 = _7342;
                                     _84803 = _7638;
-                                    _84805 = 0u;
+                                    _84805 = asuint(sun_ss_mix(0.0f)); // 4x: the mean of the pixel's four rays (sun_supersample.hlsli)
                                     _84807 = _8263;
                                     _84809 = _8264;
                                     _84811 = uint(_8274);
@@ -4559,7 +4624,7 @@ void comp_main()
                                     _84799 = _7341;
                                     _84801 = _7342;
                                     _84803 = _7638;
-                                    _84805 = 1065353216u;
+                                    _84805 = asuint(sun_ss_mix(1.0f)); // 4x: the mean of the pixel's four rays (sun_supersample.hlsli)
                                     _84807 = _7640;
                                     _84809 = _7641;
                                     _84811 = 0u;
@@ -4896,7 +4961,7 @@ void comp_main()
                                                 _8706 = _8416 ? 1022739087u : 1036831949u;
                                             }
                                             precise float _8707 = (-0.0f) - _8321;
-                                            float _8708 = asfloat(_8706);
+                                            float _8708 = hair_through(asfloat(_8706), _1965);
                                             precise float _8709 = _8707 * _8708;
                                             precise float _8710 = _8709 + _8428;
                                             precise float _8712 = (-0.0f) - _8316;
@@ -4987,8 +5052,8 @@ void comp_main()
                                                     }
                                                     rq_count = rq_count + 1u;
                                                     // a non-opaque candidate: the body decides; its commit ends the walk (accept-first)
-                                                    if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && site1_commits(rq.CandidateTriangleRayT(),
-                                                        rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), _133, _8320, _8720, _8324, _8722, _8315, _8721, _68))
+                                                    if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(rq.CandidateTriangleFrontFace()) && site1_commits(rq.CandidateTriangleRayT(),
+                                                        rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), rq.CandidatePrimitiveIndex(), rq.CandidateTriangleBarycentrics(), _133, _8320, _8720, _8324, _8722, _8315, _8721, _68))
                                                     {
                                                         rq.CommitNonOpaqueTriangleHit();
                                                         break;
@@ -5013,6 +5078,52 @@ void comp_main()
                                             _12306 = rq_count; // v45 count
                                             _85127 = _85124; // as at a walk left normally
                                             _81764 = true; // as at a walk left normally
+                                            // 4x (sun_supersample.hlsli), an addition of ours: three more rays of this pixel from its origin, toward
+                                            // the directions the next three active lanes drew (three other points of the sun's disc), each traced
+                                            // as this group traces the pixel's (this site).
+                                            // The group's decision takes the mean of the four (sun_ss_mix).
+                                            {
+                                                // While Ray Reconstruction takes the frames, the three are this pixel's own point turned round the disc's centre (sun_rr.hlsli).
+                                                uint4 ss_lanes = WaveActiveBallot(true);
+                                                float3 ss_d1 = sun_ss_direction(asuint(_62_m0[0u].x), float3(_1947, _1962, _1951), rq_direction, ss_lanes, 1u);
+                                                float3 ss_d2 = sun_ss_direction(asuint(_62_m0[0u].x), float3(_1947, _1962, _1951), rq_direction, ss_lanes, 2u);
+                                                float3 ss_d3 = sun_ss_direction(asuint(_62_m0[0u].x), float3(_1947, _1962, _1951), rq_direction, ss_lanes, 3u);
+                                                sun_ss_reset();
+                                                RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> ss_far;
+                                                [loop]
+                                                for (uint ss_k = 0u; ss_k < sun_ss_rays(_62_m0[0u]); ss_k++)
+                                                {
+                                                    float3 ss_d = (0u == ss_k) ? ss_d1 : ((1u == ss_k) ? ss_d2 : ss_d3);
+                                                    bool ss_hit = false;
+                                                    uint ss_count = 0u;
+                                                    if ((rq_tmin < rq_tmax) && !isnan(_8822) && !any(isnan(rq_origin)) && !any(isnan(ss_d)))
+                                                    {
+                                                        RayDesc ss_ray = { rq_origin, rq_tmin, ss_d, rq_tmax };
+                                                        ss_far.TraceRayInline(scene0, _8814, 0xA0u, ss_ray);
+                                                        while (ss_far.Proceed())
+                                                        {
+                                                            if (!(65535u > ss_count))
+                                                            {
+                                                                ss_far.Abort();
+                                                                break;
+                                                            }
+                                                            ss_count = ss_count + 1u;
+                                                            if ((ss_far.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(ss_far.CandidateTriangleFrontFace()) && site1_commits(ss_far.CandidateTriangleRayT(),
+                                                                ss_far.CandidateInstanceID(), ss_far.CandidateInstanceContributionToHitGroupIndex(), ss_far.CandidateGeometryIndex(), ss_far.CandidatePrimitiveIndex(), ss_far.CandidateTriangleBarycentrics(), _133, ss_d.x, asuint(rq_origin.x), ss_d.z, asuint(rq_origin.z), ss_d.y, asuint(rq_origin.y), _68))
+                                                            {
+                                                                ss_far.CommitNonOpaqueTriangleHit();
+                                                                break;
+                                                            }
+                                                        }
+                                                        ss_hit = ss_far.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+                                                    }
+                                                    // as the code after the group takes the pixel's ray: shadowed where it hit or its last walk stopped
+                                                    if (!any(isnan(ss_d)))
+                                                    {
+                                                        sun_ss_add(!(ss_hit || (65534u < ss_count)));
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                     else
@@ -5414,7 +5525,7 @@ void comp_main()
                                             _84668 = _12301;
                                             _84671 = _12302;
                                             _84674 = _12584;
-                                            _84677 = 0u;
+                                            _84677 = asuint(sun_ss_mix(0.0f)); // 4x: the mean of the pixel's four rays (sun_supersample.hlsli)
                                             _84680 = uint(_13186);
                                             _84683 = _13186 ? 0u : _13184;
                                         }
@@ -5423,7 +5534,7 @@ void comp_main()
                                             _84668 = _12301;
                                             _84671 = _12302;
                                             _84674 = _12584;
-                                            _84677 = 1065353216u;
+                                            _84677 = asuint(sun_ss_mix(1.0f)); // 4x: the mean of the pixel's four rays (sun_supersample.hlsli)
                                             _84680 = 0u;
                                             _84683 = 0u;
                                         }
@@ -5841,7 +5952,7 @@ void comp_main()
                                     precise float _14178 = (-0.0f) - _14177;
                                     precise float _14179 = _14178 * _14177;
                                     precise float _14180 = _14179 + 1.0f;
-                                    uint _14187 = asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((_1711 >> 2u) * 4 + 0))), 999999u)).Load(min((((16256u & (_279 << 7u)) | (127u & _278)) | _1725), 134217727u)).x);
+                                    uint _14187 = asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((_1711 >> 2u) * 4 + 0))), 999999u)).Load(min(sun_rr_noise(asuint(_62_m0[0u].x), asuint(_62_m0[0u].y), (((16256u & (_279 << 7u)) | (127u & _278)) | _1725), _278, _279), 134217727u)).x);
                                     float _14196 = sqrt(_14180);
                                     precise float _14197 = 0.5f + float(_14187 & 255u);
                                     precise float _14198 = 0.5f + float((_14187 >> 8u) & 255u);
@@ -7414,7 +7525,7 @@ void comp_main()
                                                     _15928 = _14391;
                                                 }
                                                 precise float _15929 = (-0.0f) - _13747;
-                                                float _15930 = asfloat(_15927);
+                                                float _15930 = hair_through(asfloat(_15927), _14389);
                                                 precise float _15931 = _15929 * _15930;
                                                 precise float _15932 = _15931 + _13742;
                                                 precise float _15934 = (-0.0f) - _13736;
@@ -7520,8 +7631,8 @@ void comp_main()
                                                         }
                                                         rq_count = rq_count + 1u;
                                                         // a non-opaque candidate: the body decides; its commit ends the walk (accept-first)
-                                                        if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && site2_commits(rq.CandidateTriangleRayT(),
-                                                            rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), _133, _14374, _15944, _14377, _15946, _14386, _15945, _68))
+                                                        if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(rq.CandidateTriangleFrontFace()) && site2_commits(rq.CandidateTriangleRayT(),
+                                                            rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), rq.CandidatePrimitiveIndex(), rq.CandidateTriangleBarycentrics(), _133, _14374, _15944, _14377, _15946, _14386, _15945, _68))
                                                         {
                                                             rq.CommitNonOpaqueTriangleHit();
                                                             break;
@@ -8599,7 +8710,7 @@ void comp_main()
                                                             _20928 = _20636 ? 1022739087u : 1036831949u;
                                                         }
                                                         precise float _20929 = (-0.0f) - _20555;
-                                                        float _20930 = asfloat(_20928);
+                                                        float _20930 = hair_through(asfloat(_20928), _14389);
                                                         precise float _20931 = _20929 * _20930;
                                                         precise float _20932 = _20931 + _20648;
                                                         precise float _20934 = (-0.0f) - _20550;
@@ -8689,8 +8800,8 @@ void comp_main()
                                                                 }
                                                                 rq_count = rq_count + 1u;
                                                                 // a non-opaque candidate: the body decides; its commit ends the walk (accept-first)
-                                                                if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && site3_commits(rq.CandidateTriangleRayT(),
-                                                                    rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), _133, _20554, _20942, _20558, _20944, _20549, _20943, _68))
+                                                                if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(rq.CandidateTriangleFrontFace()) && site3_commits(rq.CandidateTriangleRayT(),
+                                                                    rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), rq.CandidatePrimitiveIndex(), rq.CandidateTriangleBarycentrics(), _133, _20554, _20942, _20558, _20944, _20549, _20943, _68))
                                                                 {
                                                                     rq.CommitNonOpaqueTriangleHit();
                                                                     break;
@@ -9258,11 +9369,19 @@ void comp_main()
                                         _25561 = 0u;
                                     }
                                     bool _25562 = 0u == _25332;
-                                    uint _25568 = (_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (_580 || _13200))))) ? 1065353216u : 1082130432u;
+                                    uint _25568 = (_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (_580 || _13200))))) ? 1065353216u : sun_rr_frames(asuint(_62_m0[0u].x), 1082130432u);
                                     uint _26247;
                                     uint _26248;
                                     uint _26249;
-                                    if (_25562)
+                                    // RR caps accepted history at one. Reuse the no-history sample directly,
+                                    // keeping the original zero count for pixels outside the temporal path.
+                                    [branch] if (sun_rr(asuint(_62_m0[0u].x)))
+                                    {
+                                        _26247 = _25562 ? 1065353216u : 0u;
+                                        _26248 = _13195;
+                                        _26249 = _25397;
+                                    }
+                                    else if (_25562)
                                     {
                                         uint _25601 = asuint(asfloat(table_lists.Load<uint>((min(((_101 >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
                                         uint _25602 = min(_25601, 999999u);
@@ -9562,7 +9681,7 @@ void comp_main()
                                         uint _84186;
                                         if (countbits(WaveActiveBallot(_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : _26379)))).x) != 0u)
                                         {
-                                            _84186 = (_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (((countbits(WaveActiveBallot(_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (_13200 ? false : _26379))))).x) != 0u) ? 0u : 1u) != 0u))))) ? 16u : 0u;
+                                            _84186 = (_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (((countbits(WaveActiveBallot(_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (_13200 ? false : _26379))))).x) != 0u) ? 0u : 1u) != 0u))))) ? SUN_LEAF_BLOCK_MARK : 0u; // rate: a block of leaves is not marked for the lowest ray rate (sun_leaf_alpha.hlsli)
                                         }
                                         else
                                         {
@@ -9576,9 +9695,9 @@ void comp_main()
                                     }
                                     float _26425 = asfloat((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (0u == _13459))))) ? asuint((((1069547520u | _26310) & 2147483647u) == 0u) ? asfloat(1069547520u & _26310) : max(1.5f, asfloat(_26310))) : _26310);
                                     precise float _26426 = 0.02083333395421504974365234375f * _26425;
-                                    heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((_292 >> 2u) * 4 + 0))), 999999u))[uint2(_302, _303)] = asfloat(((((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : ((0.0f == _26335) && _26349))))) ? 128u : 0u) | ((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (0u != _25332))))) ? 2u : 0u)) | ((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (_26349 && (1.0f == _26335)))))) ? 32u : 0u)) | _26404).xxxx;
-                                    float _26437 = asfloat(_26349 ? 0u : asuint((_26425 == 0.0f) ? 0.0f : _26426));
-                                    heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_101 + 320u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 999999u))[uint2(_302, _303)] = float4(_26437, asfloat(_26349 ? 0u : 1065353216u), _26437, _26437);
+                                    uint blockFlags = ((((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : ((0.0f == _26335) && _26349))))) ? 128u : 0u) | ((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (0u != _25332))))) ? 2u : 0u)) | ((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (_26349 && (1.0f == _26335)))))) ? 32u : 0u)) | _26404;
+                                    float blockWidth = sun_rr_width(asuint(_62_m0[0u].x), float4(_26426, 0.0f, _26426, _26426)).x;
+                                    sun_block_add(metadata, uint2(_302, _303), blockFlags, _26335, blockWidth);
                                     _84182 = _26249;
                                     _85198 = true;
                                 }
@@ -10071,8 +10190,8 @@ void comp_main()
                         bool _27582 = (_27580 >> 31u) != 0u;
                         uint _27586 = min((_27582 ? 606783u : _27580), 999999u);
                         uint _27601 = min((((_133 + 576u) >> 5u) << 2u), 2147483584u);
-                        uint _27612 = _325 ? 0u : ((asuint(asfloat(uint4(_1122, _1122, _1122, heap_ByteAddressBuffer(_27586).Load<uint>(((min(((_27582 ? (_27580 << 4u) : 0u) + 208u), 2147483584u) >> 2u) + 3u) * 4 + 0))).w) << 14u) & 114688u);
-                        uint _27618 = asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((_27601 >> 2u) * 4 + 0))), 999999u)).Load(min((((127u & _485) | _27612) | (16256u & (_486 << 7u))), 134217727u)).x);
+                        uint _27612 = sun_rr_same_noise(asuint(_62_m0[0u].x), _325) ? 0u : ((asuint(asfloat(uint4(_1122, _1122, _1122, heap_ByteAddressBuffer(_27586).Load<uint>(((min(((_27582 ? (_27580 << 4u) : 0u) + 208u), 2147483584u) >> 2u) + 3u) * 4 + 0))).w) << 14u) & 114688u);
+                        uint _27618 = asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((_27601 >> 2u) * 4 + 0))), 999999u)).Load(min(sun_rr_noise(asuint(_62_m0[0u].x), asuint(_62_m0[0u].y), (((127u & _485) | _27612) | (16256u & (_486 << 7u))), _485, _486), 134217727u)).x);
                         precise float _27627 = 0.5f + float(_27618 & 255u);
                         precise float _27628 = 0.5f + float((_27618 >> 8u) & 255u);
                         precise float _27629 = 0.5f + float((_27618 >> 16u) & 255u);
@@ -11698,7 +11817,7 @@ void comp_main()
                                         _29477 = _29187 ? 1022739087u : 1036831949u;
                                     }
                                     precise float _29478 = (-0.0f) - _27141;
-                                    float _29479 = asfloat(_29477);
+                                    float _29479 = hair_through(asfloat(_29477), _27842);
                                     precise float _29480 = _29478 * _29479;
                                     precise float _29481 = _29480 + _27077;
                                     precise float _29483 = (-0.0f) - _27139;
@@ -11798,8 +11917,8 @@ void comp_main()
                                             }
                                             rq_count = rq_count + 1u;
                                             // a non-opaque candidate: the body decides; its commit ends the walk (accept-first)
-                                            if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && site4_commits(rq.CandidateTriangleRayT(),
-                                                rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), _133, _27825, _29491, _27829, _29493, _27840, _29492, _68))
+                                            if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(rq.CandidateTriangleFrontFace()) && site4_commits(rq.CandidateTriangleRayT(),
+                                                rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), rq.CandidatePrimitiveIndex(), rq.CandidateTriangleBarycentrics(), _133, _27825, _29491, _27829, _29493, _27840, _29492, _68))
                                             {
                                                 rq.CommitNonOpaqueTriangleHit();
                                                 break;
@@ -11833,6 +11952,52 @@ void comp_main()
                                     _33103 = _29051; // the walk's scratch: its value at E
                                     _85147 = _85144; // as at a walk left normally
                                     _81808 = true; // as at a walk left normally
+                                    // 4x (sun_supersample.hlsli), an addition of ours: three more rays of this pixel from its origin, toward
+                                    // the directions the next three active lanes drew (three other points of the sun's disc), each traced
+                                    // as this group traces the pixel's (this site).
+                                    // The group's decision takes the mean of the four (sun_ss_mix).
+                                    {
+                                        // While Ray Reconstruction takes the frames, the three are this pixel's own point turned round the disc's centre (sun_rr.hlsli).
+                                        uint4 ss_lanes = WaveActiveBallot(true);
+                                        float3 ss_d1 = sun_ss_direction(asuint(_62_m0[0u].x), float3(_27824, _27839, _27828), rq_direction, ss_lanes, 1u);
+                                        float3 ss_d2 = sun_ss_direction(asuint(_62_m0[0u].x), float3(_27824, _27839, _27828), rq_direction, ss_lanes, 2u);
+                                        float3 ss_d3 = sun_ss_direction(asuint(_62_m0[0u].x), float3(_27824, _27839, _27828), rq_direction, ss_lanes, 3u);
+                                        sun_ss_reset();
+                                        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> ss_far;
+                                        [loop]
+                                        for (uint ss_k = 0u; ss_k < sun_ss_rays(_62_m0[0u]); ss_k++)
+                                        {
+                                            float3 ss_d = (0u == ss_k) ? ss_d1 : ((1u == ss_k) ? ss_d2 : ss_d3);
+                                            bool ss_hit = false;
+                                            uint ss_count = 0u;
+                                            if ((rq_tmin < rq_tmax) && !isnan(_29593) && !any(isnan(rq_origin)) && !any(isnan(ss_d)))
+                                            {
+                                                RayDesc ss_ray = { rq_origin, rq_tmin, ss_d, rq_tmax };
+                                                ss_far.TraceRayInline(scene0, _29585, 0xA0u, ss_ray);
+                                                while (ss_far.Proceed())
+                                                {
+                                                    if (!(65535u > ss_count))
+                                                    {
+                                                        ss_far.Abort();
+                                                        break;
+                                                    }
+                                                    ss_count = ss_count + 1u;
+                                                    if ((ss_far.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(ss_far.CandidateTriangleFrontFace()) && site4_commits(ss_far.CandidateTriangleRayT(),
+                                                        ss_far.CandidateInstanceID(), ss_far.CandidateInstanceContributionToHitGroupIndex(), ss_far.CandidateGeometryIndex(), ss_far.CandidatePrimitiveIndex(), ss_far.CandidateTriangleBarycentrics(), _133, ss_d.x, asuint(rq_origin.x), ss_d.z, asuint(rq_origin.z), ss_d.y, asuint(rq_origin.y), _68))
+                                                    {
+                                                        ss_far.CommitNonOpaqueTriangleHit();
+                                                        break;
+                                                    }
+                                                }
+                                                ss_hit = ss_far.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+                                            }
+                                            // as the code after the group takes the pixel's ray: shadowed where it hit or its last walk stopped
+                                            if (!any(isnan(ss_d)))
+                                            {
+                                                sun_ss_add(!(ss_hit || (65534u < ss_count)));
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             else
@@ -12397,7 +12562,7 @@ void comp_main()
                                     _83862 = _33089;
                                     _83864 = _33090;
                                     _83866 = _33385;
-                                    _83868 = 0u;
+                                    _83868 = asuint(sun_ss_mix(0.0f)); // 4x: the mean of the pixel's four rays (sun_supersample.hlsli)
                                     _83870 = _34000;
                                     _83872 = _34001;
                                     _83874 = uint(_34011);
@@ -12424,7 +12589,7 @@ void comp_main()
                                     _83862 = _33089;
                                     _83864 = _33090;
                                     _83866 = _33385;
-                                    _83868 = 1065353216u;
+                                    _83868 = asuint(sun_ss_mix(1.0f)); // 4x: the mean of the pixel's four rays (sun_supersample.hlsli)
                                     _83870 = _33386;
                                     _83872 = _33387;
                                     _83874 = 0u;
@@ -12761,7 +12926,7 @@ void comp_main()
                                                 _34443 = _34153 ? 1022739087u : 1036831949u;
                                             }
                                             precise float _34444 = (-0.0f) - _34058;
-                                            float _34445 = asfloat(_34443);
+                                            float _34445 = hair_through(asfloat(_34443), _27842);
                                             precise float _34446 = _34444 * _34445;
                                             precise float _34447 = _34446 + _34170;
                                             precise float _34449 = (-0.0f) - _34053;
@@ -12852,8 +13017,8 @@ void comp_main()
                                                     }
                                                     rq_count = rq_count + 1u;
                                                     // a non-opaque candidate: the body decides; its commit ends the walk (accept-first)
-                                                    if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && site5_commits(rq.CandidateTriangleRayT(),
-                                                        rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), _133, _34057, _34457, _34061, _34459, _34052, _34458, _68))
+                                                    if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(rq.CandidateTriangleFrontFace()) && site5_commits(rq.CandidateTriangleRayT(),
+                                                        rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), rq.CandidatePrimitiveIndex(), rq.CandidateTriangleBarycentrics(), _133, _34057, _34457, _34061, _34459, _34052, _34458, _68))
                                                     {
                                                         rq.CommitNonOpaqueTriangleHit();
                                                         break;
@@ -12878,6 +13043,52 @@ void comp_main()
                                             _38039 = rq_count; // v45 count
                                             _85151 = _85148; // as at a walk left normally
                                             _81820 = true; // as at a walk left normally
+                                            // 4x (sun_supersample.hlsli), an addition of ours: three more rays of this pixel from its origin, toward
+                                            // the directions the next three active lanes drew (three other points of the sun's disc), each traced
+                                            // as this group traces the pixel's (this site).
+                                            // The group's decision takes the mean of the four (sun_ss_mix).
+                                            {
+                                                // While Ray Reconstruction takes the frames, the three are this pixel's own point turned round the disc's centre (sun_rr.hlsli).
+                                                uint4 ss_lanes = WaveActiveBallot(true);
+                                                float3 ss_d1 = sun_ss_direction(asuint(_62_m0[0u].x), float3(_27824, _27839, _27828), rq_direction, ss_lanes, 1u);
+                                                float3 ss_d2 = sun_ss_direction(asuint(_62_m0[0u].x), float3(_27824, _27839, _27828), rq_direction, ss_lanes, 2u);
+                                                float3 ss_d3 = sun_ss_direction(asuint(_62_m0[0u].x), float3(_27824, _27839, _27828), rq_direction, ss_lanes, 3u);
+                                                sun_ss_reset();
+                                                RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> ss_far;
+                                                [loop]
+                                                for (uint ss_k = 0u; ss_k < sun_ss_rays(_62_m0[0u]); ss_k++)
+                                                {
+                                                    float3 ss_d = (0u == ss_k) ? ss_d1 : ((1u == ss_k) ? ss_d2 : ss_d3);
+                                                    bool ss_hit = false;
+                                                    uint ss_count = 0u;
+                                                    if ((rq_tmin < rq_tmax) && !isnan(_34559) && !any(isnan(rq_origin)) && !any(isnan(ss_d)))
+                                                    {
+                                                        RayDesc ss_ray = { rq_origin, rq_tmin, ss_d, rq_tmax };
+                                                        ss_far.TraceRayInline(scene0, _34551, 0xA0u, ss_ray);
+                                                        while (ss_far.Proceed())
+                                                        {
+                                                            if (!(65535u > ss_count))
+                                                            {
+                                                                ss_far.Abort();
+                                                                break;
+                                                            }
+                                                            ss_count = ss_count + 1u;
+                                                            if ((ss_far.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(ss_far.CandidateTriangleFrontFace()) && site5_commits(ss_far.CandidateTriangleRayT(),
+                                                                ss_far.CandidateInstanceID(), ss_far.CandidateInstanceContributionToHitGroupIndex(), ss_far.CandidateGeometryIndex(), ss_far.CandidatePrimitiveIndex(), ss_far.CandidateTriangleBarycentrics(), _133, ss_d.x, asuint(rq_origin.x), ss_d.z, asuint(rq_origin.z), ss_d.y, asuint(rq_origin.y), _68))
+                                                            {
+                                                                ss_far.CommitNonOpaqueTriangleHit();
+                                                                break;
+                                                            }
+                                                        }
+                                                        ss_hit = ss_far.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+                                                    }
+                                                    // as the code after the group takes the pixel's ray: shadowed where it hit or its last walk stopped
+                                                    if (!any(isnan(ss_d)))
+                                                    {
+                                                        sun_ss_add(!(ss_hit || (65534u < ss_count)));
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                     else
@@ -13279,7 +13490,7 @@ void comp_main()
                                             _83716 = _38034;
                                             _83719 = _38035;
                                             _83722 = _38317;
-                                            _83725 = 0u;
+                                            _83725 = asuint(sun_ss_mix(0.0f)); // 4x: the mean of the pixel's four rays (sun_supersample.hlsli)
                                             _83728 = uint(_38919);
                                             _83731 = _38919 ? 0u : _38917;
                                         }
@@ -13288,7 +13499,7 @@ void comp_main()
                                             _83716 = _38034;
                                             _83719 = _38035;
                                             _83722 = _38317;
-                                            _83725 = 1065353216u;
+                                            _83725 = asuint(sun_ss_mix(1.0f)); // 4x: the mean of the pixel's four rays (sun_supersample.hlsli)
                                             _83728 = 0u;
                                             _83731 = 0u;
                                         }
@@ -13706,7 +13917,7 @@ void comp_main()
                                     precise float _39905 = (-0.0f) - _39904;
                                     precise float _39906 = _39905 * _39904;
                                     precise float _39907 = _39906 + 1.0f;
-                                    uint _39914 = asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((_27601 >> 2u) * 4 + 0))), 999999u)).Load(min((((16256u & (_279 << 7u)) | (127u & _278)) | _27612), 134217727u)).x);
+                                    uint _39914 = asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((_27601 >> 2u) * 4 + 0))), 999999u)).Load(min(sun_rr_noise(asuint(_62_m0[0u].x), asuint(_62_m0[0u].y), (((16256u & (_279 << 7u)) | (127u & _278)) | _27612), _278, _279), 134217727u)).x);
                                     float _39923 = sqrt(_39907);
                                     precise float _39924 = 0.5f + float(_39914 & 255u);
                                     precise float _39925 = 0.5f + float((_39914 >> 8u) & 255u);
@@ -15283,7 +15494,7 @@ void comp_main()
                                                     _41658 = _40118;
                                                 }
                                                 precise float _41659 = (-0.0f) - _39474;
-                                                float _41660 = asfloat(_41657);
+                                                float _41660 = hair_through(asfloat(_41657), _40116);
                                                 precise float _41661 = _41659 * _41660;
                                                 precise float _41662 = _41661 + _39469;
                                                 precise float _41664 = (-0.0f) - _39460;
@@ -15389,8 +15600,8 @@ void comp_main()
                                                         }
                                                         rq_count = rq_count + 1u;
                                                         // a non-opaque candidate: the body decides; its commit ends the walk (accept-first)
-                                                        if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && site6_commits(rq.CandidateTriangleRayT(),
-                                                            rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), _133, _40101, _41674, _40107, _41676, _40104, _41675, _68))
+                                                        if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(rq.CandidateTriangleFrontFace()) && site6_commits(rq.CandidateTriangleRayT(),
+                                                            rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), rq.CandidatePrimitiveIndex(), rq.CandidateTriangleBarycentrics(), _133, _40101, _41674, _40107, _41676, _40104, _41675, _68))
                                                         {
                                                             rq.CommitNonOpaqueTriangleHit();
                                                             break;
@@ -16442,7 +16653,7 @@ void comp_main()
                                                             _46660 = _46368 ? 1022739087u : 1036831949u;
                                                         }
                                                         precise float _46661 = (-0.0f) - _46287;
-                                                        float _46662 = asfloat(_46660);
+                                                        float _46662 = hair_through(asfloat(_46660), _40116);
                                                         precise float _46663 = _46661 * _46662;
                                                         precise float _46664 = _46663 + _46380;
                                                         precise float _46666 = (-0.0f) - _46282;
@@ -16532,8 +16743,8 @@ void comp_main()
                                                                 }
                                                                 rq_count = rq_count + 1u;
                                                                 // a non-opaque candidate: the body decides; its commit ends the walk (accept-first)
-                                                                if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && site7_commits(rq.CandidateTriangleRayT(),
-                                                                    rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), _133, _46286, _46674, _46290, _46676, _46281, _46675, _68))
+                                                                if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(rq.CandidateTriangleFrontFace()) && site7_commits(rq.CandidateTriangleRayT(),
+                                                                    rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), rq.CandidatePrimitiveIndex(), rq.CandidateTriangleBarycentrics(), _133, _46286, _46674, _46290, _46676, _46281, _46675, _68))
                                                                 {
                                                                     rq.CommitNonOpaqueTriangleHit();
                                                                     break;
@@ -17101,11 +17312,19 @@ void comp_main()
                                         _51287 = 0u;
                                     }
                                     bool _51288 = 0u == _51061;
-                                    uint _51294 = (_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (_26520 || _38933))))) ? 1065353216u : 1082130432u;
+                                    uint _51294 = (_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (_26520 || _38933))))) ? 1065353216u : sun_rr_frames(asuint(_62_m0[0u].x), 1082130432u);
                                     uint _51968;
                                     uint _51969;
                                     uint _51970;
-                                    if (_51288)
+                                    // RR caps accepted history at one. Reuse the no-history sample directly,
+                                    // keeping the original zero count for pixels outside the temporal path.
+                                    [branch] if (sun_rr(asuint(_62_m0[0u].x)))
+                                    {
+                                        _51968 = _51288 ? 1065353216u : 0u;
+                                        _51969 = _38928;
+                                        _51970 = _51126;
+                                    }
+                                    else if (_51288)
                                     {
                                         uint _51326 = asuint(asfloat(table_lists.Load<uint>((min(((_101 >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
                                         uint _51327 = min(_51326, 999999u);
@@ -17405,7 +17624,7 @@ void comp_main()
                                         uint _83214;
                                         if (countbits(WaveActiveBallot(_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : _52096)))).x) != 0u)
                                         {
-                                            _83214 = (_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (((countbits(WaveActiveBallot(_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (_38933 ? false : _52096))))).x) != 0u) ? 0u : 1u) != 0u))))) ? 16u : 0u;
+                                            _83214 = (_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (((countbits(WaveActiveBallot(_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (_38933 ? false : _52096))))).x) != 0u) ? 0u : 1u) != 0u))))) ? SUN_LEAF_BLOCK_MARK : 0u; // rate: a block of leaves is not marked for the lowest ray rate (sun_leaf_alpha.hlsli)
                                         }
                                         else
                                         {
@@ -17419,9 +17638,9 @@ void comp_main()
                                     }
                                     float _52142 = asfloat((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (0u == _39188))))) ? asuint((((1069547520u | _52029) & 2147483647u) == 0u) ? asfloat(1069547520u & _52029) : max(1.5f, asfloat(_52029))) : _52029);
                                     precise float _52143 = 0.02083333395421504974365234375f * _52142;
-                                    heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((_292 >> 2u) * 4 + 0))), 999999u))[uint2(_302, _303)] = asfloat(((((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : ((0.0f == _52052) && _52066))))) ? 128u : 0u) | ((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (0u != _51061))))) ? 2u : 0u)) | ((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (_52066 && (1.0f == _52052)))))) ? 32u : 0u)) | _52121).xxxx;
-                                    float _52153 = asfloat(_52066 ? 0u : asuint((_52142 == 0.0f) ? 0.0f : _52143));
-                                    heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_101 + 320u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 999999u))[uint2(_302, _303)] = float4(_52153, asfloat(_52066 ? 0u : 1065353216u), _52153, _52153);
+                                    uint blockFlags = ((((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : ((0.0f == _52052) && _52066))))) ? 128u : 0u) | ((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (0u != _51061))))) ? 2u : 0u)) | ((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (_52066 && (1.0f == _52052)))))) ? 32u : 0u)) | _52121;
+                                    float blockWidth = sun_rr_width(asuint(_62_m0[0u].x), float4(_52143, 0.0f, _52143, _52143)).x;
+                                    sun_block_add(metadata, uint2(_302, _303), blockFlags, _52052, blockWidth);
                                     _83209 = _51970;
                                     _85193 = true;
                                 }
@@ -17908,8 +18127,8 @@ void comp_main()
                     bool _53252 = (_53250 >> 31u) != 0u;
                     uint _53256 = min((_53252 ? 606783u : _53250), 999999u);
                     uint _53271 = min((((_133 + 576u) >> 5u) << 2u), 2147483584u);
-                    uint _53282 = _325 ? 0u : ((asuint(asfloat(uint4(_1122, _1122, _1122, heap_ByteAddressBuffer(_53256).Load<uint>(((min(((_53252 ? (_53250 << 4u) : 0u) + 208u), 2147483584u) >> 2u) + 3u) * 4 + 0))).w) << 14u) & 114688u);
-                    uint _53288 = asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((_53271 >> 2u) * 4 + 0))), 999999u)).Load(min(((_53239 | _53282) | _53244), 134217727u)).x);
+                    uint _53282 = sun_rr_same_noise(asuint(_62_m0[0u].x), _325) ? 0u : ((asuint(asfloat(uint4(_1122, _1122, _1122, heap_ByteAddressBuffer(_53256).Load<uint>(((min(((_53252 ? (_53250 << 4u) : 0u) + 208u), 2147483584u) >> 2u) + 3u) * 4 + 0))).w) << 14u) & 114688u);
+                    uint _53288 = asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((_53271 >> 2u) * 4 + 0))), 999999u)).Load(min(sun_rr_noise(asuint(_62_m0[0u].x), asuint(_62_m0[0u].y), ((_53239 | _53282) | _53244), _278, _279), 134217727u)).x);
                     precise float _53297 = 0.5f + float(_53288 & 255u);
                     precise float _53298 = 0.5f + float((_53288 >> 8u) & 255u);
                     precise float _53299 = 0.5f + float((_53288 >> 16u) & 255u);
@@ -19570,7 +19789,7 @@ void comp_main()
                                     _55157 = _54867 ? 1022739087u : 1036831949u;
                                 }
                                 precise float _55158 = (-0.0f) - _52810;
-                                float _55159 = asfloat(_55157);
+                                float _55159 = hair_through(asfloat(_55157), _53512);
                                 precise float _55160 = _55158 * _55159;
                                 precise float _55161 = _55160 + _52799;
                                 precise float _55163 = (-0.0f) - _52808;
@@ -19669,8 +19888,8 @@ void comp_main()
                                         }
                                         rq_count = rq_count + 1u;
                                         // a non-opaque candidate: the body decides; its commit ends the walk (accept-first)
-                                        if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && site8_commits(rq.CandidateTriangleRayT(),
-                                            rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), _133, _53509, _55172, _53499, _55173, _53495, _55171, _68))
+                                        if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(rq.CandidateTriangleFrontFace()) && site8_commits(rq.CandidateTriangleRayT(),
+                                            rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), rq.CandidatePrimitiveIndex(), rq.CandidateTriangleBarycentrics(), _133, _53509, _55172, _53499, _55173, _53495, _55171, _68))
                                         {
                                             rq.CommitNonOpaqueTriangleHit();
                                             break;
@@ -19702,6 +19921,52 @@ void comp_main()
                                 _58783 = _54728; // the walk's scratch: its value at E
                                 _85172 = _85169; // as at a walk left normally
                                 _81858 = true; // as at a walk left normally
+                                // 4x (sun_supersample.hlsli), an addition of ours: three more rays of this pixel from its origin, toward
+                                // the directions the next three active lanes drew (three other points of the sun's disc), each traced
+                                // as this group traces the pixel's (this site).
+                                // The group's decision takes the mean of the four (sun_ss_mix).
+                                {
+                                    // While Ray Reconstruction takes the frames, the three are this pixel's own point turned round the disc's centre (sun_rr.hlsli).
+                                    uint4 ss_lanes = WaveActiveBallot(true);
+                                    float3 ss_d1 = sun_ss_direction(asuint(_62_m0[0u].x), float3(_53494, _53508, _53498), rq_direction, ss_lanes, 1u);
+                                    float3 ss_d2 = sun_ss_direction(asuint(_62_m0[0u].x), float3(_53494, _53508, _53498), rq_direction, ss_lanes, 2u);
+                                    float3 ss_d3 = sun_ss_direction(asuint(_62_m0[0u].x), float3(_53494, _53508, _53498), rq_direction, ss_lanes, 3u);
+                                    sun_ss_reset();
+                                    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> ss_far;
+                                    [loop]
+                                    for (uint ss_k = 0u; ss_k < sun_ss_rays(_62_m0[0u]); ss_k++)
+                                    {
+                                        float3 ss_d = (0u == ss_k) ? ss_d1 : ((1u == ss_k) ? ss_d2 : ss_d3);
+                                        bool ss_hit = false;
+                                        uint ss_count = 0u;
+                                        if ((rq_tmin < rq_tmax) && !isnan(_55273) && !any(isnan(rq_origin)) && !any(isnan(ss_d)))
+                                        {
+                                            RayDesc ss_ray = { rq_origin, rq_tmin, ss_d, rq_tmax };
+                                            ss_far.TraceRayInline(scene0, _55204, 0xA0u, ss_ray);
+                                            while (ss_far.Proceed())
+                                            {
+                                                if (!(65535u > ss_count))
+                                                {
+                                                    ss_far.Abort();
+                                                    break;
+                                                }
+                                                ss_count = ss_count + 1u;
+                                                if ((ss_far.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(ss_far.CandidateTriangleFrontFace()) && site8_commits(ss_far.CandidateTriangleRayT(),
+                                                    ss_far.CandidateInstanceID(), ss_far.CandidateInstanceContributionToHitGroupIndex(), ss_far.CandidateGeometryIndex(), ss_far.CandidatePrimitiveIndex(), ss_far.CandidateTriangleBarycentrics(), _133, ss_d.y, asuint(rq_origin.y), ss_d.z, asuint(rq_origin.z), ss_d.x, asuint(rq_origin.x), _68))
+                                                {
+                                                    ss_far.CommitNonOpaqueTriangleHit();
+                                                    break;
+                                                }
+                                            }
+                                            ss_hit = ss_far.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+                                        }
+                                        // as the code after the group takes the pixel's ray: shadowed where it hit or its last walk stopped
+                                        if (!any(isnan(ss_d)))
+                                        {
+                                            sun_ss_add(!(ss_hit || (65534u < ss_count)));
+                                        }
+                                    }
+                                }
                             }
                         }
                         else
@@ -20276,7 +20541,7 @@ void comp_main()
                                 _82881 = _58771;
                                 _82883 = _58772;
                                 _82885 = _59065;
-                                _82887 = 0u;
+                                _82887 = asuint(sun_ss_mix(0.0f)); // 4x: the mean of the pixel's four rays (sun_supersample.hlsli)
                                 _82889 = _59680;
                                 _82891 = _59681;
                                 _82893 = _59682;
@@ -20302,7 +20567,7 @@ void comp_main()
                                 _82881 = _58771;
                                 _82883 = _58772;
                                 _82885 = _59065;
-                                _82887 = 1065353216u;
+                                _82887 = asuint(sun_ss_mix(1.0f)); // 4x: the mean of the pixel's four rays (sun_supersample.hlsli)
                                 _82889 = _59066;
                                 _82891 = _59067;
                                 _82893 = _59068;
@@ -20632,7 +20897,7 @@ void comp_main()
                                             _60126 = _59836 ? 1022739087u : 1036831949u;
                                         }
                                         precise float _60127 = (-0.0f) - _59741;
-                                        float _60128 = asfloat(_60126);
+                                        float _60128 = hair_through(asfloat(_60126), _53512);
                                         precise float _60129 = _60127 * _60128;
                                         precise float _60130 = _60129 + _59853;
                                         precise float _60132 = (-0.0f) - _59736;
@@ -20723,8 +20988,8 @@ void comp_main()
                                                 }
                                                 rq_count = rq_count + 1u;
                                                 // a non-opaque candidate: the body decides; its commit ends the walk (accept-first)
-                                                if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && site9_commits(rq.CandidateTriangleRayT(),
-                                                    rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), _133, _59735, _60141, _59744, _60142, _59740, _60140, _68))
+                                                if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(rq.CandidateTriangleFrontFace()) && site9_commits(rq.CandidateTriangleRayT(),
+                                                    rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), rq.CandidatePrimitiveIndex(), rq.CandidateTriangleBarycentrics(), _133, _59735, _60141, _59744, _60142, _59740, _60140, _68))
                                                 {
                                                     rq.CommitNonOpaqueTriangleHit();
                                                     break;
@@ -20749,6 +21014,52 @@ void comp_main()
                                         _63723 = rq_count; // v32 count
                                         _85176 = _85173; // as at a walk left normally
                                         _81870 = true; // as at a walk left normally
+                                        // 4x (sun_supersample.hlsli), an addition of ours: three more rays of this pixel from its origin, toward
+                                        // the directions the next three active lanes drew (three other points of the sun's disc), each traced
+                                        // as this group traces the pixel's (this site).
+                                        // The group's decision takes the mean of the four (sun_ss_mix).
+                                        {
+                                            // While Ray Reconstruction takes the frames, the three are this pixel's own point turned round the disc's centre (sun_rr.hlsli).
+                                            uint4 ss_lanes = WaveActiveBallot(true);
+                                            float3 ss_d1 = sun_ss_direction(asuint(_62_m0[0u].x), float3(_53494, _53508, _53498), rq_direction, ss_lanes, 1u);
+                                            float3 ss_d2 = sun_ss_direction(asuint(_62_m0[0u].x), float3(_53494, _53508, _53498), rq_direction, ss_lanes, 2u);
+                                            float3 ss_d3 = sun_ss_direction(asuint(_62_m0[0u].x), float3(_53494, _53508, _53498), rq_direction, ss_lanes, 3u);
+                                            sun_ss_reset();
+                                            RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> ss_far;
+                                            [loop]
+                                            for (uint ss_k = 0u; ss_k < sun_ss_rays(_62_m0[0u]); ss_k++)
+                                            {
+                                                float3 ss_d = (0u == ss_k) ? ss_d1 : ((1u == ss_k) ? ss_d2 : ss_d3);
+                                                bool ss_hit = false;
+                                                uint ss_count = 0u;
+                                                if ((rq_tmin < rq_tmax) && !isnan(_60242) && !any(isnan(rq_origin)) && !any(isnan(ss_d)))
+                                                {
+                                                    RayDesc ss_ray = { rq_origin, rq_tmin, ss_d, rq_tmax };
+                                                    ss_far.TraceRayInline(scene0, _60173, 0xA0u, ss_ray);
+                                                    while (ss_far.Proceed())
+                                                    {
+                                                        if (!(65535u > ss_count))
+                                                        {
+                                                            ss_far.Abort();
+                                                            break;
+                                                        }
+                                                        ss_count = ss_count + 1u;
+                                                        if ((ss_far.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(ss_far.CandidateTriangleFrontFace()) && site9_commits(ss_far.CandidateTriangleRayT(),
+                                                            ss_far.CandidateInstanceID(), ss_far.CandidateInstanceContributionToHitGroupIndex(), ss_far.CandidateGeometryIndex(), ss_far.CandidatePrimitiveIndex(), ss_far.CandidateTriangleBarycentrics(), _133, ss_d.y, asuint(rq_origin.y), ss_d.z, asuint(rq_origin.z), ss_d.x, asuint(rq_origin.x), _68))
+                                                        {
+                                                            ss_far.CommitNonOpaqueTriangleHit();
+                                                            break;
+                                                        }
+                                                    }
+                                                    ss_hit = ss_far.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+                                                }
+                                                // as the code after the group takes the pixel's ray: shadowed where it hit or its last walk stopped
+                                                if (!any(isnan(ss_d)))
+                                                {
+                                                    sun_ss_add(!(ss_hit || (65534u < ss_count)));
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                                 else
@@ -21150,7 +21461,7 @@ void comp_main()
                                         _82735 = _63718;
                                         _82738 = _63719;
                                         _82741 = _64001;
-                                        _82744 = 0u;
+                                        _82744 = asuint(sun_ss_mix(0.0f)); // 4x: the mean of the pixel's four rays (sun_supersample.hlsli)
                                         _82747 = uint(_64603);
                                         _82750 = _64603 ? 0u : _64601;
                                     }
@@ -21159,7 +21470,7 @@ void comp_main()
                                         _82735 = _63718;
                                         _82738 = _63719;
                                         _82741 = _64001;
-                                        _82744 = 1065353216u;
+                                        _82744 = asuint(sun_ss_mix(1.0f)); // 4x: the mean of the pixel's four rays (sun_supersample.hlsli)
                                         _82747 = 0u;
                                         _82750 = 0u;
                                     }
@@ -21576,7 +21887,7 @@ void comp_main()
                                 precise float _65588 = _65587 * _65586;
                                 precise float _65589 = _65588 + 1.0f;
                                 float _65590 = sqrt(_65589);
-                                uint _65596 = asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((_53271 >> 2u) * 4 + 0))), 999999u)).Load(min(((_53244 | _53239) | _53282), 134217727u)).x);
+                                uint _65596 = asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((_53271 >> 2u) * 4 + 0))), 999999u)).Load(min(sun_rr_noise(asuint(_62_m0[0u].x), asuint(_62_m0[0u].y), ((_53244 | _53239) | _53282), _278, _279), 134217727u)).x);
                                 precise float _65605 = 0.5f + float(_65596 & 255u);
                                 precise float _65606 = 0.5f + float((_65596 >> 8u) & 255u);
                                 precise float _65607 = 0.00390625f * _65605;
@@ -23143,7 +23454,7 @@ void comp_main()
                                                 _67328 = _65110;
                                             }
                                             precise float _67329 = (-0.0f) - _65158;
-                                            float _67330 = asfloat(_67327);
+                                            float _67330 = hair_through(asfloat(_67327), _65797);
                                             precise float _67331 = _67329 * _67330;
                                             precise float _67332 = _67331 + _65153;
                                             precise float _67334 = (-0.0f) - _65147;
@@ -23249,8 +23560,8 @@ void comp_main()
                                                     }
                                                     rq_count = rq_count + 1u;
                                                     // a non-opaque candidate: the body decides; its commit ends the walk (accept-first)
-                                                    if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && site10_commits(rq.CandidateTriangleRayT(),
-                                                        rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), _133, _65782, _67343, _65795, _67345, _65788, _67342, _68))
+                                                    if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(rq.CandidateTriangleFrontFace()) && site10_commits(rq.CandidateTriangleRayT(),
+                                                        rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), rq.CandidatePrimitiveIndex(), rq.CandidateTriangleBarycentrics(), _133, _65782, _67343, _65795, _67345, _65788, _67342, _68))
                                                     {
                                                         rq.CommitNonOpaqueTriangleHit();
                                                         break;
@@ -24284,7 +24595,7 @@ void comp_main()
                                                         _72329 = _72006 ? 1022739087u : 1036831949u;
                                                     }
                                                     precise float _72330 = (-0.0f) - _71957;
-                                                    float _72331 = asfloat(_72329);
+                                                    float _72331 = hair_through(asfloat(_72329), _65797);
                                                     precise float _72332 = _72330 * _72331;
                                                     precise float _72333 = _72332 + _72055;
                                                     precise float _72335 = (-0.0f) - _71952;
@@ -24374,8 +24685,8 @@ void comp_main()
                                                             }
                                                             rq_count = rq_count + 1u;
                                                             // a non-opaque candidate: the body decides; its commit ends the walk (accept-first)
-                                                            if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && site11_commits(rq.CandidateTriangleRayT(),
-                                                                rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), _133, _71951, _72344, _71960, _72345, _71956, _72343, _68))
+                                                            if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(rq.CandidateTriangleFrontFace()) && site11_commits(rq.CandidateTriangleRayT(),
+                                                                rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), rq.CandidatePrimitiveIndex(), rq.CandidateTriangleBarycentrics(), _133, _71951, _72344, _71960, _72345, _71956, _72343, _68))
                                                             {
                                                                 rq.CommitNonOpaqueTriangleHit();
                                                                 break;
@@ -24938,10 +25249,17 @@ void comp_main()
                                     _76953 = 0u;
                                 }
                                 bool _76954 = 0u == _76728;
-                                uint _76960 = (_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (_52189 || _64617))))) ? 1065353216u : 1082130432u;
+                                uint _76960 = (_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (_52189 || _64617))))) ? 1065353216u : sun_rr_frames(asuint(_62_m0[0u].x), 1082130432u);
                                 uint _77633;
                                 uint _77634;
-                                if (_76954)
+                                // RR caps accepted history at one. Reuse the no-history sample directly,
+                                // keeping the original zero count for pixels outside the temporal path.
+                                [branch] if (sun_rr(asuint(_62_m0[0u].x)))
+                                {
+                                    _77633 = _76954 ? 1065353216u : 0u;
+                                    _77634 = _64612;
+                                }
+                                else if (_76954)
                                 {
                                     uint _76992 = asuint(asfloat(table_lists.Load<uint>((min(((_101 >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
                                     uint _76993 = min(_76992, 999999u);
@@ -25231,7 +25549,7 @@ void comp_main()
                                     uint _82229;
                                     if (countbits(WaveActiveBallot(_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : _77760)))).x) != 0u)
                                     {
-                                        _82229 = (_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (((countbits(WaveActiveBallot(_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (_64617 ? false : _77760))))).x) != 0u) ? 0u : 1u) != 0u))))) ? 16u : 0u;
+                                        _82229 = (_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (((countbits(WaveActiveBallot(_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (_64617 ? false : _77760))))).x) != 0u) ? 0u : 1u) != 0u))))) ? SUN_LEAF_BLOCK_MARK : 0u; // rate: a block of leaves is not marked for the lowest ray rate (sun_leaf_alpha.hlsli)
                                     }
                                     else
                                     {
@@ -25245,9 +25563,9 @@ void comp_main()
                                 }
                                 float _77806 = asfloat((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (0u == _64872))))) ? asuint((((1069547520u | _77693) & 2147483647u) == 0u) ? asfloat(1069547520u & _77693) : max(1.5f, asfloat(_77693))) : _77693);
                                 precise float _77807 = 0.02083333395421504974365234375f * _77806;
-                                heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((_292 >> 2u) * 4 + 0))), 999999u))[uint2(_302, _303)] = asfloat(((((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : ((0.0f == _77716) && _77732))))) ? 128u : 0u) | ((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (0u != _76728))))) ? 2u : 0u)) | ((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : ((1.0f == _77716) && _77732))))) ? 32u : 0u)) | _77785).xxxx;
-                                float _77817 = asfloat(_77732 ? 0u : asuint((_77806 == 0.0f) ? 0.0f : _77807));
-                                heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_101 + 320u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 999999u))[uint2(_302, _303)] = float4(_77817, asfloat(_77732 ? 0u : 1065353216u), _77817, _77817);
+                                uint blockFlags = ((((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : ((0.0f == _77716) && _77732))))) ? 128u : 0u) | ((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : (0u != _76728))))) ? 2u : 0u)) | ((_312 ? false : (_314 ? false : (_316 ? false : (_317 ? false : ((1.0f == _77716) && _77732))))) ? 32u : 0u)) | _77785;
+                                float blockWidth = sun_rr_width(asuint(_62_m0[0u].x), float4(_77807, 0.0f, _77807, _77807)).x;
+                                sun_block_add(metadata, uint2(_302, _303), blockFlags, _77716, blockWidth);
                             }
                             _85190 = _85189;
                         }
@@ -25281,7 +25599,30 @@ void comp_main()
 [numthreads(32, 1, 1)]
 void main(SPIRV_Cross_Input stage_input)
 {
-    gl_WorkGroupID = stage_input.gl_WorkGroupID;
+    uint first = asuint(_62_m0[1u]).w;
+    uint group = stage_input.gl_WorkGroupID.x + first;
+#ifdef LARP_SUN_TWO_GROUPS
+    // Four groups per tile. Insert the slice bit above the horizontal bit.
+    uint top = ((group & ~1u) << 1u) | (group & 1u);
+#else
+    // Eight groups per tile. The upper slice owns the block.
+    if ((group & 2u) != 0u)
+        return;
+    uint top = group;
+#endif
+    SunBlock metadata = sun_block_start();
     gl_LocalInvocationIndex = stage_input.gl_LocalInvocationIndex;
-    comp_main();
+    [loop]
+    for (uint k = 0u; k < 2u; k++)
+    {
+        gl_WorkGroupID = uint3(top + 2u * k - first, stage_input.gl_WorkGroupID.yz);
+        rt_contribution = 0u;
+        rt_geometry = 0u;
+        rt_primitive = 0u;
+        sun_ss_count = 0u;
+        sun_ss_lit = 0u;
+        sun_cand_front = true;
+        comp_main(metadata);
+    }
+    sun_block_store(metadata, asuint(_62_m0[1u]).y + 320u);
 }

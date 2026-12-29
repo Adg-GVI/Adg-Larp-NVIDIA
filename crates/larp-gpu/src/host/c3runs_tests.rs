@@ -1,4 +1,4 @@
-//! CGBJ C3RUNS: the sorted copy runs against the plain ones.
+//! C3RUNS: the sorted copy runs against the plain ones.
 
 use super::*;
 

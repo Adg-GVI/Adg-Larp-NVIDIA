@@ -1,4 +1,4 @@
-//! CGBJ C3BV (`sixty::CUT_XMA`): the XMA decoder's work done several at a
+//! C3BV (`sixty::CUT_XMA`): the XMA decoder's work done several at a
 //! time, the same samples:
 //!
 //! - [`samples`]: a frame's floats rounded to 16 bits eight at a time, not a

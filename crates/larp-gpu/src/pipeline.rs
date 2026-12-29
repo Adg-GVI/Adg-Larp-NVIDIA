@@ -64,7 +64,9 @@ pub(crate) struct Shader {
     translated: OnceLock<Option<Translated>>,
     /// A pixel program's quad mask variant ([`Shader::quad_translated`]).
     quad: OnceLock<Option<Translated>>,
-    /// CGBJ C3RAW: a program of the title's reflections in its second translation
+    /// C3CPU: [`Shader::masks_itself`].
+    masks: OnceLock<bool>,
+    /// C3RAW: a program of the title's reflections in its second translation
     /// ([`raw_shader`]).
     raw: bool,
 }
@@ -78,13 +80,12 @@ impl std::fmt::Debug for Shader {
 /// Every container seen, by full content hash.
 static SHADERS: Mutex<Option<HashMap<[u8; 32], Arc<Shader>>>> = Mutex::new(None);
 
-/// For the memory lines: containers kept and their bytes, translations
+/// For the memory lines and the F3 stats: containers kept and their bytes, translations
 /// kept and the bytes of their host code. None of them is ever let go.
 static KEPT: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
 /// What the shader table keeps in memory: containers and their bytes,
 /// translations and their bytes.
-#[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
 pub(crate) fn kept() -> [u64; 4] {
     use std::sync::atomic::Ordering::Relaxed;
     [
@@ -111,13 +112,14 @@ fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
                 container: bytes.to_vec(),
                 translated: OnceLock::new(),
                 quad: OnceLock::new(),
+        masks: OnceLock::new(),
                 raw: false,
             })
         })
         .clone()
 }
 
-/// CGBJ C3RAW: `of`, a program of the title's reflections, as raw ones want it
+/// C3RAW: `of`, a program of the title's reflections, as raw ones want it
 /// (`crate::rrraw`, `larp_shader::emit::translate_rr_raw`): the same bindings, code of its own.
 fn raw_shader(of: &Shader) -> Arc<Shader> {
     Arc::new(Shader {
@@ -126,11 +128,12 @@ fn raw_shader(of: &Shader) -> Arc<Shader> {
         container: of.container.clone(),
         translated: OnceLock::new(),
         quad: OnceLock::new(),
+        masks: OnceLock::new(),
         raw: true,
     })
 }
 
-/// CGBJ C3COLD: a container of its own, its translation not shared with earlier ones
+/// C3COLD: a container of its own, its translation not shared with earlier ones
 /// (`coldbench`).
 #[cfg(test)]
 fn fresh_shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
@@ -140,6 +143,7 @@ fn fresh_shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
         container: bytes.to_vec(),
         translated: OnceLock::new(),
         quad: OnceLock::new(),
+        masks: OnceLock::new(),
         raw: false,
     })
 }
@@ -169,7 +173,7 @@ impl Shader {
     /// translate is logged once.
     pub(crate) fn translated(&self) -> Option<&Translated> {
         if self.raw {
-            return self.raw_translated(); // CGBJ C3RAW
+            return self.raw_translated(); // C3RAW
         }
         timed(
             &self.translated,
@@ -285,7 +289,7 @@ impl Shader {
         )
     }
 
-    /// CGBJ C3RAW: [`Shader::translated`] of a [`raw_shader`]. (No replacement stands for one of
+    /// C3RAW: [`Shader::translated`] of a [`raw_shader`]. (No replacement stands for one of
     /// these programs, and none is asked for.)
     #[cold]
     fn raw_translated(&self) -> Option<&Translated> {
@@ -298,6 +302,19 @@ impl Shader {
                 tracing::error!(hash = %self.hash, error = %e, "raw reflections: a program of the title's does not translate for them");
                 None
             }
+        })
+    }
+
+    /// C3CPU: whether it is a pixel program whose own translation takes the quad sample mask
+    /// (`larp_shader::emit::masks_itself`), told from the console program without translating.
+    pub(crate) fn masks_itself(&self) -> bool {
+        *self.masks.get_or_init(|| {
+            use larp_shader::{Container, FourCC, HwStage};
+            self.stage == "pixel"
+                && Container::parse(&self.container)
+                    .ok()
+                    .and_then(|c| larp_shader::native_programs(c.part(FourCC::DXIL)?.data).ok())
+                    .is_some_and(|p| p.iter().any(|p| p.stage == HwStage::Ps && larp_shader::emit::masks_itself(&p.io)))
         })
     }
 
@@ -426,6 +443,7 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         container: Vec::new(),
         translated,
         quad: OnceLock::new(),
+        masks: OnceLock::new(),
         raw: false,
     }))
 }
@@ -444,7 +462,7 @@ fn untranslated(container: &[u8], hash: &str, stage: &str) -> Option<Translated>
 }
 
 /// Which translation of a program: its own, its quad mask variant
-/// (`larp_shader::emit::translate_quad_masked`), or CGBJ C3RAW the one raw reflections want.
+/// (`larp_shader::emit::translate_quad_masked`), or C3RAW the one raw reflections want.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Variant {
     Plain,
@@ -521,16 +539,16 @@ pub(crate) fn is_builder(this: This) -> bool {
 /// Whether a console program can store to buffer memory: it has a buffer,
 /// typed-buffer, scalar-memory, flat or global store or atomic, or code
 /// that is not all known (an instruction of those kinds outside our table,
-/// an indirect jump, code that does not decode). Stores to textures
+/// a jump to where the code does not say, code that does not decode). Stores to textures
 /// (image instructions) and to the program's own scratch memory do not
 /// count: neither reaches a buffer's host copy. After upstream #413,
 /// which leaves scalar-memory stores out and counts image stores.
 fn stores(program: &larp_shader::NativeProgram) -> bool {
-    use larp_shader::gfx10::{Encoding, decode};
+    use larp_shader::gfx10::{Encoding, decode, jumps_away};
     let Ok(code) = decode(&program.code) else {
         return true;
     };
-    code.iter().any(|i| {
+    jumps_away(&code, program.code.len()) || code.iter().any(|i| {
         let name = i.name();
         match i.encoding {
             Encoding::Mubuf
@@ -540,7 +558,7 @@ fn stores(program: &larp_shader::NativeProgram) -> bool {
             | Encoding::Global => name.is_none_or(|n| {
                 (n.contains("store") || n.contains("atomic")) && !n.contains("scratch")
             }),
-            Encoding::Sop1 => name.is_none_or(|n| matches!(n, "s_setpc_b64" | "s_swappc_b64")),
+            Encoding::Sop1 => name.is_none(),
             _ => false,
         }
     })
@@ -563,19 +581,21 @@ fn stores_images(program: &larp_shader::NativeProgram) -> bool {
 /// memory by address, `memory.rs`): a flat, global or scalar-memory store
 /// or atomic, or code that is not all known. A program that reads by
 /// address and stores only through its views writes no copy of title
-/// memory by address.
+/// memory by address. (C3LIGHT: a far jump counted as unknown code, so the
+/// traced sun shadows had every copy of title memory compared each frame:
+/// 65 ms of the processor's.)
 fn stores_by_address(program: &larp_shader::NativeProgram) -> bool {
-    use larp_shader::gfx10::{Encoding, decode};
+    use larp_shader::gfx10::{Encoding, decode, jumps_away};
     let Ok(code) = decode(&program.code) else {
         return true;
     };
-    code.iter().any(|i| {
+    jumps_away(&code, program.code.len()) || code.iter().any(|i| {
         let name = i.name();
         match i.encoding {
             Encoding::Smem | Encoding::Flat | Encoding::Global => {
                 name.is_none_or(|n| (n.contains("store") || n.contains("atomic")) && !n.contains("scratch"))
             }
-            Encoding::Sop1 => name.is_none_or(|n| matches!(n, "s_setpc_b64" | "s_swappc_b64")),
+            Encoding::Sop1 => name.is_none(),
             _ => false,
         }
     })
@@ -622,7 +642,7 @@ pub(crate) fn bound(this: This) {
     let frame = crate::frame::current();
     for shader in &p.shaders {
         tracing::trace!(pipeline = ?this, frame, stage = shader.stage, size = shader.container.len(), hash = %shader.hash, "pipeline: first bind");
-        // CGBJ C3NORT: with ray tracing off, every compute program the title runs is named once,
+        // C3NORT: with ray tracing off, every compute program the title runs is named once,
         // so a run shows which of its passes without ray tracing it chose
         // (`docs/topics/ray-tracing-off.md` "What a run must show").
         if crate::nort::off() && shader.stage == "compute" {
@@ -659,7 +679,7 @@ pub(crate) fn making() -> u64 {
     make::waiting()
 }
 
-// CGBJ C3SIXTY: the sixty line's pipeline creations (`crate::sixty`).
+// C3SIXTY: the sixty line's pipeline creations (`crate::sixty`).
 /// Since the start: the title's pipeline creations, host pipelines created
 /// from their cached blob, made without one (the driver compiles), made by
 /// a title thread that waited for its own, and the microseconds all of
@@ -669,7 +689,7 @@ pub(crate) fn sixty_counts() -> [u64; 5] {
     [make::created_count(), loaded, made, make::made_here_count(), us]
 }
 
-/// Host pipelines, for the performance panel: made (compiled by the
+/// Host pipelines, for the F3 stats: made (compiled by the
 /// driver) and loaded from the library since the start; being made now (our
 /// translation and the driver's compile), and queued and not made yet.
 pub(crate) fn host_counts() -> [u64; 4] {
@@ -677,7 +697,7 @@ pub(crate) fn host_counts() -> [u64; 4] {
     [blobs::MADE.load(Relaxed), blobs::LOADED.load(Relaxed), make::making_now(), make::waiting()]
 }
 
-/// CGBJ C3ERRORS: for the stall watch (`crate::stall`): pipelines made on
+/// C3ERRORS: for the stall watch (`crate::stall`): pipelines made on
 /// title threads so far, and whether the title is held at its render phases
 /// until every queued pipeline is made (`make::wait_until_all_made`).
 pub(crate) fn stall_counts() -> (u64, bool) {
@@ -709,19 +729,21 @@ fn parse_skip_hashes(value: &str) -> Vec<String> {
         .collect()
 }
 
-/// `LARP_SKIP_PIPELINES`: `<hash>,<hash>...` for the whole run, or (CGBJ C3NORT) `passes:<hash>+<hash>,none,...`: one
+/// `LARP_SKIP_PIPELINES`: `<hash>,<hash>...` for the whole run, or (C3NORT) `passes:<hash>+<hash>,none,...`: one
 /// list for each bench pass, in order (nothing skipped before the first and after the last), so one run shows what
-/// the loss of each of a chain's programs does to the picture. Or (CGBJ C3NORT round 79, picture faults pinned by
+/// the loss of each of a chain's programs does to the picture. Or (C3NORT round 79, picture faults pinned by
 /// switching: `docs/topics/ray-tracing-off.md` "The fixes' switch") `cycle:<seconds>:<list>,<list>,...` (a list is
 /// `<hash>+<hash>...` or `none`): window k of that many seconds from the world's first frame (as `LARP_NORT_FLAGS`
 /// counts them, `crate::shader_replace::world_since_ms`) skips list k mod n, nothing before the world; each window's
 /// start is said with the dispatches skipped in the window before (the switch's self-check). Its programs are still
-/// made: only their draws and dispatches are skipped.
+/// made: only their draws and dispatches are skipped. Or (C3LIGHT) `trial:<hash>,<hash>...`: made, and skipped but while a
+/// trial's state says `skipped=1` (`crate::trial`).
 #[derive(Debug, PartialEq)]
 enum Skips {
     Always(Vec<String>),
     ByPass(Vec<Vec<String>>),
     Cycle(u64, Vec<Vec<String>>),
+    Trial(Vec<String>),
 }
 
 fn skip_lists(list: &str) -> Vec<Vec<String>> {
@@ -742,6 +764,9 @@ impl Skips {
                     Self::Always(Vec::new())
                 }
             };
+        }
+        if let Some(list) = value.strip_prefix("trial:") {
+            return Self::Trial(parse_skip_hashes(list));
         }
         match value.strip_prefix("passes:") {
             None => Self::Always(parse_skip_hashes(value)),
@@ -772,7 +797,8 @@ impl Skips {
             Self::ByPass(passes) => {
                 pass.checked_sub(1).and_then(|at| passes.get(at as usize)).map_or(&[][..], Vec::as_slice)
             }
-            Self::Cycle(..) => &[],
+            Self::Trial(hashes) if !crate::trial::on(crate::trial::Name::Skipped, false) => hashes,
+            Self::Cycle(..) | Self::Trial(_) => &[],
         }
     }
 }
@@ -794,7 +820,7 @@ static SKIPPED_IN_WINDOW: std::sync::atomic::AtomicU64 = std::sync::atomic::Atom
 /// A shader of `shaders` whose pipeline is never made (`Always` and the pass being run; a cycle's programs are
 /// made, only their work skipped).
 fn skipped_for_making(shaders: &[Arc<Shader>]) -> Option<&str> {
-    if skips_cycle() {
+    if matches!(skips(), Skips::Cycle(..) | Skips::Trial(_)) {
         return None;
     }
     skipped_shader(shaders)
@@ -939,7 +965,7 @@ fn hand_out(
             record.shader(s);
         }
         created::note(host.key(), &record, &shaders);
-        crate::rrraw::created(&shaders); // CGBJ C3RAW
+        crate::rrraw::created(&shaders); // C3RAW
         make::created(host)
     };
     let quad = OnceLock::new();
@@ -962,7 +988,7 @@ pub(crate) extern "system" fn create_graphics(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
-    let _api = api!("pipeline::create_graphics"); // CGBJ C3MAP
+    let _api = api!("pipeline::create_graphics"); // C3MAP
     // SAFETY: the title passes a description (null is tolerated).
     let Some(desc) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;
@@ -979,7 +1005,7 @@ pub(crate) extern "system" fn create_compute(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
-    let _api = api!("pipeline::create_compute"); // CGBJ C3MAP
+    let _api = api!("pipeline::create_compute"); // C3MAP
     // SAFETY: the title passes a description (null is tolerated).
     let Some(desc) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;
@@ -1005,7 +1031,7 @@ pub(crate) extern "system" fn create_compute_x(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
-    let _api = api!("pipeline::create_compute_x"); // CGBJ C3MAP
+    let _api = api!("pipeline::create_compute_x"); // C3MAP
     create_compute(this, desc, iid, out)
 }
 
@@ -1053,7 +1079,7 @@ pub(crate) extern "system" fn create_stream(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
-    let _api = api!("pipeline::create_stream"); // CGBJ C3MAP
+    let _api = api!("pipeline::create_stream"); // C3MAP
     // SAFETY: the title passes a description (null is tolerated).
     let Some(desc) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;
@@ -1093,12 +1119,12 @@ pub(crate) extern "system" fn create_stream(
 }
 
 extern "system" fn query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {
-    let _api = api!("pipeline::query"); // CGBJ C3MAP
+    let _api = api!("pipeline::query"); // C3MAP
     let found = object::is(iid, &PIPELINE_IIDS).then_some(this);
     object::answer(PIPELINE, iid, found, out)
 }
 extern "system" fn release(this: This) -> u32 {
-    let _api = api!("pipeline::release"); // CGBJ C3MAP
+    let _api = api!("pipeline::release"); // C3MAP
     object::release_boxed::<Pipeline>(this)
 }
 
@@ -1115,13 +1141,18 @@ mod blobs;
 #[cfg(test)]
 mod coldbench;
 #[cfg(test)]
-mod meshbench; // CGBJ C3DROPIT
+mod meshbench; // C3DROPIT
 mod created;
+pub(crate) mod driverstore;
+mod held;
 pub(crate) mod host;
+pub use host::sun_shadows; // C3LIGHT
 pub(crate) mod make;
 mod ready;
 pub(crate) mod samplers;
 mod seed;
+#[cfg(test)]
+mod widereads; // C3CPU
 
 /// Has the blobs' writer append to the lists of the title's creations
 /// (`blobs::save_soon`); called by the host's sweep.
@@ -1137,7 +1168,7 @@ pub(crate) fn removal_note() -> String {
 
 /// `dump` gives every thread's stack, a line each
 /// (`larp_loader::stack_lines`); the stall observer logs them once a run,
-/// at its first report of a stall (`crate::stall`; CGBJ C3ERRORS).
+/// at its first report of a stall (`crate::stall`; C3ERRORS).
 pub fn stacks_at_stall(dump: fn() -> Vec<String>) {
     crate::stall::stacks_with(dump);
 }
@@ -1148,7 +1179,7 @@ pub fn use_pipeline_cache(dir: std::path::PathBuf) {
     blobs::use_pipeline_cache(dir);
 }
 
-/// CGBJ C3COLD: the title's executable is `exe`; its folder has the programs of the pipelines made
+/// C3COLD: the title's executable is `exe`; its folder has the programs of the pipelines made
 /// before the title creates them (`seed`).
 pub fn use_game(exe: std::path::PathBuf) {
     seed::use_game(exe);
@@ -1164,6 +1195,13 @@ pub fn feed_watchdog_at(at: usize) {
 /// (`make::holding_input`).
 pub fn holding_input() -> bool {
     make::holding_input()
+}
+
+/// C3CPU: at the title's flip wait: its frame takes longer while it is held with pipelines left
+/// to compile ([`held`]).
+pub(crate) fn held_frame() {
+    make::second::warm_frame();
+    held::title_frame();
 }
 
 /// Holds the calling title thread until every queued pipeline is made
@@ -1281,11 +1319,14 @@ mod skip_tests {
         assert!(c.of_window(c.window(None)).is_empty());
         assert!(c.of_window(c.window(Some(14_999))).is_empty());
         assert_eq!(c.of_window(c.window(Some(15_000))), [a.clone(), b.clone()]);
-        assert_eq!(c.of_window(c.window(Some(30_000))), [b]);
+        assert_eq!(c.of_window(c.window(Some(30_000))), [b.clone()]);
         assert_eq!(c.window(Some(45_000)), Some(3));
         assert!(c.of_window(Some(3)).is_empty(), "the lists come round again");
         assert!(c.of_pass(2).is_empty(), "a cycle has no bench passes");
         assert_eq!(Skips::parse("cycle:0:none"), Skips::Always(Vec::new()), "a window of 0 s is refused");
+        // C3LIGHT: left out, but in a trial's states that have them run (no trial here).
+        let trial = Skips::parse("trial:191ecaed66eea3b1,9991e29feaa26e3e");
+        assert_eq!((trial.of_pass(0), trial.of_window(Some(1))), (&[a, b][..], &[][..]));
         assert_eq!(Skips::parse("cycle:x"), Skips::Always(Vec::new()));
         assert_eq!(Skips::parse("191ecaed66eea3b1").window(Some(99_000)), None);
     }

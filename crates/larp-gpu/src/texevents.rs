@@ -101,7 +101,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use crate::descriptor::View;
 
-mod shown; // CGBJ C3BV (cut `slots`)
+mod shown; // C3BV (cut `slots`)
 
 const BUFFER: u32 = 1;
 /// The most upload bytes that wait for a submission; past it an event's
@@ -463,7 +463,7 @@ pub(crate) struct Hosted {
     /// it: the shader-read state ([`SHADER_READ`]); with a copy source too
     /// for a loaded handle's texture ([`Hosted::for_loaded`]).
     rest: D3D12_RESOURCE_STATES,
-    /// CGBJ C3DROPIT: a texture made early, ahead of the drain, until `made` takes it, and where
+    /// C3DROPIT: a texture made early, ahead of the drain, until `made` takes it, and where
     /// making it early stands (`crate::texearly`).
     early: crate::texearly::Slot,
     /// Diagnostics: the first title level from which every level's bytes
@@ -480,6 +480,11 @@ unsafe impl Sync for Hosted {}
 /// Host textures of the registry alive, and their bytes; made and retired
 /// by event kind (and those of mip handles), since the start.
 static ALIVE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// C3MENU3: the host textures alive and their bytes, for the F3 stats.
+pub(crate) fn alive() -> [u64; 2] {
+    ALIVE.each_ref().map(|n| n.load(Relaxed))
+}
+
 /// The same by what a texture takes of its heap: up to each of
 /// [`SIZES`], then more; the count and the bytes.
 static ALIVE_BY: [[AtomicU64; 2]; SIZES.len() + 1] = [const { [AtomicU64::new(0), AtomicU64::new(0)] }; SIZES.len() + 1];
@@ -598,7 +603,7 @@ impl Hosted {
     /// is told that one): a mip handle's texture between its first upload
     /// and the completion of its level set.
     pub(crate) fn drained(&self) {
-        crate::texearly::drained(&self.early); // CGBJ C3DROPIT
+        crate::texearly::drained(&self.early); // C3DROPIT
         self.ready.store(true, Relaxed);
     }
 
@@ -617,7 +622,7 @@ impl Hosted {
     pub(crate) fn texture(&self, by: Maker) -> Option<&ID3D12Resource> {
         self.made
             .get_or_init(|| {
-                // CGBJ C3DROPIT: one made early is taken, one being made early waited for; from
+                // C3DROPIT: one made early is taken, one being made early waited for; from
                 // here on none is made early (`crate::texearly`).
                 if let Some(made) = crate::texearly::take(&self.early) {
                     return Some(made);
@@ -650,7 +655,7 @@ impl Hosted {
         };
         // SAFETY: plain queries on a live resource and device.
         let made = unsafe { texture.GetDesc() };
-        // (CGBJ C3DROPIT: the size its piece was cut with, with the cut `tex`: no third question.)
+        // (C3DROPIT: the size its piece was cut with, with the cut `tex`: no third question.)
         let bytes = crate::texheap::placed_bytes()
             // SAFETY: as above.
             .unwrap_or_else(|| unsafe { host.device.GetResourceAllocationInfo(0, &[made]).SizeInBytes });
@@ -677,7 +682,7 @@ impl Hosted {
         Some((texture, bytes))
     }
 
-    /// CGBJ C3DROPIT: makes the texture ahead of the drain that needs it (`crate::texearly`'s
+    /// C3DROPIT: makes the texture ahead of the drain that needs it (`crate::texearly`'s
     /// thread), unless it was made or is being made. Unlike [`Hosted::texture`], a making that
     /// fails is not kept: the drain asks again, as it would have with none made early.
     pub(crate) fn make_early(&self) -> crate::texearly::MadeEarly {
@@ -693,7 +698,7 @@ impl Hosted {
         made
     }
 
-    /// CGBJ C3DROPIT: what its texture will take of the card, before it is made
+    /// C3DROPIT: what its texture will take of the card, before it is made
     /// (`crate::texearly`'s bound). `None`: no host, or the host would not say.
     pub(crate) fn bytes_estimate(&self) -> Option<u64> {
         crate::texheap::bytes_for(crate::host::host()?, &self.desc)
@@ -757,7 +762,7 @@ impl Hosted {
 
 impl Drop for Hosted {
     fn drop(&mut self) {
-        // (One that left before any needed it was never made; CGBJ C3DROPIT: or made early, which
+        // (One that left before any needed it was never made; C3DROPIT: or made early, which
         // `made` need not have taken.)
         let early = crate::texearly::let_go(&self.early);
         let Some((texture, bytes)) = self.made.take().flatten().or(early) else { return };
@@ -805,7 +810,7 @@ struct Registry {
     entries: BTreeMap<u64, Entry>,
     /// Title slots whose host slot shows a texture of the registry: by
     /// handle the view it was made from, and by address the handles and
-    /// textures. (CGBJ C3BV: this and `lingering` are counted by slot, so
+    /// textures. (C3BV: this and `lingering` are counted by slot, so
     /// that a slot neither names is known without the lock, [`shown`].)
     by_handle: shown::Counted<Shown>,
     /// Title slots whose record a texture event wrote (device 0x230 through
@@ -887,7 +892,7 @@ static REGISTRY: Mutex<Option<Registry>> = Mutex::new(None);
 fn with_registry<R>(f: impl FnOnce(&mut Registry) -> R) -> R {
     let mut g = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
     f(g.get_or_insert_with(|| {
-        shown::registry_made(); // CGBJ C3BV
+        shown::registry_made(); // C3BV
         Registry::default()
     }))
 }
@@ -1180,7 +1185,7 @@ impl Queue {
 /// then the lock is taken again, `may` decided again, and the cut made
 /// with the new memory, which replaces the arena only if it still lacks
 /// room (the spare is let go after the lock). An arena is made by one thread
-/// at a time, the others wait for it (CGBJ C3DROPIT, `crate::onemaking`).
+/// at a time, the others wait for it (C3DROPIT, `crate::onemaking`).
 fn upload_then<R>(len: u64, may: impl Fn(&Queue) -> bool, then: impl FnOnce(&mut Queue, Cut) -> R) -> Option<R> {
     // (Said once, by the look that cuts or by the one with the new memory.)
     let then = std::cell::Cell::new(Some(then));
@@ -1771,7 +1776,7 @@ pub(crate) fn unshown(handle: u64) {
     forget(handle);
 }
 
-/// The registry forgets what the slot at `handle` shows. CGBJ C3BV: with cut
+/// The registry forgets what the slot at `handle` shows. C3BV: with cut
 /// `slots`, not asked where no entry of it names the slot ([`shown`]).
 fn forget(handle: u64) {
     if !shown::never_shown(handle) {
@@ -2090,7 +2095,7 @@ pub(crate) fn hold(handle: u64, key: u64, view: &View, for_draw: bool) -> Hold {
     }
     let address = address(desc);
     let new_key = crate::resource::placed_desc_key(resource);
-    // CGBJ C3BV: counted before the lock is asked for ([`shown`]).
+    // C3BV: counted before the lock is asked for ([`shown`]).
     let claim = shown::claim(handle);
     let (texture, found) = with_registry(|r| {
         // What the slot is made of if it is made: read under the lock the

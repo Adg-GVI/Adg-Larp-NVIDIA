@@ -69,7 +69,7 @@ too. A profile knows a function by its crate's id. `pgo_ids.py` on the fast buil
 id the profile has. So the play build and v2026.12.22 were laid out without their profile: speed only, nothing else. Now both are built alike
 and the build says which crates the profile knows ([lmb-ports.md](lmb-ports.md) "Built from a profile"). The first such build (e26e01c)
 was known to nine of eleven: the first-person mod came in after the profile's flight. The line's own profile (flight c3v9pgo, both
-states of the cuts, `E:\CGBJ-deps\pgo\larp-c3v9.profdata`, main's `larp.profdata` since the merge) is known to all eleven; larp.exe went from 46.6 to 37.8 MB.
+states of the cuts, `<deps>\pgo\larp-c3v9.profdata`, main's `larp.profdata` since the merge) is known to all eleven; larp.exe went from 46.6 to 37.8 MB.
 
 ## What the runs show
 

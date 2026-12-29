@@ -42,14 +42,14 @@ struct Journal {
     /// other ahead asking is made, and `ahead` stays, until
     /// [`ask_once_end`].
     kept: bool,
-    /// CGBJ C3BV: [`dirty_pages`] was asked in this run ([`Journal::stamp`]).
+    /// C3BV: [`dirty_pages`] was asked in this run ([`Journal::stamp`]).
     objects: bool,
 }
 
 impl Journal {
     /// The number [`ask_kernel`] notes pages under: the ahead asking's.
     ///
-    /// CGBJ C3BV: [`ask_once`] lets the journal go between the asking ahead
+    /// C3BV: [`ask_once`] lets the journal go between the asking ahead
     /// and the ranges it asks by themselves. An asking of another thread that
     /// came between has a higher number, and a page noted under the lower one
     /// would look older to it than what it has read: its write would be
@@ -313,7 +313,7 @@ fn ask_kernel(j: &mut Journal, first: usize, last: usize) -> bool {
     true
 }
 
-/// CGBJ C3BV (cut `diff`, `crate::shadow`): the bytes of `[start, start + len)`
+/// C3BV (cut `diff`, `crate::shadow`): the bytes of `[start, start + len)`
 /// in pages written since asking `since` (0: none is named, the asking only
 /// begins), as `(from, to)` from `start`, in order and apart; and this asking's
 /// number, for the next. By the kernel's pages where the kernel has them still,
@@ -1072,7 +1072,7 @@ fn write_begins(at: usize, len: usize) {
     // The length is the title's (`fread`'s size times count, saturated).
     let end = at.saturating_add(len);
     // (Told again once they are in: a close that finds bytes of it in between
-    // knows whose they are. CGBJ C3BV.)
+    // knows whose they are. C3BV.)
     crate::bufobj::told(at, len);
     let mut g = guards();
     open(&mut g, at, end);
@@ -1086,7 +1086,7 @@ fn write_begins(at: usize, len: usize) {
 /// are in, one that acts meanwhile takes them half written and nothing
 /// tells it again.
 fn write_told(at: usize, len: usize) {
-    // Buffer objects there are read whole at their next close (CGBJ C3BV).
+    // Buffer objects there are read whole at their next close (C3BV).
     crate::bufobj::told(at, len);
     // Textures of the title's events (`crate::texevents`) there: counted, and
     // uploaded again.
@@ -1462,7 +1462,7 @@ pub fn title_memory_reading_now(at: usize, len: usize) -> Option<Reading> {
 /// unmapped).
 pub fn title_memory_remapped(at: usize, len: usize) {
     crate::finals::remapped(at, len);
-    crate::bufobj::told(at, len); // CGBJ C3BV
+    crate::bufobj::told(at, len); // C3BV
     #[cfg(feature = "diagnostics")]
     let _counted = crate::vmcalls::remapped(len);
     unguarded(at, len);
@@ -1790,7 +1790,7 @@ pub(crate) mod calls {
     }
 }
 
-/// CGBJ C3BV: [`Journal::stamp`].
+/// C3BV: [`Journal::stamp`].
 #[cfg(test)]
 mod object_tests {
     use super::*;

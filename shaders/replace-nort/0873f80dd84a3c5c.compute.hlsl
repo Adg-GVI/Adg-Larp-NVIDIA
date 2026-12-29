@@ -1,4 +1,4 @@
-// 0873f80dd84a3c5c, compute: CS_RaytraceShadows_Mixed, without ray tracing (CGBJ C3NORT, sunshadows).
+// 0873f80dd84a3c5c, compute: CS_RaytraceShadows_Mixed, without ray tracing (C3NORT, sunshadows).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/0873f80dd84a3c5c.compute.hlsl with its three
 // queries replaced (a script, then checked by hand); the rest is that file's code, its comments below unchanged

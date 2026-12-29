@@ -1,4 +1,4 @@
-# One benchmark run (docs/topics/benchmark.md): the built-in benchmark (mods/benchmark) flies the same path through the
+# One benchmark run (docs/topics/benchmark.md): the built-in benchmark (Addons/benchmark) flies the same path through the
 # chosen spots (VICTORY_BENCH), the host times every segment and logs `bench: result` lines, writes
 # Logs\bench-<tag>-segments.csv and -frames.csv, and ends the game 3 s after the benchmark ends
 # (VICTORY_BENCH_EXIT=1). Built by Build.ps1 and run by Run.ps1 (its own cache and data copies in
@@ -8,7 +8,7 @@
 #   powershell -NoProfile -File probes\Run-Bench.ps1 -Tag bench1
 #   powershell -NoProfile -File probes\Run-Bench.ps1 -Tag bench2 -Spots downtown,beach -Phases look,circle -Passes 2
 #   powershell -NoProfile -File probes\Run-Bench.ps1 -Tag bench3 -Clock 17:30 -Weather rain -Shots
-#   powershell -NoProfile -File probes\Run-Bench.ps1 -Tag c3bench1 -TargetDir E:\CGBJ\Work\target-c3bench -NoBuild -Shots
+#   powershell -NoProfile -File probes\Run-Bench.ps1 -Tag c3bench1 -TargetDir Work\target-c3bench -NoBuild -Shots
 #
 # -Spots: 'all' or slugs / 1-based numbers, comma-separated (spots.rs: downtown, industrial,
 #   airport, suburbs-north, suburbs-south, key-lento, hamlet, marsh, stone-hills, beach).
@@ -22,7 +22,7 @@
 #   of each segment but travel, in Logs\bench-<tag>-shots\bench-<seq>-<spot>-<phase>.png. The
 #   host cannot save frames in a release build (its capture is diagnostics-only); these shots are
 #   timed from the log as it is read (to ~1 s), for looking, not for measuring.
-# -NoPanel: without the benchmark's own panel on the picture (benchhud.rs), for pictures compared pixel by pixel.
+# -NoPanel: without the benchmark's own panel (benchhud.rs) and the F3 stats on the picture, for pictures compared pixel by pixel.
 # Frame generation is off in every bench run (the user, 2026-12-11; LARP_FRAME_GENERATION wins over the run's
 #   settings copy); -FG leaves it to the settings.
 # -Extra: more switches ('A=1;B=2'), passed on.
@@ -31,29 +31,46 @@
 #   parked vehicles and people to the game and flies the street-level phases (settle, look, route)
 #   unless -Phases names others; clean is the deterministic one: no traffic, parked cars or people,
 #   all phases. Runs of the two worlds are not compared (docs/topics/benchmark.md "Real and clean").
-# -TargetDir (default E:\CGBJ\target, the play build) holds release\larp.exe, which needs the NVIDIA
+# -TargetDir (default target, the play build) holds release\larp.exe, which needs the NVIDIA
 #   profile's setting for its path (Run.ps1 refuses without it); -NoBuild runs the exe as it is.
 # -Cuts (C3SIXTY round 5): larp's cuts one state a pass, in order, e.g.
 #   -Passes 4 -Cuts none,marks+feed,marks+feed,none (LARP_SIXTY_CUTS=passes:..., states none, marks,
 #   feed, marks+feed); read with `runlog.py sixty-passes <tag>` (docs/topics/core3-sixty.md).
 # -Windows (C3READY): with -Cuts, the states change every 5 s inside each pass instead, each pass beginning one state
 #   further on (LARP_SIXTY_CUTS=windows:..., LARP_SIXTY=2); the frame table's `cuts` column has each frame's bits. Read
-#   with `runlog.py windows <tag>`. Two like passes differ by ~1.8 ms; with three states in 7 passes it shows ~1.5 (docs/topics/benchmark.md).
+#   with `runlog.py windows <tag> [lead [settle ms]]`; a state named twice in a row is held 10 s (for one whose change costs time). Two like passes differ by ~1.8 ms; with three states in 7 passes it shows ~1.5 (docs/topics/benchmark.md).
 # -Flavor tracy (C3MAP): runs <TargetDir>\tracy\larp.exe, the Tracy client build (`cargo build
 #   --profile tracy -p larp --features tracy`, built beforehand: pass -NoBuild).
+# -CpuTrace <seconds> (C3CPU): Windows' kernel trace beside the run (Run.ps1), with LARP_SIXTY and LARP_JOBS in -Extra.
+# -CacheDir <folder> (C3CPU): another cache than Work\cache-bench, with its folder `pipelines` made beforehand: an
+#   empty one is a first launch, which holds the title at its menu for its pipelines; -Hold <seconds> more to wait for it.
+# -Live (C3LIVE): the flight can be watched and measured as it runs (Run.ps1 -Live); the benchmark keeps every input for itself.
+#   Only dev builds have the live line: it takes -Flavor devrel (Build.ps1 -Dev -Full, a release build's speed) or, if given, quick (-Dev).
 # -Tracy <phase>:<seconds>[:<pass>] (C3MAP): at the first segment of that phase (of that pass, by
-#   default 1) tracy-capture (E:\CGBJ-deps\tracy-0.14.1) records that many seconds into
+#   default 1) tracy-capture (<deps>\tracy-0.14.1) records that many seconds into
 #   Work\tmp\<tag>.tracy; read with tracy-csvexport (docs/topics/core3-sixty.md "The frame's map").
 param([Parameter(Mandatory = $true)][string]$Tag, [string]$Spots = 'all', [string]$Phases = '', [int]$Passes = 1,
       [string]$Clock = '', [string]$Weather = '', [switch]$Shots, [switch]$NoPanel, [string]$Extra = '',
       [ValidateSet('real', 'clean')][string]$World = 'real',
       [string]$TargetDir = '', [switch]$NoBuild, [string]$Cuts = '',
-      [ValidateSet('release', 'tracy')][string]$Flavor = 'release', [string]$Tracy = '', [switch]$PresentMon, [switch]$FG, [switch]$Windows, [string]$DataBase = '')
+      [ValidateSet('release', 'tracy', 'devrel', 'quick')][string]$Flavor = 'release', [string]$Tracy = '', [switch]$PresentMon, [int]$CpuTrace = 0, [switch]$FG, [switch]$Windows, [string]$DataBase = '',
+      [string]$CacheDir = '', [int]$Hold = 0, [switch]$Live)
+. (Join-Path $PSScriptRoot 'paths.ps1')
+$TargetDir = Resolve-Ours $TargetDir
+if ($Live -and $Flavor -eq 'release') { $Flavor = 'devrel' }
+$dev = $Flavor -in 'devrel', 'quick'
+if ($Live) {
+  $there = Join-Path $(if ($TargetDir) { $TargetDir } else { "$Root\target" }) "$Flavor\larp.exe"
+  if (-not $dev -or ($NoBuild -and -not ((Test-Path $there) -and (Test-DevExe $there)))) {
+    Write-Host "no run: -Live needs a dev build, and $there is none (without -NoBuild it is built; -Flavor quick takes that of Build.ps1 -Dev)"; exit 1
+  }
+}
 # (Not 'Stop': cargo writes its progress to stderr, which Windows PowerShell turns into errors,
 # and Build.ps1 runs in this session: run benchs1 stopped at "Compiling" with no build.)
 $ErrorActionPreference = 'Continue'
 $plan = $Spots.Trim()
 if ($Phases.Trim()) { $plan = "$plan/$($Phases.Trim())" }
+if ($Passes -lt 1 -or $Passes -gt 20) { Write-Host "-Passes ${Passes}: 1 to 20"; exit 1 }
 if ($Passes -gt 1) { $plan = "$plan*$Passes" }
 if ($plan -match '[;="]') { Write-Host "the plan '$plan' may not hold ; = or `""; exit 1 }
 # The wait (a ceiling: the run ends itself after the benchmark): 300 s to load and start (the benchmark starts on the host's go: in play and no pipeline building for 2 s; 180 s after its own start at most), per stop the flight (90 s at most) plus 30 s for the teleport and the landing's 5 s check, 30 s spare.
@@ -70,8 +87,8 @@ foreach ($n in $names) {
 $stops = if ($Spots.Trim() -eq '' -or $Spots.Trim() -eq 'all') { 10 } else { @($Spots -split ',' | Where-Object { $_.Trim() }).Count }
 $wait = 300 + ($flight + 30) * $stops * $Passes + 30
 # (larp queues every pipeline of earlier runs before the title starts; 600 s more for it.)
-$wait += 600
-$out = "E:\CGBJ\Logs\bench-$Tag"
+$wait += 600 + $Hold
+$out = "$Root\Logs\bench-$Tag"
 $set = "VICTORY_BENCH=$plan;VICTORY_BENCH_EXIT=1;VICTORY_AUTOSTART=1;VICTORY_BENCH_OUT=$out;VICTORY_BENCH_WORLD=$World"
 if (-not $FG) { $set = "$set;LARP_FRAME_GENERATION=off" }
 # The benchmark's panel on the picture (benchhud.rs) shows in every run, with -Shots too (the user, 2026-12-10).
@@ -81,25 +98,26 @@ if ($Weather) { $set = "$set;VICTORY_BENCH_WEATHER=$Weather" }
 if ($Cuts) {
   $states = @($Cuts -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
   # A state: none, or marks, feed, jobs (C3SIXTY round 11), defer (C3DEFER), runs (C3RUNS), close, long, pace, picture (C3PICTURE), or a port's word (docs/topics/dropit-ports.md) joined by '+'.
-  $bad = @($states | Where-Object { $_ -ne 'none' -and @($_ -split '\+' | ForEach-Object { $_ -replace '^-', '' } | Where-Object { $_ -notin @('marks', 'feed', 'jobs', 'defer', 'runs', 'close', 'long', 'pace', 'picture', 'pass', 'quick', 'slabs', 'ahead', 'place', 'order', 'side', 'wake', 'denorm', 'join', 'bind', 'locks', 'lean', 'stream', 'audio', 'tex', 'sweep', 'waits', 'rtwaits', 'objplace', 'level', 'ready', 'lmb', 'base', 'bv', 'weigh', 'boost', 'rtread', 'gap', 'binder', 'plain', 'spans', 'diff', 'slots', 'held', 'xma', 'reverb', 'opus', 'scratch', 'still', 'blocks', 'near', 'rtpool', 'now', 'v9', 'clwb', 'pieces', 'warm', 'once', 'depth', 'sig', 'readers', 'surplus') }).Count -gt 0 })
-  if ($bad.Count -gt 0) { Write-Host "-Cuts states are none, or marks, feed, jobs, defer, runs, close, long, pace, picture, pass, quick, slabs, ahead, place, order, side, wake, denorm, join, bind, locks, lean, stream, audio, tex, sweep, waits, rtwaits, objplace, level, ready, lmb, weigh, boost, rtread, gap, binder, plain, spans, diff, slots, held, xma, reverb, opus, scratch, still, blocks, near, rtpool, clwb, pieces, warm, once, depth, sig, readers, surplus, or now (the default ones), base (those without C3BV's), bv (C3BV's) and v9 (C3V9's), joined by '+' (a word with '-' in front is taken away): '$Cuts'"; exit 1 }
+  $bad = @($states | Where-Object { $_ -ne 'none' -and @($_ -split '\+' | ForEach-Object { $_ -replace '^-', '' } | Where-Object { $_ -notin @('marks', 'feed', 'jobs', 'defer', 'runs', 'close', 'long', 'pace', 'picture', 'pass', 'quick', 'slabs', 'ahead', 'place', 'order', 'side', 'wake', 'denorm', 'join', 'bind', 'locks', 'lean', 'stream', 'audio', 'tex', 'sweep', 'waits', 'rtwaits', 'objplace', 'level', 'ready', 'lmb', 'base', 'bv', 'weigh', 'boost', 'rtread', 'gap', 'binder', 'plain', 'spans', 'diff', 'slots', 'held', 'xma', 'reverb', 'opus', 'scratch', 'still', 'blocks', 'near', 'rtpool', 'now', 'v9', 'clwb', 'pieces', 'warm', 'once', 'depth', 'sig', 'readers', 'surplus', 'holds', 'apart', 'native', 'tallies', 'persist', 'rest', 'steps', 'roots', 'sides', 'halves', 'compute', 'heavy', 'second', 'bytitle', 'rtjoin') }).Count -gt 0 })
+  if ($bad.Count -gt 0) { Write-Host "-Cuts states are none, or marks, feed, jobs, defer, runs, close, long, pace, picture, pass, quick, slabs, ahead, place, order, side, wake, denorm, join, bind, locks, lean, stream, audio, tex, sweep, waits, rtwaits, objplace, level, ready, lmb, weigh, boost, rtread, gap, binder, plain, spans, diff, slots, held, xma, reverb, opus, scratch, still, blocks, near, rtpool, clwb, pieces, warm, once, depth, sig, readers, surplus, holds, apart, native, tallies, persist, rest, steps, roots, sides, halves, compute, heavy, second, bytitle, rtjoin, or now (the default ones), base (those without C3BV's), bv (C3BV's) and v9 (C3V9's), joined by '+' (a word with '-' in front is taken away): '$Cuts'"; exit 1 }
   if (-not $Windows -and $states.Count -ne $Passes) { Write-Host "-Cuts names $($states.Count) states for $Passes passes (one a pass)"; exit 1 }
   if ($Windows) { $set = "$set;LARP_SIXTY=2;LARP_SIXTY_CUTS=windows:$($states -join ',')" } else { $set = "$set;LARP_SIXTY_CUTS=passes:$($states -join ',')" }
 }
 if ($Extra) { $set = "$set;$Extra" }
 Remove-Item "$out-segments.csv", "$out-frames.csv" -ErrorAction SilentlyContinue
+$began = Get-Date
 Write-Host "world $World, plan '$plan': $stops stops x $Passes passes, flight $flight s a stop; wait $wait s"
-$log = "E:\CGBJ\Logs\probe-$Tag.log"
+$log = "$Root\Logs\probe-$Tag.log"
 $job = $null
 $tjob = $null
 if ($Tracy) {
   $tp = $Tracy -split ':'
   if ($tp.Count -lt 2 -or -not $secs.ContainsKey($tp[0])) { Write-Host "-Tracy is <phase>:<seconds>[:<pass>]: '$Tracy'"; exit 1 }
   $tpass = if ($tp.Count -ge 3) { [int]$tp[2] } else { 1 }
-  $tfile = "E:\CGBJ\Work\tmp\$Tag.tracy"
+  $tfile = "$Root\Work\tmp\$Tag.tracy"
   Remove-Item $tfile -ErrorAction SilentlyContinue
-  $tjob = Start-Job -ArgumentList $log, $tp[0], [int]$tp[1], $tpass, $tfile, ($wait + 600) -ScriptBlock {
-    param($log, $phase, $seconds, $pass, $file, $most)
+  $tjob = Start-Job -ArgumentList $log, $tp[0], [int]$tp[1], $tpass, $tfile, ($wait + 600), "$Deps\tracy-0.14.1\tracy-capture.exe" -ScriptBlock {
+    param($log, $phase, $seconds, $pass, $file, $most, $capture)
     $began = Get-Date; $pos = 0; $carry = ''
     while (((Get-Date) - $began).TotalSeconds -lt $most) {
       Start-Sleep -Milliseconds 250
@@ -118,7 +136,7 @@ if ($Tracy) {
         $fs.Dispose()
       } catch {}
       if ($hit) {
-        & 'E:\CGBJ-deps\tracy-0.14.1\tracy-capture.exe' -o $file -a 127.0.0.1 -s $seconds -f 2>&1 | Select-Object -Last 3
+        & $capture -o $file -a 127.0.0.1 -s $seconds -f 2>&1 | Select-Object -Last 3
         return
       }
     }
@@ -131,7 +149,7 @@ if ($Shots) {
   New-Item -ItemType Directory -Force $folder | Out-Null
   $game = 'larp'
   # (Its path too: in c3raw2 another session's larp.exe ran while this run waited for the lock: 0 shots.)
-  $ours = Join-Path $(if ($TargetDir) { $TargetDir } else { 'E:\CGBJ\target' }) "$Flavor\larp.exe"
+  $ours = Join-Path $(if ($TargetDir) { $TargetDir } else { "$Root\target" }) "$Flavor\larp.exe"
   $job = Start-Job -ArgumentList $log, $folder, ($wait + 7200), $game, $ours -ScriptBlock {
     param($log, $folder, $most, $game, $ours)
     Add-Type -AssemblyName System.Drawing
@@ -211,15 +229,16 @@ public static class BenchShot {
 # 13:00 ("clock: setter 13:00:00 at 14.7 s after the load ... held"); the world stayed 17:31.
 $benchClock = if ($Clock) { $Clock } else { '13:00' }
 try {
-  $dir = if ($TargetDir) { $TargetDir } else { 'E:\CGBJ\target' }
+  $dir = if ($TargetDir) { $TargetDir } else { "$Root\target" }
   if (-not $NoBuild) {
-    & (Join-Path $PSScriptRoot 'Build.ps1') -TargetDir $dir -Who "Run-Bench $Tag"
+    & (Join-Path $PSScriptRoot 'Build.ps1') -TargetDir $dir -Who "Run-Bench $Tag" -Dev:$dev -Full:($Flavor -eq 'devrel')
     if ($LASTEXITCODE -ne 0) { Write-Host 'build failed: no run'; exit 1 }
   }
   $exe = Join-Path $dir "$Flavor\larp.exe"
   $set = "$set;VICTORY_CLOCK=$benchClock"
   $data = if ($DataBase) { @{ DataBase = $DataBase } } else { @{} }
-  & (Join-Path $PSScriptRoot 'Run.ps1') -Tag $Tag -Exe $exe -Extra $set -Wait $wait -Bench -PresentMon:$PresentMon @data
+  $cache = @{}; if ($CacheDir) { $cache.CacheDir = $CacheDir }
+  & (Join-Path $PSScriptRoot 'Run.ps1') -Tag $Tag -Exe $exe -Extra $set -Wait $wait -Bench -Live:$Live -PresentMon:$PresentMon -CpuTrace $CpuTrace @data @cache
   $code = $LASTEXITCODE
 } finally {
   if ($job) { Wait-Job $job -Timeout 30 | Out-Null; Stop-Job $job -ErrorAction SilentlyContinue; Remove-Job $job -Force -ErrorAction SilentlyContinue }
@@ -231,7 +250,8 @@ try {
   }
 }
 # (The message, not the target: the log's target names carry colour codes.)
-$ended = (Test-Path $log) -and (Select-String -Path $log -Pattern 'summary run plan=' -SimpleMatch -Quiet)
+# (This run's log: one refused before its launch leaves an older one of the same tag.)
+$ended = (Test-Path $log) -and (Get-Item $log).LastWriteTime -gt $began -and (Select-String -Path $log -Pattern 'summary run plan=' -SimpleMatch -Quiet)
 if ($ended) {
   Write-Host "benchmark ended: $out-segments.csv, $out-frames.csv"
   if ($Shots) { Write-Host ("shots: {0} in $out-shots" -f @(Get-ChildItem "$out-shots" -Filter 'bench-*.png' -ErrorAction SilentlyContinue).Count) }

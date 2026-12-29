@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT: the title's thread set as DropItLikeItsHot runs it
+//! C3DROPIT: the title's thread set as DropItLikeItsHot runs it
 //! (github.com/RicerBoy/DropItLikeItsHot, from GIMZZY's larp fork v3.0.0,
 //! GPL-3.0-or-later; there `LARP_RECORD_SIDE`'s priority part,
 //! `LARP_PRIORITY_BOOST=keep` and `LARP_DENORMALS=flush`), fitted to the
@@ -21,10 +21,11 @@
 //!   its own mode: each does at its next blocking wait.
 //!
 //! [`step`] runs every 5 s and writes the lines (`c3dropit side:`, `wake:`,
-//! `denorm:`, and those added with [`each_step`]).
+//! `denorm:`, and those added with [`each_step`]) for the 5 s that end;
+//! [`switched`] then makes what the next 5 s ask for.
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 
@@ -55,10 +56,10 @@ impl Held {
     }
 
     /// The window's state (`1`, `0`, `mixed`); the next window begins.
-    pub fn over(&self, bit: u64) -> &'static str {
+    pub fn over(&self, bit: sixty::Cuts) -> &'static str {
         let now = cut(bit);
         let before = self.0.swap(u8::from(now), Relaxed);
-        // CGBJ C3READY: the cuts change right after each line, so this window had what is on now.
+        // C3READY: the cuts change right after each line, so this window had what is on now.
         if let Some(mixed) = sixty::cuts_by_window() {
             return if mixed { "mixed" } else if now { "1" } else { "0" };
         }
@@ -71,10 +72,11 @@ impl Held {
 }
 
 /// Every 5 s (the sixty report, or without `LARP_SIXTY` the job workers'
-/// keeper): the priorities and the boost made as the cuts say, and the lines
-/// of the cuts the run asks for in any pass.
+/// keeper): the lines of the cuts the run asks for in any pass, for the 5 s
+/// that end. C3CPU: before the cuts change, and [`switched`] after it
+/// (until 2026-12-26 it was called here: with states every 5 s the
+/// priorities and the boost held those of the 5 s before).
 pub(crate) fn step() {
-    switched();
     if cut_asked(CUT_SIDE) {
         side_line();
     }
@@ -89,7 +91,7 @@ pub(crate) fn step() {
 }
 
 /// What one call can switch (the priorities, the boost), as the cuts say now
-/// (a bench pass began).
+/// (a bench pass or the next 5 s began), and again for threads made since.
 pub(crate) fn switched() {
     if cut_asked(CUT_SIDE) {
         side();
@@ -98,7 +100,10 @@ pub(crate) fn switched() {
         boost_as_asked();
     }
     if cut_asked(crate::sixty::CUT_STILL) {
-        crate::background::as_asked(); // CGBJ C3BV
+        crate::background::as_asked(); // C3BV
+    }
+    if cut_asked(sixty::CUT_SIDES | sixty::CUT_HALVES) {
+        crate::threadsides::as_asked(); // C4STEPS
     }
 }
 
@@ -117,7 +122,7 @@ static RAISED: Mutex<BTreeMap<u32, Raised>> = Mutex::new(BTreeMap::new());
 static AGAIN: AtomicU64 = AtomicU64::new(0);
 static REFUSED: AtomicU64 = AtomicU64::new(0);
 
-/// CGBJ C3BV: `set` with the priority of its own that thread `tid` goes back to, if [`side`] has it raised, while
+/// C3BV: `set` with the priority of its own that thread `tid` goes back to, if [`side`] has it raised, while
 /// [`side`] can change neither.
 pub(crate) fn with_own<R>(tid: u32, set: impl FnOnce(Option<i32>) -> R) -> R {
     let raised = RAISED.lock().unwrap_or_else(|e| e.into_inner());
@@ -211,7 +216,7 @@ fn spread(found: &BTreeMap<i32, u32>) -> String {
 /// Thread `tid` with query rights and `rights`, to be closed; `None` unless it
 /// runs and is this process's (the registry keeps the ids of threads that have
 /// ended, and Windows gives an id out again, to any process).
-fn open_ours(tid: u32, rights: u32) -> Option<HANDLE> {
+pub(crate) fn open_ours(tid: u32, rights: u32) -> Option<HANDLE> {
     // SAFETY: plain open and queries; the handle is closed or handed on.
     unsafe {
         let handle = OpenThread(THREAD_QUERY_INFORMATION | rights, 0, tid);
@@ -241,8 +246,19 @@ fn asked_of<T>(threads: impl Iterator<Item = u32>, ask: impl Fn(HANDLE) -> T) ->
         .collect()
 }
 
+/// How many of `low` (the side's threads under highest though the cut was on)
+/// came to the side in the 5 s that end: those the line before did not see.
+/// [`switched`] raises them right after the line, so one that `last` holds
+/// already was missed.
+fn joined(low: HashSet<u32>, last: &mut HashSet<u32>) -> u32 {
+    let new = low.difference(last).count() as u32;
+    *last = low;
+    new
+}
+
 fn side_line() {
     static HELD: Held = Held::new();
+    static LOW: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
     let on = HELD.over(CUT_SIDE);
     let side: HashMap<u32, &'static str> = record_side().into_iter().collect();
     let mut class_of: BTreeMap<u32, &'static str> =
@@ -250,14 +266,20 @@ fn side_line() {
     class_of.extend(side.iter().map(|(&tid, &class)| (tid, class)));
     let mut classes: BTreeMap<&'static str, BTreeMap<i32, u32>> = BTreeMap::new();
     let (mut there, mut high) = (0, 0);
+    let mut low = HashSet::new();
     // SAFETY: a plain query through a handle with the right for it.
     for (tid, priority) in asked_of(class_of.keys().copied(), |h| unsafe { GetThreadPriority(h) }) {
         *classes.entry(class_of[&tid]).or_default().entry(priority).or_default() += 1;
         if side.contains_key(&tid) {
             there += 1;
-            high += u32::from(priority >= THREAD_PRIORITY_HIGHEST);
+            if priority >= THREAD_PRIORITY_HIGHEST {
+                high += 1;
+            } else if cut(CUT_SIDE) {
+                low.insert(tid);
+            }
         }
     }
+    let new = joined(low, LOW.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default());
     let mut own: BTreeMap<(&'static str, i32), u32> = BTreeMap::new();
     let raised = {
         let raised = RAISED.lock().unwrap_or_else(|e| e.into_inner());
@@ -265,11 +287,11 @@ fn side_line() {
         raised.len()
     };
     let refused = REFUSED.swap(0, Relaxed);
-    // With the cut every thread of the side is at highest; without it none is held raised.
-    let ok = refused == 0 && if cut(CUT_SIDE) { high == there } else { raised == 0 };
+    // With the cut every thread of the side but those just come is at highest; without it none is held raised.
+    let ok = refused == 0 && if cut(CUT_SIDE) { high + new == there } else { raised == 0 };
     tracing::info!(
         target: "larp_gpu::dropit",
-        "c3dropit side: on={on} {} | side={there} at_highest={high} raised={raised} own={} companions={} again={} \
+        "c3dropit side: on={on} {} | side={there} at_highest={high} new={new} raised={raised} own={} companions={} again={} \
          refused={refused} check={}",
         classes.iter().map(|(class, found)| format!("{class}={}", spread(found))).collect::<Vec<_>>().join(" "),
         if own.is_empty() {
@@ -504,6 +526,18 @@ mod tests {
         assert_eq!(side, [(1, "render"), (2, "rec"), (3, "rec"), (20, "comp")]);
         assert!(raised_from(0) && raised_from(1) && raised_from(-1));
         assert!(!raised_from(2) && !raised_from(15) && !raised_from(0x7fff_ffff));
+    }
+
+    /// C3CPU: a thread that came to the side since the last line is new
+    /// once; one still low a line later was missed.
+    #[test]
+    fn a_thread_is_new_to_the_side_for_one_line() {
+        let mut last = HashSet::new();
+        assert_eq!(joined([2, 3].into(), &mut last), 2);
+        assert_eq!(joined([3, 20].into(), &mut last), 1, "3 was missed");
+        assert_eq!(joined([20].into(), &mut last), 0);
+        assert_eq!(joined(HashSet::new(), &mut last), 0);
+        assert_eq!(joined([20].into(), &mut last), 1, "raised in between, then low again");
     }
 
     #[test]

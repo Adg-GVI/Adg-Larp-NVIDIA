@@ -74,7 +74,7 @@ Newest first. One entry per item. Grep before trying something.
   `VICTORY_WINDOW_REFRESH`, `VICTORY_ASK_LEAN`, compare instead of guard (physcen1: 3.9 GB).
 - Census landc1/landc2: the title never touched landed garlic committed memory; led to the lazy
   landing design (not built). Release with RT (rel-rt) 9.3-11.7 fps vs base 17.9-19.1, blocky light.
-- Disk cleanup of E:\VictoryRecord: kept `capture-1` (boat recording), `exec226`
+- Disk cleanup of the outputs' folder: kept `capture-1` (boat recording), `exec226`
   (`VICTORY_EXEC_GROUP` input), `menu4`, `bvh`, `bvh2-run`; deleted the session's timelines.
 
 ## 2026-11-30 Renderer port #1 placed at last (port1run2): card 7x slower, stays off
@@ -161,7 +161,7 @@ Newest first. One entry per item. Grep before trying something.
 - pushcheck2: +45 ms a frame, nearly all kernel time on the submitting thread (blocks re-guarded
   at every pass, ~40 MB a frame pushed into copies not read); lost writes (landings beside the
   guards, fixed; the fault handler's store into a guarded block, open). Not merged; patches
-  `E:\VictoryRecord\pushA2.patch`, `pushB*.patch`.
+  `pushA2.patch`, `pushB*.patch`.
 - Lesson: copies cost by write detection (guards, faults, `VirtualProtect`); a design must
   re-guard less often than today, not more.
 

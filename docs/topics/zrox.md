@@ -1,9 +1,9 @@
 # Z-ROX: launcher, warm-up and mod menu
 
-Z-ROX (`mods/zrox/`) is the player-facing launcher and mod layer around VIctory. Its own README:
-`mods/zrox/README.md`; the menu's: `mods/zrox/crates/zrox/menu/README.md`. Writing a mod:
-[zrox-mods.md](zrox-mods.md). On core 3 (larp) the trainer is linked by `apps/larp/src/zrox.rs`
-(`mod_menu` in settings.ini, `VICTORY_ZROX`; off by default) with its own keys:
+Z-ROX (`Addons/zrox/game/`) is the player-facing launcher and mod layer around VIctory. Its own README:
+`Addons/zrox/game/README.md`; the menu's: `Addons/zrox/game/crates/zrox/menu/README.md`. Writing a mod:
+[zrox-mods.md](zrox-mods.md). In larp the trainer is an add-on ([addons.md](addons.md)), linked by `Addons/zrox/src/addon.rs`
+(`addon_zrox` in settings.ini, `VICTORY_ZROX`; off by default) with its own keys:
 [core3-additions.md](core3-additions.md) "Mod menu (C3MENU)".
 
 ## How a mod gets into the game (no loader, no injector)
@@ -63,6 +63,21 @@ Z-ROX (`mods/zrox/`) is the player-facing launcher and mod layer around VIctory.
   patching, the mods folder, signed updates and the store, CLI), `zrox-release` (key generation,
   manifests, signing; the maintainer's tool). All but the last two are `no_std`; host tests cover
   each (a full patch of a synthetic game image with a synthetic and the example mod). (unverified)
+
+## The menu on screen
+
+- **Under larp the layer draws it** ([ui.md](ui.md) "The mod menu"): `crates/zrox/src/host_view.rs` writes the open
+  page into the block after the shared page (`pad_share`, version 7) and `MenuRuntime::render` makes no movie. The page
+  shows as many rows as the host has room for (`menu::visible_rows`); `lang::own_words` are the few words the tables
+  lack (select, back, search, set key, close, no matches).
+- **Its key** (page version 8): each step the runtime writes the key of its `menu` action on the page
+  (`Runtime::share_menu_key`; `Chord::word`: the virtual key, a bit each for Ctrl, Shift, Alt) and takes one the layer asks
+  for there, through `bind_key`, so it is saved as from its own Key bindings page. Until the trainer runs (about a minute
+  into a start) the layer reads the same files it will read (`Addons/zrox/src/addon.rs` `key_at_start`).
+- **Under the F10 menu it keeps still**: the page says when that menu has the keyboard and the mouse, and then every key and
+  button is up for the trainer (`zrox_rt::win32::set_input_away`), which reads them from Windows, not from the title.
+- **Elsewhere, and for Hindi**, the Scaleform movie `crates/zrox/menu/menu.gfx` draws it: ten rows, letters of the other
+  scripts put in from the system's fonts (`lang_font.rs`). `render_by_movie` is that path, unchanged.
 
 ## Memory checks under larp (C3STALL)
 

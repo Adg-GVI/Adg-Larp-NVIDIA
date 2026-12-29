@@ -1,4 +1,4 @@
-//! CGBJ C3COLD (docs/topics/pipelines.md "The warm start"): which of the title's pipelines have
+//! C3COLD (docs/topics/pipelines.md "The warm start"): which of the title's pipelines have
 //! their blob on disk, known by the title's own description alone.
 //!
 //! A pipeline nothing has drawn with is made at the menu for its blob only (`super::make`), and at
@@ -15,6 +15,9 @@
 //! costs a compile at the first draw, never a wrong pipeline: what is drawn with is always looked
 //! up by its name.
 //!
+//! C3LIVE: another build's file is set aside under its own tag, not written over ([`set_aside`]): two lines of work that
+//! take turns on one cache both start warm.
+//!
 //! [`HOST_FILE`] says which host the blobs were made for and since when. A new driver refuses the
 //! old one's blobs, so a blob older than that counts as none ([`since`]): the pipelines are then
 //! made anew at the menu, and not one by one at their first draws.
@@ -28,6 +31,8 @@ use std::time::{Duration, Instant, SystemTime};
 const FILE: &str = "ready-pipelines.bin";
 const TAG: &[u8; 8] = b"VICREDY1";
 const HOST_FILE: &str = "host.txt";
+/// How many other builds' files are kept.
+const ASIDE_MOST: usize = 6;
 
 type Half = [u8; 16];
 
@@ -241,6 +246,40 @@ fn parse(bytes: &[u8], tag: &[u8; 32]) -> HashMap<Half, Half> {
         .collect()
 }
 
+/// The name another build's file is kept under.
+fn aside_name(tag: &[u8]) -> String {
+    let tag: String = tag.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    format!("ready-pipelines.{tag}.bin")
+}
+
+/// The entries kept for `tag` in `dir`: the last start's file, else the one set aside.
+fn read_for(dir: &Path, tag: &[u8; 32]) -> HashMap<Half, Half> {
+    let known = parse(&std::fs::read(dir.join(FILE)).unwrap_or_default(), tag);
+    if known.is_empty() { parse(&std::fs::read(dir.join(aside_name(tag))).unwrap_or_default(), tag) } else { known }
+}
+
+/// Before [`FILE`] is written for `tag`: another build's goes under its own name, and of those only the newest stay.
+fn set_aside(dir: &Path, tag: &[u8; 32]) {
+    use std::io::Read;
+    let mut head = [0u8; TAG.len() + 32];
+    let read = std::fs::File::open(dir.join(FILE)).and_then(|mut f| f.read_exact(&mut head));
+    let Some(old) = head.strip_prefix(TAG).filter(|old| read.is_ok() && *old != tag) else { return };
+    if std::fs::rename(dir.join(FILE), dir.join(aside_name(old))).is_err() {
+        return;
+    }
+    let mut aside: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|f| f.file_name().to_str().is_some_and(|n| n.len() == aside_name(old).len() && n.starts_with("ready-pipelines.") && n.ends_with(".bin")))
+        .filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path())))
+        .collect();
+    aside.sort();
+    for (_, path) in aside.iter().rev().skip(ASIDE_MOST) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 /// Reads the file, and keeps of it what is in the blobs' folder. `LARP_PIPELINES_INDEX=0`: none.
 pub(super) fn load() {
     let began = Instant::now();
@@ -251,7 +290,7 @@ pub(super) fn load() {
     }
     let tag = TAGGED.get_or_init(tag);
     let tagged = began.elapsed();
-    let mut known = parse(&std::fs::read(dir.join(FILE)).unwrap_or_default(), tag);
+    let mut known = read_for(dir, tag);
     let listed = known.len();
     if listed > 0
         && let Some(entries) = super::blobs::entries()
@@ -326,6 +365,7 @@ pub(super) fn save() {
         known.len()
     };
     let tmp = dir.join(format!("{FILE}.tmp"));
+    set_aside(dir, tag);
     match std::fs::write(&tmp, &out).and_then(|()| std::fs::rename(&tmp, dir.join(FILE))) {
         Ok(()) => tracing::debug!(count, "pipelines: those with their blob on disk are listed for the next start"),
         Err(e) => {
@@ -372,6 +412,29 @@ mod tests {
         file(&short, 8, 1);
         assert_eq!(on_disk(&blobs, at), HashSet::from([half(&new).unwrap()]));
         assert_eq!(on_disk(&blobs, SystemTime::UNIX_EPOCH).len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn another_builds_file_is_set_aside_and_found_again() {
+        let dir = folder("aside");
+        let file = |tag: u8| [&TAG[..], &[tag; 32], &[tag; 32]].concat();
+        let write = |tag: u8| {
+            set_aside(&dir, &[tag; 32]);
+            std::fs::write(dir.join(FILE), file(tag)).unwrap();
+        };
+        write(1);
+        write(1);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "its own is written over");
+        write(2);
+        for tag in [1u8, 2] {
+            assert_eq!(read_for(&dir, &[tag; 32]), HashMap::from([([tag; 16], [tag; 16])]));
+        }
+        assert!(read_for(&dir, &[3; 32]).is_empty());
+        for tag in 3..20 {
+            write(tag);
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1 + ASIDE_MOST);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

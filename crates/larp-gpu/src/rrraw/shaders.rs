@@ -1,4 +1,4 @@
-//! CGBJ C3RAW: the compute programs of the raw reflections (`crate::rrraw`), and the layout of the
+//! C3RAW: the compute programs of the raw reflections (`crate::rrraw`), and the layout of the
 //! two things they share: the ledger (a buffer of stamps, the trace's camera and counts) and the
 //! planes (a texture array of what was taken of the title's textures).
 //!
@@ -6,7 +6,8 @@
 //! and the water's and glass' surfaces ([`WATER_GUIDE`], [`GLASS_GUIDE`]) are larp-more-better's
 //! (`rrraw/energy.rs`, `rrraw/distance.rs`, `rrraw/guides/`, GPL-3.0-or-later). What each output
 //! is, a word or a colour, and the layers' scales are read from the title's constants as the
-//! title's own programs do.
+//! title's own programs do. C3LIGHT: the three guards of [`ENERGY`] against single bright rays on rough ground and the short distances
+//! of [`DISTANCE`] there are Beer's too (0.15.5), as LMB-Smoove has them (`rrraw/energy.rs`, `perf_flags.rs`, GPL-3.0-or-later).
 
 /// The programs, in the order their pipelines are kept in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -24,8 +25,10 @@ pub(super) enum Kind {
     GlassGuide,
     Tick,
     Census,
+    Surface,
+    SurfaceGuide,
 }
-pub(super) const KINDS: [(Kind, &str, &str); 12] = [
+pub(super) const KINDS: [(Kind, &str, &str); 14] = [
     (Kind::Words, "layer: raw reflections, the ray words taken", WORDS),
     (Kind::Fade, "layer: raw reflections, the fade taken", FADE),
     (Kind::Rays, "layer: raw reflections, the rays' distances taken", RAYS),
@@ -38,12 +41,14 @@ pub(super) const KINDS: [(Kind, &str, &str); 12] = [
     (Kind::GlassGuide, "layer: raw reflections, glass guides", GLASS_GUIDE),
     (Kind::Tick, "layer: raw reflections, the clock", TICK),
     (Kind::Census, "layer: raw reflections, counted", CENSUS),
+    (Kind::Surface, "layer: raw reflections, the rays' own surface", SURFACE),
+    (Kind::SurfaceGuide, "layer: raw reflections, surface guides", SURFACE_GUIDE),
 ];
 
 /// The ledger's stamps, by dword: the clock counts the evaluations of Ray Reconstruction; what
 /// was taken since the last one has one more than the clock's value in its stamp (0: never).
 /// `PENDING`: the ray words taken last are the opaque ones, and their cull is still to come.
-pub(super) const STAMPS: [&str; 14] = [
+pub(super) const STAMPS: [&str; 15] = [
     "CLOCK",
     "STAMP_RAYS",
     "STAMP_TRACE",
@@ -58,6 +63,7 @@ pub(super) const STAMPS: [&str; 14] = [
     "EXPOSURE",
     "PENDING",
     "STAMP_FADE",
+    "STAMP_LAYER",
 ];
 /// The dword of a stamp.
 pub(super) const STAMP_TRACE: u32 = 2;
@@ -68,7 +74,7 @@ pub(super) const SCALES: usize = 7;
 pub(super) const TOLD: usize = 5;
 
 /// The ledger's counts, from dword [`COUNTS_AT`]: only ever added to.
-pub(super) const COUNTS: [&str; 43] = [
+pub(super) const COUNTS: [&str; 66] = [
     "N_EVALUATED",
     // The passes at the title's dispatches: run, with no fresh ray words, with no output.
     "N_ENERGY",
@@ -118,20 +124,52 @@ pub(super) const COUNTS: [&str; 43] = [
     // What the title's fade leaves of that, and the pixels it dims.
     "L_KEPT",
     "L_FADING",
+    // The pixels as smooth as a mirror: weighted against none.
+    "L_ALONE",
     // The fades taken, and the weightings with none.
     "N_FADE",
     "N_FADE_NONE",
+    // C3LIGHT: the surface the rays left, at an evaluation: there, or none of this frame.
+    "N_SURFACE",
+    "N_SURFACE_STALE",
+    // Of a pixel in 64, those with a ray; the ones whose ray left another surface than the G-buffer names, and how: smoother,
+    // rougher, turned; both kinds beside each other; widened by the spread of the normals.
+    "S_PIXELS",
+    "S_OTHER",
+    "S_SMOOTHER",
+    "S_ROUGHER",
+    "S_TURNED",
+    "S_MIXED",
+    "S_WIDER",
+    // How far the roughness the rays had is from the G-buffer's, and from what Ray Reconstruction is told, in 255ths.
+    "S_GAP",
+    "S_LEFT",
+    // Samples that stood alone and were cut, and what light the guards leave, as L_OUT.
+    "L_CUT",
+    "L_LEFT",
+    // Samples too bright for their format (`radiance`): all of the water's and the glass', one in 64 of the opaque ones.
+    "L_ENDLESS",
+    // Of a pixel in 64: under the soft ceiling, with the title's own resolve in it, and a distance made short on rough ground.
+    "L_HELD",
+    "L_TITLES",
+    "H_NEAR",
+    // The water before the scene, of a pixel in 64: there, told to Ray Reconstruction, as smooth as a mirror, and with a distance.
+    "W_THERE",
+    "W_TOLD",
+    "W_SMOOTH",
+    "W_FAR",
+    "W_HELD",
 ];
 const _: () = assert!(STAMPS.len() <= COUNTS_AT && (COUNTS_AT + COUNTS.len()) * 4 <= TRACE_AT);
 pub(super) const LIGHT: u32 = 64;
 pub(super) const COUNTS_AT: usize = 16;
 /// The trace's view constants, 480 bytes as the title has them, from this byte.
-pub(super) const TRACE_AT: usize = 256;
+pub(super) const TRACE_AT: usize = 512;
 pub(super) const TRACE_BYTES: usize = 480;
 pub(super) const LEDGER_BYTES: u64 = 1024;
 
 /// The planes.
-pub(super) const PLANES: [&str; 9] = [
+pub(super) const PLANES: [&str; 11] = [
     "PLANE_RAYS",
     "PLANE_TRACE",
     "PLANE_WATER",
@@ -141,6 +179,9 @@ pub(super) const PLANES: [&str; 9] = [
     "PLANE_GLASS_DEPTH",
     "PLANE_GLASS_RAYS",
     "PLANE_FADE",
+    // C3LIGHT: the surface the title's rays leave (its normal in 24 bits, its roughness above), and what the guides get of it.
+    "PLANE_LAYER",
+    "PLANE_SURFACE",
 ];
 pub(super) const PLANE_TRACE: u32 = 1;
 pub(super) const PLANE_WATER_RAYS: u32 = 4;
@@ -154,6 +195,8 @@ pub(super) const FLAG_OWNERS: u32 = 16;
 pub(super) const FLAG_CAMERA: u32 = 32;
 pub(super) const FLAG_GUIDE_ALBEDO: u32 = 64;
 pub(super) const FLAG_CULL: u32 = 128;
+/// C3LIGHT, of [`ENERGY`]: its material is the scene's own size and in bytes, and is kept as the surface the rays left.
+pub(super) const FLAG_LAYER: u32 = 1 << 24;
 /// [`RAYS`]: the plane from bit 8, the stamp's dword from bit 16.
 pub(super) const PLANE_SHIFT: u32 = 8;
 pub(super) const STAMP_SHIFT: u32 = 16;
@@ -169,7 +212,9 @@ pub(super) struct Set {
     pub(super) render: [u32; 2],
     pub(super) flags: u32,
     pub(super) grid: [u32; 2],
-    pub(super) spare: [u32; 2],
+    /// C3LIGHT: a program's own two numbers: [`ENERGY`]'s ceiling and roughness (as floats), [`SURFACE`]'s mode, whether [`DISTANCE`]
+    /// is short on rough ground, whether [`WATER_GUIDE`] tells of all water. `spare_too`: [`ENERGY`]'s limit for a lone sample.
+    pub(super) own: [u32; 2],
     pub(super) right: [f32; 3],
     pub(super) scale_x: f32,
     pub(super) up: [f32; 3],
@@ -217,6 +262,7 @@ pub(super) fn source(own: &str) -> String {
         ("FLAG_CAMERA", FLAG_CAMERA),
         ("FLAG_GUIDE_ALBEDO", FLAG_GUIDE_ALBEDO),
         ("FLAG_CULL", FLAG_CULL),
+        ("FLAG_LAYER", FLAG_LAYER),
         ("PLANE_SHIFT", PLANE_SHIFT),
         ("STAMP_SHIFT", STAMP_SHIFT),
         ("GATE_RECORD", GATE_RECORD),
@@ -237,7 +283,7 @@ cbuffer Set : register(b0) {
     uint height;
     uint flags;
     uint2 grid;
-    uint2 spare;
+    uint2 own_words;
     float3 right;
     float scale_x;
     float3 up;
@@ -255,6 +301,10 @@ RWByteAddressBuffer ledger : register(u0, space1);
 RWTexture2DArray<uint> planes : register(u4);
 
 #define finite(x) ((asuint(x) & 0x7f800000u) != 0x7f800000u)
+// C3LIGHT: a sample as the title's resolves take it (`v_med3_f32 x, 0, 65408`): too bright for its format it is the brightest there is,
+// and 0 only where it is no number or below 0. (Was 0 for both: the brightest thing in a pane a black hole, as LMB-Smoove found.)
+#define endless(x) (asuint(x) == 0x7f800000u)
+#define radiance(x) (endless(x) ? 65408.0 : finite(x) ? clamp(x, 0.0, 65408.0) : 0.0)
 
 // The title's own dispatch, made from memory, had no groups: this pass is not to run either.
 bool shut() {
@@ -472,6 +522,19 @@ void main(uint3 id : SV_DispatchThreadID) {
 
 /// The opaque rays, each weighted against those around it (a firefly's part is spread, not
 /// dropped) and dimmed by the title's fade ([`FADE`]), over what the title's resolve wrote.
+///
+/// C3NIGHT: how far around it is the title's own (its spatial filter, `63381c3250b287fa` at 0x5f8 to 0x704): a circle as
+/// wide as the roughness asks, none on a mirror. (Was: 9 by 9 pixels whatever the surface, so that a mirror's own picture,
+/// where a neighbour's ray sees another thing, was dimmed wherever it was bright.)
+///
+/// C3LIGHT: its material is the layer each pixel's ray left (the title's material program `f0c91b4d2578f5bf` picks it, a pixel and
+/// frame: the material, what lies under the skin, the lacquer over a car's paint, the film of rain), its normal in 24 bits and its
+/// roughness: kept for [`SURFACE`]. (Read here as the texture it is by now. Where it is made it is an unordered view of BGRA bytes,
+/// and a card need not let a shader read those.)
+///
+/// Three guards, each off unless asked for (`crate::rrraw` `ceiling`, `stray`, `title_from`; Beer's, by LMB-Smoove): a soft ceiling for
+/// all that is written; a sample far above the mean of its 5 by 5 pixels cut to a multiple of it, on rough ground and where the normals
+/// have a grain, never on an even mirror; and from a roughness on the title's own resolve in place of the bare sample.
 const ENERGY: &str = r#"
 Texture2D<float4> samples : register(t0);
 Texture2D<float4> material : register(t1);
@@ -481,6 +544,22 @@ RWTexture2D<float4> plain_out : register(u1);
 
 static const float3 LUMA = float3(0.2125, 0.7154, 0.0721);
 static const float MAX_ROUGH_DIFF = 0.1;
+/// The window's half, the furthest a neighbour is looked for.
+static const float WINDOW = 4.0;
+
+/// How far the title looks for neighbours of a surface, in pixels, and at most the window: its two widths are parts of the
+/// picture's height, the greater one from a roughness on that it names too; under a pixel it takes none.
+float reach_of(float rough) {
+    float full = asfloat(title_b[31].z);
+    float2 wide = asfloat(title_b[7].zw);
+    if (!(full > 0.0) || !finite(full) || !finite(wide.x) || !finite(wide.y)) return WINDOW;
+    float pixels = lerp(wide.x, wide.y, saturate(rough / full)) * float(height);
+    return pixels >= 1.0 ? min(0.5 * pixels, WINDOW) : 0.0;
+}
+
+bool within(int dx, int dy, float reach) {
+    return float(dx * dx + dy * dy) <= reach * reach;
+}
 
 groupshared float2 tile_yr[1024];
 groupshared uint tile_n[1024];
@@ -519,6 +598,70 @@ int3 unpack_n10(uint p) {
 
 static const int NORMAL_DOT_MIN = 235009;
 
+/// What the title's resolve wrote, in the output it picked.
+float3 title_sample(uint2 p) {
+    float3 rgb = 0.0;
+    if (packed_output()) {
+        if ((flags & FLAG_PACKED) != 0u) {
+            uint word = packed_out[p];
+            rgb = float3(word & 511u, (word >> 9u) & 511u, (word >> 18u) & 511u) * exp2(float(word >> 27u) - 24.0);
+        }
+    } else if ((flags & FLAG_PLAIN) != 0u) {
+        rgb = plain_out[p].rgb;
+    }
+    return radiance(rgb);
+}
+
+/// C3LIGHT: what is written, in the frame's own light, comes ever closer to the ceiling from half of it on.
+float3 held(float3 rgb) {
+    float ceiling = asfloat(own_words.x);
+    float to_frame = exposure[uint2(0, 0)].r / asfloat(title_a[0].y);
+    float light = dot(rgb, LUMA) * to_frame;
+    float knee = 0.5 * ceiling;
+    float part = 1.0;
+    if (ceiling > 0.0 && finite(to_frame) && to_frame > 0.0 && finite(light) && light > knee) {
+        float over = light - knee;
+        part = (knee + over * knee / (over + knee)) / light;
+    }
+    return rgb * part;
+}
+
+/// Ours, or on rough ground the title's where that is asked for: wholly from twice the roughness on. Both under the one ceiling, or a
+/// ground whose roughness changes from pixel to pixel has specks.
+float3 or_the_titles(float3 ours, uint2 p, float shown) {
+    float from = asfloat(own_words.y);
+    float part = from > 0.0 ? smoothstep(from, 2.0 * from, material[p].a) : 0.0;
+    return part > 0.0 ? lerp(held(ours), held(title_sample(p) * shown), part) : held(ours);
+}
+
+static const float STRAY_FLOOR = 0.02;
+
+/// C3LIGHT: what a sample may have at most, as the title's filter bends light (y / (1 + s1 y)), by the 5 by 5 pixels around it: a
+/// multiple of their mean without the brightest. Whole on rough ground and where the normals turn from pixel to pixel.
+float stray_limit(uint lx, uint ly, float r0, int3 n0, float s1, float times) {
+    float top = 1.0 / max(s1, 1e-30);
+    float sum = 0.0;
+    float most = 0.0;
+    float turn = 0.0;
+    float count = 0.0;
+    for (int dy = -2; dy <= 2; ++dy) {
+        for (int dx = -2; dx <= 2; ++dx) {
+            uint at = uint(int(ly) + dy) * 32u + uint(int(lx) + dx);
+            float2 yr = tile_yr[at];
+            if ((dx != 0 || dy != 0) && yr.y >= 0.0 && abs(yr.y - r0) <= 0.3) {
+                float v = yr.x / (1.0 + s1 * yr.x);
+                sum += v;
+                most = max(most, v);
+                turn += 1.0 - float(dot(unpack_n10(tile_n[at]), n0)) / 261121.0;
+                count += 1.0;
+            }
+        }
+    }
+    float asked = max(smoothstep(0.004, 0.012, turn / max(count, 1.0)), smoothstep(0.08, 0.2, r0));
+    float limit = times * max(sum - most, 0.0) / max(count - 1.0, 1.0) + STRAY_FLOOR * top;
+    return count >= 6.0 && s1 > 0.0 ? lerp(top, min(limit, top), asked) : top;
+}
+
 void store_sample(uint2 p, float3 rgb) {
     if (packed_output()) {
         if ((flags & FLAG_PACKED) != 0u) packed_out[p] = pack_title_rgb9e5(rgb);
@@ -540,6 +683,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
         tile_has_traced = 0u;
         if (runs && all(gid.xy == 0u)) {
             add(there ? N_ENERGY : N_ENERGY_STALE, 1u);
+            if (there && (flags & FLAG_LAYER) != 0u) stamp(STAMP_LAYER);
             if (there && !fades) add(N_FADE_NONE, 1u);
             if ((flags & (packed_output() ? FLAG_PACKED : FLAG_PLAIN)) == 0u) add(N_NO_OUTPUT, 1u);
             ledger.Store(SCALE_IN, title_a[0].x);
@@ -552,6 +696,10 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
     }
     GroupMemoryBarrierWithGroupSync();
     if (tile_runs == 0u) return;
+    if ((flags & FLAG_LAYER) != 0u && all(dtid.xy < uint2(width, height))) {
+        uint4 b = uint4(round(saturate(material[dtid.xy]) * 255.0));
+        planes[uint3(dtid.xy, PLANE_LAYER)] = b.x | (b.y << 8u) | (b.z << 16u) | (b.w << 24u);
+    }
 
     int2 dims = int2(width, height);
     int2 base = int2(gid.xy) * 16 - 8;
@@ -605,7 +753,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
                     if (finite(mat.a) && mat.a >= 0.0 && mat.a <= 1.0) {
                         bool own = ox == 0u && oy == 0u;
                         float3 c = own ? own_rgb : samples[uint2(coord)].rgb;
-                        c = finite(c) ? max(c, 0.0) : 0.0;
+                        c = radiance(c);
                         if (own) {
                             InterlockedOr(tile_has_traced, 1u);
                         }
@@ -625,7 +773,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
     bool valid_roughness = tile_yr[(gtid.y + 8u) * 32u + gtid.x + 8u].y >= 0.0;
     if (tile_has_traced == 0u || !valid_params) {
         if (own_inside) {
-            store_sample(dtid.xy, filled ? 0.0 : own_rgb * out_mul);
+            store_sample(dtid.xy, or_the_titles(filled ? 0.0 : own_rgb * out_mul, dtid.xy, shown));
         }
         return;
     }
@@ -652,6 +800,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
         uint h0 = hash_u32(uint(gpos.x) * 1973u ^ uint(gpos.y) * 9277u ^ 17u);
         uint start = h0 % 81u;
         uint stride = 11u + 3u * ((h0 >> 8) & 15u);
+        float reach = reach_of(r0);
 
         for (uint step = 0u; step < 81u && cnt < group_size; ++step) {
             uint k = (start + step * stride) % 81u;
@@ -659,6 +808,8 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
                 continue;
             int dy = int(k / 9u) - 4;
             int dx = int(k % 9u) - 4;
+            if (!within(dx, dy, reach))
+                continue;
             uint nx = uint(int(lx) + dx);
             uint ny = uint(int(ly) + dy);
             float2 yrn = tile_yr[ny * 32u + nx];
@@ -687,7 +838,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
     uint wy = gtid.y + 4u;
     float2 yr0 = tile_yr[ly * 32u + lx];
     if (!valid_roughness) {
-        store_sample(dtid.xy, filled ? 0.0 : own_rgb * out_mul);
+        store_sample(dtid.xy, or_the_titles(filled ? 0.0 : own_rgb * out_mul, dtid.xy, shown));
         return;
     }
 
@@ -696,8 +847,11 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
     int3 n0 = unpack_n10(tile_n[ly * 32u + lx]);
     float sum_w2 = 0.0;
     float cnt_w2 = 0.0;
+    float reach = reach_of(r0);
     for (int dy = -4; dy <= 4; ++dy) {
         for (int dx = -4; dx <= 4; ++dx) {
+            if (!within(dx, dy, reach))
+                continue;
             float w2n = w2_tile[(uint(int(wy) + dy)) * 24u + (uint(int(wx) + dx))];
             if (w2n <= 0.0)
                 continue;
@@ -716,16 +870,36 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
     float w2_0 = w2_tile[wy * 24u + wx];
     float w2_m = cnt_w2 > 0.0 ? (sum_w2 / cnt_w2) : w2_0;
     float weight = (w1_0 / w1_m) * (w2_0 / w2_m);
-    float3 own = finite(own_rgb) ? max(own_rgb, 0.0) : 0.0;
+    float3 own = radiance(own_rgb);
+    // C3LIGHT: a lamp's picture has other bright samples beside it and stays; only one that stands alone is cut.
+    float cut = 1.0;
+    if (spare_too > 0.0) {
+        float v = y0 / (1.0 + s1 * y0);
+        float limit = stray_limit(lx, ly, r0, n0, s1, spare_too);
+        if (v > limit) cut = limit / v;
+    }
     if (all((dtid.xy & 7u) == 0u)) {
+        float weighted = dot(own, LUMA) * weight * in_scale * exp_v * cut;
+        float half_ceiling = 0.5 * asfloat(own_words.x);
+        float left = weighted;
+        if (half_ceiling > 0.0 && weighted > half_ceiling) {
+            float over = weighted - half_ceiling;
+            left = half_ceiling + over * half_ceiling / (over + half_ceiling);
+        }
+        add(L_CUT, uint(cut < 1.0));
+        add(L_HELD, uint(left < weighted));
+        add(L_TITLES, uint(asfloat(own_words.y) > 0.0 && r0 > asfloat(own_words.y)));
+        add(L_ENDLESS, uint(any(endless(own_rgb))));
+        add(L_LEFT, uint(min(left, 1024.0) * LIGHT + 0.5));
         float light = dot(own, LUMA) * in_scale * exp_v;
         add(L_PIXELS, 1u);
         add(L_FADING, uint(shown < 1.0));
+        add(L_ALONE, uint(reach < 1.0));
         add(L_IN, uint(min(light, 1024.0) * LIGHT + 0.5));
         add(L_OUT, uint(min(light * weight, 1024.0) * LIGHT + 0.5));
         add(L_KEPT, uint(min(light * weight * shown, 1024.0) * LIGHT + 0.5));
     }
-    store_sample(dtid.xy, own * weight * out_mul);
+    store_sample(dtid.xy, or_the_titles(own * weight * cut * out_mul, dtid.xy, shown));
 }
 "#;
 
@@ -733,8 +907,48 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
 const LAYER: &str = r#"
 Texture2D<float4> samples : register(t0);
 Texture2D<uint> owners : register(t1);
+Texture2D<float4> exposure : register(t2);
 RWTexture2D<uint> packed_out : register(u0);
 RWTexture2D<float4> plain_out : register(u1);
+
+static const float3 LUMA = float3(0.2125, 0.7154, 0.0721);
+
+// C3LIGHT: a ray of the water's among those within own_words.x pixels, as the title's resolve has it (`441c0b3940ddfa2d`): each by
+// 1 / (1 + k y), y its light and k the frame's exposure times the title's own number, their mean, and that bent back. One bright ray
+// among dark ones stays under 1 / k. (The title draws its nine by lot; here they are the same every frame, and count for less the
+// farther they are: with equal ones a lone ray is a hard square, c3light41.) Only where lights and
+// dark lie side by side, lamps by night, the sun's glints by day: where k y / (1 + k y) spreads by over own_words.y among them, wholly
+// from three times that on. The rest stays as sharp as its ray (c3light42). (By the brightest of them it came and went, c3light43.)
+float3 among(uint2 p, float3 own) {
+    float k = exposure[uint2(0, 0)].r * asfloat(title_b[9].x);
+    float in_scale = asfloat(title_a[0].x);
+    if (!finite(k) || !(k > 0.0) || !finite(in_scale) || !(in_scale > 0.0)) return own;
+    int reach = int(own_words.x);
+    float3 sum = 0.0;
+    float n = 0.0;
+    float from = asfloat(own_words.y);
+    float2 bent = 0.0;
+    for (int y = -reach; y <= reach; ++y) {
+        for (int x = -reach; x <= reach; ++x) {
+            int2 q = int2(p) + int2(x, y);
+            if (any(q < 0) || any(q >= int2(width, height)) || owners[uint2(q)] == 0xffffffffu) continue;
+            float3 c = radiance(samples[uint2(q)].rgb);
+            float near = float((reach + 1 - abs(x)) * (reach + 1 - abs(y)));
+            float light = k * in_scale * dot(c, LUMA);
+            sum += c * near / (1.0 + light);
+            n += near;
+            light /= 1.0 + light;
+            bent += near * float2(light, light * light);
+        }
+    }
+    float3 mean = sum / max(n, 1.0);
+    bent /= max(n, 1.0);
+    float part = smoothstep(from, 3.0 * from, bent.y - bent.x * bent.x);
+    if (part == 0.0) return own;
+    // (Mixed before it is bent back: of a lamp of 400 the last thousandth alone would still flash.)
+    mean = lerp(own / (1.0 + k * in_scale * dot(own, LUMA)), mean, part);
+    return mean / max(1.0 - k * in_scale * dot(mean, LUMA), 1e-5);
+}
 
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
@@ -749,20 +963,191 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (owners[id.xy] == 0xffffffffu) return;
 
     float3 color = samples[id.xy].rgb;
-    if (!all(color > -65000.0 && color < 48.0)) color = 0.0;
+    // C3NIGHT: only what is no number is left out, a channel at a time, as in the title's resolves (`v_med3_f32 x, 0, 65408`).
+    // (Was: a pixel with a channel of 48 or more black, so a lamp in a car's glass was a hole.)
+    if (any(endless(color))) add(L_ENDLESS, 1u);
+    color = radiance(color);
+    if (own_words.x != 0u) {
+        float before = dot(color, LUMA);
+        color = among(id.xy, color);
+        if (all((id.xy & 7u) == 0u)) add(W_HELD, uint(dot(color, LUMA) < 0.99 * before));
+    }
     float scale = asfloat(title_a[0].x) * asfloat(title_a[0].y);
     color *= finite(scale) && scale > 0.0 ? scale : 1.0;
     if (words) {
         if ((flags & FLAG_PACKED) != 0u) packed_out[id.xy] = pack_title_rgb9e5(color);
     } else if ((flags & FLAG_PLAIN) != 0u) {
-        plain_out[id.xy] = float4(max(color, 0.0), 0.0);
+        plain_out[id.xy] = float4(clamp(color, 0.0, 65408.0), 0.0);
     }
+}
+"#;
+
+/// C3LIGHT: the surface each pixel's ray left, where that is not the one the G-buffer names. A wet road's ray leaves the film of water
+/// and a car's the lacquer, smooth both, while the G-buffer has the asphalt and the paint below: Ray Reconstruction was told that a sharp
+/// picture lay on a rough surface. The title draws the layer by lot, a pixel and frame, where a layer covers a surface in part
+/// (`f0c91b4d2578f5bf`: five times the wetness, twice the lacquer, against a dither): there the guide is the mean of both by their
+/// share in the 3 by 3 pixels of one surface, which stands still from frame to frame.
+///
+/// Mode 0: only counted. 1: told. 2: told, and the roughness widened by how far the normals of those pixels spread (Kaplanyan's
+/// filtering: alpha squared and the spread, 0.18 at most). What a layer reflects comes before what the G-buffer's surface does.
+/// (That these guides want the wet film and the lacquer is LMB-Smoove's finding; which layer it is, is the title's own word here.)
+const SURFACE: &str = r#"
+Texture2D<float4> normals_in : register(t0);
+Texture2D<float> depth_in : register(t1);
+RWTexture2D<float4> specular_out : register(u0);
+
+// What two roughnesses (in 8 bits) and two normals (in 24) of one surface differ by at most.
+static const float ROUGH_SAME = 0.03;
+static const float NORMAL_SAME = 0.998;
+
+struct Layer {
+    float3 n;
+    float rough;
+    bool turned;
+    bool other;
+};
+
+bool with_ray(int2 p) {
+    return planes[uint3((flags & FLAG_FULL) != 0u ? uint2(p) : (uint2(p) >> 1u), PLANE_RAYS)] != 0xffffffffu;
+}
+
+// (Without a ray the title bends a strand of hair's normal for its probes: no surface.)
+Layer layer_at(int2 p, float4 base, bool rays) {
+    uint word = planes[uint3(p, PLANE_LAYER)];
+    Layer l;
+    l.n = unpack_normal(word);
+    l.rough = float(word >> 24u) / 255.0;
+    l.turned = dot(l.n, base.xyz) < NORMAL_SAME && rays && with_ray(p);
+    l.other = l.turned || abs(l.rough - base.w) > ROUGH_SAME;
+    return l;
+}
+
+bool surface_there(float4 normal, float z) {
+    float len = dot(normal.xyz, normal.xyz);
+    return finite(len) && len > 0.25 && z > 0.0;
+}
+
+float3 unit(float3 v, float3 otherwise) {
+    float len = length(v);
+    return len > 1e-3 ? v / len : otherwise;
+}
+
+uint pack_surface(float3 n, float rough) {
+    n /= max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+    float fold = saturate(-n.z);
+    float2 e = float2(n.x + (n.x >= 0.0 ? fold : -fold), n.y + (n.y >= 0.0 ? fold : -fold));
+    uint2 at = uint2(clamp(round(e * 2047.5 + 2047.5), 0.0, 4095.0));
+    return at.x | (at.y << 12u) | (uint(saturate(rough) * 255.0 + 0.5) << 24u);
+}
+
+[RootSignature(RS)]
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    uint mode = own_words.x;
+    bool there = fresh(STAMP_LAYER);
+    bool rays = fresh(STAMP_RAYS);
+    if (all(id.xy == 0u)) add(there ? N_SURFACE : N_SURFACE_STALE, 1u);
+    int2 size = int2(width, height);
+    int2 p = int2(id.xy);
+    if (any(p >= size)) return;
+    planes[uint3(id.xy, PLANE_SURFACE)] = 0u;
+    float4 base = normals_in[id.xy];
+    float z = depth_in[id.xy];
+    if (!there || !surface_there(base, z)) return;
+
+    float3 view = -view_ray(id.xy);
+    float tolerance = 0.01 / max(saturate(dot(base.xyz, view)), 0.1);
+    Layer own = layer_at(p, base, rays);
+    float3 mean = 0.0;
+    float3 layer_n = 0.0;
+    float layer_rough = 0.0;
+    float alike = 0.0;
+    float others = 0.0;
+    [unroll]
+    for (int dy = -1; dy <= 1; ++dy) {
+        [unroll]
+        for (int dx = -1; dx <= 1; ++dx) {
+            int2 q = p + int2(dx, dy);
+            if (all(q >= 0) && all(q < size)) {
+                float4 b = normals_in[uint2(q)];
+                float zq = depth_in[uint2(q)];
+                if (surface_there(b, zq) && abs(zq - z) <= tolerance * max(zq, z)
+                        && abs(b.w - base.w) <= 0.1 && dot(b.xyz, base.xyz) >= 0.9) {
+                    Layer l = layer_at(q, b, rays);
+                    alike += 1.0;
+                    mean += l.other ? l.n : b.xyz;
+                    if (l.other) {
+                        others += 1.0;
+                        layer_n += l.n;
+                        layer_rough += l.rough;
+                    }
+                }
+            }
+        }
+    }
+    alike = max(alike, 1.0);
+    float share = others / alike;
+    float3 n = base.xyz;
+    float rough = base.w;
+    if (own.other && others == alike) {
+        n = own.n;
+        rough = own.rough;
+    } else if (others > 0.0) {
+        n = unit(lerp(base.xyz, unit(layer_n, base.xyz), share), base.xyz);
+        rough = lerp(base.w, layer_rough / others, share);
+    }
+    bool wider = false;
+    if (mode == 2u) {
+        float3 m = mean / alike;
+        float spread = min(saturate(1.0 - dot(m, m)), 0.18);
+        float alpha = rough * rough;
+        float broad = saturate(sqrt(sqrt(alpha * alpha + spread)));
+        wider = broad > rough + 0.02;
+        rough = max(rough, broad);
+    }
+
+    if (all((id.xy & 7u) == 0u) && rays && with_ray(p)) {
+        float left = mode == 0u ? base.w : rough;
+        add(S_PIXELS, 1u);
+        add(S_OTHER, uint(own.other));
+        add(S_SMOOTHER, uint(own.rough < base.w - ROUGH_SAME));
+        add(S_ROUGHER, uint(own.rough > base.w + ROUGH_SAME));
+        add(S_TURNED, uint(own.turned));
+        add(S_MIXED, uint(others > 0.0 && others < alike));
+        add(S_WIDER, uint(wider));
+        add(S_GAP, uint(abs(own.rough - base.w) * 255.0 + 0.5));
+        add(S_LEFT, uint(abs(own.rough - left) * 255.0 + 0.5));
+    }
+    if (mode == 0u || (others == 0.0 && !wider)) return;
+    // (A smoother layer lies over the material: its own part, and through it the material's. Lacquer has 0.04, water half of that.)
+    if (others > 0.0 && layer_rough < base.w * others) {
+        float3 over = env_brdf(0.04, rough * rough, dot(n, view)) * share;
+        float4 below = specular_out[id.xy];
+        specular_out[id.xy] = float4(over + (1.0 - over) * below.rgb, below.a);
+    }
+    planes[uint3(id.xy, PLANE_SURFACE)] = pack_surface(n, rough);
+}
+"#;
+
+/// The normals and roughnesses [`SURFACE`] found, over the G-buffer's. (Apart from it: that one reads those around a pixel.)
+const SURFACE_GUIDE: &str = r#"
+RWTexture2D<float4> normals_out : register(u0);
+
+[RootSignature(RS)]
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= uint2(width, height))) return;
+    uint word = planes[uint3(id.xy, PLANE_SURFACE)];
+    if (word != 0u) normals_out[id.xy] = float4(unpack_normal(word), float(word >> 24u) / 255.0);
 }
 "#;
 
 /// The opaque rays' distances as a guide: a pixel's own ray, or that of the nearest pixel of its
 /// surface (at the edge of what the title's fade leaves without rays). Nothing (0) where the trace
 /// taken is not this evaluation's: another frame's, camera's or jitter's.
+///
+/// C3LIGHT: where `crate::rrraw` `hits_near` asks for it the distance gets short from a roughness of 0.3 on and is nothing from 0.5 on:
+/// what such a surface shows moves with it and not with the thing one ray in a wide cone met (Beer's, by LMB-Smoove).
 const DISTANCE: &str = r#"
 Texture2D<float4> normals_in : register(t0);
 Texture2D<float> depth_in : register(t1);
@@ -972,12 +1357,22 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 id : SV_D
             }
         }
     }
+    if (own_words.x != 0u && hit_distance > 0.0) {
+        float away = smoothstep(0.3, 0.5, rough);
+        if (away > 0.0) hit_distance = max(min(hit_distance, 1000.0) * (1.0 - away) * (1.0 - away), 0.01);
+        if (all((id.xy & 7u) == 0u)) add(H_NEAR, uint(away > 0.0));
+    }
     hit_out[id.xy] = hit_distance;
 }
 "#;
 
 /// Where water stands before the scene the guides describe it: its normal and roughness, how much
 /// it reflects, and how far its rays went.
+///
+/// C3LIGHT: all water, as the title's ray program takes it (`049459e0c78e0d50`: wherever the water has a depth; the six bits of its
+/// roughness may be 0, the smoothest). Taken over as it was, this left out what has none: of a sea that filled 57 % of the picture 20 %
+/// were told of (c3light13, c3light15), another part from picture to picture, and for the rest Ray Reconstruction had the ground's
+/// rough material and no distance for a mirror's picture.
 const WATER_GUIDE: &str = r#"
 Texture2D<float> depth_in : register(t0);
 RWTexture2D<float4> specular_out : register(u0);
@@ -985,7 +1380,7 @@ RWTexture2D<float4> normals_out : register(u1);
 RWTexture2D<float> hit_out : register(u2);
 
 bool water_surface(uint water) {
-    return (water & 0xffffffu) != 0u && ((water >> 24u) & 63u) != 0u;
+    return (water & 0xffffffu) != 0u && (own_words.x != 0u || ((water >> 24u) & 63u) != 0u);
 }
 
 bool water_ray(uint ray) {
@@ -1005,7 +1400,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (!there || any(id.xy >= size)) return;
     uint water = planes[uint3(id.xy, PLANE_WATER)];
     float water_depth = asfloat(planes[uint3(id.xy, PLANE_WATER_DEPTH)]);
-    if (!water_surface(water) || !(water_depth > 0.0) || water_depth < depth_in[id.xy] * 0.999) return;
+    bool looked_at = all((id.xy & 7u) == 0u);
+    if ((water & 0xffffffu) == 0u || !(water_depth > 0.0) || water_depth < depth_in[id.xy] * 0.999) return;
+    if (looked_at) {
+        add(W_THERE, 1u);
+        add(W_SMOOTH, uint(((water >> 24u) & 63u) == 0u));
+    }
+    if (!water_surface(water)) return;
 
     float3 n = unpack_normal(water);
     float bias = asfloat(ledger.Load(WATER_BIAS));
@@ -1040,6 +1441,10 @@ void main(uint3 id : SV_DispatchThreadID) {
                 }
             }
         }
+    }
+    if (looked_at) {
+        add(W_TOLD, 1u);
+        add(W_FAR, uint(distance != 0.0));
     }
     specular_out[id.xy] = float4(env_brdf(0.02, roughness * roughness, ndotv), 1.0);
     normals_out[id.xy] = float4(n, roughness);
@@ -1144,8 +1549,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             n[0]++;
             if (water) {
                 uint w = planes[uint3(p, PLANE_WATER)];
-                bool is = (w & 0xffffffu) != 0u && ((w >> 24u) & 63u) != 0u
-                    && asfloat(planes[uint3(p, PLANE_WATER_DEPTH)]) > 0.0;
+                bool is = (w & 0xffffffu) != 0u && asfloat(planes[uint3(p, PLANE_WATER_DEPTH)]) > 0.0;
                 n[8] += uint(is);
             }
             if (glass) {

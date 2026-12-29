@@ -1,4 +1,4 @@
-# Primary_GatherVBuffer_WithFar without ray tracing (CGBJ C3NORT, icmarch.hlsli, icact.hlsli;
+# Primary_GatherVBuffer_WithFar without ray tracing (C3NORT, icmarch.hlsli, icact.hlsli;
 # docs/topics/ray-tracing-off.md "Primary rays from the cascades"): the sun's cascade atlas,
 # CS_ShadowRenderTiledCascades' table 0 +0x360 (user-data dword 4); its constants come through u252 0xc00 (that
 # program's file in this set copies them).

@@ -44,6 +44,60 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
     0x8100_0481, // +0x88 s_add_i32 s0, 1, s4 (src_pops_exiting_wave_id for the 1)
 ];
 &[
+    // C3LIGHT: CS_Visibility (369cbe906ea72764, the particle emitters' counts), bounds from LMB-Smoove 1.0.0
+    // (GPL-3.0-or-later). Its loops take their ends from constants: the emitters in groups of 64 (s94, from s37) and,
+    // inside, the views (s36, counted up until equal). With other data in the constants' place they run millions of
+    // rounds in one thread group, and Windows resets the card.
+    // - Groups of emitters: at most 64. The program itself holds no more than 4,096 emitters: it packs an emitter's
+    //   number into the 12 bits above its 20 bits of particles (v_lshlrev_b32 v14, 20, v7 at 0x39c).
+    // - Views: at most 32, the bits of the emitter's mask of views (s_and_b32 s4, s87, 31 at 0x1a8).
+    // The words stand in the place of s_waitcnt and s_nop, which a translation does not need.
+    Code {
+        len: 1792,
+        fnv: 0xab7f_5616_e2ee_8cca,
+        from: 0x98,
+        to: 0xa4,
+        every_host: true,
+        words: &[
+            0x8102_BF25, // 98 s_add_i32 s2, s37, 63 (the title's, from 0x9c)
+            0x905E_8602, // 9c s_lshr_b32 s94, s2, 6 (the title's, from 0xa0)
+            0x83DE_C05E, // a0 s_min_u32 s94, s94, 64
+        ],
+    },
+    Code {
+        len: 1792,
+        fnv: 0xab7f_5616_e2ee_8cca,
+        from: 0x114,
+        to: 0x118,
+        every_host: true,
+        words: &[0x83A4_A024], // s_min_u32 s36, s36, 32
+    },
+    // Its three reads of an emitter's living particles (the typed view s[32:35]): the collision programs take off the
+    // particles they kill, and a count below 0 is, unsigned, 2^26 thread groups in the next frame's dispatch. Below 0 is 0.
+    Code {
+        len: 1792,
+        fnv: 0xab7f_5616_e2ee_8cca,
+        from: 0x3a0,
+        to: 0x3a4,
+        every_host: true,
+        words: &[0x2406_0680], // v_max_i32 v3, 0, v3
+    },
+    Code {
+        len: 1792,
+        fnv: 0xab7f_5616_e2ee_8cca,
+        from: 0x418,
+        to: 0x41c,
+        every_host: true,
+        words: &[0x241A_1A80], // v_max_i32 v13, 0, v13
+    },
+    Code {
+        len: 1792,
+        fnv: 0xab7f_5616_e2ee_8cca,
+        from: 0x55c,
+        to: 0x560,
+        every_host: true,
+        words: &[0x2408_0880], // v_max_i32 v4, 0, v4
+    },
     // CS_DefragHeap_ComputeRelocations: thread groups of 128, two console waves, LDS.
     //
     // What the program does, between its `s_barrier`s (LDS offsets in bytes):

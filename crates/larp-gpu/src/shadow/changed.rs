@@ -1,4 +1,4 @@
-//! CGBJ C3BV: only what changed of a buffer object goes up at its unlock
+//! C3BV: only what changed of a buffer object goes up at its unlock
 //! (cut `diff`, `crate::sixty::CUT_DIFF`). After bandaid's
 //! `LARP_BUFOBJ_DIFF` and `LARP_BUFOBJ_DIFF_WATCH` (github.com/dasidk/bandaid,
 //! `crates/larp-gpu/src/shadow.rs` and `watch.rs`, GPL-3.0-or-later).

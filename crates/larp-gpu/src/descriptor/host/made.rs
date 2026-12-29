@@ -1,7 +1,7 @@
-// CGBJ C3DROPIT. SPDX-License-Identifier: GPL-3.0-or-later
+// C3DROPIT. SPDX-License-Identifier: GPL-3.0-or-later
 //! The record each slot of a host heap was last made from, and the lock a
 //! making of the slot holds (cut `locks`, `crate::sixty::CUT_LOCKS`;
-//! docs/topics/dropit-ports.md "Lookups without a shared lock (locks)").
+//! docs/topics/dropit-ports.md "What is in" (`locks`)).
 //! After DropItLikeItsHot's `descriptor/host/stripes.rs`
 //! (`LARP_DESCRIPTOR_STRIPES`): adapted from Darner 710852a, based on
 //! ReVIctory 74ff043.

@@ -1,0 +1,38 @@
+# The Z-ROX trainer's settings as larp links them into the title (Addons/zrox/src/lib.rs). The trainer
+# reads the title's keyboard table, which gets no key while larp's settings menu has the input, so a
+# trainer key on a key of ours or larp's would open that instead (a modifier does not help: our bindings
+# take a key whatever Shift does). Taken: F10, F1 and F6 (larp's settings menu), F3 (its performance
+# panel), F7 (its frame capture, diagnostics builds). larp-hle's tests check every key here against
+# crates/larp-controls/bindings/default.txt and larp's keys.
+# A zrox.toml next to the game's executable overrides any of them; Addons/zrox/game/mods/trainer/zrox.toml
+# shows every setting.
+
+[zrox]
+log_file = true
+# How long an action may wait for a model to stream in.
+model_wait_ms = 5000
+
+[keys]
+# The trainer menu (the Xbox button and RB + D-pad left open and close it too).
+menu = "F4"
+# The user's choice (2026-12-06): the trainer's hotkeys are off by default. Each is set, with a
+# warning when its key is taken, in the mod menu's own Settings > Key bindings (Z-ROX's page; it
+# keeps them in the player's store). Not in the F10 menu. Its clash list knows the PC game's keys
+# and our own bindings' (shared page version 6); F10 > Controls shows and moves those.
+spawn_vehicle = "none"
+give_weapons = "none"
+clear_wanted = "none"
+never_wanted = "none"
+invincible = "none"
+spawn_companion = "none"
+spawn_prop = "none"
+inspect = "none"
+look = "none"
+free_camera = "none"
+swap_character = "none"
+teleport_waypoint = "none"
+# The free camera's own steps (Numpad 1-9, + and -) act only while it is out, and stay: while it
+# flies, T F G H move it, I J K L look, PageUp and PageDown raise and lower it, Shift is faster.
+
+[mod]
+ammo = 250

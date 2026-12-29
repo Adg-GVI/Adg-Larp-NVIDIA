@@ -90,10 +90,10 @@ an even beat (cut `pace`, on by default; "Translation off the title's threads", 
   larp moves only items that wait on nothing (cut `order`, dropit-ports.md); it shortens its time in items.
 - **The cuts** (`LARP_SIXTY_CUTS`, words joined by `+`, `none` for none; one state a bench pass
   with `Run-Bench -Passes N -Cuts <s>,...`, read with `runlog.py sixty-passes <tag>`; default `marks+feed+jobs+
-  runs+long+pace+picture` and the ports of [dropit-ports.md](dropit-ports.md) "What is in"): `marks` a draw's DRED marker only when the program changes (risk: a
+  runs+pace+picture` and the ports of [dropit-ports.md](dropit-ports.md) "What is in"): `marks` a draw's DRED marker only when the program changes (risk: a
   DRED report drops repeats); `feed` the fed heap's announcement copies after its lock, the send
   waits for reserved copies (`Pending`); `jobs` (below); `runs` the copy queue's runs by a sort
-  (C3RUNS: submit -3.7 ms, frame unchanged); `defer` (next section, off); `long`, `pace` and `picture` (next section, on).
+  (C3RUNS: submit -3.7 ms, frame unchanged); `defer` and `long` (next section, off); `pace` and `picture` (next section, on).
 - **The heap pass** (`State::heap_buffers`): once a frame, at the first bind of a program that
   picks buffers by index, inside item 65 (`title@0x141353d40/0/65`): looks at the named slots (not
   the persistent tables': card-memory.md; `mirror`, `find`, kept in `Picks`), then asks the list to
@@ -150,7 +150,7 @@ an even beat (cut `pace`, on by default; "Translation off the title's threads", 
   passes each): frames over 100 ms 10 against 11, avg -0.75 ms inside the noise (-7.4..+1.5).
   With `defer` on, use `close`. On this 8-core PC the processor is full: moving all the work
   between threads gains little.
-- **Only the long items** (cut `long`, C3LONG, `sixty::rec_item`; **on by default with `pace`**):
+- **Only the long items** (cut `long`, C3LONG, `sixty::rec_item`; **off since C3CPU**: the jobs set the frame now, [core3-cpu.md](core3-cpu.md)):
   an item (of ~60 a frame) that ran 8 ms+ marks its key (`title@<fn>/<int>/<slot>`, 8 slots, the
   oldest replaced); while marked (16,384 items, ~270 frames, renewed by runs of 4 ms+) its list
   calls are queued (`defer::on`), every other item's run at once. The item's detour (`apps/larp`
@@ -225,12 +225,12 @@ Submit: 8 `ExecuteCommandLists` a frame, 2.5 ms each.
 | job workers (15) | the title's jobs; between jobs `WaitForSingleObject` on events and `SetEvent` (passed to Windows) | samples 118 in `NtWaitForSingleObject`, 7.4 `NtWaitForAlertByThreadId`, 2.1 `NtSetEvent`; kernel 17.9 | the wake and park are the title's design; larp's audio in them (`dsp::conv::Convolver::process` 2.2-2.9, opus 3-4) can take a faster transform; fewer workers only with the title's thread config (not analysed) |
 | D3D12 background (8) | NVIDIA's compiler | 50-146 | turning the runtime's background work off gained nothing (history); what it compiles in the world is not known |
 
-- **Call timers** (`apitime.rs`, with `LARP_SIXTY`): every `extern "system" fn` larp gives the title
+- **Call timers** (`apitime.rs`, with `LARP_SIXTY`; `LARP_APITIME=0` leaves them out): every `extern "system" fn` larp gives the title
   opens `api!("<file>::<fn>")`, summed by name and thread role every line (`apitime: role=...
   name:ms/n/avg us/most ms`; `check=` is the names' sum); a call inside another counts once; the
   defer companions' calls count by their closure's name (`q:`). `Work\tmp\api_agg.py <tag> <from
   s> <to s>` sums them. With the Tracy build each call is a fine zone too (`LARP_TRACY_FINE=1`).
-- **Tracy** (tools 0.14.1 in `E:\CGBJ-deps\tracy-0.14.1`; `Run-Bench -Flavor tracy -Tracy
+- **Tracy** (tools 0.14.1 in `<deps>\tracy-0.14.1`; `Run-Bench -Flavor tracy -Tracy
   route:20`): c3map1's capture held about 2 frames (the fine zones slow the client) and the
   window showed white the whole run while the in-host picture meters read normal (white 0 %,
   luma p50 122, detail 42); its front end took 90 s longer (the driver's cache cold for the new
@@ -292,8 +292,8 @@ Settled (history): 8 recording threads on the bench (c3bench4); the D3D12 backgr
 
 ## How to run the measurement
 
-The bench (`probes\Run-Bench.ps1 -Core 3`) with a build of this line
-(`E:\CGBJ\Work\target-c3sixty`, or merged) and `LARP_SIXTY=2` (round 3: no `LARP_SIXTY_BG`, c3bench4 settled it);
+The bench (`probes\Run-Bench.ps1`) with a build of this line
+(`Work\target-c3sixty`, or merged) and `LARP_SIXTY=2` (round 3: no `LARP_SIXTY_BG`, c3bench4 settled it);
 the cuts are on by default (rounds 6, 11); to compare, `-Passes 4 -Cuts none,marks+feed,marks+feed,none`
 (not `turns`, which falls on different spots). Read with `runlog.py sixty <tag> --exe <larp.exe>` (every check `ok`;
 the `rec_*_by` keys) and `runlog.py sixty-passes <tag>` (a cut counts when its per-segment `avg`

@@ -1,4 +1,4 @@
-//! CGBJ C3LMB: what the longest frames have that the others have not
+//! C3LMB: what the longest frames have that the others have not
 //! (`LARP_SIXTY` 1 or 2; `LARP_SIXTY_TAIL=0` without it). The sixty line has
 //! medians and sums over five seconds; a frame of 75 ms among frames of 38
 //! is a hundredth of them and does not show.

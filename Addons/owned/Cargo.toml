@@ -1,0 +1,20 @@
+[package]
+name = "larp-owned"
+description = "What the player owns on their console account: the Ultimate Edition, the pre-order pack, GTA+."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+larp-addon.workspace = true
+larp-hle.workspace = true
+larp-loader.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+larp-testkit.workspace = true
+
+[lints]
+workspace = true

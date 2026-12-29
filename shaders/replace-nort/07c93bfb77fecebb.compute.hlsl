@@ -1,4 +1,4 @@
-// 07c93bfb77fecebb, compute: CS_TraceShadowRays_Full, without ray tracing (CGBJ C3NORT, lightshadows family).
+// 07c93bfb77fecebb, compute: CS_TraceShadowRays_Full, without ray tracing (C3NORT, lightshadows family).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/07c93bfb77fecebb.compute.hlsl with its
 // 2 walks of the light's ray-tracing structure (shadow_rays_trace, structure view t248 and the light's own
@@ -52,7 +52,7 @@
 // Departures from the console code: the include's (the t range, the stop counting candidates where the
 // walk counts the wave's passes) and a heap slot past
 // the title's area, which is not traced.
-// CGBJ C3LAMP: the atlas's byte is written and read through lamp_atlas.hlsli (the visibility above, the history below and
+// C3LAMP: the atlas's byte is written and read through lamp_atlas.hlsli (the visibility above, the history below and
 // inverted), as every program of the path does; docs/topics/lamp-shadows.md "The atlas's byte".
 static uint _15973;
 
@@ -74,7 +74,7 @@ struct SPIRV_Cross_Input
 
 groupshared uint _79[1155];
 
-// CGBJ C3NORT: the march in place of the walks (lightshadows.hlsli); the first set's helpers and types.
+// C3NORT: the march in place of the walks (lightshadows.hlsli); the first set's helpers and types.
 #define NORT_SHADOW_RAYS
 #define NORT_LIGHT_COUNTS_AT 0x1140u // the five files' one block (their .inputs; lamps72)
 #include "../replace/lamp_atlas.hlsli"

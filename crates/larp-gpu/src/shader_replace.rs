@@ -39,7 +39,7 @@
 //! interface is made from the console's layout and that file
 //! ([`without_translation`]).
 //!
-//! CGBJ C3NORT: `<hash>.<stage>.inputs` beside a container gives the replacement views that
+//! C3NORT: `<hash>.<stage>.inputs` beside a container gives the replacement views that
 //! another program of the frame bound ([`Input`], `docs/topics/ray-tracing-off.md` "Inputs from
 //! other programs"): `t<SLOT_INPUTS + k> space1`, each a one-view table the layer makes at the
 //! replacement's dispatch from what the source program's table held at its last dispatch.
@@ -48,7 +48,7 @@
 //! with the self-checks its `check` lines state. A line `openings` gives it the openings of the
 //! title's rooms to the outside at `t<SLOT_OPENINGS> space1` (`crate::openings`).
 //!
-//! CGBJ C3NORT fx78: the fixes' switch (`shaders/replace-nort/README.md` "The fixes' switch"): one word,
+//! C3NORT fx78: the fixes' switch (`shaders/replace-nort/README.md` "The fixes' switch"): one word,
 //! `LARP_NORT_FLAGS` ([`FlagsMode`]), written into the counters' buffer at [`NORT_FLAGS_AT`] behind a
 //! submission when it changes ([`counts_copy`]), read there by every counting replacement through
 //! `flags.hlsli`'s `nort_flag(bit)`.
@@ -161,53 +161,53 @@ struct File {
     heap: bool,
     /// Its `.interface` file, for a program that does not translate.
     interface: Option<Interface>,
-    /// CGBJ C3NORT: a file of the set without ray tracing ([`NORT`]).
+    /// C3NORT: a file of the set without ray tracing ([`NORT`]).
     nort: bool,
-    /// CGBJ C3NORT: the views of other programs its `.inputs` file declares (none without one).
+    /// C3NORT: the views of other programs its `.inputs` file declares (none without one).
     inputs: Vec<Input>,
-    /// CGBJ C3NORT: the counters its `.inputs` file declares (none without a `counts` line).
+    /// C3NORT: the counters its `.inputs` file declares (none without a `counts` line).
     counts: Option<Counts>,
-    /// CGBJ C3NORT: its `.inputs` file has the line `views as the translation`
+    /// C3NORT: its `.inputs` file has the line `views as the translation`
     /// ([`Declared::as_translation`]).
     as_translation: bool,
-    /// CGBJ C3NORT: its `.inputs` file has the line `openings` ([`SLOT_OPENINGS`]).
+    /// C3NORT: its `.inputs` file has the line `openings` ([`SLOT_OPENINGS`]).
     openings: bool,
 }
 
-/// CGBJ C3NORT: the bytes of the replacements' counters' buffer (`u<SLOT_RT_COUNTS> space1`), and
+/// C3NORT: the bytes of the replacements' counters' buffer (`u<SLOT_RT_COUNTS> space1`), and
 /// the most sums one `counts` line names. 4 KB and, from 0x1000, 384 bytes more (phone63: the 4 KB were
 /// full; 34992f2b65a789a5's sums at 0x1000, phone65: 6a62009bc6a4146e's at 0x1040), shadow70: the distant
 /// sun-shadow files' at 0x1080..0x1140 (siblings75: the title's tile lists at 0x1100), lamps72: the lamps' at 0x1140.
 pub const COUNTS_BYTES: u32 = 0x1180;
-/// CGBJ C3NORT: the counters' buffer on the card: what is copied back ([`COUNTS_BYTES`]) and the
+/// C3NORT: the counters' buffer on the card: what is copied back ([`COUNTS_BYTES`]) and the
 /// rooms' cells' head and cells behind it (roomcells.hlsli `RC_HEAD_AT`, `RC_AT`, `RC_CELLS`, `RC_BYTES`),
 /// then the day rays' kept light by opening place and way out (`RC_DAY_AT`, 32 places of `RC_DAY_BINS`
 /// of `RC_DAY_BYTES`, ghost59), which are not; then the fixes' switch ([`NORT_FLAGS_AT`], 16 bytes); then the
 /// irradiance cache's room rays per entry ([`IC_ROOM_AT`]); then the primary probes' rooms per entry ([`PRIMARY_ROOM_AT`]);
 /// then what was seen standing in the rooms' openings ([`LOOK_AT`]).
 pub(crate) const STATE_BYTES: u32 = LOOK_AT + LOOK_BYTES;
-/// CGBJ C3NORT, switch bit 9 `roomb58e` (`shaders/replace-nort/icroom.hlsli` `ICR_AT`; `docs/topics/ray-tracing-off.md`
+/// C3NORT, switch bit 9 `roomb58e` (`shaders/replace-nort/icroom.hlsli` `ICR_AT`; `docs/topics/ray-tracing-off.md`
 /// "The irradiance cache's rooms"): per irradiance-cache entry (32768, the title's count buffers' words) a half word,
 /// the entry's rays b58eb3ca6ee46427 found meeting the camera's room since efc24eb5fd16cf7a last took them.
 pub(crate) const IC_ROOM_AT: u32 = NORT_FLAGS_AT + 16;
 const IC_ROOM_BYTES: u32 = 32768 * 2;
-/// CGBJ C3NORT r85, switch bit 13 `roomprimary` (`shaders/replace-nort/iproom.hlsli` `IPR_AT`; `docs/topics/ray-tracing-off.md`
+/// C3NORT r85, switch bit 13 `roomprimary` (`shaders/replace-nort/iproom.hlsli` `IPR_AT`; `docs/topics/ray-tracing-off.md`
 /// "The primary probes' rooms"): per primary probe entry (131072, the 17 bits of the virtual table's entry index) a half
 /// word, 0x8000 | the region 3592426e3e9142d8 found for the probe, which fb351395fc26d2d8 takes and empties.
 pub(crate) const PRIMARY_ROOM_AT: u32 = IC_ROOM_AT + IC_ROOM_BYTES;
 const PRIMARY_ROOM_BYTES: u32 = 131072 * 2;
-/// CGBJ C3NORT r97, switch bit 5 `doorsees06bb` (`shaders/replace-nort/openings.hlsli` `NORT_LOOK_AT`, `NORT_LOOK_BYTES`;
+/// C3NORT r97, switch bit 5 `doorsees06bb` (`shaders/replace-nort/openings.hlsli` `NORT_LOOK_AT`, `NORT_LOOK_BYTES`;
 /// `docs/topics/ray-tracing-off.md` "Indoors"): per opening's place ([`crate::openings::MOST`]) its tag and, in 32 x 4 bins of
 /// it, which were seen and which of them open.
 pub(crate) const LOOK_AT: u32 = PRIMARY_ROOM_AT + PRIMARY_ROOM_BYTES;
 const LOOK_BYTES: u32 = crate::openings::MOST as u32 * 48;
-/// CGBJ C3NORT fx78 (`shaders/replace-nort/README.md` "The fixes' switch"): the byte of the counters' buffer
+/// C3NORT fx78 (`shaders/replace-nort/README.md` "The fixes' switch"): the byte of the counters' buffer
 /// holding the run's flags word (`LARP_NORT_FLAGS`, [`FlagsMode`]), which every replacement reading
 /// `flags.hlsli`'s `nort_flag` reads there: past the day rays' table (roomcells.hlsli `RC_DAY_AT` and its bytes).
 pub(crate) const NORT_FLAGS_AT: u32 = 0x11c0 + 4096 * 64 + 32 * 16 * 80;
 const COUNTS_MOST: usize = 32;
 
-/// CGBJ C3NORT (`docs/topics/ray-tracing-off.md` "Counters"): what a replacement counts, a line
+/// C3NORT (`docs/topics/ray-tracing-off.md` "Counters"): what a replacement counts, a line
 /// `counts byte <hex> u64 <name>...` of its `.inputs` file: 64-bit sums, one per name, from byte
 /// `byte` of the layer's counters' buffer, which every replacement that counts binds whole at
 /// `u<SLOT_RT_COUNTS> space1` (the shader adds at that byte itself); and lines `check <name> [+
@@ -249,7 +249,7 @@ impl Counts {
 struct Declared {
     inputs: Vec<Input>,
     counts: Option<Counts>,
-    /// CGBJ C3NORT (`docs/topics/ray-tracing-off.md` "The dark shade"): the line `views as the
+    /// C3NORT (`docs/topics/ray-tracing-off.md` "The dark shade"): the line `views as the
     /// translation`. The program is the translation's code (restored, maybe added to): it reads each
     /// table entry as the translation does, a view's slot at the entries the translation names
     /// (`slot_views`), elsewhere either a slot or a buffer's bytes by their place (the top bit, the
@@ -259,37 +259,37 @@ struct Declared {
     /// c3nort8/c3nort9, the restored miss passes and even the translation's own container in the
     /// set, darkened the shade (about 13 % dark against c3nort7's 1-3 % without them).
     as_translation: bool,
-    /// CGBJ C3NORT (`docs/topics/ray-tracing-off.md` "Indoors"): the line `openings`: the program
+    /// C3NORT (`docs/topics/ray-tracing-off.md` "Indoors"): the line `openings`: the program
     /// reads the openings of the title's rooms to the outside at `t<SLOT_OPENINGS> space1`.
     openings: bool,
 }
 
-/// CGBJ C3NORT: the first register of a replacement's inputs (`t240..t243 space1`), and how many
+/// C3NORT: the first register of a replacement's inputs (`t240..t243 space1`), and how many
 /// (`docs/topics/ray-tracing-off.md` "Inputs from other programs"). Below the layer's own
 /// registers (`t248` on) and above every root parameter of the title's.
 pub const SLOT_INPUTS: u8 = 240;
 pub const INPUTS: u8 = 4;
-/// CGBJ C3NORT: three more of them, past the rooms' openings (`t245`..`t247 space1`).
+/// C3NORT: three more of them, past the rooms' openings (`t245`..`t247 space1`).
 const SLOT_INPUTS_MORE: u8 = 245;
 const INPUTS_MORE: u8 = 3;
 
-/// CGBJ C3NORT: whether root SRV `slot` is a replacement's input ([`Input`]).
+/// C3NORT: whether root SRV `slot` is a replacement's input ([`Input`]).
 pub(crate) fn is_input_slot(slot: u8) -> bool {
     (SLOT_INPUTS..SLOT_INPUTS + INPUTS).contains(&slot) || (SLOT_INPUTS_MORE..SLOT_INPUTS_MORE + INPUTS_MORE).contains(&slot)
 }
 
-/// CGBJ C3NORT: the openings of the title's rooms to the outside (`crate::openings`): a raw root SRV
+/// C3NORT: the openings of the title's rooms to the outside (`crate::openings`): a raw root SRV
 /// (`t244 space1`, a root descriptor) of a replacement whose `.inputs` file has the line `openings`.
 pub const SLOT_OPENINGS: u8 = SLOT_INPUTS + INPUTS;
 
-/// CGBJ C3NORT: whether root SRV `slot` is the layer's for a replacement, not a root parameter of
+/// C3NORT: whether root SRV `slot` is the layer's for a replacement, not a root parameter of
 /// the title's: an input or the rooms' openings. (Asked by the diagnostics' dumps of the root's views.)
 #[cfg(any(test, feature = "diagnostics"))]
 pub(crate) fn is_layer_slot(slot: u8) -> bool {
     is_input_slot(slot) || slot == SLOT_OPENINGS
 }
 
-/// CGBJ C3NORT: an input of a replacement (a line of its `.inputs` file,
+/// C3NORT: an input of a replacement (a line of its `.inputs` file,
 /// `t<240+k> from <source hash> <stage> table <n> byte <hex>`): the view at byte `byte` of the
 /// view table whose user-data dword is `n` in program `source`'s translation (the addressing of
 /// `shaders/replace/README.md` "Descriptors", `ud[n] + byte`), as that table held it at the
@@ -320,7 +320,7 @@ pub(crate) struct Input {
 /// The usable files of the folder, or why the folder was not read.
 static FOLDER: OnceLock<Result<HashMap<(String, &'static str), File>, String>> = OnceLock::new();
 
-/// CGBJ C3NORT: **the set without ray tracing** (`shaders/replace-nort`, compiled into
+/// C3NORT: **the set without ray tracing** (`shaders/replace-nort`, compiled into
 /// `target/shader-replace-nort`): replacements of the title's trace programs that trace no rays,
 /// used in place of the folder's own while the setting has ray tracing off (`crate::nort`). Its
 /// folder ([`nort_folder`]) need not exist; read at [`open`] with the folder. A file of it binds no
@@ -328,7 +328,7 @@ static FOLDER: OnceLock<Result<HashMap<(String, &'static str), File>, String>> =
 /// substituted walk's translation declares out of the interface, so its dispatch binds no host
 /// structure and is not dropped for the want of one.
 static NORT: OnceLock<HashMap<(String, &'static str), File>> = OnceLock::new();
-/// CGBJ C3NORT: programs that took a file of the set without ray tracing.
+/// C3NORT: programs that took a file of the set without ray tracing.
 static NORT_REPLACED: AtomicU64 = AtomicU64::new(0);
 
 /// Programs replaced; files refused (when the folder was read, or at a
@@ -363,13 +363,36 @@ struct Interface {
 fn file(hash: &str, stage: &str) -> Option<&'static File> {
     let stage = STAGES.iter().find(|s| s.0 == stage)?.0;
     let key = (hash.to_owned(), stage);
-    // CGBJ C3NORT: the set without ray tracing first while ray tracing is off.
+    // C3NORT: the set without ray tracing first while ray tracing is off.
     if crate::nort::off()
         && let Some(f) = NORT.get().and_then(|n| n.get(&key))
     {
         return Some(f);
     }
+    if hash == STEADY_LIGHT && !steady_light() {
+        return None;
+    }
     files().get(&key)
+}
+
+/// C3PT: the code of a compute program of ours that lies in the set beside those for the title's, by the number its file is
+/// named by, which is no program's of the title's (`crate::pt`).
+pub(crate) fn ours(number: &str) -> Option<&'static [u8]> {
+    file(number, "compute").map(|f| f.bytes.as_slice())
+}
+
+/// C3LIGHT: the title's temporal resolve of the bounced light (`shaders/replace/34fb51b8a0312e82.compute.hlsl`;
+/// `docs/topics/bounced-light.md` "The light's memory").
+const STEADY_LIGHT: &str = "34fb51b8a0312e82";
+
+/// Whether its steadier replacement runs: unless `LARP_GI_STEADY=0`.
+fn steady_light() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = !std::env::var("LARP_GI_STEADY").is_ok_and(|v| matches!(v.trim(), "0" | "off"));
+        tracing::info!("bounced light: {} (LARP_GI_STEADY)", if on { "the longer memory" } else { "the title's own memory" });
+        on
+    })
 }
 
 /// Reads the folder, once. Called at the start of `larp run` and
@@ -381,7 +404,7 @@ pub fn open() -> Result<(), String> {
     Ok(())
 }
 
-/// CGBJ C3NORT: the folder of the set without ray tracing: `LARP_SHADER_REPLACE_NORT` when set,
+/// C3NORT: the folder of the set without ray tracing: `LARP_SHADER_REPLACE_NORT` when set,
 /// else the first of [`nort_places`] that exists; `None` without one.
 fn nort_folder() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("LARP_SHADER_REPLACE_NORT").filter(|d| !d.is_empty()) {
@@ -397,7 +420,7 @@ fn nort_places(exe: &Path) -> Vec<PathBuf> {
     exe.ancestors().skip(1).take(3).map(|d| d.join("shader-replace-nort")).collect()
 }
 
-/// CGBJ C3NORT: the set without ray tracing's usable files (none without its folder); a file
+/// C3NORT: the set without ray tracing's usable files (none without its folder); a file
 /// with structure views is refused.
 fn read_nort() -> HashMap<(String, &'static str), File> {
     let Some(dir) = nort_folder() else {
@@ -464,12 +487,12 @@ fn read_nort() -> HashMap<(String, &'static str), File> {
     files
 }
 
-/// CGBJ C3NORT: programs that took a file of the set without ray tracing, and the files in it.
-/// CGBJ C3NORT: the set's compute programs by number (their hash's 16 hex digits), so a
+/// C3NORT: programs that took a file of the set without ray tracing, and the files in it.
+/// C3NORT: the set's compute programs by number (their hash's 16 hex digits), so a
 /// dispatch asks without allocating.
 static NORT_IDS: OnceLock<std::collections::HashSet<u64>> = OnceLock::new();
 
-/// CGBJ C3NORT: whether the program runs from the set without ray tracing this run (ray tracing
+/// C3NORT: whether the program runs from the set without ray tracing this run (ray tracing
 /// off and a file in the set): its code then walks no structure and reads no title memory by
 /// address, whatever its translation's plan says, so `draw` does not count it as running with its
 /// walks. `stage` as `pipeline::Shader` names it.
@@ -488,7 +511,7 @@ pub(crate) fn without_ray_tracing(hash: &str, stage: &str) -> bool {
     u64::from_str_radix(hash, 16).is_ok_and(|id| ids.contains(&id))
 }
 
-/// CGBJ C3NORT: a program of the set without ray tracing is bound for a dispatch: the first of
+/// C3NORT: a program of the set without ray tracing is bound for a dispatch: the first of
 /// each is said once, so a run names which of the set's programs the title runs
 /// (`docs/topics/ray-tracing-off.md` "What a run must show").
 pub(crate) fn nort_dispatched(hash: &str) {
@@ -504,7 +527,7 @@ pub fn nort_counts() -> (u64, usize) {
     (NORT_REPLACED.load(Relaxed), NORT.get().map_or(0, HashMap::len))
 }
 
-/// CGBJ C3NORT: `host` without the structure views a substituted walk's translation declares
+/// C3NORT: `host` without the structure views a substituted walk's translation declares
 /// ([`with_views`]'s, in place of the walk's): their root SRVs, the user-data dwords naming them,
 /// and the instance arrays, positions' pool and counters beside them.
 fn without_views(host: &mut HostShader) {
@@ -552,7 +575,7 @@ fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {
         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "views"));
     let (interfaces, paths): (Vec<PathBuf>, Vec<PathBuf>) =
         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "interface"));
-    // CGBJ C3NORT: the inputs from other programs.
+    // C3NORT: the inputs from other programs.
     let (input_files, paths): (Vec<PathBuf>, Vec<PathBuf>) =
         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "inputs"));
     for path in paths {
@@ -617,7 +640,7 @@ fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {
             tracing::warn!(file = %path.display(), "shader replacement interface refused: {why}");
         }
     }
-    // CGBJ C3NORT: as a `.views` file: a refused declaration leaves its container unused (it was
+    // C3NORT: as a `.views` file: a refused declaration leaves its container unused (it was
     // written to read those views).
     for path in input_files {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
@@ -649,7 +672,7 @@ fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {
             tracing::warn!(file = %path.display(), "shader replacement inputs refused: {why}; the translation is used");
         }
     }
-    // CGBJ C3NORT: the counters of the set's files share one buffer: a file whose bytes an earlier
+    // C3NORT: the counters of the set's files share one buffer: a file whose bytes an earlier
     // one (by name) takes is refused, and so is one that also binds u252 for its positions' counts
     // (`crate::rt`): its shader would add to one buffer and be bound the other. A block declared alike (its
     // byte and names) by several files is theirs together (lamps72: the five CS_TraceShadowRays files').
@@ -689,7 +712,7 @@ fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {
         usable = files.len(),
         with_structure_views = files.values().filter(|f| !f.views.is_empty()).count(),
         with_interface = files.values().filter(|f| f.interface.is_some()).count(),
-        with_inputs = files.values().filter(|f| !f.inputs.is_empty()).count(), // CGBJ C3NORT
+        with_inputs = files.values().filter(|f| !f.inputs.is_empty()).count(), // C3NORT
         with_counts = files.values().filter(|f| f.counts.is_some()).count(),
         refused,
         "shader replacements: folder read"
@@ -804,7 +827,7 @@ fn read_interface(path: &Path) -> Result<Interface, String> {
     Ok(f)
 }
 
-/// CGBJ C3NORT: what an `.inputs` file declares ([`Input`]): one per line (`#` begins a comment),
+/// C3NORT: what an `.inputs` file declares ([`Input`]): one per line (`#` begins a comment),
 /// `t<240+k> from <16 lower-case hex digits> <vertex|pixel|compute|mesh> table <decimal user-data
 /// dword> byte <hex byte, 0x optional> [texture3d|pair]`; `k` 0 to 3 and 5 to 7, each at most once; the
 /// byte a multiple of 32 (a view descriptor's place); `texture3d` where the replacement declares a
@@ -1075,7 +1098,7 @@ fn declared(host: &HostShader, b: &Binding, register: u32) -> bool {
                 && u8::try_from(register).is_ok_and(is_rtas_slot) == b.structure
                 && !u8::try_from(register).is_ok_and(is_input_slot)
         }
-        // CGBJ C3NORT: a typed SRV binds only at a declared input (a texture view).
+        // C3NORT: a typed SRV binds only at a declared input (a texture view).
         3 => root(&host.root_srvs) && u8::try_from(register).is_ok_and(is_input_slot),
         7 => root(&host.root_uavs),
         1 => b.space == SAMPLER_SPACE && (register as usize) < host.static_samplers.len(),
@@ -1093,7 +1116,7 @@ fn interface(host: &HostShader) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     let (structures, raw): (Vec<u8>, Vec<u8>) = host.root_srvs.iter().partition(|&&s| is_rtas_slot(s));
-    // CGBJ C3NORT: the inputs, said only where there are some.
+    // C3NORT: the inputs, said only where there are some.
     let (inputs, raw): (Vec<u8>, Vec<u8>) = raw.into_iter().partition(|&s| is_input_slot(s));
     let inputs = if inputs.is_empty() { String::new() } else { format!("; inputs t space1 [{}]", slots(&inputs)) };
     format!(
@@ -1108,7 +1131,7 @@ fn interface(host: &HostShader) -> String {
     )
 }
 
-/// CGBJ C3NORT: the declared inputs, for the log: `t<240+k>=<source>.<stage>/table <n>/byte <hex>`.
+/// C3NORT: the declared inputs, for the log: `t<240+k>=<source>.<stage>/table <n>/byte <hex>`.
 fn inputs_text(inputs: &[Input]) -> String {
     if inputs.is_empty() {
         return "none declared".to_owned();
@@ -1123,7 +1146,7 @@ fn inputs_text(inputs: &[Input]) -> String {
         .join(" ")
 }
 
-/// CGBJ C3NORT: `host` with the inputs `inputs` declared: root SRV `t<SLOT_INPUTS + k> space1`
+/// C3NORT: `host` with the inputs `inputs` declared: root SRV `t<SLOT_INPUTS + k> space1`
 /// each, a one-view table (`pipeline::host`).
 fn with_inputs(host: &mut HostShader, inputs: &[Input]) {
     for i in inputs {
@@ -1134,7 +1157,7 @@ fn with_inputs(host: &mut HostShader, inputs: &[Input]) {
     }
 }
 
-/// CGBJ C3NORT: `host` with the counters' buffer declared where `counts` is some: the root UAV
+/// C3NORT: `host` with the counters' buffer declared where `counts` is some: the root UAV
 /// `u<SLOT_RT_COUNTS> space1`, a root descriptor (`pipeline::host`), bound to the layer's buffer
 /// ([`counts_address`]) for a stage whose replacement counts.
 fn with_counts(host: &mut HostShader, counts: Option<&Counts>) {
@@ -1143,7 +1166,7 @@ fn with_counts(host: &mut HostShader, counts: Option<&Counts>) {
     }
 }
 
-/// CGBJ C3NORT: `host` with the rooms' openings declared where `on`: the root SRV
+/// C3NORT: `host` with the rooms' openings declared where `on`: the root SRV
 /// `t<SLOT_OPENINGS> space1`, a root descriptor (`pipeline::host`) of the layer's buffer
 /// (`crate::openings`).
 fn with_openings(host: &mut HostShader, on: bool) {
@@ -1152,7 +1175,7 @@ fn with_openings(host: &mut HostShader, on: bool) {
     }
 }
 
-/// CGBJ C3NORT: the declared counters, for the log.
+/// C3NORT: the declared counters, for the log.
 fn counts_text(counts: Option<&Counts>) -> String {
     let Some(c) = counts else {
         return "none declared".to_owned();
@@ -1252,7 +1275,7 @@ fn with_views(host: &HostShader, views: &[View]) -> Result<HostShader, String> {
 /// declares added to the interface. The file's path when it did.
 pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static Path> {
     let file = file(hash, stage)?;
-    // CGBJ C3NORT: a file of the set without ray tracing binds no structure.
+    // C3NORT: a file of the set without ray tracing binds no structure.
     let mut plain;
     let host_for_views: &HostShader = if file.nort {
         plain = host.clone();
@@ -1261,9 +1284,11 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
     } else {
         host
     };
-    let with = match with_views(host_for_views, &file.views) {
+    let with = match with_views(host_for_views, &file.views)
+        .and_then(|mut with| crate::sunrays::declare(hash, &mut with).map(|()| with))
+    {
         Ok(mut with) => {
-            with_inputs(&mut with, &file.inputs); // CGBJ C3NORT
+            with_inputs(&mut with, &file.inputs); // C3NORT
             with_counts(&mut with, file.counts.as_ref());
             with_openings(&mut with, file.openings);
             with
@@ -1297,7 +1322,7 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
     }
     *host = with;
     host.dxil = file.bytes.clone();
-    // CGBJ C3NORT: a file that reads its views as the translation does keeps the translation's
+    // C3NORT: a file that reads its views as the translation does keeps the translation's
     // slots, bytes by place and twins ([`Declared::as_translation`]).
     if !file.as_translation {
         // The replacement's own code says how it reads its views: no place is
@@ -1339,11 +1364,11 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
         structure_views = %views_text(&file.views),
         heap_structures = file.heap,
         positions = if reads_positions(file) { "read" } else { "not read" },
-        without_ray_tracing = file.nort, // CGBJ C3NORT
-        inputs = %inputs_text(&file.inputs), // CGBJ C3NORT
+        without_ray_tracing = file.nort, // C3NORT
+        inputs = %inputs_text(&file.inputs), // C3NORT
         counts = %counts_text(file.counts.as_ref()),
         openings = file.openings,
-        views = if file.as_translation { "as the translation (its slots, bytes by place, twins)" } else { "every entry a view" }, // CGBJ C3NORT
+        views = if file.as_translation { "as the translation (its slots, bytes by place, twins)" } else { "every entry a view" }, // C3NORT
         interface = %interface(host),
         "shader replaced"
     );
@@ -1411,6 +1436,7 @@ pub fn without_translation(hash: &str, stage: &str, native: &NativeProgram) -> O
         lds_meetings: [0; 2],
         constant_reads: Vec::new(),
         slot_views: Vec::new(),
+        rooted: Vec::new(),
     };
     for p in &native.layout {
         match p.root {
@@ -1486,7 +1512,7 @@ pub fn heap_structures(hash: &str) -> bool {
     HEAP.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|h| h == hash)
 }
 
-// ------------------------------------------------- CGBJ C3NORT: inputs from other programs at run time
+// ------------------------------------------------- C3NORT: inputs from other programs at run time
 // (`docs/topics/ray-tracing-off.md` "Inputs from other programs")
 
 /// Whether the folder was read (not in unit tests).
@@ -1674,7 +1700,7 @@ pub(crate) enum InputGot {
 
 static INPUT_COUNTS: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
 
-/// CGBJ C3NORT round 3 (`docs/topics/ray-tracing-off.md` "Inputs from other programs", the
+/// C3NORT round 3 (`docs/topics/ray-tracing-off.md` "Inputs from other programs", the
 /// switch): `LARP_REPLACE_INPUTS` unset or `1`: on; `0`: off for the whole run;
 /// `alternate:<seconds>`: from the world's first frame (the first with 1000 draws or more since
 /// the frame before, as `probes/runlog.py` finds the world), off in every odd window of that
@@ -1716,13 +1742,13 @@ fn inputs_mode() -> InputsMode {
             InputsMode::On
         });
         if mode != InputsMode::On {
-            tracing::info!(mode = ?mode, "replacement inputs: LARP_REPLACE_INPUTS (CGBJ C3NORT round 3)");
+            tracing::info!(mode = ?mode, "replacement inputs: LARP_REPLACE_INPUTS (C3NORT round 3)");
         }
         mode
     })
 }
 
-/// CGBJ C3NORT (`docs/topics/ray-tracing-off.md` "Inputs from other programs", the switch):
+/// C3NORT (`docs/topics/ray-tracing-off.md` "Inputs from other programs", the switch):
 /// `LARP_REPLACE_INPUTS_ONLY=<hash>[,<hash>...]` from the variable's text (`None`: unset or
 /// empty): the consumers the switch applies to, and the entries that are not 16 hex digits (left
 /// out). Empty entries (a trailing comma) are skipped.
@@ -1760,7 +1786,7 @@ fn inputs_only() -> Option<&'static [u64]> {
                 consumers = %hashes.join(","),
                 mode = ?inputs_mode(),
                 "replacement inputs: LARP_REPLACE_INPUTS_ONLY: the switch applies to these consumers only; every \
-                 other consumer keeps its inputs on all run (CGBJ C3NORT)"
+                 other consumer keeps its inputs on all run (C3NORT)"
             );
         }
         listed
@@ -1778,7 +1804,7 @@ fn inputs_on_under(on: bool, only: Option<&[u64]>, hash: &str) -> bool {
     on || !switched(only, hash)
 }
 
-/// CGBJ C3NORT (`docs/topics/ray-tracing-off.md` "Inputs from other programs", the switch):
+/// C3NORT (`docs/topics/ray-tracing-off.md` "Inputs from other programs", the switch):
 /// `LARP_REPLACE_INPUTS_REGISTERS=<t240..>[,<t...>]` from the variable's text (`None`: unset or
 /// empty): the registers (`k`) the switch applies to, and the entries that name none (left out).
 fn inputs_registers_parse(text: Option<&str>) -> (Option<Vec<u8>>, Vec<String>) {
@@ -1809,7 +1835,7 @@ fn inputs_registers() -> Option<&'static [u8]> {
                     registers = text.as_deref().unwrap_or_default(),
                     mode = ?inputs_mode(),
                     "replacement inputs: LARP_REPLACE_INPUTS_REGISTERS: the switch applies to these registers only; every \
-                     other register keeps its view all run (CGBJ C3NORT)"
+                     other register keeps its view all run (C3NORT)"
                 );
             }
             listed
@@ -1860,7 +1886,7 @@ pub(crate) fn world_since_ms() -> Option<u64> {
 
 /// At the present of `frame`, `drawn` draws run on the host so far (`crate::queue`): finds the
 /// world's first frame, and with `alternate` switches the inputs at each window's start, said
-/// with the frame. CGBJ C3NORT fx78: and the fixes' switch's word (`LARP_NORT_FLAGS=alternate|cycle`,
+/// with the frame. C3NORT fx78: and the fixes' switch's word (`LARP_NORT_FLAGS=alternate|cycle`,
 /// [`flags_presented`]) by its own windows from the same first frame.
 pub(crate) fn frame_presented(frame: u64, drawn: u64) {
     static LAST: AtomicU64 = AtomicU64::new(0);
@@ -1888,7 +1914,7 @@ pub(crate) fn frame_presented(frame: u64, drawn: u64) {
             window,
             parity = if window % 2 == 0 { "even" } else { "odd" },
             every_s = every as f64 / 1000.0,
-            "replacement inputs: switched {} (CGBJ C3NORT round 3, LARP_REPLACE_INPUTS=alternate)",
+            "replacement inputs: switched {} (C3NORT round 3, LARP_REPLACE_INPUTS=alternate)",
             if on { "on" } else { "off" }
         );
     }
@@ -1968,12 +1994,12 @@ pub(crate) fn inputs_line() {
         pair_same = HISTORY[2].load(Relaxed),
         pair_another = HISTORY[3].load(Relaxed),
         window = %window,
-        "replacement inputs since the start (CGBJ C3NORT): replacements' reads of other programs' views, bound (of \
+        "replacement inputs since the start (C3NORT): replacements' reads of other programs' views, bound (of \
          them from an earlier frame's source dispatch, and with no layout stated in the reader's list) and null by why"
     );
 }
 
-// ------------------------------------------------- CGBJ C3NORT fx78: the fixes' switch
+// ------------------------------------------------- C3NORT fx78: the fixes' switch
 // (`shaders/replace-nort/README.md` "The fixes' switch", `shaders/replace-nort/flags.hlsli`)
 
 /// The names of the switch's bits, as `flags.hlsli` lists them. Bit 3 was
@@ -2027,7 +2053,7 @@ pub(crate) const FLAG_NAMES: [&str; 16] = [
 const FLAGS_TAKEN: u32 = 0xffff;
 /// The most masks of `cycle`.
 const FLAGS_CYCLE_MOST: usize = 8;
-/// CGBJ C3NORT r88: the word with `LARP_NORT_FLAGS` unset (or empty): the bits the runs adopted, 0 `room06bb`, 9
+/// C3NORT r88: the word with `LARP_NORT_FLAGS` unset (or empty): the bits the runs adopted, 0 `room06bb`, 9
 /// `roomb58e`, 11 `nodayb48d`, 13 `roomprimary` and 14 `closedprimary` (docs/topics/ray-tracing-off.md "The fixes'
 /// switch": c3nort86room, c3nort87walk/88walk, c3nort88room); r95: and 3 `skyshare06bb` (c3nortroom91); r98: and 5, 7, 8 and 15
 /// (c3nortnight96, r97d, r97n, 98walkc, 98walke). `LARP_NORT_FLAGS=0x0` gives the old path, every fix off.
@@ -2129,22 +2155,22 @@ pub(crate) fn flags_mode() -> FlagsMode {
                 FLAGS_NOW.store(mask, Relaxed);
                 if unset {
                     tracing::info!(
-                        "nort flags: {mask:#x} (default, all run: LARP_NORT_FLAGS unset; 0x0 is the old path) [{}] (CGBJ C3NORT r88)",
+                        "nort flags: {mask:#x} (default, all run: LARP_NORT_FLAGS unset; 0x0 is the old path) [{}] (C3NORT r88)",
                         flags_names(mask)
                     );
                 } else {
-                    tracing::info!("nort flags: {mask:#x} (fixed, all run) [{}] (CGBJ C3NORT fx78, LARP_NORT_FLAGS)", flags_names(mask));
+                    tracing::info!("nort flags: {mask:#x} (fixed, all run) [{}] (C3NORT fx78, LARP_NORT_FLAGS)", flags_names(mask));
                 }
             }
             FlagsMode::Alternate(every, mask) => tracing::info!(
                 "nort flags: 0x0 (before the world) [none]; then {mask:#x} [{}] in the odd windows of {} s from the \
-                 world's first frame, 0x0 in the even ones (CGBJ C3NORT fx78, LARP_NORT_FLAGS=alternate)",
+                 world's first frame, 0x0 in the even ones (C3NORT fx78, LARP_NORT_FLAGS=alternate)",
                 flags_names(mask),
                 every as f64 / 1000.0
             ),
             FlagsMode::Cycle(every, masks, n) => tracing::info!(
                 "nort flags: 0x0 (before the world) [none]; then window k of {} s from the world's first frame takes \
-                 mask k mod {n} of {} (CGBJ C3NORT fx78, LARP_NORT_FLAGS=cycle)",
+                 mask k mod {n} of {} (C3NORT fx78, LARP_NORT_FLAGS=cycle)",
                 every as f64 / 1000.0,
                 masks[..n].iter().map(|&m| format!("{m:#x} [{}]", flags_names(m))).collect::<Vec<_>>().join(", ")
             ),
@@ -2218,7 +2244,7 @@ fn flags_presented(frame: u64, since: Option<u64>) {
             frame,
             every_s,
             "nort flags: {mask:#x} (window {window}) [{}]; was {before:#x}; the card held {} at the newest copy back; \
-             written {} times so far (CGBJ C3NORT fx78, {})",
+             written {} times so far (C3NORT fx78, {})",
             flags_names(mask),
             flags_card_text(),
             FLAGS_WRITES.load(Relaxed),
@@ -2227,7 +2253,7 @@ fn flags_presented(frame: u64, since: Option<u64>) {
     }
 }
 
-// ------------------------------------------------- CGBJ C3NORT: replacements' counters at run time
+// ------------------------------------------------- C3NORT: replacements' counters at run time
 // (`docs/topics/ray-tracing-off.md` "Counters")
 
 /// Whether the replacement in use for program `hash` of `stage` counts ([`Counts`]): a bind of it
@@ -2251,7 +2277,7 @@ struct CountsBuffer {
     data: usize,
     /// When it was made ([`copy_ms`]).
     made_ms: u64,
-    /// CGBJ C3NORT fx78: an upload buffer of [`FLAGS_UP_SLOTS`] slots of 16 bytes, mapped for the process's life,
+    /// C3NORT fx78: an upload buffer of [`FLAGS_UP_SLOTS`] slots of 16 bytes, mapped for the process's life,
     /// from which the flags word is copied into the buffer ([`record_flags`]); `None` if it could not be made
     /// (said once: the flags stay 0 on the card, every fix off).
     up: Option<(windows::Win32::Graphics::Direct3D12::ID3D12Resource, usize)>,
@@ -2259,9 +2285,9 @@ struct CountsBuffer {
 
 /// The readback buffer's slots: two pairs, each an early and a late copy.
 const COUNTS_SLOTS: u64 = 4;
-/// CGBJ C3NORT fx78: behind the slots, the flags word as each pair's copy found it (4 bytes a pair).
+/// C3NORT fx78: behind the slots, the flags word as each pair's copy found it (4 bytes a pair).
 const FLAGS_BACK_AT: u64 = COUNTS_SLOTS * COUNTS_BYTES as u64;
-/// CGBJ C3NORT fx78: the flags' upload slots, used in turn, one per write (a write only at a change of the
+/// C3NORT fx78: the flags' upload slots, used in turn, one per write (a write only at a change of the
 /// word: a slot is used again 64 changes later, long after its copy has run).
 const FLAGS_UP_SLOTS: u64 = 64;
 
@@ -2496,7 +2522,7 @@ fn room_cells_kept() -> std::sync::MutexGuard<'static, Vec<RoomCells>> {
     ROOM_CELLS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// CGBJ C3NORT r91: the sums kept apart by the switch's word ([`ByWord`]), by name and byte of the counters' buffer, as
+/// C3NORT r91: the sums kept apart by the switch's word ([`ByWord`]), by name and byte of the counters' buffer, as
 /// the `.inputs` files name them (a test holds them equal): 3592426e3e9142d8's block (the primary probes' tags, bits 12 to
 /// 14, and the day gate's fill light, bit 10) and 06bb6e728c7c99bf's (the rays out of an opening, bits 0 and 3). r94: the day
 /// gate (b957) and the day rays it leaves or takes (b48d, bits 10 and 11), the rays filled from a cell and those whose cell
@@ -2537,7 +2563,7 @@ const BY_WORD: [(&str, &str, usize); 30] = [
     ("06bb6e728c7c99bf", "ray_shut", 0x1d8),
     ("b58eb3ca6ee46427", "win_luma_x1024", 0x598),
 ];
-/// CGBJ C3NORT r96, r97: the checks whose sums stand in different `counts` lines (a file's `check` sees one line alone): the
+/// C3NORT r96, r97: the checks whose sums stand in different `counts` lines (a file's `check` sees one line alone): the
 /// left side's sums and the one that bounds them, by [`BY_WORD`]'s names. The programs add the right side first.
 const CROSS_CHECKS: [(&[&str], &str); 3] =
     [(&["pane_cells", "pane_kept"], "pane_closed"), (&["ray_shut"], "room_closed_flag"), (&["fills_capped"], "fills_cell")];
@@ -2669,7 +2695,7 @@ pub(crate) fn counts_ask() {
 /// A copy of the counters' buffer into a pair of slots of the readback buffer, taken by a
 /// submission ([`counts_copy`]): recorded behind its lists ([`CountsCopy::record`]), then either
 /// [`CountsCopy::not_recorded`] or its number and pair deferred to the list's landing
-/// ([`counts_landed`]). CGBJ C3NORT fx78: or (and, ahead of the copy) a write of the flags word
+/// ([`counts_landed`]). C3NORT fx78: or (and, ahead of the copy) a write of the flags word
 /// ([`FlagsWrite`]) when the word the card holds is not the one the switch wants.
 pub(crate) struct CountsCopy {
     buffer: &'static CountsBuffer,
@@ -2679,7 +2705,7 @@ pub(crate) struct CountsCopy {
     flags: Option<FlagsWrite>,
 }
 
-/// CGBJ C3NORT fx78: a write of the flags word into the counters' buffer at [`NORT_FLAGS_AT`],
+/// C3NORT fx78: a write of the flags word into the counters' buffer at [`NORT_FLAGS_AT`],
 /// copied from byte `at` of the flags' upload buffer, which holds `mask`; the card held `before`.
 #[derive(Debug, Clone, Copy)]
 struct FlagsWrite {
@@ -2690,7 +2716,7 @@ struct FlagsWrite {
 
 /// The copy asked for, if one is and none is in the air (`crate::copyback::behind`, for each
 /// submission). One in the air past [`COPY_STUCK_MS`] is counted lost and no longer holds it.
-/// CGBJ C3NORT fx78: and the flags word's write, when the switch wants another word than the one
+/// C3NORT fx78: and the flags word's write, when the switch wants another word than the one
 /// last written ([`flags_take`]).
 pub(crate) fn counts_copy() -> Option<CountsCopy> {
     let asked = COPY_ASKED.load(Relaxed);
@@ -2730,7 +2756,7 @@ fn copy_take() -> Option<(u64, u8)> {
     Some((c.sent, pair))
 }
 
-/// CGBJ C3NORT fx78: the flags word's write, if the switch wants `want` and the card was last
+/// C3NORT fx78: the flags word's write, if the switch wants `want` and the card was last
 /// given `sent` (the buffer is zeroed when made: 0 until the first write), taken by this
 /// submission alone: `want` put into the next upload slot.
 fn flags_take(buffer: &CountsBuffer, want: u32, sent: u32) -> Option<FlagsWrite> {
@@ -2802,7 +2828,7 @@ impl CountsCopy {
     }
 }
 
-/// CGBJ C3NORT fx78: records on `list` the copy of the flags word from byte `at` of `up` (the
+/// C3NORT fx78: records on `list` the copy of the flags word from byte `at` of `up` (the
 /// flags' upload buffer) into the counters' buffer `buffer` at [`NORT_FLAGS_AT`]: a global barrier
 /// from every stage's unordered access to the copy's write, the copy, and a global barrier from it
 /// back to every stage's unordered access (the shaders of the submissions behind read the word).
@@ -2924,7 +2950,7 @@ pub(crate) fn counts_landed(number: u64, pair: u8) {
             c.landed_pair = pair;
             c.landed_ms = copy_ms();
             if let Some(buffer) = COUNTS_BUFFER.get().and_then(Option::as_ref) {
-                // CGBJ C3NORT fx78: the flags word as this copy found it (behind the slots).
+                // C3NORT fx78: the flags word as this copy found it (behind the slots).
                 // SAFETY: the mapping holds the slots and 16 bytes behind them; the pair's word was
                 // written by this copy, the newest landed (under the lock).
                 let card = unsafe {
@@ -2964,7 +2990,7 @@ pub(crate) fn counts_landed(number: u64, pair: u8) {
     }
 }
 
-/// CGBJ C3NORT round 3: dispatches bound with the counters' buffer, by program (its hash's
+/// C3NORT round 3: dispatches bound with the counters' buffer, by program (its hash's
 /// number): a pass whose sums stay 0 while it is bound ran no thread that adds.
 static COUNTED_BINDS: std::sync::Mutex<Option<HashMap<u64, u64>>> = std::sync::Mutex::new(None);
 
@@ -3026,13 +3052,13 @@ pub(crate) fn counts_line() {
     let Some(buffer) = COUNTS_BUFFER.get().and_then(Option::as_ref) else {
         return;
     };
-    // CGBJ C3NORT fx78: the fixes' switch, with what the card held at the newest copy (its self-check: the
+    // C3NORT fx78: the fixes' switch, with what the card held at the newest copy (its self-check: the
     // word wanted and last written are the card's once a copy has landed behind the write).
     if flags_mode() != FlagsMode::Fixed(0) || FLAGS_WRITES.load(Relaxed) > 0 {
         let (now, sent) = (flags_now(), FLAGS_SENT.load(Relaxed));
         tracing::info!(
             writes = FLAGS_WRITES.load(Relaxed),
-            "nort flags on the card: {} at the newest copy back; wanted {now:#x} [{}], last written {sent:#x} (CGBJ C3NORT fx78)",
+            "nort flags on the card: {} at the newest copy back; wanted {now:#x} [{}], last written {sent:#x} (C3NORT fx78)",
             flags_card_text(),
             flags_names(now)
         );
@@ -3159,7 +3185,7 @@ pub(crate) fn counts_line() {
             n = readings.len(),
             means,
             points,
-            "replacement counters: the light on the screen, about once a second since the last line (CGBJ C3NORT \
+            "replacement counters: the light on the screen, about once a second since the last line (C3NORT \
              meter.hlsli: geometric means of 32 x 18 points, before the store scale; - where the pass did not run; \
              points: those behind the last one's room_bounce/room_lit/out_bounce/out_lit/sky_lit)"
         );
@@ -3172,7 +3198,7 @@ pub(crate) fn counts_line() {
             jumps = crate::openings::jumps(),
             far = crate::openings::far_jumps(),
             values,
-            "replacement counters: the rooms' cells, about once a second since the last line (CGBJ C3NORT \
+            "replacement counters: the rooms' cells, about once a second since the last line (C3NORT \
              roomcells.hlsli: rooms/cells/seen now/the camera's room/its light/the outside's, before the store scale; \
              jumps: the camera's cuts since the start; far: those of them over 4 m, which alone stop 34fb's seed)"
         );
@@ -3185,14 +3211,14 @@ pub(crate) fn counts_line() {
             tracing::info!(
                 values,
                 check = "passed",
-                "nort flags by word since the start (CGBJ C3NORT r91): what the sums grew by while the card held each \
+                "nort flags by word since the start (C3NORT r91): what the sums grew by while the card held each \
                  word, from 7 s after its first copy on; settling: the seconds before that, at each switch"
             );
         } else {
             tracing::warn!(
                 values,
                 check = "FAILED",
-                "nort flags by word since the start (CGBJ C3NORT r91): a self-check FAILED: the words' parts do not add \
+                "nort flags by word since the start (C3NORT r91): a self-check FAILED: the words' parts do not add \
                  up to what the sums grew by"
             );
         }
@@ -3200,9 +3226,9 @@ pub(crate) fn counts_line() {
     // r96, r97: the checks between sums of different lines.
     let (checks, passed) = cross_checks_text(&copy[..bytes], &copy[bytes..]);
     if passed {
-        tracing::info!(checks, "replacement counters: checks across the lines (CGBJ C3NORT r96, r97)");
+        tracing::info!(checks, "replacement counters: checks across the lines (C3NORT r96, r97)");
     } else {
-        tracing::warn!(checks, "replacement counters: checks across the lines (CGBJ C3NORT r96, r97): a self-check FAILED");
+        tracing::warn!(checks, "replacement counters: checks across the lines (C3NORT r96, r97): a self-check FAILED");
     }
     let (early, late) = (copy.as_ptr(), copy[bytes..].as_ptr());
     for (hash, stage, c) in in_use {
@@ -3219,7 +3245,7 @@ pub(crate) fn counts_line() {
                 binds,
                 sums = %sums,
                 checks = %checks,
-                "replacement counters since the start (CGBJ C3NORT): the sums a replacement added, by name, and its \
+                "replacement counters since the start (C3NORT): the sums a replacement added, by name, and its \
                  self-checks"
             );
         } else {
@@ -3230,7 +3256,7 @@ pub(crate) fn counts_line() {
                 binds,
                 sums = %sums,
                 checks = %checks,
-                "replacement counters since the start (CGBJ C3NORT): a self-check FAILED; the sums a replacement \
+                "replacement counters since the start (C3NORT): a self-check FAILED; the sums a replacement \
                  added, by name"
             );
         }
@@ -3282,6 +3308,7 @@ mod tests {
             lds_meetings: [0; 2],
             constant_reads: Vec::new(),
             slot_views: Vec::new(),
+            rooted: Vec::new(),
         }
     }
 
@@ -3295,7 +3322,7 @@ mod tests {
         assert_eq!(places.len(), 3);
     }
 
-    /// CGBJ C3NORT: a file of the set without ray tracing gets the interface of the walk's
+    /// C3NORT: a file of the set without ray tracing gets the interface of the walk's
     /// translation without the structure views [`with_views`] declares: what is left is the
     /// translation's own, as before the views were added.
     #[test]
@@ -3315,7 +3342,7 @@ mod tests {
         assert!(!traced.user_data.iter().any(|u| matches!(u.root, RootType::Other(k) if k >= USER_RTAS && k < USER_RTAS + u32::from(RTAS_VIEWS))));
     }
 
-    /// CGBJ C3NORT: an `.inputs` file's lines, comments and blank lines.
+    /// C3NORT: an `.inputs` file's lines, comments and blank lines.
     #[test]
     fn inputs_are_read_from_their_lines() {
         let text = "# the radiance cache and the depth\n t240 from e6d8226a6870f577 compute table 5 byte 0x40 # a UAV\n\n\
@@ -3338,7 +3365,7 @@ mod tests {
         assert!(h.root_srvs.contains(&245) && h.root_srvs.contains(&246) && !is_input_slot(SLOT_OPENINGS) && !is_input_slot(248));
     }
 
-    /// CGBJ C3NORT: which of a history's two textures a reader is handed that runs before the source
+    /// C3NORT: which of a history's two textures a reader is handed that runs before the source
     /// in a frame, and the count of whether it was the one the source then reads.
     #[test]
     fn a_pair_s_other_texture_is_the_last_frame_s() {
@@ -3366,7 +3393,7 @@ mod tests {
         assert_eq!(kept.pick(false).expect("seen").texture, Some(7));
     }
 
-    /// CGBJ C3NORT: the switch on single registers (`LARP_REPLACE_INPUTS_REGISTERS`).
+    /// C3NORT: the switch on single registers (`LARP_REPLACE_INPUTS_REGISTERS`).
     #[test]
     fn the_inputs_switch_reads_its_registers() {
         assert_eq!(inputs_registers_parse(None), (None, vec![]));
@@ -3378,7 +3405,7 @@ mod tests {
         );
     }
 
-    /// CGBJ C3NORT: sums at more than one place, each line with the checks on its own names.
+    /// C3NORT: sums at more than one place, each line with the checks on its own names.
     #[test]
     fn more_counts_lie_apart() {
         let text = "counts byte 0x40 u64 a b\nmore byte 0x100 u64 c d\nmore byte 0x10 u64 e\ncheck a <= b\ncheck d <= c\n";
@@ -3400,7 +3427,7 @@ mod tests {
         }
     }
 
-    /// CGBJ C3NORT: what an `.inputs` file is refused for, each with why.
+    /// C3NORT: what an `.inputs` file is refused for, each with why.
     #[test]
     fn inputs_are_refused_with_why() {
         const GOOD: &str = "t240 from e6d8226a6870f577 compute table 5 byte 0x40";
@@ -3428,7 +3455,7 @@ mod tests {
         }
     }
 
-    /// CGBJ C3NORT: a `counts` line and its checks, with or without inputs; the counters bind
+    /// C3NORT: a `counts` line and its checks, with or without inputs; the counters bind
     /// the layer's buffer as a raw UAV at u252 space1 only where they are declared.
     #[test]
     fn counts_are_read_with_their_checks() {
@@ -3470,7 +3497,7 @@ mod tests {
         assert!(checks.starts_with("hits + refused_facing + refused_off <= marched: FAILED (9 > 5)"), "{checks}");
     }
 
-    /// CGBJ C3NORT round 3: the miss passes' own `.inputs` files read: the march's ten counters
+    /// C3NORT round 3: the miss passes' own `.inputs` files read: the march's ten counters
     /// first (the entry counters last of them), then the indoor ones (`docs/topics/ray-tracing-off.md`
     /// "Indoors"), their blocks apart, and their checks. Each takes the bounce light at t243, but 06bb the title's
     /// picture of its instances there (refl72: b48d's table 4 +0xbe0).
@@ -3734,7 +3761,7 @@ mod tests {
         assert_eq!(code.matches("(_441 > 0.0f) && (_441 < NORT_NEAR_ROOM)").count(), 1, "aab1's near cells");
     }
 
-    /// CGBJ C3NORT (`docs/topics/ray-tracing-off.md` "The dark shade"): the restored miss passes
+    /// C3NORT (`docs/topics/ray-tracing-off.md` "The dark shade"): the restored miss passes
     /// read their tables as the translation does, and the `views` line is read once, in one form.
     #[test]
     fn the_miss_passes_read_their_views_as_the_translation() {
@@ -3750,7 +3777,7 @@ mod tests {
         }
     }
 
-    /// CGBJ C3NORT fx78: `LARP_NORT_FLAGS`, the word of each window, the bits' names, and the word's place as
+    /// C3NORT fx78: `LARP_NORT_FLAGS`, the word of each window, the bits' names, and the word's place as
     /// `flags.hlsli` reads it (its `NORT_FLAGS_AT` and its bits' names and numbers are this file's).
     #[test]
     fn the_nort_flags_switch_by_window_parity() {
@@ -3927,7 +3954,7 @@ mod tests {
         }
     }
 
-    /// CGBJ C3NORT round 78: `LARP_NORT_FLAGS=cycle:<s>:<m0>,..`: 1 to 8 masks, window k takes mask k mod n,
+    /// C3NORT round 78: `LARP_NORT_FLAGS=cycle:<s>:<m0>,..`: 1 to 8 masks, window k takes mask k mod n,
     /// 0 before the world; bad forms refused.
     #[test]
     fn the_nort_flags_cycle_by_window() {
@@ -3964,7 +3991,7 @@ mod tests {
         assert_eq!(flags_form(cycle), "LARP_NORT_FLAGS=cycle");
     }
 
-    /// CGBJ C3NORT round 3: `LARP_REPLACE_INPUTS` and the windows it switches by.
+    /// C3NORT round 3: `LARP_REPLACE_INPUTS` and the windows it switches by.
     #[test]
     fn the_inputs_switch_by_window_parity() {
         assert_eq!(inputs_mode_parse(None), Ok(InputsMode::On));
@@ -3986,7 +4013,7 @@ mod tests {
         assert_eq!(inputs_window(InputsMode::On, Some(25_000)), (true, None));
     }
 
-    /// CGBJ C3NORT: `LARP_REPLACE_INPUTS_ONLY`, its list and the consumers the switch leaves on.
+    /// C3NORT: `LARP_REPLACE_INPUTS_ONLY`, its list and the consumers the switch leaves on.
     #[test]
     fn the_inputs_switch_applies_to_the_listed_consumers_only() {
         assert_eq!(inputs_only_parse(None), (None, vec![]));
@@ -4026,7 +4053,7 @@ mod tests {
         assert!(!on && inputs_on_under(on, only, "06bb6e728c7c99bf") && !inputs_on_under(on, only, "f607780aa8e502d0"));
     }
 
-    /// CGBJ C3NORT (`docs/topics/ray-tracing-off.md` "Counters"): the sun cascades' and the white
+    /// C3NORT (`docs/topics/ray-tracing-off.md` "Counters"): the sun cascades' and the white
     /// balance's files read: 191e's 32 sums at 0x480..0x580 (the probe estimate's bins, the probes'
     /// colour texel (0,1) and the baked LUT's centre texel from 0x500), its estimate texture at t240
     /// and the LUT at t241 as a 3D texture; f607's at 0x400..0x478 reading 191e's atlas, its probes
@@ -4073,7 +4100,7 @@ mod tests {
         assert!(inputs("t240 from 052a2316a03b9ba1 compute table 5 byte 0x20 3d\n").is_err());
     }
 
-    /// CGBJ C3NORT (`docs/topics/ray-tracing-off.md` "Irradiance-cache rays from the cascades"):
+    /// C3NORT (`docs/topics/ray-tracing-off.md` "Irradiance-cache rays from the cascades"):
     /// IrradianceCache_GatherVBuffer_WithFar's file reads 191e's atlas at t240 as f607 does and
     /// counts 23 sums at 0x580..0x638; every counting file of the set keeps its block apart from
     /// the others', from the state gi.hlsli and roommap.hlsli keep (0x1b0..0x200), from the meter and
@@ -4181,7 +4208,7 @@ mod tests {
         }
     }
 
-    /// CGBJ C3NORT (`docs/topics/ray-tracing-off.md` "Distant sun shadow from the cascades"): the four distant
+    /// C3NORT (`docs/topics/ray-tracing-off.md` "Distant sun shadow from the cascades"): the four distant
     /// sun-shadow files read 191e's atlas at t240; a1b20 and e8c9 (full resolution) count eight sums together at
     /// 0x1080, 1782 at 0x10c0, and the three the title's tile lists alike at 0x1100 (siblings75), before the cells' head.
     #[test]
@@ -4221,7 +4248,7 @@ mod tests {
         assert_eq!(COUNTS_BYTES, 0x1180);
     }
 
-    /// CGBJ C3NORT lamps72 (`docs/topics/ray-tracing-off.md` "The programs and their stand-ins"): the five CS_TraceShadowRays files march
+    /// C3NORT lamps72 (`docs/topics/ray-tracing-off.md` "The programs and their stand-ins"): the five CS_TraceShadowRays files march
     /// (no define holds it off) and declare one block alike at 0x1140, which the set takes as theirs together.
     #[test]
     fn the_lamps_march_and_count_together() {
@@ -4238,7 +4265,7 @@ mod tests {
         assert!(!header.contains("NORT_LIGHT_MARCH"), "the lamps' march is held off");
     }
 
-    /// CGBJ C3NORT (`docs/topics/ray-tracing-off.md` "Primary rays from the cascades"):
+    /// C3NORT (`docs/topics/ray-tracing-off.md` "Primary rays from the cascades"):
     /// Primary_GatherVBuffer_WithFar's file reads 191e's atlas at t240 as f607 does and counts 32
     /// sums at 0x640..0x740, the irradiance-cache cells' states in the order of icact.hlsli's `IC_*`
     /// numbers.
@@ -4304,7 +4331,7 @@ mod tests {
         }
     }
 
-    /// CGBJ C3NORT ("Primary rays from the cascades"), on the card: icact.hlsli's `ic_cell` gives
+    /// C3NORT ("Primary rays from the cascades"), on the card: icact.hlsli's `ic_cell` gives
     /// the irradiance-cache cell the title's own block gives. The block is taken as it stands in
     /// 3592426e3e9142d8's file (from its first constant to its store, the store turned into a
     /// value), both run on known constants (3 levels of 32 x 32 x 16 cells of 1, 2 and 4 m behind a
@@ -4454,7 +4481,7 @@ mod tests {
         drop((input, output));
     }
 
-    /// CGBJ C3NORT: the rooms' files (`docs/topics/ray-tracing-off.md` "Indoors"): the see-through
+    /// C3NORT: the rooms' files (`docs/topics/ray-tracing-off.md` "Indoors"): the see-through
     /// cells' schedule and the white balance's last step count at the bytes their code adds at; the
     /// schedule reads the scene's depth as CS_GatherAlphaVBuffer_WithFar does (blocks58).
     #[test]
@@ -4502,7 +4529,7 @@ mod tests {
         }
     }
 
-    /// CGBJ C3NORT: the room's mean light is read from a copy where gi.hlsli keeps it.
+    /// C3NORT: the room's mean light is read from a copy where gi.hlsli keeps it.
     #[test]
     fn the_room_s_light_is_read_where_the_shaders_keep_it() {
         let mut copy = vec![0u8; COUNTS_BYTES as usize];
@@ -4516,7 +4543,7 @@ mod tests {
         assert!(include.contains("dot(l, float3(0.2125f, 0.7154f, 0.0721f))"));
     }
 
-    /// CGBJ C3NORT: the rooms' cells' slots are read from a copy where roomcells.hlsli keeps them, and the
+    /// C3NORT: the rooms' cells' slots are read from a copy where roomcells.hlsli keeps them, and the
     /// buffer on the card has room for its cells.
     #[test]
     fn the_rooms_cells_are_read_where_the_shaders_keep_them() {
@@ -4604,7 +4631,7 @@ mod tests {
         assert!(roommap.contains(&format!("{CAMERA_ROOM_AT:#x}u")));
     }
 
-    /// CGBJ C3NORT: the meter is read from a copy where meter.hlsli keeps it, and its line gives each
+    /// C3NORT: the meter is read from a copy where meter.hlsli keeps it, and its line gives each
     /// mean by name, `-` where the pass had not run since the copy before.
     #[test]
     fn the_meter_is_read_where_the_shader_keeps_it() {
@@ -4628,7 +4655,7 @@ mod tests {
         assert!(include.contains("gi_counts.InterlockedAdd(NORT_METER_AT + 44u, 1u, o);"));
     }
 
-    /// CGBJ C3NORT: the line `openings`, alone or with others; the rooms' openings bind as a raw view at
+    /// C3NORT: the line `openings`, alone or with others; the rooms' openings bind as a raw view at
     /// t244 space1 only where it is declared, and only b48d's file of the set has it.
     #[test]
     fn the_openings_are_declared_by_their_line() {
@@ -4661,7 +4688,7 @@ mod tests {
         assert_eq!(with, ["06bb6e728c7c99bf", "3592426e3e9142d8", "b48d48f8304e5bd3", "b58eb3ca6ee46427"]);
     }
 
-    /// CGBJ C3NORT: the counters' line says no copy landed yet as expected (INFO) in the buffer's
+    /// C3NORT: the counters' line says no copy landed yet as expected (INFO) in the buffer's
     /// first seconds and while a copy is in the air, a fault (WARN) after.
     #[test]
     fn the_first_copy_is_due_for_its_first_seconds() {
@@ -4673,7 +4700,7 @@ mod tests {
         assert!(!first_copy_due(stuck, 0, false, 0), "an old buffer, nothing in the air");
     }
 
-    /// CGBJ C3NORT: what a `counts` or `check` line is refused for, each with why.
+    /// C3NORT: what a `counts` or `check` line is refused for, each with why.
     #[test]
     fn counts_are_refused_with_why() {
         let long = format!("counts byte 0 u64 {}", (0..33).map(|i| format!("c{i}")).collect::<Vec<_>>().join(" "));
@@ -4704,7 +4731,7 @@ mod tests {
         }
     }
 
-    /// CGBJ C3NORT, on the card: a program compiled as the set is (dxc, `cs_6_6`), adding its
+    /// C3NORT, on the card: a program compiled as the set is (dxc, `cs_6_6`), adding its
     /// wave's sums with 64-bit atomics at u252 space1 as gi.hlsli's `gi_count` does, bound as the
     /// layer binds a counting replacement (a root UAV of a buffer in the card's memory), lands its
     /// sums where the 30 s line reads them ([`sums`] of a copy read back as the layer records it,
@@ -4844,7 +4871,8 @@ mod tests {
     /// the newest of the Windows Kits.
     pub(super) fn dxc_exe() -> PathBuf {
         let dxc = std::env::var_os("DXC").filter(|d| !d.is_empty()).map(PathBuf::from).or_else(|| {
-            let mut found: Vec<PathBuf> = std::fs::read_dir(r"C:\Program Files (x86)\Windows Kits\10\bin")
+            let kits = PathBuf::from(std::env::var_os("ProgramFiles(x86)").unwrap_or_default()).join(r"Windows Kits\10\bin");
+            let mut found: Vec<PathBuf> = std::fs::read_dir(kits)
                 .into_iter()
                 .flatten()
                 .flatten()
@@ -4882,7 +4910,7 @@ mod tests {
         code.expect("compiled")
     }
 
-    /// CGBJ C3NORT: an `.inputs` file with no container beside it is refused at the folder's
+    /// C3NORT: an `.inputs` file with no container beside it is refused at the folder's
     /// read (counted), and makes no file.
     #[test]
     fn inputs_without_their_replacement_are_refused() {
@@ -4900,7 +4928,7 @@ mod tests {
         assert!(REFUSED.load(Relaxed) > before, "the inputs are refused");
     }
 
-    /// CGBJ C3NORT: a texture (a typed SRV) binds at an input's register only where its
+    /// C3NORT: a texture (a typed SRV) binds at an input's register only where its
     /// replacement declares that input, and nothing else binds there.
     #[test]
     fn an_input_binds_a_texture_at_its_register_only() {
@@ -4915,7 +4943,7 @@ mod tests {
         assert!(interface(&h).ends_with("; inputs t space1 [240]"), "{}", interface(&h));
     }
 
-    /// CGBJ C3NORT: an unordered view's words as a shader view's, per dimension.
+    /// C3NORT: an unordered view's words as a shader view's, per dimension.
     #[test]
     fn an_unordered_view_is_read_as_a_shader_view_of_its_texture() {
         // 2D: format, dimension, mip 2, plane 1.
@@ -4930,7 +4958,7 @@ mod tests {
         assert!(crate::descriptor::host::srv_of_unordered(&[0, 1, 0, 0, 16, 0, 0, 0, 0, 0]).is_none(), "a buffer's");
     }
 
-    /// CGBJ C3NORT, on the card: a source program writes a texel through an unordered view made
+    /// C3NORT, on the card: a source program writes a texel through an unordered view made
     /// from the title's words; a reader with the layer's input parameter (a one-view table at
     /// `t240 space1`, `pipeline::host::input_range`) reads that texel and the texture's size
     /// through the shader view made from those words (`srv_of_unordered`), and zeros and size 0
@@ -5097,11 +5125,15 @@ mod tests {
     }
 }
 
-// CGBJ C3NORT icroom (switch bit 9): the irradiance cache's rooms on the card (`shaders/replace-nort/icroom.hlsli`).
+// C3NORT icroom (switch bit 9): the irradiance cache's rooms on the card (`shaders/replace-nort/icroom.hlsli`).
 #[cfg(test)]
 mod icroom_tests;
 
-// CGBJ C3NORT r85 (switch bits 10-13): the primary probes' rooms on the card (`shaders/replace-nort/iproom.hlsli`), and
+// C3NORT r85 (switch bits 10-13): the primary probes' rooms on the card (`shaders/replace-nort/iproom.hlsli`), and
 // the other r85 bits by their text.
 #[cfg(test)]
 mod iproom_tests;
+
+// C3LIGHT: the final gather without a draw of its own for each pixel (`shaders/replace/final_gather.hlsli`).
+#[cfg(test)]
+mod gather_tests;

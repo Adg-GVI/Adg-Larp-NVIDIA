@@ -10,20 +10,20 @@
 
 use std::sync::Mutex;
 
-// CGBJ C3DROPIT: the slots' keys and locks; the copies views were made on lately.
+// C3DROPIT: the slots' keys and locks; the copies views were made on lately.
 mod copymemo;
 mod made;
 
 thread_local! {
-    /// CGBJ C3SIXTY round 8: [`HostHeap::made_here`].
+    /// C3SIXTY round 8: [`HostHeap::made_here`].
     static MADE_HERE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    /// CGBJ C3SIXTY round 9: this thread's heap pass looks ([`PassLook`]).
+    /// C3SIXTY round 9: this thread's heap pass looks ([`PassLook`]).
     static IN_PASS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// CGBJ C3SIXTY round 9: [`HostHeap::waited_here`].
+    /// C3SIXTY round 9: [`HostHeap::waited_here`].
     static WAITED_HERE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// CGBJ C3SIXTY round 9: while it lives, the slots this thread's makings
+/// C3SIXTY round 9: while it lives, the slots this thread's makings
 /// write or empty are not named to the next heap pass
 /// ([`HostHeap::buffer_changes`]): the pass that makes them is this
 /// thread's, and it looks at each slot as its making leaves it (`crate::draw`'s
@@ -74,7 +74,7 @@ pub(crate) struct HostHeap {
     /// title's ([`HostHeap::title_null`]).
     dynamic_base: u32,
     sampler: bool,
-    /// CGBJ C3ERRORS: the title's main view heap: its first slot of the
+    /// C3ERRORS: the title's main view heap: its first slot of the
     /// ring (`u32::MAX` for other heaps), past which a device call's view is
     /// counted ([`report`]).
     ring_from: u32,
@@ -82,6 +82,14 @@ pub(crate) struct HostHeap {
     /// shows, its first address and its end (both 0: no view), and under
     /// the lock whether its making was tried ([`HostHeap::heap_view`]).
     heap_view: ([std::sync::atomic::AtomicU64; 2], Mutex<bool>),
+    /// C3CPU: the slot of the raw view of the memory all tables' words lie in ([`HostHeap::words_view`]), taken once and
+    /// never given back; none if it could not be made.
+    words_view: std::sync::OnceLock<Option<u32>>,
+    /// C4NATIVE: the slot every list reads a null constant view through ([`HostHeap::null_constants`]), as `words_view`.
+    null_constants: std::sync::OnceLock<Option<u32>>,
+    /// C4SECOND: of each dynamic slot of a raw view the host made ([`HostHeap::raw_at`]), the card address of its bytes, for
+    /// programs that take the constants there as a root constant buffer; 0: none. Empty while the run has no such programs.
+    bytes_at: Box<[std::sync::atomic::AtomicU64]>,
     /// The record (view index and generation) each slot was last made from
     /// ([`HostHeap::make_from`]). A slot is held there by every making of it
     /// from the read of the record to the end of its judgement ([`made`]).
@@ -284,7 +292,7 @@ pub(crate) fn probe_view_limit() {
             };
             made.is_ok()
         };
-        // CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): between
+        // C3ERRORS (docs/topics/core3-additions.md "Errors"): between
         // the two, the most the driver says it takes (D3D12 options 19), if
         // it makes one that large: the retail title's heap with the lists'
         // slots wants 1,638,402.
@@ -322,7 +330,7 @@ fn views_for(fits: impl Fn(u32) -> bool, driver_most: Option<u32>) -> u32 {
     }
 }
 
-/// CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): the title's
+/// C3ERRORS (docs/topics/core3-additions.md "Errors"): the title's
 /// globals that place and split its view heap (`larp_game::hooks`
 /// `Hooks::view_heap_split`): the heap's first descriptor, the bytes of its
 /// pool of single views and its blocks (its bump allocator's, which every
@@ -331,14 +339,14 @@ fn views_for(fits: impl Fn(u32) -> bool, driver_most: Option<u32>) -> u32 {
 /// tables and read through lists here); 0: not known for this build.
 static TITLE_SPLIT: [std::sync::atomic::AtomicUsize; 3] = [const { std::sync::atomic::AtomicUsize::new(0) }; 3];
 
-/// CGBJ C3ERRORS: where the title's view heap globals are ([`TITLE_SPLIT`]).
+/// C3ERRORS: where the title's view heap globals are ([`TITLE_SPLIT`]).
 pub(crate) fn title_view_heap_at(globals: [usize; 3]) {
     for (global, at) in TITLE_SPLIT.iter().zip(globals) {
         global.store(at, std::sync::atomic::Ordering::Release);
     }
 }
 
-/// CGBJ C3ERRORS: the title slots shaders may index in the title's view
+/// C3ERRORS: the title slots shaders may index in the title's view
 /// heap of `count` slots placed at `start`: those of its pool and its
 /// blocks, the slots before its transient ring. The title's index of a view
 /// is its record's place in the heap (`(record - heap start) >> 5`, e.g.
@@ -356,7 +364,7 @@ fn indexed_by_title(start: u64, count: u32) -> Option<Result<u32, String>> {
     (base == start).then(|| split_of(count, persistent, ring))
 }
 
-/// CGBJ C3ERRORS: the slots of a title view heap of `count` before its ring,
+/// C3ERRORS: the slots of a title view heap of `count` before its ring,
 /// from the bytes of its pool and blocks and of its ring: they must make
 /// the whole heap, in whole descriptors.
 fn split_of(count: u32, persistent: u64, ring: u64) -> Result<u32, String> {
@@ -370,13 +378,13 @@ fn split_of(count: u32, persistent: u64, ring: u64) -> Result<u32, String> {
     Ok((persistent / step) as u32)
 }
 
-/// CGBJ C3ERRORS: the title's main view heap as made, for the report: its
+/// C3ERRORS: the title's main view heap as made, for the report: its
 /// slots, those its shaders may index, the host's title slots; then the
 /// highest slot a device call wrote (plus one) and the writes at or past
 /// the indexed ones (into the ring).
 static TITLE_HEAP: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
 
-/// CGBJ C3ERRORS: the report's line (`crate::copystat`) on where the title's
+/// C3ERRORS: the report's line (`crate::copystat`) on where the title's
 /// device calls put views against what the host gives slots: every one
 /// below the indexed end, none in the ring. (Diagnostics builds, as the
 /// report; the bench's.)
@@ -401,7 +409,7 @@ pub(crate) fn report() {
     );
 }
 
-/// CGBJ C3ERRORS: the most views the driver says a shader-visible heap
+/// C3ERRORS: the most views the driver says a shader-visible heap
 /// takes (`D3D12_FEATURE_DATA_D3D12_OPTIONS19::MaxViewDescriptorHeapSize`),
 /// if the runtime answers.
 fn most_views(device: &ID3D12Device) -> Option<u32> {
@@ -449,7 +457,7 @@ pub(crate) static DEVICE_WRITES: [std::sync::atomic::AtomicU64; 2] =
 const SAMPLERS: u32 = 2048;
 
 impl HostHeap {
-    /// `start`: the title heap's first descriptor (CGBJ C3ERRORS: the
+    /// `start`: the title heap's first descriptor (C3ERRORS: the
     /// title's heap is known by it, [`indexed_by_title`]).
     pub(crate) fn new(sampler: bool, count: u32, start: u64) -> Option<Self> {
         let host = host()?;
@@ -493,7 +501,7 @@ impl HostHeap {
         } else {
             larp_shader::emit::view_heap_limit()
         };
-        // CGBJ C3ERRORS: the first slot of the title heap's ring, whose
+        // C3ERRORS: the first slot of the title heap's ring, whose
         // device-call writes are counted ([`TITLE_HEAP`]); none for others.
         let mut ring_from = u32::MAX;
         let (heap, count, size) = if sampler {
@@ -547,7 +555,7 @@ impl HostHeap {
             let size = null + 1;
             // The title's slots end where the translator was told.
             let end = title_end(size);
-            // CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): the
+            // C3ERRORS (docs/topics/core3-additions.md "Errors"): the
             // slots shaders may index are the title's pool and blocks; its
             // ring after them is read through tables, by lists (`crate::draw`
             // `list_entry`, from the records), with no host slot of its own.
@@ -658,6 +666,9 @@ impl HostHeap {
             sampler,
             ring_from,
             heap_view: Default::default(),
+            words_view: std::sync::OnceLock::new(),
+            null_constants: std::sync::OnceLock::new(),
+            bytes_at: (0..if crate::pipeline::make::second::on() { dynamic } else { 0 }).map(|_| Default::default()).collect(),
             made: made::Made::new(count as usize),
             kept: (0..slots_end).map(|_| Mutex::new(None)).collect(),
             // (A view heap's first dynamic slot is the heap view's for good:
@@ -678,9 +689,10 @@ impl HostHeap {
         // A slot never written is undefined: shaders reading one (a slot
         // the title wrote in a way we do not know, or a table entry no
         // used-resource entry names) read a wild address. Every slot starts
-        // null instead.
+        // null instead. (A sampler heap's slots past the title's have their
+        // plain sampler already: made null too, they were point samplers.)
         let started = std::time::Instant::now();
-        if let Err(e) = h.fill_null(kind, size) {
+        if let Err(e) = h.fill_null(kind, if sampler { count } else { size }) {
             tracing::warn!(error = %e, "host descriptor heap: its slots not made null");
         }
         tracing::debug!(ms = started.elapsed().as_millis(), "host descriptor heap: its slots made null");
@@ -1244,6 +1256,26 @@ impl HostHeap {
         within(from, from + len)
     }
 
+    /// C3CPU (cut `native`): the slot of the raw view of `len` bytes of `buffer`, the one memory every list's tables'
+    /// words lie in (`crate::draw`'s `native`): made at the first ask, the same from then on.
+    pub(crate) fn words_view(&self, buffer: &ID3D12Resource, len: u64) -> Option<u32> {
+        *self.words_view.get_or_init(|| {
+            let slot = self.dynamic(1)?;
+            self.raw_at(slot, buffer, 0, len);
+            Some(slot)
+        })
+    }
+
+    /// C4NATIVE (cut `rest`): the slot of a raw view that reads zeros, what a table's null constant view is read through in
+    /// every list: made at the first ask, the same from then on.
+    pub(crate) fn null_constants(&self) -> Option<u32> {
+        *self.null_constants.get_or_init(|| {
+            let slot = self.dynamic(1)?;
+            self.null_raw_at(slot);
+            Some(slot)
+        })
+    }
+
     /// The null slot that ends the title's slots in a view heap, what a
     /// list's entry of no view names.
     pub(crate) fn title_null(&self) -> u32 {
@@ -1279,6 +1311,34 @@ impl HostHeap {
     /// before any list that reads it is submitted.
     pub(crate) fn set_shift(&self, index: u32, shift: u32) {
         write_shift(self.shifts.as_ref().map(|s| &*s.2), index, shift);
+        // (Every making of a slot comes here.)
+        self.set_bytes_at(index, 0);
+    }
+
+    /// C4SECOND: dynamic slot `index` shows the bytes at `gpu` (0: none) as they are.
+    fn set_bytes_at(&self, index: u32, gpu: u64) {
+        if let Some(at) = index.checked_sub(self.dynamic_base).and_then(|k| self.bytes_at.get(k as usize)) {
+            at.store(gpu, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// C4SECOND: the card address of the bytes the raw view at dynamic slot `index` shows; none for another slot.
+    pub(crate) fn constants_at(&self, index: u32) -> Option<u64> {
+        let at = self.bytes_at.get(index.checked_sub(self.dynamic_base)? as usize)?;
+        Some(at.load(std::sync::atomic::Ordering::Acquire)).filter(|&gpu| gpu != 0)
+    }
+
+    /// C4SECOND: what stands before the list `words` of a table (`larp_shader::emit::LIST_LEAD`): each view's shift in dwords,
+    /// two bits an entry.
+    pub(crate) fn list_lead(&self, words: &[u32]) -> [u32; larp_shader::emit::LIST_LEAD as usize] {
+        let held = self.shifts.as_ref().map(|s| &s.2.held);
+        lead_of(words, |w| Some(held?.get(w as usize)?.load(std::sync::atomic::Ordering::Relaxed)))
+    }
+
+    /// C4SECOND: whether a list's word that names slot `index` is that of no constants: the null slot, or a slot that reads
+    /// zeros.
+    pub(crate) fn of_no_constants(&self, index: u32) -> bool {
+        index >= self.title_null()
     }
 
     /// The table's buffer, for a list to hold.
@@ -1382,8 +1442,8 @@ impl HostHeap {
         std::mem::take(&mut *changed).into_iter().collect()
     }
 
-    /// CGBJ C3DROPIT: whether the next [`HostHeap::buffer_changes`] gives
-    /// any slot, left there (`crate::passahead`); CGBJ C3OPEN: any but
+    /// C3DROPIT: whether the next [`HostHeap::buffer_changes`] gives
+    /// any slot, left there (`crate::passahead`); C3OPEN: any but
     /// those of `tables`, which the heap pass leaves out.
     pub(crate) fn buffer_changes_beside(&self, tables: &std::ops::Range<u32>) -> bool {
         let changed = self.changed.lock().unwrap_or_else(|e| e.into_inner());
@@ -1444,7 +1504,7 @@ impl HostHeap {
         } else {
             buffers.remove(&index)
         };
-        // CGBJ C3SIXTY round 9: not for the heap pass's own makings
+        // C3SIXTY round 9: not for the heap pass's own makings
         // ([`PassLook`]).
         if was && !IN_PASS.get() {
             self.changed
@@ -1545,7 +1605,7 @@ impl HostHeap {
         kept.flatten()
     }
 
-    /// CGBJ C3NORT: makes slot `index` (a single slot of a list) a 2D shader view of nothing
+    /// C3NORT: makes slot `index` (a single slot of a list) a 2D shader view of nothing
     /// (`GetDimensions` answers 0): a replacement's input with no view to show.
     pub(crate) fn null_texture_at(&self, index: u32) {
         null_view(self.cpu(index));
@@ -1554,7 +1614,7 @@ impl HostHeap {
         self.set_null_why(index, 0);
     }
 
-    /// CGBJ C3NORT: as [`HostHeap::null_texture_at`], a null 3D view (a replacement's input
+    /// C3NORT: as [`HostHeap::null_texture_at`], a null 3D view (a replacement's input
     /// declared `texture3d`, `crate::shader_replace::Input`).
     pub(crate) fn null_texture3d_at(&self, index: u32) {
         if let Some(host) = host() {
@@ -1633,6 +1693,10 @@ impl HostHeap {
         };
         crate::byteviews::srv(&host.device, buffer, &desc, 4, self.cpu(index));
         self.set_shift(index, 0);
+        if !self.bytes_at.is_empty() {
+            // SAFETY: a live buffer.
+            self.set_bytes_at(index, unsafe { buffer.GetGPUVirtualAddress() } + offset);
+        }
         self.keep_shown(index, buffer);
     }
 
@@ -1744,7 +1808,7 @@ impl HostHeap {
         self.make_from(index, handle, by, false)
     }
 
-    /// CGBJ C3SIXTY round 8: how many slot makings ([`HostHeap::make_from`]
+    /// C3SIXTY round 8: how many slot makings ([`HostHeap::make_from`]
     /// past its "made from this record already" answer) this thread did so
     /// far: what of a heap pass's look made host slots anew (`crate::sixty`'s
     /// `heap_pass_made`).
@@ -1752,7 +1816,7 @@ impl HostHeap {
         MADE_HERE.get()
     }
 
-    /// CGBJ C3SIXTY round 9: the nanoseconds this thread waited so far for
+    /// C3SIXTY round 9: the nanoseconds this thread waited so far for
     /// a heap's lock over `made` that another thread held (release builds;
     /// `crate::sixty`'s `heap_pass_wait`).
     pub(crate) fn waited_here() -> u64 {
@@ -1787,7 +1851,7 @@ impl HostHeap {
                 DEVICE_WRITES[1].fetch_add(1, Relaxed);
             }
         }
-        // CGBJ C3ERRORS: where the title's device calls put views in its main
+        // C3ERRORS: where the title's device calls put views in its main
         // heap: all below its ring ([`report`]).
         if by == By::Write && self.ring_from != u32::MAX {
             use std::sync::atomic::Ordering::Relaxed;
@@ -1811,7 +1875,7 @@ impl HostHeap {
                     index,
                     count = self.count,
                     for_draw,
-                    // CGBJ C3ERRORS: who wrote it.
+                    // C3ERRORS: who wrote it.
                     by = ?by,
                     chain = %title_frames(),
                     "host view heap: a title slot past its end, not made"
@@ -1819,7 +1883,7 @@ impl HostHeap {
             }
             return None;
         }
-        // CGBJ C3SIXTY round 9: a wait for another thread's hold is timed
+        // C3SIXTY round 9: a wait for another thread's hold is timed
         // (`waited_here`).
         #[cfg(not(feature = "diagnostics"))]
         let made = {
@@ -1832,7 +1896,7 @@ impl HostHeap {
                 waited = Some(ns);
                 made
             });
-            // CGBJ C3DROPIT
+            // C3DROPIT
             if crate::sixty::cut(crate::sixty::CUT_LOCKS) {
                 use crate::bindcount::{N, add};
                 add(N::Slots, 1);
@@ -1968,7 +2032,7 @@ impl HostHeap {
                 crate::texevents::record_as_made(handle);
             }
         } else {
-            // CGBJ C3SIXTY round 8: counted per thread (`made_here`).
+            // C3SIXTY round 8: counted per thread (`made_here`).
             MADE_HERE.set(MADE_HERE.get() + 1);
             // A record of `crate::texevents` whose texture's copy may not
             // have run before a list that reads this slot: the slot keeps
@@ -2047,7 +2111,7 @@ impl HostHeap {
                 }
             }
             let later = !for_draw && (view.is_buffer() || waiting.is_some());
-            // CGBJ C3DROPIT: its buffer's host copy made ahead of the draw.
+            // C3DROPIT: its buffer's host copy made ahead of the draw.
             if crate::sixty::cut(crate::sixty::CUT_AHEAD) && later && view.is_buffer() {
                 crate::bufahead::view_written(&view);
             }
@@ -2069,7 +2133,8 @@ impl HostHeap {
             } else if let Some(title) = super::structure_address(&view) {
                 // A structure view: the host top level at its address
                 // (`crate::rt`, programs that pick it from the heap).
-                crate::rt::show(handle, title, self.cpu(index)).map(|k| (Some(k), 0))
+                // C3LIGHT: with the mark such a program asks for before it traces.
+                crate::rt::show(handle, title, self.cpu(index)).map(|k| (Some(k), larp_shader::emit::SHIFT_STRUCTURE))
             } else if let Some(found) = judged {
                 // A placed texture of the registry (every such record was
                 // judged above): the texture `crate::texevents::hold` found
@@ -2282,7 +2347,7 @@ macro_rules! once {
     }};
 }
 
-/// CGBJ C3ERRORS: the calling thread's return addresses outside our
+/// C3ERRORS: the calling thread's return addresses outside our
 /// executable, nearest first, each as its module and offset
 /// ([`frame_name`]), for the lines that must name a title call.
 #[inline(never)]
@@ -2319,7 +2384,7 @@ pub(crate) fn title_frames() -> String {
         .join(" < ")
 }
 
-/// CGBJ C3ERRORS: return address `at` in the module at `module` (0: none),
+/// C3ERRORS: return address `at` in the module at `module` (0: none),
 /// as the module's file name plus the offset in it. The raw addresses
 /// needed the run's base, which the log does not carry. Larp maps the title
 /// and its DLLs from `larp-image-<hash>.dll` copies; in the title's
@@ -2338,7 +2403,7 @@ fn frame_name(at: usize, module: usize) -> String {
     format!("{name}+{:#x}", at - module)
 }
 
-/// CGBJ C3NORT: the words of a shader view of what the unordered view `uav` (its description's
+/// C3NORT: the words of a shader view of what the unordered view `uav` (its description's
 /// words, the title's layout) views: the same format, dimension, mip, slices and plane, one mip
 /// (`docs/topics/ray-tracing-off.md` "Inputs from other programs"). None for a buffer's or an
 /// unknown dimension.
@@ -2480,7 +2545,7 @@ pub(crate) fn buffer_copy(view: &View) -> Option<(crate::shadow::Found, u64, u64
 
 /// [`buffer_copy`], with the title range (address, bytes) the copy was
 /// found by: the whole buffer, or the range the view reads.
-// CGBJ C3TAKES: these three pass their caller on to `crate::shadow::found`,
+// C3TAKES: these three pass their caller on to `crate::shadow::found`,
 // which records it with a window ask (docs/topics/card-memory.md "Windows
 // asked before a take").
 #[track_caller]
@@ -2587,7 +2652,7 @@ fn raw_window(offset: u64, first: u64, count: u32, element: u32) -> Option<(u64,
 /// never read back.
 pub(crate) struct Shifts {
     card: *mut u32,
-    /// The shift each dword holds (0, 4, 8 or 12: `raw_window`).
+    /// The shift each dword holds (0, 4, 8 or 12: `raw_window`), or a structure's mark (`SHIFT_STRUCTURE`).
     held: Box<[std::sync::atomic::AtomicU8]>,
 }
 // SAFETY: the mapping stands for the run; a slot's dword has one writer at a
@@ -2595,6 +2660,46 @@ pub(crate) struct Shifts {
 unsafe impl Send for Shifts {}
 // SAFETY: as above.
 unsafe impl Sync for Shifts {}
+
+/// C4SECOND: [`HostHeap::list_lead`], with the shift each slot holds as `held` says it (none for bytes named by their place,
+/// whose word is no slot).
+fn lead_of(words: &[u32], held: impl Fn(u32) -> Option<u8>) -> [u32; larp_shader::emit::LIST_LEAD as usize] {
+    let mut lead = [0; larp_shader::emit::LIST_LEAD as usize];
+    for (k, &w) in words.iter().take(lead.len() * 16).enumerate() {
+        if let Some(shift) = held(w) {
+            lead[k / 16] |= (u32::from(shift) / 4 & 3) << (2 * (k % 16));
+        }
+    }
+    lead
+}
+
+/// Each view's shift stands before its list as the translated programs read it: two bits an entry, in dwords.
+#[cfg(test)]
+#[test]
+fn c4second_shifts_before_a_list() {
+    let held = [0u8, 4, 8, 12];
+    let mut words = vec![0u32; 1100];
+    (words[1], words[15], words[16], words[1023], words[1024]) = (1, 2, 3, 2, 3);
+    words[2] = larp_shader::emit::BYTES_IN_HEAP | 3;
+    let lead = lead_of(&words, |w| held.get(w as usize).copied());
+    let shifts: Vec<(usize, u32)> = (0..1024).map(|k| (k, (lead[k / 16] >> (2 * (k % 16)) & 3) * 4)).filter(|s| s.1 != 0).collect();
+    assert_eq!(shifts, [(1, 4), (15, 8), (16, 12), (1023, 8)]);
+}
+
+/// C3LIGHT: a structure's mark is no shift: it fits what the table holds of a slot, stands before no list, is none of the
+/// shifts a raw view has, and is what the programs that trace a structure from the heap ask for.
+#[cfg(test)]
+#[test]
+fn a_structures_mark_is_no_shift() {
+    use larp_shader::emit::SHIFT_STRUCTURE;
+    let held = [0u8, u8::try_from(SHIFT_STRUCTURE).unwrap()];
+    let mut words = vec![0u32; 1100];
+    words[1] = 1;
+    assert_eq!(lead_of(&words, |w| held.get(w as usize).copied()), [0; larp_shader::emit::LIST_LEAD as usize]);
+    assert!([0, 4, 8, 12].iter().all(|&s| s != SHIFT_STRUCTURE));
+    let text = include_str!("../../../../shaders/replace/trace_shadow_rays.hlsli");
+    assert!(text.contains(&format!("static const uint SHIFT_STRUCTURE = {SHIFT_STRUCTURE:#x}u;")));
+}
 
 /// Shifts stored to a table, and those its slot held already (diagnostics
 /// builds).
@@ -2977,7 +3082,7 @@ fn buffer_srv_on(
         if element == 0 || offset % element != 0 {
             let grid = (element > 0).then(|| shadow.on_element(address, element)).flatten();
             let Some((grid, at, bytes)) = grid else {
-                // CGBJ C3ERRORS: with the copy's kind and span, the view's
+                // C3ERRORS: with the copy's kind and span, the view's
                 // address, format and count, and the title's frames.
                 once!(
                     offset,
@@ -3028,7 +3133,7 @@ fn buffer_srv_on(
             stride,
             raw,
             width,
-            // CGBJ C3ERRORS: the view's memory, its copy, the title's frames.
+            // C3ERRORS: the view's memory, its copy, the title's frames.
             address = format_args!("{address:#x}"),
             len,
             copy = shadow.kind_word(),
@@ -3093,7 +3198,7 @@ fn buffer_uav(
     // SAFETY: a buffer view's union member.
     let buffer = unsafe { &mut desc.Anonymous.Buffer };
     let title_raw = format == DXGI_FORMAT_R32_TYPELESS && buffer.Flags.0 & D3D12_BUFFER_UAV_FLAG_RAW.0 != 0;
-    // CGBJ C3ERRORS: the title's own first element and count, for the line below.
+    // C3ERRORS: the title's own first element and count, for the line below.
     let title_view = (buffer.FirstElement, buffer.NumElements);
     let element = if buffer.StructureByteStride > 0 {
         u64::from(buffer.StructureByteStride)
@@ -3119,7 +3224,7 @@ fn buffer_uav(
         buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
     } else {
         if element == 0 || offset % element != 0 {
-            // CGBJ C3ERRORS: with the copy's kind, the view's memory and the title's frames.
+            // C3ERRORS: with the copy's kind, the view's memory and the title's frames.
             once!(
                 offset,
                 element,
@@ -3151,7 +3256,7 @@ fn buffer_uav(
         let why = refusal(desc.Format, first, count, raw, unit, width);
         left_null(why, true, address, len, element, first);
         null_buffer(why);
-        // CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): a view the
+        // C3ERRORS (docs/topics/core3-additions.md "Errors"): a view the
         // title makes with no elements. Its call (FUN_14025ecc0 at
         // 0x14025ed33 through FUN_14511f150 to the device's UAV slot) takes
         // the count from its buffer object (+0x40, 16 bytes each), 0 for an
@@ -3171,7 +3276,7 @@ fn buffer_uav(
             });
             return None;
         }
-        // CGBJ C3ERRORS: with the title's own first element and count, the
+        // C3ERRORS: with the title's own first element and count, the
         // view's memory, its copy, and the title's frames.
         once!(
             format = desc.Format.0,
@@ -4067,7 +4172,7 @@ pub(crate) fn null_view(at: D3D12_CPU_DESCRIPTOR_HANDLE) {
     null_view_on(&host.device, at);
 }
 
-/// [`null_view`] made by `device` (CGBJ C3NORT: a card test's device too).
+/// [`null_view`] made by `device` (C3NORT: a card test's device too).
 pub(crate) fn null_view_on(device: &ID3D12Device, at: D3D12_CPU_DESCRIPTOR_HANDLE) {
     let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
         Format: DXGI_FORMAT_R8G8B8A8_UNORM,
@@ -4085,7 +4190,7 @@ pub(crate) fn null_view_on(device: &ID3D12Device, at: D3D12_CPU_DESCRIPTOR_HANDL
     crate::shows::wrote(at, None, "null");
 }
 
-/// CGBJ C3NORT: a null 3D shader view at `at` (`GetDimensions` answers 0, reads give 0), for a
+/// C3NORT: a null 3D shader view at `at` (`GetDimensions` answers 0, reads give 0), for a
 /// `Texture3D` declaration: a null view's dimension is the one the shader declares.
 pub(crate) fn null_view_3d_on(device: &ID3D12Device, at: D3D12_CPU_DESCRIPTOR_HANDLE) {
     let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
@@ -4104,10 +4209,22 @@ pub(crate) fn null_view_3d_on(device: &ID3D12Device, at: D3D12_CPU_DESCRIPTOR_HA
     crate::shows::wrote(at, None, "null");
 }
 
-/// CGBJ C3ERRORS.
+/// C3ERRORS.
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// C3LIGHT: the bounced light's gather and resolve name the heap's last slot and the first past the title's by number.
+    #[test]
+    fn c3light_a_replacement_s_heap_slots_are_the_host_s() {
+        let resolve = include_str!("../../../../shaders/replace/34fb51b8a0312e82.compute.hlsl");
+        let gather = include_str!("../../../../shaders/replace/final_gather.hlsli");
+        for (of, text) in [("the resolve", resolve), ("the gather", gather)] {
+            for (name, slot) in [("NULL_SLOT", PORTABLE_VIEWS - 1), ("HEAP_VIEW_SLOT", title_end(PORTABLE_VIEWS) + 1)] {
+                assert!(text.contains(&format!("static const uint {name} = {slot}u;")), "{of}: {name} is {slot}");
+            }
+        }
+    }
 
     /// What the card says and makes: the driver's most views in a
     /// shader-visible heap (options 19) and the largest heap made, between
@@ -4149,7 +4266,7 @@ mod tests {
         }
     }
 
-    /// CGBJ C3SIXTY round 9: on the card, a host view heap's buffer slots
+    /// C3SIXTY round 9: on the card, a host view heap's buffer slots
     /// made or emptied while a heap pass looks ([`PassLook`]) are not named
     /// to the next pass, and are written to the stride table and the set
     /// of buffer slots as before; before and after it, they are named.
@@ -4189,6 +4306,17 @@ mod tests {
         heap.note_buffer(6, None);
         assert_eq!(heap.buffer_changes(), vec![6], "after the pass, makings name their slots again");
         assert_eq!(stride(6), 0);
+    }
+
+    /// C3LOOSE: on the card, between two texels, 0 and 1: a slot past the title's samplers has the plain linear
+    /// sampler it was made with, one of the title's that it has not written yet the null one, a point sampler.
+    #[test]
+    fn sampler_slots_past_the_title_s_are_linear() {
+        let heap = HostHeap::new(true, 128, 0).expect("a host sampler heap on the card");
+        let mut card = crate::ported::testcard::Card::new();
+        let [past, own] = card.sampled(&heap.heap, [200, 5], 0.5);
+        assert!((0.45..0.55).contains(&past), "{past}");
+        assert!(own == 0.0 || own == 1.0, "{own}");
     }
 
     /// The title's split (its globals' bytes) is taken only when it makes

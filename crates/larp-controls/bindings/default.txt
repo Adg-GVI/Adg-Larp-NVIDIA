@@ -1,14 +1,14 @@
 # The default keyboard and mouse bindings (from truekeys, MIT). Keys drive the title's own control
 # actions, per what the player is doing; no key pretends to be a controller but the vehicle lean.
 #
-# The player's changes are in controls.txt of the data folder (the F10 menu's Keys page writes its
+# The player's changes are in controls.txt of the data folder (the F10 menu's Controls page writes its
 # [keys] and [mouse] there), in this same format, over these lines. It is read live.
 #
 #   [keys]         moves a function to another key: `foot Space = J` (everything these defaults
 #                  have on Space on foot is on J). Groups: every, foot, vehicle, wheel, menu.
 #   [native GROUP] Key = ACTIONS the title reads itself on that key (its own keyboard device); one
 #                  key per action. Mouse buttons work too.
-#   [labels GROUP] Key = what the Keys page calls the function on that key.
+#   [labels GROUP] Key = what the Controls page calls the function on that key.
 #   [foot] ...     Key = TARGETS while the player is in that state:
 #     ACTION       the title's INPUT_ name without INPUT_ (value 1 while the key is down)
 #     ACTION*v     another value, e.g. MOVE_UD*-1 (stick up). Keys on one action add up.
@@ -20,6 +20,7 @@
 #                  6 other firearms and throwables; again: that slot's next item); weapon:next and
 #                  weapon:prev: the next and previous weapon (gadgets left out)
 #     layer:NAME   the section [NAME] goes first while the key is held
+#     close        closes what a toggle: opened (in the section it put first); the title does not see that press
 #     pad:X        presses pad input X (A B X Y LB RB LS RS UP DOWN LEFT RIGHT MENU VIEW LT RT
 #                  LS_UP LS_DOWN LS_LEFT LS_RIGHT RS_UP RS_DOWN RS_LEFT RS_RIGHT)
 #     (nothing)    nothing here: the parent section is not asked
@@ -318,7 +319,7 @@ Num8 = pad:LS_UP
 Num5 = pad:LS_DOWN
 WheelUp = VEH_SELECT_PREV_WEAPON
 WheelDown = VEH_SELECT_NEXT_WEAPON
-# The vehicle and radio menu: opens and closes with Q (getting out closes it too). It is the hold of
+# The vehicle and radio menu: opens and closes with Q (Esc and getting out close it too). It is the hold of
 # the D-pad's left, kept on as F15, which its hidden mappings are put on; the mouse works it ([radio]).
 Q = toggle:key:F15 toggle:layer:radio
 # E held locks on to the person in view (natively); meanwhile the mouse buttons reply ([talk]).
@@ -335,6 +336,7 @@ WheelUp = HUD_QUICK_SELECT_AUDIO_SELECTION_PREV     # previous station
 WheelDown = HUD_QUICK_SELECT_AUDIO_SELECTION_NEXT   # next station
 Mouse1 = tap:HUD_QUICK_SELECT_QUICK_USE_RDOWN       # the radio on and off (A)
 Mouse2 = layer:radio_tabs                           # held: the wheel moves the left rail
+Esc = close                                         # as Q does; no pause from the same press
 
 [talk : -]
 # While E is held in a vehicle: the replies, as on foot with G and H.
@@ -404,7 +406,7 @@ Mouse3 = as:FRONTEND_X     # add a marker
 Mouse4 = key:F13           # previous tab
 Mouse5 = as:FRONTEND_RB    # next tab
 
-# --- What the F10 menu's Keys page calls each key's function ----------------------------------
+# --- What the F10 menu's Controls page calls each key's function ----------------------------------
 
 [labels every]
 Tab = Weapon wheel (hold), holster (tap)

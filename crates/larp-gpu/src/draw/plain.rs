@@ -1,4 +1,4 @@
-//! CGBJ C3BV: the entries of a table's list that the list has nothing to do
+//! C3BV: the entries of a table's list that the list has nothing to do
 //! for but to name them ([`crate::sixty::CUT_PLAIN`]), and the lists that
 //! stand and owe a stage nothing. `docs/topics/bv-ports.md`.
 //!
@@ -21,6 +21,10 @@
 //! unordered entries, views with work of their own, per-frame views, the
 //! null view of constants, constants outside the fed heap.
 //!
+//! C3CPU (cut `holds`): and a buffer view whose copy the list has only to hold, a buffer object's or memory the
+//! card owns, 60 % of what went the other way in c3cpu12. Its first use in a list holds the copy and sets the bits
+//! the other way sets (`super::Seen`), so each finds what the other did.
+//!
 //! **A list that stands.** A bind lends a list out of its place and back,
 //! two exchanges, to do the work its stage is owed. Where the list stands
 //! under the very counts of the bind and the stage reads no entry that is
@@ -42,13 +46,13 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use larp_shader::ResourceType;
 
-use super::{EP_BYTES, EP_CONSTANTS, EP_REPEAT, Entry, Lasts, Own};
+use super::{EP_BYTES, EP_CONSTANTS, EP_FOUND, EP_REPEAT, Entry, Lasts, Own, Seen, Steady};
 use crate::askwhy::{Ask, Who};
 use crate::descriptor::host::HostHeap;
 use crate::descriptor::stage::{self, Live, Plain};
 use crate::host::HostList;
 use crate::shadow::Shadow;
-use crate::sixty::{CUT_PLAIN, cut, cut_asked};
+use crate::sixty::{CUT_HOLDS, CUT_PLAIN, cut, cut_asked};
 use crate::threadset::Held;
 
 /// Whether binds go this way now: asked once a stage's bind. Not once the
@@ -56,7 +60,7 @@ use crate::threadset::Held;
 /// name, and the layer's order of a copy into it on one queue and the read on
 /// the other goes by that note (`crate::host`'s `meet`).
 pub(super) fn on() -> bool {
-    !cfg!(feature = "diagnostics") && cut(CUT_PLAIN) && !crate::queues::compute_ran()
+    !cfg!(feature = "diagnostics") && cut(CUT_PLAIN) && !crate::queues::by_name()
 }
 
 /// Whether both ways are taken and compared (`LARP_PLAIN_CHECK=1`).
@@ -83,6 +87,18 @@ pub(super) struct Sums {
     different: u32,
     /// The list was asked to hold the fed heap's copy.
     held: bool,
+    /// C3CPU: buffers whose copy is only held are named here too (the cut); how many were, and of them those
+    /// whose bits said that the list holds them.
+    holds: bool,
+    kept: u32,
+    again: u32,
+}
+
+impl Sums {
+    /// For one stage's bind.
+    pub(super) fn new() -> Self {
+        Self { holds: cut(CUT_HOLDS), ..Self::default() }
+    }
 }
 
 /// An entry named here, and the path it is timed by (`super::ENTRY_PATH`).
@@ -101,6 +117,38 @@ pub(super) fn named(
     host: &HostHeap,
     record: &[u64; 4],
     (kind, staged_here, live): (ResourceType, bool, &Live),
+    (seen, read): (&mut Seen, bool),
+    sums: &mut Sums,
+) -> Option<Named> {
+    let found = name(list, host, record, (kind, staged_here, live), (seen, read), sums);
+    if found.is_none() {
+        missed(record, staged_here && kind != ResourceType::Uav);
+    }
+    found
+}
+
+/// One in so many of the entries that go the other way is asked why.
+const ASKED: u32 = 16;
+static WHY: [AtomicU64; stage::Other::NAMES.len()] = [const { AtomicU64::new(0) }; stage::Other::NAMES.len()];
+
+/// C3CPU: counts why the entry of `record` goes the other way ([`stage::other`]), each [`ASKED`]th of a thread.
+fn missed(record: &[u64; 4], slots: bool) {
+    thread_local!(static NEXT: Cell<u32> = const { Cell::new(0) });
+    let n = NEXT.get().wrapping_add(1);
+    NEXT.set(n);
+    if n.is_multiple_of(ASKED) {
+        let why = stage::other(crate::descriptor::record_in(record).as_ref(), slots);
+        WHY[why as usize].fetch_add(u64::from(ASKED), Relaxed);
+    }
+}
+
+/// [`named`], with nothing counted of what it does not find.
+fn name(
+    list: &HostList,
+    host: &HostHeap,
+    record: &[u64; 4],
+    (kind, staged_here, live): (ResourceType, bool, &Live),
+    (seen, read): (&mut Seen, bool),
     sums: &mut Sums,
 ) -> Option<Named> {
     let r = crate::descriptor::record_in(record)?;
@@ -112,7 +160,7 @@ pub(super) fn named(
         }
     };
     let entry = |word, own| Entry { word, owed: false, lasts: Lasts::List, own };
-    match stage::plain(&r, staged_here && kind != ResourceType::Uav, live)? {
+    match stage::plain(&r, (staged_here && kind != ResourceType::Uav, sums.holds), live)? {
         // As `super::bytes_word`.
         Plain::Bytes { at, len } => {
             let units = host.heap_view(at, len)?;
@@ -131,6 +179,28 @@ pub(super) fn named(
                 hold(copy, at, len, Who::TableSrv);
             }
             Some(Named { entry: entry(index, Own::None), path: EP_REPEAT })
+        }
+        // As `super::State::list_entry` with `super::readable`, of a copy that is `only_held`.
+        Plain::Buffer(b) => {
+            let n = stage::numbered(b.index)?;
+            if seen.named.test(n) {
+                let ready = seen.ready(list, n, kind, false);
+                if ready.is_some() || !read {
+                    (sums.kept, sums.again) = (sums.kept + 1, sums.again + 1);
+                    let entry = Entry { word: b.index, owed: ready.is_none(), lasts: ready.unwrap_or(Lasts::Counts), own: Own::None };
+                    return Some(Named { entry, path: EP_REPEAT });
+                }
+            }
+            let (copy, at, len) = b.held()?;
+            seen.named.set(n);
+            if read {
+                copy.owned_use(list, at, len, Ask::sized(if kind == ResourceType::Cbv { Who::TableCbv } else { Who::TableSrv }, len));
+                seen.made_ready(list, n, if copy.uploaded() { Steady::Object } else { Steady::Held { writes: false } });
+            }
+            let ready = seen.ready(list, n, kind, false);
+            sums.kept += 1;
+            let entry = Entry { word: b.index, owed: ready.is_none(), lasts: ready.unwrap_or(Lasts::Counts), own: Own::None };
+            Some(Named { entry, path: EP_FOUND })
         }
     }
 }
@@ -193,11 +263,13 @@ impl Sums {
             self.compared,
             self.moved,
             self.different,
+            self.kept,
+            self.again,
         ]
     }
 }
 
-const KINDS: usize = 9;
+const KINDS: usize = 11;
 static TOTAL: [AtomicU64; KINDS] = [const { AtomicU64::new(0) }; KINDS];
 
 /// Binds a thread's sums go to the totals after.
@@ -236,14 +308,24 @@ fn line() {
     let on = HELD.over(CUT_PLAIN);
     let now = crate::frame::current();
     let frames = now.saturating_sub(FRAMES.swap(now, Relaxed));
-    let [slots, bytes, constants, other, idle, lent, compared, moved, different]: [u64; KINDS] =
+    let [slots, bytes, constants, other, idle, lent, compared, moved, different, kept, again]: [u64; KINDS] =
         std::array::from_fn(|i| TOTAL[i].swap(0, Relaxed));
     tracing::info!(
         target: "larp_gpu::dropit",
         "c3bv plain: cut={on} frames={frames} slots={slots} bytes={bytes} constants={constants} other_way={other} \
-         idle={idle} lent={lent} check={} compared={compared} moved={moved} different={different}",
+         holds={kept} holds_again={again} idle={idle} lent={lent} check={} compared={compared} moved={moved} different={different} other_by=[{}]",
         u8::from(checked()),
+        // C3CPU: why, a frame, of one in ASKED of them; the most first.
+        why(frames),
     );
+}
+
+/// Why entries went the other way since it was last asked, a frame, the most first.
+fn why(frames: u64) -> String {
+    let mut by: Vec<_> = stage::Other::NAMES.iter().zip(&WHY).map(|(name, n)| (n.swap(0, Relaxed), name)).collect();
+    by.sort_unstable_by(|a, b| b.cmp(a));
+    let each = |(n, name): &(u64, &&str)| format!("{name}:{:.0}", *n as f64 / frames.max(1) as f64);
+    by.iter().filter(|b| b.0 != 0).map(each).collect::<Vec<_>>().join(",")
 }
 
 /// Has the line written where the run asks for the cut (once).

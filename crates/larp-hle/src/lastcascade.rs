@@ -1,4 +1,4 @@
-//! CGBJ C3NORT shadow77: with the title's ray tracing off, its last sun cascade reaches further, by the
+//! C3NORT shadow77: with the title's ray tracing off, its last sun cascade reaches further, by the
 //! title's own extension (docs/topics/ray-tracing-off.md "Distant sun shadow from the cascades").
 //!
 //! Past cascade 2 the screen's sun shadow is the distant answer (`shaders/replace-nort/lightshadows.hlsli`
@@ -22,7 +22,7 @@
 //! compared byte for byte first. A line every 5 s, `sun cascades:`, gives the five split distances the title
 //! uses (read twice 1 ms apart until two agree and they rise), the scale and whether the tracker asked for it.
 //!
-//! CGBJ C3NORT cascade2 (round 78): the morning's shadow line lies at cascade 2's far end (40-53 m), where the
+//! C3NORT cascade2 (round 78): the morning's shadow line lies at cascade 2's far end (40-53 m), where the
 //! screen's own cascades (191e and its siblings: cascades 0-2, every caster kind) hand over to our distant stand-in.
 //! With `LARP_CASCADE2=<k>` (1 to 4; `on` 2.5) or `alternate:<s>:<k>` (k in even windows of s seconds from the
 //! title's start, the title's in odd ones, a line at each switch), split 3 (image 0x1484ddb4c, cascade 2's far end)

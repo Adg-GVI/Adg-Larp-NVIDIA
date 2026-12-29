@@ -148,11 +148,48 @@ With `LARP_SIXTY=2` a second line, `sixty tail functions:`, names the functions 
 
 `python probes\runlog.py tail <tag>` weighs the run's lines by their long frames.
 
+**The sampler was starved on a full processor until C3CPU** (2026-12-25): it had normal priority under the recording threads, and a
+thread's registers are read by the thread itself, in the kernel, once it has a processor: so it saw threads at rest. `parked` was
+18 % of `split_rec` in c3bench7-14 and 95-97 % in c3bv5 to c3d5d. Read no `split_*`, `hot_*` or `LARP_PCS` file of a run in between; the
+cycles by thread, the hooked waits (`top_*`) and `apitime` hold. Now the sampler stands over all threads and lifts the one it stops
+for the length of the stop (`Raised`); every slot has a `parked` class; `looks=` in `sixty threads:` says how often it looked.
+
+## Jobs
+
+`sixty/jobs.rs`, with `LARP_SIXTY`: the title's job workers run every job through one indirect call (title+0x221c297 in
+FUN_14221c1f0), so each is timed there by the job's own function: its wall by the clock, its processor time by the thread's cycles.
+
+- `sixty jobs:` every 5 s: `cpu` and `wall` (all jobs, ms a frame), `workers` (the workers' whole processor time), `loop` (what of
+  it lies outside jobs: looking for work), `missed` (jobs past the table's 4,096 places), `check`, and `by_cpu`, for each
+  function `cpu/wall/runs/longest`.
+- `sixty tasks:` beside it: the same time by what a job was run for. Five of the title's functions only call another (a share of a
+  parallel loop title+0x2570310, a task of the graph +0x256fa70, +0x4eaa040, the storage and sound queues +0x48b4600 and +0x48b4670);
+  their time goes to the function they call, read from the job before it runs (`WRAPPERS`, `inside`). `check` holds it against `cpu`.
+- `sixty threads:`: the whole process by kind of thread (`<ms>x<threads>`), `left` = the process less the kinds' sum.
+- `LARP_JOBS=<file>` writes every job, queueing, wait, wake, tick and present of pass `LARP_JOBS_PASS` (1) of a bench.
+  `python probes\jobs.py <file>`: the jobs by function, and what the update tick waited for, followed backwards job by job.
+- `python probes\runlog.py cpu <tag>` (`run_cpu`): both lines over the bench's segments, their sums checked.
+
+## The trace from outside
+
+`probes/Trace-Cpu.ps1` with Windows' own recorder (`wpr`): a sample of every processor each millisecond, every switch of a thread with
+who made it ready, by stack. It sees what our own timers cannot: the kernel, the driver, threads waiting for a free processor.
+
+- It needs administrator rights, one yes of the user's: `Trace-Cpu.ps1 -Ask -Tag <tag> -Seconds 25` beforehand (it then waits up to two
+  hours for the run), or `Run-Bench.ps1 -CpuTrace 25`, which asks as it starts.
+- `python probes\cputrace.py <etl> <LARP_JOBS file> <larp.exe>` reads it, names our functions by the exe's `.pdb` and Windows' by
+  `<deps>\symbols`, and sets it beside the jobs' events by the clocks' pairs in the jobs file's `.txt`. `--owners`: whose code each
+  kind of thread runs, the measuring apart; `--tree <n>`: what calls what, n deep. It needs the `.pdb` of the exe that flew: read it before
+  the next build.
+- A job's `kind` in the jobs file holds, over its lowest byte: bit 8 not done, bits 16-23 how many jobs wait for it, bits 24 on its pool.
+
 ## Places
 
 `LARP_PCS=<file>` (with `LARP_SIXTY`; `sixty/places.rs`): from 90 s on, every 3 ms, where each thread that ran since the look
 before stands, with the two title or layer functions that called it. A place's weight says only its share of its kind of
 thread; what a kind took is its threads' own cycles (`= <kind> <cycles>`), by which the reader scales the shares.
+With `LARP_PCS_STATES=1` the looks count from the bench's pass 2 on, each state of the cuts in a file of its own (`<file>.1`, `.2` ...),
+so that two states flown by turns stand side by side.
 `python probes/pcs.py <file> <larp.exe> [kinds] [--by function|line|from|<text>]` reads it with the exe's `.pdb`. The kinds
 `rec:<function>/<int>/<slot>` are one draw list's recording, waits and system calls among them: where its time goes.
 

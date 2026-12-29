@@ -24,7 +24,7 @@
 //! one run, the size of the blobs on disk), for the few thousand a
 //! session draws with.
 //!
-//! CGBJ C3OPEN (docs/topics/pipelines.md "One of each other set, ahead"): milliseconds only where
+//! C3OPEN (docs/topics/pipelines.md "One of each other set, ahead"): milliseconds only where
 //! the driver has the code of its programs. So once the start's are made, one pipeline of every set
 //! of programs nothing kept uses is created and released beside the title ([`others_ahead`]).
 //!
@@ -40,8 +40,17 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+/// C4SECOND: a second form of the title's programs beside the first.
+pub(crate) mod second;
+// C3LIVE: programs left out or put in place of others while the game runs, in a dev build.
+#[cfg(feature = "monitors")]
+#[path = "live.rs"]
+mod live;
+
 use super::Shader;
 use super::host::{GraphicsState, HostPipeline};
+use crate::draw::steps::Steps;
+use crate::object::This;
 
 /// What a host pipeline is made from, and the host pipeline once made.
 pub(crate) struct Pending {
@@ -49,6 +58,9 @@ pub(crate) struct Pending {
     pub(crate) graphics: Option<Box<GraphicsState>>,
     queue_state: AtomicU8,
     made: OnceLock<Option<HostPipeline>>,
+    /// C4STEPS: what a bind of the pipeline has to set (`crate::draw`'s `steps`), laid out at its first bind; none for
+    /// one that is bound by its stages.
+    steps: OnceLock<Option<Steps>>,
     /// What identifies it across runs (shader containers and state).
     key: String,
     /// The frame a draw or dispatch first asked for it in ([`first_ask`]).
@@ -57,21 +69,21 @@ pub(crate) struct Pending {
     /// ([`Pending::make`]): the title's creation of it queues it no more
     /// ([`queue`]), the first draw or dispatch with it does.
     warmed: AtomicBool,
-    /// CGBJ C3ERRORS round 9: a draw of an earlier run asked for it, and
+    /// C3ERRORS round 9: a draw of an earlier run asked for it, and
     /// `LARP_PIPELINES_KEEP_DRAWN` is on (the default): kept once made, as if asked
     /// ([`keeps_drawn`]).
     keep: AtomicBool,
-    /// CGBJ C3HITCH 2: queued and kept because a pipeline sharing its group's shader was asked
+    /// C3HITCH 2: queued and kept because a pipeline sharing its group's shader was asked
     /// for and not made ([`siblings_of`]).
     prefetched: AtomicBool,
-    /// CGBJ C3COLD: counted in [`TO_COMPILE`] while it is queued or being made.
+    /// C3COLD: counted in [`TO_COMPILE`] while it is queued or being made.
     to_compile: AtomicBool,
-    /// CGBJ C3OPEN: its programs were said to be left out as asked ([`HostPipeline::say_left_out`]).
+    /// C3OPEN: its programs were said to be left out as asked ([`HostPipeline::say_left_out`]).
     said_left_out: AtomicBool,
-    /// CGBJ C3OPEN: a worker makes it ahead ([`others_ahead`]) and no draw has asked: counted in
+    /// C3OPEN: a worker makes it ahead ([`others_ahead`]) and no draw has asked: counted in
     /// [`AHEAD_NOW`] alone ([`asked_meanwhile`]).
     ahead: AtomicBool,
-    /// CGBJ C3OPEN: a title thread that waited made it ([`make_here`]), for [`FirstWait`]'s line.
+    /// C3OPEN: a title thread that waited made it ([`make_here`]), for [`FirstWait`]'s line.
     here: AtomicBool,
     /// Draws and dispatches dropped while it was being made: how many, the
     /// first and the last frame ([`note_dropped`]).
@@ -80,6 +92,8 @@ pub(crate) struct Pending {
     /// The quad mask variant of this one's pipeline ([`Pending::quad_of`]),
     /// made with its graphics state.
     base: Option<Arc<Pending>>,
+    /// C4SECOND: its programs in their second form.
+    second: second::Form,
 }
 
 // SAFETY: D3D12 objects are free-threaded; the graphics state (whose input
@@ -96,6 +110,7 @@ impl Pending {
             graphics,
             queue_state: AtomicU8::new(NOT_QUEUED),
             made: OnceLock::new(),
+            steps: OnceLock::new(),
             key,
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
@@ -108,6 +123,7 @@ impl Pending {
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             base: None,
+            second: Default::default(),
         }
     }
 
@@ -120,6 +136,7 @@ impl Pending {
             graphics: None,
             queue_state: AtomicU8::new(NOT_QUEUED),
             made: OnceLock::new(),
+            steps: OnceLock::new(),
             key: quad_key(&base.key),
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
@@ -132,10 +149,17 @@ impl Pending {
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             base: Some(base.clone()),
+            second: Default::default(),
         }
     }
 
-    /// CGBJ C3RAW: the pipeline, once made; asks for nothing.
+    /// C3CPU (docs/topics/pipelines.md "The quad sample mask"): whether its pixel program takes
+    /// the quad sample mask itself, so that no variant of it is made. Told without a translation.
+    pub(crate) fn masks_itself(&self) -> bool {
+        self.graphics.as_ref().is_some_and(|g| g.enables_all_samples()) && self.shaders.iter().any(|s| s.masks_itself())
+    }
+
+    /// C3RAW: the pipeline, once made; asks for nothing.
     pub(crate) fn made(&self) -> Option<&HostPipeline> {
         self.made.get()?.as_ref()
     }
@@ -145,7 +169,7 @@ impl Pending {
         &self.key
     }
 
-    /// CGBJ C3COLD: its key on every PC (`super::seed`): this host's may name the format that
+    /// C3COLD: its key on every PC (`super::seed`): this host's may name the format that
     /// stands in for a target's here and not elsewhere (`GraphicsState::describe_anywhere`).
     fn key_anywhere(&self) -> std::borrow::Cow<'_, str> {
         use std::borrow::Cow;
@@ -169,7 +193,7 @@ impl Pending {
     /// ([`start`]): an ask before the choice is seen by it, and one after
     /// finds the pipeline not queued.
     ///
-    /// CGBJ C3OPEN: one made `ahead` ([`others_ahead`]) is created with its blob on disk too, for the
+    /// C3OPEN: one made `ahead` ([`others_ahead`]) is created with its blob on disk too, for the
     /// code the driver then keeps, and released as the others are. Whether it had its blob, and
     /// `None` if it could not be made.
     fn make(&self, ahead: bool) -> Option<bool> {
@@ -208,14 +232,14 @@ impl Pending {
         // and released again, 102,687 in 43 to 47 s of the menu's hold
         // (two runs: 17 GB of blobs read). A draw asking for it
         // since makes it now; one asking later finds it released.
-        // CGBJ C3ERRORS round 9: one an earlier run drew with is kept as if
+        // C3ERRORS round 9: one an earlier run drew with is kept as if
         // asked, with `LARP_PIPELINES_KEEP_DRAWN` ([`keeps_drawn`]).
         let kept_drawn = self.keep.load(Ordering::Relaxed);
         let warming = !self.computes() && self.asked.load(Ordering::Relaxed) == u64::MAX && !kept_drawn;
-        // CGBJ C3NORT: nor is it made anew for the places of its samplers (`super::blobs::older_serves`).
-        // CGBJ C3OPEN: one made ahead is, so that what the driver keeps of it has the right places.
+        // C3NORT: nor is it made anew for the places of its samplers (`super::blobs::older_serves`).
+        // C3OPEN: one made ahead is, so that what the driver keeps of it has the right places.
         let older = !self.computes() && !kept_drawn && !ahead;
-        // CGBJ C3COLD: known to have it by the title's description alone (`super::ready`), or
+        // C3COLD: known to have it by the title's description alone (`super::ready`), or
         // found out, and known from then on. (What is known can be a blob of the older name, so for
         // one made ahead it is found out.)
         let (mut made, passed) = if warming && !ahead && super::ready::has(&self.key) {
@@ -367,7 +391,7 @@ pub(crate) fn note_dropped(p: &Pending) {
     );
 }
 
-/// CGBJ C3SHAD: here and not in `pipeline.rs`, whose text the index of finished pipelines is keyed to (`ready.rs` `tag`):
+/// C3SHAD: here and not in `pipeline.rs`, whose text the index of finished pipelines is keyed to (`ready.rs` `tag`):
 /// a line more there throws every player's index away, three minutes at their next start (run c3shad10).
 impl HostPipeline {
     /// The programs of the title's pipeline `this`, and why a call of it is dropped before it reaches the host, if it is
@@ -387,16 +411,20 @@ impl HostPipeline {
         (names.join("+"), why)
     }
 
-    /// CGBJ C3OPEN: those made ahead so far ([`others_ahead`]), which no frame waited for, and the
+    /// C3OPEN: those made ahead so far ([`others_ahead`]), which no frame waited for, and the
     /// microseconds that took: the stall watch counts them apart (`crate::stall`).
     pub(crate) fn made_ahead() -> [u64; 2] {
         let c = |i: usize| AHEAD[i].load(Ordering::Relaxed);
         [c(AHEAD_LOADED) + c(AHEAD_COMPILED), c(AHEAD_US)]
     }
 
-    /// CGBJ C3OPEN: whether a call of the title's pipeline `this` that did not run was left out because
+    /// C3OPEN: whether a call of the title's pipeline `this` that did not run was left out because
     /// `LARP_SKIP_PIPELINES` asks for it now ([`asked_out`]). For every other reason, no pipeline set included, it is a drop.
     pub(crate) fn skipped_as_asked(this: super::This) -> bool {
+        #[cfg(feature = "monitors")] // C3LIVE
+        if Self::out_now(this) {
+            return true;
+        }
         !this.is_null()
             && asked_out(
                 super::skips(),
@@ -406,7 +434,7 @@ impl HostPipeline {
             )
     }
 
-    /// CGBJ C3OPEN: says the programs of `this`, a call of which was left out as asked, so a run's own log names what the
+    /// C3OPEN: says the programs of `this`, a call of which was left out as asked, so a run's own log names what the
     /// switch took from its picture: once a pipeline, with no lock (the title's threads come here at each such call).
     pub(crate) fn say_left_out(this: super::This) {
         if !this.is_null() && !super::pipeline(this).host.said_left_out.swap(true, Ordering::Relaxed) {
@@ -419,7 +447,7 @@ impl HostPipeline {
     }
 }
 
-/// CGBJ C3OPEN: whether `skips` names one of `programs` in bench pass `pass` (0: none under way) or `since` ms from the
+/// C3OPEN: whether `skips` names one of `programs` in bench pass `pass` (0: none under way) or `since` ms from the
 /// world's first frame: the answer of `super::skipped_shader`, with the switch as an argument and nothing said.
 fn asked_out(skips: &super::Skips, pass: u32, since: Option<u64>, programs: &[Arc<Shader>]) -> bool {
     let asked = match skips {
@@ -429,7 +457,7 @@ fn asked_out(skips: &super::Skips, pass: u32, since: Option<u64>, programs: &[Ar
     programs.iter().any(|program| asked.contains(&program.hash))
 }
 
-/// CGBJ C3OPEN: says the plain form of `LARP_SKIP_PIPELINES`, at the title's first pipeline (the bench passes and the cycle
+/// C3OPEN: says the plain form of `LARP_SKIP_PIPELINES`, at the title's first pipeline (the bench passes and the cycle
 /// say theirs as they come): a play had it on with no line to tell, and what it left out read as a fault.
 fn say_skipped_for_good() {
     if let super::Skips::Always(programs) = super::skips()
@@ -470,11 +498,11 @@ pub(crate) fn missing(p: &Pending) -> Option<String> {
 static KEPT_FOR_DRAWS: AtomicU64 = AtomicU64::new(0);
 static KEPT_COMPUTE: AtomicU64 = AtomicU64::new(0);
 static RELEASED: AtomicU64 = AtomicU64::new(0);
-/// CGBJ C3ERRORS round 9: of [`KEPT_FOR_DRAWS`], those kept before any draw
+/// C3ERRORS round 9: of [`KEPT_FOR_DRAWS`], those kept before any draw
 /// of this run asked because one of an earlier run did ([`keeps_drawn`]).
 static KEPT_DRAWN: AtomicU64 = AtomicU64::new(0);
 
-// CGBJ C3ERRORS round 9 (docs/topics/core3-additions.md "Errors (C3ERRORS)"):
+// C3ERRORS round 9 (docs/topics/core3-additions.md "Errors (C3ERRORS)"):
 // a graphics pipeline made ahead is released ([`Pending::make`]) and made
 // again from its blob at its first draw, on the drawing title thread. That
 // was to take milliseconds; the long world frames' windows show hundreds a
@@ -484,7 +512,7 @@ static KEPT_DRAWN: AtomicU64 = AtomicU64::new(0);
 // an earlier run asked for (`super::created::drawn`, written by every run)
 // are kept once made at the start, as if asked, so a route driven before
 // makes none at its draws.
-// CGBJ C3HITCH: on by default (`LARP_PIPELINES_KEEP_DRAWN=0` off). The play
+// C3HITCH: on by default (`LARP_PIPELINES_KEEP_DRAWN=0` off). The play
 // session of 2026-12-06 13:06 had 50 world frames of 500 ms or more
 // (`stalls.log`), 41 of them with title threads loading pipelines from
 // their blobs (450-600 ms a load when said) and 6 more making one; c3bench13 says such loads 868 and 885 ms,
@@ -509,7 +537,7 @@ fn keeps_drawn() -> Option<&'static HashSet<String>> {
         .as_ref()
 }
 
-// CGBJ C3HITCH 2 (docs/topics/core3-additions.md "Long frames"): the play of 2026-12-06 14:37,
+// C3HITCH 2 (docs/topics/core3-additions.md "Errors"): the play of 2026-12-06 14:37,
 // with the drawn pipelines kept, still had world frames held by title threads loading pipelines
 // from their blobs, one at a time at each draw (59 in 908 ms in one frame). A graphics pipeline
 // asked for and not made (a miss) queues the released ones of its group (the same vertex or mesh
@@ -641,7 +669,7 @@ fn say_siblings() {
     );
 }
 
-/// CGBJ C3COLD: those of them this PC's own list does not have, kept because the program's seed
+/// C3COLD: those of them this PC's own list does not have, kept because the program's seed
 /// names them (`super::seed`).
 static KEPT_SEEDED: AtomicU64 = AtomicU64::new(0);
 
@@ -667,10 +695,38 @@ const WAIT_BUDGET: Duration = Duration::from_millis(500);
 /// Pipelines queued and not made yet.
 static WAITING: AtomicU64 = AtomicU64::new(0);
 
-/// CGBJ C3COLD: those of them not known to have their blob on disk (`super::ready`): the host may
+/// C3COLD: those of them not known to have their blob on disk (`super::ready`): the host may
 /// have to compile them. The title is held at its menu for these ([`holding_input`]); the others
 /// are only loaded, behind its loading screen.
 static TO_COMPILE: AtomicU64 = AtomicU64::new(0);
+
+/// C4STEPS: the steps of `p`, the host pipeline (or its quad mask variant) of the title's pipeline `this`; none if it
+/// is neither (a pipeline of the layer's own in its place) or has none.
+pub(crate) fn steps_of<'a>(this: This, p: &HostPipeline) -> Option<&'a Steps> {
+    if this.is_null() {
+        return None;
+    }
+    let title: &'a super::Pipeline = super::pipeline(this);
+    let of = |q: &'a Arc<Pending>| match q.made() {
+        Some(made) if std::ptr::eq(made, p) => Some(q.steps.get_or_init(|| crate::draw::steps::lay(made)).as_ref()),
+        _ => None,
+    };
+    of(&title.host).or_else(|| title.quad.get().and_then(of)).or_else(|| title.host.second.steps(p)).flatten()
+}
+
+/// C4STEPS: the title set the pipeline `this`: what [`steps_of`] reads first at the draw is asked for.
+pub(crate) fn ahead(this: This) {
+    use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+    if this.is_null() {
+        return;
+    }
+    let host = Arc::as_ptr(&super::pipeline(this).host);
+    // SAFETY: hints, at addresses in a live object.
+    unsafe {
+        _mm_prefetch::<_MM_HINT_T0>((&raw const (*host).steps).cast());
+        _mm_prefetch::<_MM_HINT_T0>((&raw const (*host).made).cast());
+    }
+}
 
 /// Pipelines queued and not made yet (for the frame line).
 pub(crate) fn waiting() -> u64 {
@@ -688,10 +744,10 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
             // The next start makes the variant with its pipeline ([`listed`]).
             super::created::note_quad(&base.key);
         }
-        // CGBJ C3ERRORS round 9: the next start can keep it ([`keeps_drawn`]).
+        // C3ERRORS round 9: the next start can keep it ([`keeps_drawn`]).
         if !p.computes() {
             super::created::note_drawn(&p.key);
-            // CGBJ C3HITCH 2: one a sibling's miss queued, made in time or not; and a miss
+            // C3HITCH 2: one a sibling's miss queued, made in time or not; and a miss
             // queues its own siblings.
             if p.prefetched.load(Ordering::Relaxed) {
                 SIBLING_COUNTS[if p.made.get().is_some() { SIB_HIT } else { SIB_LATE }].fetch_add(1, Ordering::Relaxed);
@@ -717,10 +773,10 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
             first.ended(p, frame);
         }
     }
-    p.made.get()?.as_ref()
+    Some(second::of(p, p.made.get()?.as_ref()?))
 }
 
-/// CGBJ C3OPEN (docs/topics/pipelines.md "One of each other set, ahead"): what the driver was given
+/// C3OPEN (docs/topics/pipelines.md "One of each other set, ahead"): what the driver was given
 /// of a set of programs in this run ([`set_of`]).
 struct Set {
     /// Which set ([`set_of`]'s number); 0 while the place is free.
@@ -750,7 +806,7 @@ fn set_of(p: &Pending) -> Option<&'static Set> {
     })
 }
 
-/// CGBJ C3OPEN: a first draw or dispatch that finds its pipeline not made, as it stood before the
+/// C3OPEN: a first draw or dispatch that finds its pipeline not made, as it stood before the
 /// wait. What it costs is to depend on whether the driver had the code of its programs, not on its
 /// blob: each wait is counted by that ([`FIRST_DRAWS`]), and one of [`FirstWait::SAID_MS`] or more
 /// is said.
@@ -1171,12 +1227,12 @@ fn make_here(p: &Pending) {
 /// Pipelines made by the title's threads that waited for them ([`claim`]).
 static MADE_HERE: AtomicU64 = AtomicU64::new(0);
 
-/// CGBJ C3ERRORS: [`MADE_HERE`] so far, for the stall watch.
+/// C3ERRORS: [`MADE_HERE`] so far, for the stall watch.
 pub(crate) fn made_here() -> u64 {
     MADE_HERE.load(Ordering::Relaxed)
 }
 
-/// CGBJ C3ERRORS: whether the title stands in [`wait_until_all_made`] (held
+/// C3ERRORS: whether the title stands in [`wait_until_all_made`] (held
 /// by us, at its loading screen, while the queue is made), for the stall
 /// watch.
 pub(crate) fn at_phases() -> bool {
@@ -1302,7 +1358,7 @@ pub(crate) fn shared(p: Pending) -> Arc<Pending> {
     if let Some(there) = SHARED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|all| all.get(&p.key)) {
         return there.clone();
     }
-    // CGBJ C3ERRORS round 9: one an earlier run drew with is kept once made.
+    // C3ERRORS round 9: one an earlier run drew with is kept once made.
     if keeps(&p) {
         p.keep.store(true, Ordering::Relaxed);
     }
@@ -1322,7 +1378,7 @@ fn queue(p: &Arc<Pending>) {
     }
 }
 
-/// CGBJ C3RAW: the pipeline of `shader`, a compute program of the title's reflections, in its
+/// C3RAW: the pipeline of `shader`, a compute program of the title's reflections, in its
 /// second translation (`super::raw_shader`), queued for the workers: in no list of the title's
 /// creations, its blob beside the others'.
 pub(crate) fn raw_of(shader: &Shader) -> Arc<Pending> {
@@ -1348,11 +1404,15 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     p
 }
 
-/// CGBJ C3COLD (docs/topics/pipelines.md "The first launch"): queues what the title draws with and
+/// C3CPU: the pipelines of fading draws queued without a variant ([`Pending::masks_itself`]).
+static MASK_THEMSELVES: AtomicU64 = AtomicU64::new(0);
+
+/// C3COLD (docs/topics/pipelines.md "The first launch"): queues what the title draws with and
 /// never creates at its loading, known from the creation of `p`:
 ///
 /// - the quad mask variant ([`Pending::quad_of`]), if `p` draws to a target set the title's fades
-///   use (`GraphicsState::fades`) or one this PC drew a variant to (`fades_here`);
+///   use (`GraphicsState::fades`) or one this PC drew a variant to (`fades_here`), and does not take
+///   the mask itself ([`Pending::masks_itself`]);
 /// - the sun's shadow pipeline it has in `p`'s place from its first renderer reset on
 ///   (`GraphicsState::shadow_after_reset`), and that one's variant.
 ///
@@ -1360,12 +1420,21 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
 fn queue_others(p: &Arc<Pending>, fades_here: bool) -> [u64; 2] {
     let Some(g) = p.graphics.as_deref() else { return [0; 2] };
     let mut counts = [0; 2];
-    let fades = fades_here || g.fades();
+    let mut fades = fades_here || g.fades();
+    // C3CPU (docs/topics/pipelines.md "The quad sample mask").
+    if fades && p.masks_itself() {
+        MASK_THEMSELVES.fetch_add(1, Ordering::Relaxed);
+        fades = false;
+    }
     if fades {
         queue(&shared(Pending::quad_of(p)));
         counts[0] += 1;
     }
-    if let Some(after) = g.shadow_after_reset() {
+    // C3LIGHT: the one at the run's own size, and from that the one of the setting's turns (`GraphicsState::shadow_after_reset`).
+    let mut next = g.shadow_after_reset();
+    for _ in 0..2 {
+        let Some(after) = next else { break };
+        next = after.shadow_after_reset();
         let after = shared(Pending::new(p.shaders.clone(), Some(Box::new(after))));
         queue(&after);
         counts[1] += 1;
@@ -1416,7 +1485,7 @@ fn listed() {
         let known = began.elapsed();
         let list = super::created::list();
         let containers = super::created::containers();
-        // CGBJ C3COLD: each container hashed once, not once per pipeline, and each pipeline's key
+        // C3COLD: each container hashed once, not once per pipeline, and each pipeline's key
         // worked out once, on a few threads: 3 of the 4.4 s this took (c3nort14).
         let mut programs: HashMap<String, Arc<Shader>> = HashMap::new();
         for (stage, hash) in list.iter().flat_map(|listed| &listed.shaders) {
@@ -1431,7 +1500,7 @@ fn listed() {
             Some(Pending::new(shaders?, listed.graphics()))
         });
         let read = began.elapsed();
-        // CGBJ C3COLD (docs/topics/pipelines.md "The first launch"): and all the others the title
+        // C3COLD (docs/topics/pipelines.md "The first launch"): and all the others the title
         // has, with their programs from the game's own files. On a first launch that is all of them.
         let seed = super::seed::seed();
         let seed_programs = seed.shaders(&containers);
@@ -1477,6 +1546,7 @@ fn listed() {
             known_ms = known.as_millis() as u64,
             read_ms = read.as_millis() as u64,
             quad_mask_variants = variants,
+            take_the_quad_mask_themselves = MASK_THEMSELVES.load(Ordering::Relaxed),
             shadow_pipelines_after_a_reset = shadows,
             their_target_sets = target_sets.len(),
             without_a_stored_shader = without_shader,
@@ -1495,7 +1565,7 @@ fn listed() {
 /// Whether [`listed`] has queued all it had.
 static LISTED_QUEUED: AtomicBool = AtomicBool::new(false);
 
-/// CGBJ C3COLD: the title's creations are known ahead, from earlier runs or the seed.
+/// C3COLD: the title's creations are known ahead, from earlier runs or the seed.
 static LIST_FOUND: AtomicBool = AtomicBool::new(false);
 
 /// Whether the title is kept at its menu ([`holding_input`]).
@@ -1516,11 +1586,17 @@ pub fn holding_input() -> bool {
     HOLD.load(Ordering::Relaxed)
 }
 
+/// C3CPU: how many are left to compile while the title is held with its list queued
+/// (`super::held`).
+pub(super) fn left_to_compile_while_held() -> Option<u64> {
+    (HOLD.load(Ordering::Relaxed) && LISTED_QUEUED.load(Ordering::Relaxed)).then(|| TO_COMPILE.load(Ordering::Relaxed) as u64)
+}
+
 const HOLD_EMPTY: Duration = Duration::from_secs(3);
-/// CGBJ C3COLD: the same where a list named the title's creations: none is waited for.
+/// C3COLD: the same where a list named the title's creations: none is waited for.
 const HOLD_EMPTY_LISTED: Duration = Duration::from_millis(500);
 
-/// CGBJ C3COLD: reads the translations of the programs whose pipelines were left alone at the menu
+/// C3COLD: reads the translations of the programs whose pipelines were left alone at the menu
 /// because their blobs are known to be there (`super::ready`), on two threads below the title's:
 /// the first draw with one then only creates it. Once, when the title gets its input.
 fn read_translations() {
@@ -1625,11 +1701,13 @@ fn progress() {
         let mut shown: Option<(u64, u64, bool)> = None;
         // The hold's end, until the stored ones are loaded too.
         let mut released: Option<Instant> = None;
-        // CGBJ C3OPEN: the pass of those made ahead after that, and the first draws' figures.
+        // C3OPEN: the pass of those made ahead after that, and the first draws' figures.
         let mut ahead: Option<AheadPass> = None;
         let mut figures_said = Instant::now();
         loop {
             std::thread::sleep(Duration::from_millis(250));
+            // (The driver may load the library only with its first shader.)
+            super::driverstore::begin();
             let waiting = WAITING.load(Ordering::Relaxed);
             let made = FINISHED.load(Ordering::Relaxed).saturating_sub(batch_from);
             let of = made + waiting;
@@ -1677,7 +1755,9 @@ fn progress() {
             if figures_said.elapsed() >= Duration::from_secs(30) {
                 figures_said = Instant::now();
                 say_first_draws();
+                crate::draw::say_masked(); // C3CPU
             }
+            super::held::turn(hold); // C3CPU
             // Loading beside the title is not shown: nothing waits for it, but at its render phases.
             let show = hold || (of >= SHOWN_FROM && waiting > 0 && (compiling > 0 || AT_PHASES.load(Ordering::Relaxed)));
             let now = (made, of, says_compiling);
@@ -1726,7 +1806,7 @@ fn progress_panel(made: u64, of: u64, compiling: bool) -> crate::overlay::Panel 
 /// Title pipelines created (with shaders): graphics and mesh, compute.
 static CREATED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
-// CGBJ C3SIXTY: counts for the sixty line (`super::sixty_counts`).
+// C3SIXTY: counts for the sixty line (`super::sixty_counts`).
 /// The title's pipeline creations since the start, of every kind.
 pub(super) fn created_count() -> u64 {
     CREATED.iter().map(|c| c.load(Ordering::Relaxed)).sum()
@@ -1795,9 +1875,9 @@ const REQUESTED: u8 = 2;
 const MAKING: u8 = 3;
 
 struct Queue {
-    /// CGBJ C3COLD: those known to be on disk, only to be loaded: after all others.
+    /// C3COLD: those known to be on disk, only to be loaded: after all others.
     stored: VecDeque<Arc<Pending>>,
-    /// CGBJ C3COLD: the first of each set of programs, ahead of [`Queue::queued`]. The driver
+    /// C3COLD: the first of each set of programs, ahead of [`Queue::queued`]. The driver
     /// keeps the code it makes for a set: another pipeline of the same programs took 36 ms after
     /// the first's 958 (`super::coldbench`), if it did not run beside the first.
     first: VecDeque<Arc<Pending>>,
@@ -1805,7 +1885,7 @@ struct Queue {
     requested: VecDeque<Arc<Pending>>,
     /// The sets of programs queued so far, and whether as a quad mask variant.
     sets: Option<HashSet<(Vec<u64>, bool)>>,
-    /// CGBJ C3OPEN: those to make ahead ([`others_ahead`]), not queued: nothing waits for them.
+    /// C3OPEN: those to make ahead ([`others_ahead`]), not queued: nothing waits for them.
     ahead: VecDeque<Arc<Pending>>,
 }
 
@@ -1886,7 +1966,7 @@ impl Queue {
         Some(p)
     }
 
-    /// CGBJ C3DROPIT: the next one for a worker with `busy` workers at work already: with `most`, the
+    /// C3DROPIT: the next one for a worker with `busy` workers at work already: with `most`, the
     /// limit in play ([`most_in_play`]), only one a draw waits for while as many are. Whether it was
     /// the limit that left the queue as it is.
     fn pop_within(&mut self, busy: u64, most: Option<u64>) -> (Option<Arc<Pending>>, bool) {
@@ -1898,7 +1978,7 @@ impl Queue {
         (self.pop(), false)
     }
 
-    /// CGBJ C3OPEN: the next one to make ahead ([`others_ahead`]), if nothing else is left to make.
+    /// C3OPEN: the next one to make ahead ([`others_ahead`]), if nothing else is left to make.
     /// One queued, asked for or made since is passed over, and one whose set the driver was given
     /// since. A draw that asks for it from here on waits for the worker that has it.
     fn pop_ahead(&mut self) -> Option<Arc<Pending>> {
@@ -1952,7 +2032,7 @@ fn start(p: &Arc<Pending>, priority: u8) {
     }
 }
 
-/// CGBJ C3DROPIT, the cut `tex` (docs/topics/dropit-ports.md "Third: long frames while the city
+/// C3DROPIT, the cut `tex` (docs/topics/dropit-ports.md "Third: long frames while the city
 /// streams in"; after larping-clanker, larpcity #3740, `LARP_PLAY_COMPILERS`, GPL-3.0-or-later):
 /// how many workers make pipelines at once while the title plays. A dozen compiles or loads side
 /// by side take the processor and the memory's bandwidth the title's own threads want, for
@@ -1973,8 +2053,8 @@ fn most_in_play() -> Option<u64> {
     playing.then_some(MOST_IN_PLAY)
 }
 
-/// The next pipeline for a worker. CGBJ C3COLD: one of those `beyond` the usual number works only
-/// while the title is held ([`worker_count`]). CGBJ C3OPEN: and whether it is made ahead
+/// The next pipeline for a worker. C3COLD: one of those `beyond` the usual number works only
+/// while the title is held ([`worker_count`]). C3OPEN: and whether it is made ahead
 /// ([`others_ahead`]): never while the title is held or a benchmark is asked for or runs (its
 /// figures would tell how far the pass had got), within the limit in play as the others, but as many
 /// as `LARP_PIPELINES_AHEAD` names if that is more.
@@ -2002,7 +2082,7 @@ fn next(beyond: bool) -> (Arc<Pending>, bool) {
             return (p, false);
         }
         if limited {
-            // (CGBJ C3DROPIT: those at work take the rest as they finish; looked at again in case
+            // (C3DROPIT: those at work take the rest as they finish; looked at again in case
             // the limit goes with nothing new queued.)
             crate::texcut::add(crate::texcut::N::PlayLeft, 1);
             queue = AVAILABLE.wait_timeout(queue, Duration::from_millis(500)).unwrap_or_else(|e| e.into_inner()).0;
@@ -2032,7 +2112,7 @@ fn next(beyond: bool) -> (Arc<Pending>, bool) {
     }
 }
 
-// CGBJ C3OPEN (docs/topics/pipelines.md "One of each other set, ahead"). The driver keeps the code it
+// C3OPEN (docs/topics/pipelines.md "One of each other set, ahead"). The driver keeps the code it
 // makes for a set of programs, for each folder larp runs from, and a blob of ours does not stand in
 // for it: the first pipeline of a set it has no code for took 0.4 to 1.5 s at its first draw, with
 // its blob on disk or without (c3xell3: world frames of 511, 913 and 1,535 ms at Jason's death), and
@@ -2279,7 +2359,7 @@ fn finished_ahead(p: &Pending, had_blob: Option<bool>, took: Duration) {
 /// 24 / 2.06 = 11.7 compiles' worth at once. Offline, 32 threads made the
 /// 83,579 listed pipelines anew in 253 s.
 ///
-/// CGBJ C3COLD: and one per logical processor while the title is held at its menu or its loading
+/// C3COLD: and one per logical processor while the title is held at its menu or its loading
 /// screen, all below normal priority: on the 5800X3D (16) 16 made mesh pipelines 1.29 and vertex
 /// ones 1.28 times as fast as 12 (`super::coldbench`; docs/topics/pipelines.md "Measuring").
 /// How many work always, and how many while it is held.
@@ -2320,6 +2400,7 @@ fn workers() -> bool {
                         BUSY.fetch_add(1, Ordering::Relaxed);
                         p.make(false);
                         BUSY.fetch_sub(1, Ordering::Relaxed);
+                        super::held::worked(); // C3CPU
                         let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
                         WORKER_NS[0].fetch_add(ns(began - asked), Ordering::Relaxed);
                         WORKER_NS[1].fetch_add(ns(began.elapsed()), Ordering::Relaxed);
@@ -2380,7 +2461,7 @@ fn say_drained() {
     }
 }
 
-/// CGBJ C3OPEN: work left out as asked is told from dropped work (docs/topics/pipelines.md "Programs left out").
+/// C3OPEN: work left out as asked is told from dropped work (docs/topics/pipelines.md "Programs left out").
 #[cfg(test)]
 mod left_out_tests {
     use super::super::{Skips, fresh_shader};
@@ -2425,7 +2506,7 @@ mod left_out_tests {
     }
 }
 
-/// CGBJ C3COLD: what a first launch queues (docs/topics/pipelines.md "The first launch").
+/// C3COLD: what a first launch queues (docs/topics/pipelines.md "The first launch").
 #[cfg(test)]
 mod cold_tests {
     use super::*;
@@ -2456,7 +2537,7 @@ mod cold_tests {
         assert!(queue.pop().is_none());
     }
 
-    /// CGBJ C3DROPIT: in play, with as many workers busy as may be, a worker takes one a draw waits
+    /// C3DROPIT: in play, with as many workers busy as may be, a worker takes one a draw waits
     /// for and leaves the others; below the limit, and without one, it takes any.
     #[test]
     fn the_limit_in_play_never_holds_back_one_a_draw_waits_for() {
@@ -2500,7 +2581,7 @@ mod cold_tests {
         queue.pop_ahead().expect("nothing else is left to make")
     }
 
-    /// CGBJ C3OPEN (docs/topics/pipelines.md "One of each other set, ahead").
+    /// C3OPEN (docs/topics/pipelines.md "One of each other set, ahead").
     #[test]
     fn one_is_made_ahead_only_with_nothing_else_left_to_make() {
         let [other, asked, kept, made, wanted] =

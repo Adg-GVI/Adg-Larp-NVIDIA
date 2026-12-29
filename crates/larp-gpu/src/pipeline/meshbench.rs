@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT: what a mesh pipeline's first draw costs the thread that records it (it decided that
+//! C3DROPIT: what a mesh pipeline's first draw costs the thread that records it (it decided that
 //! dsvk/bandaid's `LARP_MESH_WARM`, a draw into a list that never runs, is not ported: the first
 //! draw costs what a later one does; docs/topics/dropit-ports.md "Third: long frames while the city
 //! streams in"). It draws with no render targets, heaps or root arguments: what a first draw of the
@@ -44,8 +44,10 @@ fn draw_once(p: &HostPipeline) -> bool {
             list.SetGraphicsRootSignature(&p.root);
             list.SetPipelineState(&p.pso);
             let l6 = list.cast::<ID3D12GraphicsCommandList6>();
-            if let Ok(l6) = &l6 {
-                l6.DispatchMesh(1, 1, 1);
+            match (p.vertices, &l6) {
+                (Some(v), _) => v.one_group(&list),
+                (None, Ok(l6)) => l6.DispatchMesh(1, 1, 1),
+                _ => {}
             }
             l6.is_ok() & list.Close().is_ok()
         };

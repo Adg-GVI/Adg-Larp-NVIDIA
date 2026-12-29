@@ -1,4 +1,4 @@
-//! Our input (CGBJ's, from the main tree's `victory-hle`), the default on
+//! Our input (from the main tree's `victory-hle`), the default on
 //! core 3 (docs/topics/core3-additions.md, "Our input on core 3"; docs/topics/controls.md):
 //!
 //! * `gameinput.dll` ([`gameinput`]): the host's pads (XInput, and DualShock
@@ -8,7 +8,7 @@
 //! * the keyboard and mouse ([`keyboard`]): `larp-controls`, from truekeys.
 //!   Keys drive the title's own actions and the mouse its cameras, menus and
 //!   map, with no pad between; `controls.txt` in the data folder and the F10
-//!   menu's Keys page change them;
+//!   menu's Controls page change them;
 //! * the button prompts: keys, the DualShock 4's buttons or the Xbox pad's,
 //!   by the device played with.
 //!
@@ -45,9 +45,32 @@ pub fn install(base: usize) {
     keyboard::install(base);
 }
 
+/// C3MENU3: opens (or closes) the Z-ROX menu at the next poll, as a press of the Xbox button does: its row in the
+/// Addons tab (`Addons/zrox`).
+pub fn open_mod_menu() {
+    glue::ask_mod_menu();
+}
+
+/// C3MENU3: the key that opens the Z-ROX menu as its trainer said it, a virtual key with [`CTRL`], [`SHIFT`] and
+/// [`ALT`] (0: none is set); `None` until the trainer runs.
+pub fn mod_menu_key() -> Option<u32> {
+    gameinput::menu_share::Share::host().key()
+}
+
+/// Has the Z-ROX menu open with virtual key `vk`; false: there is no page to say it on.
+pub fn set_mod_menu_key(vk: u8) -> bool {
+    gameinput::menu_share::Share::host().ask_key(vk)
+}
+
+pub use gameinput::menu_share::{ALT, CTRL, SHIFT};
+#[cfg(feature = "monitors")]
+pub use gameinput::live; // C3LIVE
+
 /// What our input does with a window message of the title's window
 /// (`larp_gpu::on_window_input`): the cursor hidden while the mouse is the
 /// camera's and out for the title's menus, the wheel, Alt.
 pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lparam: isize) -> Option<isize> {
-    larp_controls::window_message(hwnd, message, wparam, lparam)
+    // C3MENU3: the wheel is the F10 menu's while that is open, and the first-person menu's.
+    let menus = crate::settings::window_message(message, wparam).or_else(|| larp_fpv::input::window_message(message, wparam));
+    menus.or_else(|| larp_controls::window_message(hwnd, message, wparam, lparam))
 }

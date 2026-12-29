@@ -1,4 +1,4 @@
-// b58eb3ca6ee46427, compute: IrradianceCache_GatherVBuffer_WithFar, without ray tracing (CGBJ C3NORT, gi family).
+// b58eb3ca6ee46427, compute: IrradianceCache_GatherVBuffer_WithFar, without ray tracing (C3NORT, gi family).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/b58eb3ca6ee46427.compute.hlsl with its
 // 8 ray queries (structure views t248, t249, t250 space1) taken out: each query is a NoRayQuery below, a miss.
@@ -273,7 +273,7 @@ cbuffer _58_60 : register(b0, space0)
     float4 _60_m0[5] : packoffset(c0);
 };
 
-// CGBJ C3NORT: the irradiance cache's rays from the cascades (the header). The .inputs' counts line makes the build
+// C3NORT: the irradiance cache's rays from the cascades (the header). The .inputs' counts line makes the build
 // define LARP_COUNTS and larp bind u252; without it this file is the miss it was.
 #ifdef LARP_COUNTS
 globallycoherent RWByteAddressBuffer larp_counts : register(u252, space1);

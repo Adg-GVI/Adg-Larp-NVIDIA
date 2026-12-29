@@ -35,7 +35,7 @@ docs stay as records, [INDEX.md](../INDEX.md) "Cores 1-2"). Decision: [decisions
 ## Kept as larp has it (the user)
 
 - The pre-launch pipeline load, and all of larp's settings: the file, the menu, the variables.
-- Its cache: `E:\CGBJ\Cache` (until 2026-12-06 `E:\VictoryRecord\larp-cache`), built during the
+- Its cache: `Cache`, built during the
   user's larp runs, is core 3's play cache:
   - `pipelines/blobs`: 80,304 entries;
   - `shaders`, `images`, `dstorage`;
@@ -56,10 +56,10 @@ Where every file lives: [workflow.md](workflow.md) "Where things live".
 
 - **Build:** `probes\Build.ps1 -TargetDir <dir>` from the root (under the lock), which runs
   `cargo build --release -p larp --target-dir <dir>` with `DXC` pointing at
-  `E:\CGBJ-deps\dxc-1.10.2611\bin\x64\dxc.exe`. The Windows Kits dxc 1.6 refuses two
+  `<deps>\dxc-1.10.2611\bin\x64\dxc.exe`. The Windows Kits dxc 1.6 refuses two
   replacement shaders. `apps/larp/build.rs` compiles `shaders/replace` into `target/shader-replace`.
-- **The play build** is `E:\CGBJ\target\release\larp.exe` (until 2026-12-06
-  `E:\VictoryRecord\target-orch-core3`). Builds at other paths share its driver profile setting
+- **The play build** is `target\release\larp.exe` (until 2026-12-06
+  `target-orch-core3`). Builds at other paths share its driver profile setting
   (matched by file name; check with `larp.exe nvprofile`, exit 0). Without the setting, larp lost
   the device twice (play-20261206-023701, play-20261206-031331).
 - **Runtime:**
@@ -67,13 +67,13 @@ Where every file lives: [workflow.md](workflow.md) "Where things live".
   - `LARP_SHADER_REPLACE` (the compiled replacements; the scripts use their own checkout's
     `target\shader-replace`, which the larp-gpu build writes: until C3LAMP, 2026-12-23, the
     author's compiled set of 2026-12-06, so one changed since did not run);
-  - `LARP_DLSS_PATH` and `LARP_STREAMLINE_DIR` (`E:\CGBJ-deps\streamline-v2.14.16\bin\x64`);
-  - `LARP_GAME_DIR` (`E:\GTA 6`), `LARP_CACHE_DIR` (`E:\CGBJ\Cache`), `LARP_DATA_DIR`
-    (`E:\CGBJ\Data`, the user's saves and settings).
+  - `LARP_DLSS_PATH` and `LARP_STREAMLINE_DIR` (`<deps>\streamline-v2.14.16\bin\x64`);
+  - `LARP_GAME_DIR` (the game's folder), `LARP_CACHE_DIR` (`Cache`), `LARP_DATA_DIR`
+    (`Data`, the user's saves and settings).
 - **Launchers:** the user's `GTA6_Larp.bat`; `probes\Play.ps1` (a play session we start);
   `probes\Run.ps1` and `Run-Bench.ps1` (test runs on copies in `Work\`). All hold the lock and
   stop at `Work\device-lost.txt`.
-- **Logs:** `E:\CGBJ\Logs` (`probe-play.log`, `probe-<tag>.log`, `play-<time>.log`). A device
+- **Logs:** `Logs` (`probe-play.log`, `probe-<tag>.log`, `play-<time>.log`). A device
   loss writes a report: the submissions in flight, their lists' pipelines, and DRED with
   `LARP_D3D12_DRED=1` (off unless asked for).
 
@@ -109,8 +109,8 @@ Where every file lives: [workflow.md](workflow.md) "Where things live".
 
 | Addition | Where it lives now |
 |---|---|
-| Mod menu and trainer, through Z-ROX mods | on core 3 (C3MENU): the trainer's own menu, linked by `mod_menu`/`VICTORY_ZROX`; F10's Mods and Keys pages ([core3-additions.md](core3-additions.md) "Mod menu (C3MENU)") |
-| Benchmark flight | brought over (C3BENCH): "Benchmark" below |
+| Mod menu and trainer, through Z-ROX mods | on core 3 (C3MENU): the trainer's own menu, linked by `addon_zrox`/`VICTORY_ZROX` ([addons.md](addons.md)); F10's Addons and Controls tabs ([core3-additions.md](core3-additions.md) "Mod menu (C3MENU)") |
+| Benchmark flight | on core 3 (C3BENCH): the add-on `Addons/benchmark` ([core3-additions.md](core3-additions.md) "Benchmark") |
 | Key glyphs (button prompts) | on core 3: `larp-controls` ([controls.md](controls.md) "Button prompts") |
 | Game clock and game time | on core 3: `larp-hle` `gameclock.rs`, `gametime.rs` (below, "Our additions on core 3") |
 | Widescreen | on core 3: `larp-hle` `widescreen.rs` (below) |
@@ -131,18 +131,9 @@ What came over and how it runs on core 3 (input, clock, game time, widescreen, m
 benchmark, larpplay3's errors, DLSS 5, the frame generation gate):
 [core3-additions.md](core3-additions.md).
 
-**The F3 panel's first rows** (C3PCINFO; `larp-gpu` `overlay/pc.rs`, `perf.rs` `Sampler::pc`), from
-the top, each asked of the PC it runs on:
-
-- the build's name and the day larp.exe was linked (UTC, its PE header);
-- GPU: the name of the adapter the device is on; its busy share (the frame line's), the game's
-  memory on it;
-- CPU: Windows' name of it; the whole PC's busy share over the last second (`GetSystemTimes`);
-- RAM: the memory installed; the share and size in use by everything that runs (the `RAM` row
-  further down is the game's own).
-
-Names lose the maker and trademark signs (`pc::short`); one too long to stand beside its figures has
-a row of its own. A panel higher than the output is drawn smaller (`overlay::corner_look`).
+**The F3 stats** (what they show and from where): [ui.md](ui.md) "The stats". Names of the card and the
+processor lose the maker and trademark signs (`larp-gpu` `overlay/pc.rs` `short`); the foot has the
+build's name and the day larp.exe was linked (UTC, its PE header).
 
 ### Lessons of cores 1-2 to check against larp (candidates, not confirmed)
 

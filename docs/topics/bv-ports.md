@@ -57,7 +57,7 @@ It stays on.
 
 ## Which items `long` queues (`weigh`)
 
-`crates/larp-gpu/src/weigh.rs`, ours; found while reading how the forks queue every list. `long` gives eight slots to the
+`crates/larp-gpu/src/weigh.rs`, ours (idle while `long` is off, core3-cpu.md); found while reading how the forks queue every list. `long` gives eight slots to the
 recording items that took longest. It counted an item's wall time and gave the slot marked longest ago to a newcomer. Lighting
 begins first of all, so its mark was always the oldest: marked in 30 % of the lines of run c3lmb31, one that only waits in
 59 %. Now an item is weighed by its own thread's processor time, and only a heavier one takes a slot. A queued item weighs
@@ -87,8 +87,14 @@ itself: no copy on the copy queue, no upload memory and none of the feed's lock.
 - Where the heap lies is chosen as it is made: mapped if any state of the run asks for the cut. The cut then chooses for each
   announcement.
 - Ranges the card itself writes keep going through the feed, as does whatever a queued copy still covers. A word for each
-  4 KiB holds the newest submission with a queued copy there; two threads that announce the same bytes take the word's lock
-  in turn, each reading the title's memory under it. (bandaid leaves that race open.)
+  4 KiB holds the newest submission with a queued copy there; of two threads that announce the same bytes the later one waits, so it
+  reads the title's memory after the other wrote. (bandaid leaves that race open.)
+- **Only ranges that meet wait** (cut `apart`, C3CPU). Each 4 KiB had a lock, held until the bus had taken the bytes; 17,600 announcements a
+  frame of 2.1 KB lie side by side in them, so threads stood for each other with nothing to wait for. Now each 4 KiB has eight places for
+  the ranges being written, a thread waits only for one that has a byte of its own, and a store fence (not a wait for the bus) keeps what
+  it tells afterwards behind the bytes. c3cpu14, off against on: the title's threads in these writes 23.25 to 10.65 ms a frame
+  (+- 1.28), the recording threads 1.31 to 0.49, the packet job `0x1425d7f80` 12.6 to 8.0 (+- 1.0); 0.11 waits a frame (`met=`), never for
+  a place (`full=`).
 - An announcement returns when its bytes are written, and the title tells the card to go on only after that, so a submission
   waits for no writer. The file's head has the whole argument; its test tries every order of the steps.
 - Line `c3dropit place:`: `inplace` against `queued`, `why_copy`, `write_rec_ms`, `write_other_ms`, `heap=mapped`.
@@ -119,10 +125,16 @@ What a card that stands or is lost says (`crates/larp-gpu/src/host/lost.rs`, eve
 ## The driver's background compiling (`still`, off)
 
 `SetBackgroundProcessingMode` with measurements off stops NVIDIA's threads that compile the pipelines again in the
-background: 39 to 6 ms of processor time a frame (c3bv4). The frame stays the same (48.16 against 48.25 ms, four passes each): those
-threads run only on time nothing else wants. Turned on and off every 5 s it looked like a gain (c3bv3), and three seconds
-after it was allowed again six recording threads stood 676 ms inside the driver, once; no run that leaves it alone has a
-driver call over 150 ms. So it stays off and is not to be turned on and off in a run.
+background: 39 to 6 ms of processor time a frame (c3bv4). The frame stays the same (48.16 against 48.25 ms, four passes each). Two
+things weigh against each other there: the processor is free of that work, and a pipeline the driver has not compiled a second
+time costs twice as much to set (12.0-12.5 ms a frame in `SetPipelineState` against 6.1 for the same pipelines, c4still1 and c4early1).
+- The work goes on through every run (0.4-2 processors in each of the c4 runs) and is not to be ended by asking: with
+  `COMMIT_RESULTS_HIGH_PRIORITY` (developer mode) the driver answered after 11, 25 and 94 s that it was done and wanted to measure more
+  each time (c4finish1); the ask is taken out.
+- What is made seems to last: a new form of the programs costs less to set from one run to the next (c4mesh1, c4early1, c4finish1).
+- Turned on and off every 5 s it looked like a gain (c3bv3), and three seconds after it was allowed again six recording threads stood
+  676 ms inside the driver, once; no run that leaves it alone has a driver call over 150 ms. So `still` stays off and is not to be
+  turned on and off in a run.
 
 ## Ray-tracing builds (`rtread`, `rtpool`)
 
@@ -165,6 +177,8 @@ None changes a byte of what is bound. `LARP_PLAIN_CHECK=1` takes both ways for e
   the fed heap, of a texture the card never writes, of a texture the registry took. A build of a transient table names those from one read
   of the record; a list that stands under the bind's own counts is read where it lies. A plain texture is not noted by name, so
   the order between queues waits for the whole flight there. Line: `slots bytes constants` against `other_way`, `idle` against `lent`.
+  And (cut `holds`, C3CPU) a buffer view whose copy the list has only to hold: `other_way` 42,800 to 19,200 a frame, the draws' table build
+  30.7 to 27.9 ms by the metered clocks (c3cpu13); with `LARP_PLAIN_CHECK=1` about 15 million entries compared every 5 s, none different (c3cpu14).
 - **`spans`** (`shadow/spanned.rs`, `draw/spans.rs`, after vodka's `Memo` ranges): the table of title buffers answers with the span
   its answer holds for, and a list keeps 16 of them; they go with the memo's other answers (`stage::seq`, the frame, the list). Only
   a registered buffer whose copy is made gets one. Line: `a_frame`, the look-ups under the table's lock: 6,664 to 734 (c3bv2).
@@ -240,14 +254,14 @@ Read in both trees; "theirs" is a claim of theirs, on other PCs and scenes.
 | Item | Whose | Why not |
 |---|---|---|
 | Tables' words at the records' own places (native tables, their persistent tables once a version, fill words, flush in one run) | bandaid | The largest thing left: about 20-30 ms of the recording threads' summed time a frame by their design (inferred). Our translated programs read tables another way, so every shader would be translated again |
-| Mesh programs that say their own counts; exact rules on translated instructions; root signatures with fewer rights or one shape | both | Card time or a small part of the bind; each makes pipelines again, up to all of them (about 38 minutes). The card waits for the processor in our flights |
+| Mesh programs that say their own counts; exact rules on translated instructions; root signatures with fewer rights or one shape | both | Card time or a small part of the bind; each makes pipelines again, up to all of them (about 38 minutes). The first two measured since: no gain ([core3-card.md](core3-card.md) "A second form of the programs") |
 | Decompressed zlib blocks kept on the disk | vodka | Needs 32-64 GB of disk for a drive's worth; `keep` (lmb-ports.md) holds 2 GB of them in memory |
 | Lighting's item split into three or four | both | About 1,000 lines on the title's inner globals. With `weigh` lighting is no longer what a frame waits for |
 | Deferral by list on a shared pool | vodka | Their own notes show two of its forms losing a frame a second; our companions' waits are 2-3 ms already |
 | Executes joined in one submission; our lists inside the submission's own; one clock mark a submission; large submissions split | both | 0.2-2.5 ms of the submit thread each (inferred), which the frame does not wait for: it hides behind the recording |
 | Audio decoded ahead on helper threads; a helper for the mixer | both | Moves the work to a processor that is full; the title's mixer would wait at priority 15 |
 | Our own job queue in place of the title's futexes; spinning waits | both | They ship it off or took it back. In our samples those waits are not processor time |
-| A real compute queue for our second queue | vodka | The title's own async compute is off in all three trees; the card is not the limit |
+| A real compute queue for our second queue | vodka | Built and measured since: no gain ([core3-card.md](core3-card.md) "The title's compute queue") |
 | Vector copies in place of `rep movsb` for reads in place and writes to the card | both | Measured on the card: 2 KB from six threads take 530-550 ns every way (`rep movsb`, vectors, streaming stores, any fence): the bus sets the pace |
 | A stage's own table lists kept; plain slots for textures the card writes | bandaid | Not counted how often the first is made (`own`, 7.0 ms of threads' time, is mostly the loop over 67,600 tables), nor why 40,600 entries a frame go the other way. The two to count first in a next round |
 | Pieces found faster; small refreshes on one thread; copy sends joined | bandaid | 0.1-0.4 ms of the submit thread each (inferred), which the frame does not wait for |

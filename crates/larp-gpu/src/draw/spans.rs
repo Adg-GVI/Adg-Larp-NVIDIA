@@ -1,4 +1,4 @@
-//! CGBJ C3BV: a list's answers for title buffers, kept by the span they hold
+//! C3BV: a list's answers for title buffers, kept by the span they hold
 //! for ([`crate::sixty::CUT_SPANS`]), and the count of its asks that reach
 //! the table of title buffers. `docs/topics/bv-ports.md`.
 //!

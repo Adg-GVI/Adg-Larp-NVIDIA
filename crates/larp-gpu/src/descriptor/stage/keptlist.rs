@@ -1,8 +1,8 @@
-// CGBJ C3DROPIT. SPDX-License-Identifier: GPL-3.0-or-later
+// C3DROPIT. SPDX-License-Identifier: GPL-3.0-or-later
 //! The table entries that hold a kept view, for the sweep to go over
 //! instead of every entry of every page (cut `locks`,
-//! `crate::sixty::CUT_LOCKS`; docs/topics/dropit-ports.md "Lookups without a
-//! shared lock (locks)"). After DropItLikeItsHot's `LARP_KEPT_LIST_SWEEP`
+//! `crate::sixty::CUT_LOCKS`; docs/topics/dropit-ports.md "What is in"
+//! (`locks`)). After DropItLikeItsHot's `LARP_KEPT_LIST_SWEEP`
 //! (`descriptor/stage.rs`), from GIMZZY.
 //!
 //! **Switched while views are made.** With the cut on, every view put in an

@@ -20,7 +20,7 @@
 // Departures from the console code: the include's (the t range, the stop counting candidates where the
 // walk counts the wave's passes) and a heap slot past
 // the title's area, which is not traced.
-// CGBJ C3LAMP: the atlas's byte is written and read through lamp_atlas.hlsli (the visibility above, the history below and
+// C3LAMP: the atlas's byte is written and read through lamp_atlas.hlsli (the visibility above, the history below and
 // inverted), as every program of the path does; docs/topics/lamp-shadows.md "The atlas's byte".
 static uint _15973;
 
@@ -44,6 +44,7 @@ struct SPIRV_Cross_Input
 groupshared uint _79[1155];
 
 #include "lamp_atlas.hlsli"
+#include "hair_receiver.hlsli" // C3LIGHT
 #include "trace_shadow_rays.hlsli"
 
 uint spvPackHalf2x16(float2 value)
@@ -2416,7 +2417,7 @@ void comp_main()
                                     _2862 = _2056 ? 1022739087u : 1036831949u;
                                 }
                                 precise float _2863 = (-0.0f) - _2225;
-                                float _2864 = asfloat(_2862);
+                                float _2864 = hair_through(asfloat(_2862), _693);
                                 precise float _2865 = _2863 * _2864;
                                 precise float _2866 = _2865 + _970;
                                 precise float _2868 = (-0.0f) - _2229;
@@ -2929,10 +2930,10 @@ void comp_main()
                         _rpH.zero_term = float3(asfloat(_2878), asfloat(_2879), asfloat(_2880));
                         // The structure in the view-heap slot of light record +0x60 bits 0-23 (0x1D44); title slot i is host
                         // slot i. Departure: a slot past the title's area (606782, where the
-                        // translation clamps view slots) is not traced: the ray misses.
+                        // translation clamps view slots), or one that shows no structure, is not traced: the ray misses.
                         uint _rsH = asuint(asfloat(heap_srv_raw(_1936).Load<uint>(shifted(_1936, (min((_219 + 96u), 2147483584u) >> 2u) * 4 + 0)))) & 16777215u;
                         ShadowRaysHit _rhH = shadow_rays_miss(asfloat(_2934));
-                        if (_rsH < 606782u)
+                        if (shows_structure(_rsH)) // C3LIGHT
                         {
                             RaytracingAccelerationStructure _rsS = ResourceDescriptorHeap[_rsH];
                             _rhH = shadow_rays_trace(_rsS, float3(asfloat(_2878), asfloat(_2879), asfloat(_2880)), _2912, float3(asfloat(_2768), asfloat(_2770), asfloat(_2772)), asfloat(_2934), _rpH, _74);

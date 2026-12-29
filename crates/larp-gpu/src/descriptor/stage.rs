@@ -130,11 +130,11 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use windows::Win32::Graphics::Direct3D12::*;
 
-// CGBJ C3DROPIT: the entries in use, for the sweep.
+// C3DROPIT: the entries in use, for the sweep.
 mod keptlist;
-// CGBJ C3BV: the views a list needs only the slot of.
+// C3BV: the views a list needs only the slot of.
 mod plainviews;
-pub(crate) use plainviews::{Plain, plain};
+pub(crate) use plainviews::{Marks, Other, Plain, Word, noted, other, plain, word};
 
 use super::{KIND_SHIFT, MIP, PLACED, Record, View, view_at};
 use crate::object::This;
@@ -795,7 +795,8 @@ pub(crate) struct Kept {
 struct Entry {
     /// The record words it answers and its slot: the generation (with
     /// [`TEXTURE`] for what it views and [`plainviews::PLAIN`]) above, the
-    /// heap slot below; 0 none.
+    /// heap slot below ([`plainviews::slot_of`]), with what a list needs of the
+    /// view beside its slot over it ([`Kept::needs`]); 0 none.
     key: AtomicU64,
     /// The frame of its last use plus one (written at most once a frame,
     /// [`touch`]); 0: it holds no view.
@@ -809,7 +810,7 @@ struct Entry {
     /// Of an entry of [`PLACED_TABLE`]: the generation it is given out at
     /// (0: never given), moved when it ends ([`left`]).
     generation: AtomicU32,
-    /// CGBJ C3DROPIT: in its table's list of entries in use ([`keptlist`]).
+    /// C3DROPIT: in its table's list of entries in use ([`keptlist`]).
     listed: AtomicBool,
 }
 const PAGE: usize = 1 << 12;
@@ -836,7 +837,7 @@ static TABLE: Table = Table([const { OnceLock::new() }; PAGES]);
 /// views of placed textures and of mip handles, views of the pieces of
 /// streamed buffers), by the number their records carry ([`named`]).
 static PLACED_TABLE: Table = Table([const { OnceLock::new() }; PAGES]);
-/// CGBJ C3DROPIT: the entries in use of [`TABLE`] and of [`PLACED_TABLE`].
+/// C3DROPIT: the entries in use of [`TABLE`] and of [`PLACED_TABLE`].
 static IN_USE: keptlist::KeptList = keptlist::KeptList::new();
 static PLACED_IN_USE: keptlist::KeptList = keptlist::KeptList::new();
 /// The flag of [`Entry::key`] in the generation's kind bits (0 for a
@@ -854,7 +855,7 @@ fn entry_made(i: u32) -> Option<&'static Entry> {
     TABLE.made(i)
 }
 
-/// CGBJ C3V9 (cut `once`; vodka 0.9's `prefetch_entry`): the entry that [`quick`] will look at for the record in the
+/// C3V9 (cut `once`; vodka 0.9's `prefetch_entry`): the entry that [`quick`] will look at for the record in the
 /// 32 bytes `slot`, fetched into the cache: the entries of a table's records lie anywhere in the table's pages. Makes
 /// no page and reads nothing of the entry.
 #[inline]
@@ -1139,7 +1140,7 @@ pub(crate) fn quick(r: &Record) -> Option<Quick> {
             let key = entry_made(r.i)?.key.load(Acquire);
             let flags = (key >> 32) as u32;
             answers(key, r.generation).then_some(Quick {
-                index: key as u32,
+                index: plainviews::slot_of(key),
                 texture: flags & TEXTURE != 0,
                 carried: false,
             })
@@ -1154,7 +1155,7 @@ pub(crate) fn quick(r: &Record) -> Option<Quick> {
             let key = PLACED_TABLE.made(i)?.key.load(Acquire);
             let flags = (key >> 32) as u32;
             answers(key, generation).then_some(Quick {
-                index: key as u32,
+                index: plainviews::slot_of(key),
                 texture: flags & TEXTURE != 0,
                 carried: false,
             })
@@ -1168,7 +1169,7 @@ struct Carried {
     index: u32,
     slot: u32,
     serial: u64,
-    /// Its view's place in the set (below [`FRAMED_MOST`]).
+    /// Its view's place in the set (below [`FRAMED_MOST`]), with [`plainviews::SLOT_ALONE`] or not.
     position: u32,
 }
 
@@ -1440,7 +1441,7 @@ fn now() -> u64 {
 /// A use at frame `now` noted in `used`: written only if it is another
 /// frame's, so a view's word is written once a frame, not at every use.
 ///
-/// CGBJ C3LMB: with the part `look` only where the last note is
+/// C3LMB: with the part `look` only where the last note is
 /// [`NOTED_FRAMES`] frames old (which [`sweep`] allows for): every write
 /// takes the entry's line from the other recording threads, which read its
 /// key from there.
@@ -1459,7 +1460,7 @@ fn touch(used: &AtomicU64, now: u64) {
 /// [`PLACED_TABLE`], the record's words, whose view it must be).
 fn kept_answers(k: &Kept, key: u64, generation: u32, words: Option<u64>) -> bool {
     answers(key, generation)
-        && k.staged.index == key as u32
+        && k.staged.index == plainviews::slot_of(key)
         && match words {
             Some(words) => k.key == words,
             None => (k.key >> 32) as u32 == generation,
@@ -1498,7 +1499,7 @@ fn put_kept(
     if was != 0 && was != new {
         moved_now();
     }
-    list.put(crate::sixty::cut(crate::sixty::CUT_LOCKS), i, &e.listed); // CGBJ C3DROPIT
+    list.put(crate::sixty::cut(crate::sixty::CUT_LOCKS), i, &e.listed); // C3DROPIT
     old
 }
 
@@ -1542,11 +1543,11 @@ fn take_kept(i: u32, generation: u32) -> Got {
     if super::host::is_texture_view(&kept.view) {
         flags |= TEXTURE;
     }
-    // CGBJ C3BV: whatever the cut is.
+    // C3BV: whatever the cut is.
     if kept.plain() {
         flags |= plainviews::PLAIN;
     }
-    let new = u64::from(generation | flags) << 32 | u64::from(kept.staged.index);
+    let new = u64::from(generation | flags) << 32 | u64::from(kept.staged.index | kept.needs());
     let old = {
         let mut ranged = RANGED.lock().unwrap_or_else(|e| e.into_inner());
         let ranged = ranged.get_or_insert_with(Ranged::default);
@@ -1626,11 +1627,11 @@ fn take_entry(r: &Record, make: bool) -> Got {
     if super::host::is_texture_view(&kept.view) {
         flags |= TEXTURE;
     }
-    // CGBJ C3BV: whatever the cut is.
+    // C3BV: whatever the cut is.
     if kept.plain() {
         flags |= plainviews::PLAIN;
     }
-    let new = u64::from(generation | flags) << 32 | u64::from(kept.staged.index);
+    let new = u64::from(generation | flags) << 32 | u64::from(kept.staged.index | kept.needs());
     let old = {
         let mut ranged = RANGED_ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
         let ranged = ranged.get_or_insert_with(Ranged::default);
@@ -1944,6 +1945,9 @@ pub(crate) fn carry(view: &View, i: u32, generation: u32) -> [u32; 5] {
         #[cfg(feature = "diagnostics")]
         count(N::CarriedClass + memory_class(&m.heap, range));
         let r = Record { i, generation, carried: [0; 5] };
+        // C3CPU: a list has nothing to do for it but to name it ([`plainviews::word`]).
+        let alone = framed.resolved.as_ref().is_some_and(|(copy, ..)| copy.writes_need_nothing());
+        let position = if alone { position | plainviews::SLOT_ALONE } else { position };
         carried_words(
             &r,
             &Carried { index: framed.index, slot: framed.slot, serial: m.set.serial, position },
@@ -1951,7 +1955,7 @@ pub(crate) fn carry(view: &View, i: u32, generation: u32) -> [u32; 5] {
     })
 }
 
-/// CGBJ C3BV (`super::binder`): what [`carry`] says of a raw or structured
+/// C3BV (`super::binder`): what [`carry`] says of a raw or structured
 /// shader view of the first `bytes` bytes of the title buffer `[at, at +
 /// width)`, named whole by the record words `i` and `generation`, where
 /// those are bytes of the fed heap; `None` where [`carry`] is to be asked
@@ -2199,7 +2203,7 @@ pub(crate) fn sweep() {
         return;
     }
     let now = frame + 1;
-    // CGBJ C3DROPIT: with the cut `locks`, by the entries in use
+    // C3DROPIT: with the cut `locks`, by the entries in use
     // ([`keptlist`]) and not by every entry of every page.
     let by_list = crate::sixty::cut(crate::sixty::CUT_LOCKS);
     let begun = by_list.then(std::time::Instant::now);
@@ -2665,4 +2669,47 @@ pub(crate) fn line(frames: f64) {
         per(N::EndedSets.into()),
     );
     ways::line(frames);
+}
+
+/// C4NATIVE: what the cuts `persist` and `rest` read of the title's heaps and the card's own.
+#[cfg(test)]
+mod c4native_tests {
+    use super::*;
+
+    #[test]
+    fn c4native_one_slot_reads_the_null_constants_of_every_list() {
+        let heap = super::super::host::HostHeap::new(false, 4096, 0).expect("a view heap on the card");
+        let slot = heap.null_constants().expect("a slot");
+        assert!(slot > heap.title_null(), "one of the layer's own");
+        assert_eq!(heap.null_constants(), Some(slot));
+        assert!((0..64).all(|_| heap.dynamic(1).is_some_and(|other| other != slot)), "no list is given it");
+    }
+
+    #[test]
+    fn c4native_a_record_read_whole_is_never_parts_of_two_writes() {
+        #[repr(align(32))]
+        struct Slot([u64; 4]);
+        let mut slot = Slot([0; 4]);
+        let at = std::ptr::from_mut(&mut slot) as u64;
+        let of = |n: u32| (n, n ^ 0x55, [n, !n, n, !n, n]);
+        let write = |n: u32| {
+            let (i, generation, carried) = of(n);
+            crate::descriptor::write_words(at, i, generation, Some(carried));
+        };
+        write(1);
+        std::thread::scope(|s| {
+            let done = Arc::new(AtomicBool::new(false));
+            let told = done.clone();
+            s.spawn(move || {
+                (2..400_000u32).for_each(write);
+                told.store(true, Release);
+            });
+            let mut looks = 0u32;
+            while !done.load(Acquire) || looks < 1_000 {
+                let r = crate::descriptor::record_in(&crate::descriptor::record_now(at)).expect("a record");
+                assert_eq!((r.i, r.generation, r.carried), of(r.i));
+                looks += 1;
+            }
+        });
+    }
 }

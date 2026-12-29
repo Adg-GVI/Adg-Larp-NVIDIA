@@ -1,4 +1,4 @@
-//! CGBJ C3BV: [`super::find`] with the span its answer holds for, for a list
+//! C3BV: [`super::find`] with the span its answer holds for, for a list
 //! that keeps its answers by span (`crate::draw`'s memo,
 //! [`crate::sixty::CUT_SPANS`]). `docs/topics/bv-ports.md`.
 //!

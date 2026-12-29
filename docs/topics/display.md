@@ -1,7 +1,7 @@
 # Display: game time, frame limiters, render size, DLSS and frame generation
 
-How frames are paced and presented. Switch tables: README.md "Switches" (Presentation and
-window; Frame generation). Addresses are the image's (base 0x140000000, build 1.0.2.1).
+How frames are paced and presented. Switches: with each part below; those of cores 1-2:
+[victory-readme.md](../archive/victory-readme.md) "Switches". Addresses are the image's (base 0x140000000, build 1.0.2.1).
 
 ## Game time (`victory-hle` `modules/gametime.rs`)
 
@@ -54,11 +54,11 @@ The front-end limiter was found in run gametime1: unlocked, our waits slept 0 ms
 loading stayed at 33.3 ms. In play the pacing was our flip wait alone. (run gametime1)
 
 Unlocked is the default, in the benchmark (`probes\Run-Core2.ps1`) and in the user's launcher
-(`GTA6_PC_CGBJ.bat`) alike; neither sets `VICTORY_FPS_CAP`. (code)
+(core 1's launcher) alike; neither sets `VICTORY_FPS_CAP`. (code)
 
 ## Even pacing (`crates/victory-gpu/src/pace.rs`, `VICTORY_PACE`, on since run pace2: shown pictures change 32.0 -> 4.2 ms, avg frame +1.7 %)
 
-- **Core 3:** `larp-gpu` `pace.rs` (C3BEAT, cut `pace`, on with `long`) is the flip pacer below at larp's `frame::wait` kind 2; line and figures: core3-sixty.md "The beat". The rest is core 2's record.
+- **Core 3:** `larp-gpu` `pace.rs` (C3BEAT, cut `pace`, on) is the flip pacer below at larp's `frame::wait` kind 2; line and figures: core3-sixty.md "The beat". The rest is core 2's record.
 - **Core 3's pacer at the picture** (C3PICTURE, `picpace.rs`, cut `picture`; line `pace picture:`,
   `in_*` the card's arrivals, `out_*` the let-go). Why: presents reach `Host::present` evenly
   (c3even1) while PresentMon's shown real frames change about 2x as much with `long+pace` as
@@ -132,9 +132,9 @@ Unlocked is the default, in the benchmark (`probes\Run-Core2.ps1`) and in the us
   the graphics record's +0x134/+0x138 (the saved `resolutionFullscreen`). Patch at image+0x58048d4
   (`widescreen::screen_window`): the `vmovsd` displacement 0x20 lower, to the current resolution
   (+0x114/+0x118). Reporting the display mode or `uiResolution` in settings.xml is not the fix. (unverified)
-- **Cutscene bars** (`compose.rs` `ps_one`): rows in the top/bottom 30 % whose middle 60 % is
-  black at seven of nine points are bar rows; a pixel there is made black only if no bar lies
-  between it and the nearest edge, so the title's marks (hold-to-skip) stay. (code compose.rs)
+- **Cutscene bars** (core 3, `crates/larp-hle/src/bars.rs`): the title's own by default; F10 > Picture > "Black bars in
+  cutscenes" (`black_bars`) or `LARP_BLACK_BARS=off` leaves them out, the scene fills the screen and is not stretched:
+  [fidelity-ports.md](fidelity-ports.md) "Black bars". (code bars.rs)
 
 ## Frame generation (`crates/victory-gpu/src/dlssg.rs`, `VICTORY_DLSSG`)
 

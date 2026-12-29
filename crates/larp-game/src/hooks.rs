@@ -660,6 +660,10 @@ pub struct SettingsManager {
     /// block otherwise. The title's menu pages change a setting so: a copy
     /// of the current block, the field changed, this call.
     pub set_slot: usize,
+    /// The title's HDR levels in nits, a `u32` each (C3HDR5): its paper
+    /// white, which an apply works out from `hdrIntensity` and
+    /// `hdrPeakBrightness`, and its peak.
+    pub hdr_levels: [usize; 2],
 }
 
 /// The streaming pager's entry points, which the layer's allocator
@@ -1147,7 +1151,7 @@ pub struct Hooks {
     /// Offset in the image of `g_mem_bvh_alloc_fail_count_q`: two qwords counting the title's
     /// failed allocations of structure memory (read by diagnostics builds).
     pub bvh_alloc_fail: Option<usize>,
-    /// CGBJ C3ERRORS: offsets in the image of three qword globals of the
+    /// C3ERRORS: offsets in the image of three qword globals of the
     /// view heap (set by the title's 0x141e86440, which reserves its memory,
     /// and 0x145c5ff00, before 0x145cabb00 makes the heap): the heap's first
     /// descriptor (also its placement), the bytes of its pool of single
@@ -1591,7 +1595,7 @@ const HOOKS: &[Hooks] = &[Hooks {
     bvh_free: Some(Function { rva: 0xBF_AFB0, entry: &[0x56, 0x48, 0x83, 0xEC, 0x20], rip_relative: &[] }),
     bvh_arena: Some(0x842_0808),
     bvh_alloc_fail: Some(0x840_DB20),
-    // CGBJ C3ERRORS: 0x1475df188, 0x1475df190, 0x1475df168.
+    // C3ERRORS: 0x1475df188, 0x1475df190, 0x1475df168.
     view_heap_split: Some([0x75D_F188, 0x75D_F190, 0x75D_F168]),
     // mov rax, rcx; sub rax, [the pool's base], RIP-relative.
     view_pool_free: Some(Function {
@@ -1617,6 +1621,7 @@ const HOOKS: &[Hooks] = &[Hooks {
         pending_flag_at: 0x2488,
         restart_flag_at: 0x248B,
         set_slot: 0x40,
+        hdr_levels: [0x916_2C5C, 0x916_2C68],
     }),
     copy_back: Some(CopyBack {
         // push rsi, rdi, rbx; sub rsp, 20h.

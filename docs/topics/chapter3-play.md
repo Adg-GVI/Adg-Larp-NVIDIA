@@ -33,6 +33,25 @@ c3ch3run8, is the play build at the user's own settings. No run has played chapt
   c3ch3run7 (`LARP_SET=lod_scale=8`, which only a run can ask for) had 47,632, `past_title_all=132`, none left out, and flew on to its end.
   At that distance the road's textures come in coarse; at 2 and 4 they do not.
 
+## A third crash: animation records that write over other memory (C3CRASH)
+
+- Found by the frame-rate flights of 2026-12-29: six of them ended in a crash of the title, some seconds after a jump across the map, each time somewhere
+  else. The user's add-ons off: the same (c3crash2). The build of 2026-12-28: the same (c3fpsoldsix).
+- **The cause, in the title's code:** what an animation passes on lies in a block of records whose used bytes and room are 16-bit numbers.
+  `FUN_144da2e30` makes room: it counts in 32 bits and stores 16. The clean-up before it drops what is there twice, but not the marks of
+  clips (type 0x1a). With the 1365th (0x30 bytes each) the room is 0x100e0 bytes, stored as 0xe0, and the record is written 65,296 bytes
+  before the block.
+- **Measured:** three crash dumps (c3fpsturn3, c3crash1, c3crash2) hold a record with the number 1365 in memory of something else:
+  over a zone of the map, over an animation object. The title's rules in a test lose exactly that one. The fourth, of the build of
+  2026-12-28 (c3fpsoldnight2), holds numbers up to 1376, of a clip that plays backwards (rate -3.767), as c3crash3's full blocks do.
+- What fills a block is `FUN_14504e610`, which takes a clip's marks over from other nodes, for two blocks in turn: from 341 records to
+  1,280 in half a second. Not known: which character it is and why its nodes go round.
+- Now (`larp-hle` `animblock.rs`, at the three calls of `FUN_144da2e30`) a block ends at 0xf000 bytes: all marks but the newest 64 are taken
+  out with the title's own function, and its clean-up closes the gaps. `LARP_ANIM_BLOCKS=0`: the title's.
+- **Seen at work** (c3crash3, 40 jumps, no crash): 202 times in four incidents. Without it the same flight ended after 12 and 26 jumps.
+- Line `c3crash blocks`: `large` (times a block passed 0x4000 bytes), `full` (came to 0xf000), `clips_dropped`, `emptied`, `most_bytes`,
+  `past_title` (times the title's own block would have passed its 16 bits: each is one crash's cause prevented).
+
 ## The sound
 
 - The way of the sound (the title's code): the audio thread (`FUN_141e95040`) mixes blocks of 256 samples (5.3 ms) into a ring of

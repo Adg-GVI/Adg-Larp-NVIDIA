@@ -306,17 +306,17 @@ thread_local! {
     /// This thread makes a pipeline only for its blob ([`unless_on_disk`]),
     /// and whether [`pipeline`] passed one over because it had one.
     static WARMING: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, false)) };
-    /// CGBJ C3COLD: the name [`pipeline`] was last asked for on this thread.
+    /// C3COLD: the name [`pipeline`] was last asked for on this thread.
     static NAMED: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
-/// CGBJ C3COLD: the name [`pipeline`] was last asked for on this thread (`super::ready`).
+/// C3COLD: the name [`pipeline`] was last asked for on this thread (`super::ready`).
 pub(super) fn last_name() -> String {
     NAMED.with(|n| n.borrow().clone())
 }
 
 thread_local! {
-    /// CGBJ C3NORT: the name before the samplers' places ([`older`]) of the pipeline this thread makes
+    /// C3NORT: the name before the samplers' places ([`older`]) of the pipeline this thread makes
     /// next, and whether an entry of that name may serve ([`older_serves`]).
     static OLDER: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static OLDER_SERVES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -362,7 +362,7 @@ pub(crate) fn passed_over() -> bool {
 
 /// Whether the entry named `name` is queued for the writer or on disk at
 /// its full header's length (a damaged one is found when it is read), and not
-/// of another host (CGBJ C3COLD, `super::ready::since`).
+/// of another host (C3COLD, `super::ready::since`).
 fn on_disk(name: &str) -> bool {
     if name.is_empty() {
         return false;
@@ -486,7 +486,7 @@ static COUNTS: Counts = Counts {
     blob_bytes: [const { AtomicU64::new(0) }; 3],
 };
 
-/// CGBJ C3ERRORS round 9: a host pipeline creation of [`SLOW_MS`] or more is
+/// C3ERRORS round 9: a host pipeline creation of [`SLOW_MS`] or more is
 /// said (the first 32, then at powers of two), with the thread and the
 /// title frame: a title thread that creates one at a draw holds its frame
 /// that long (`crate::stall`'s long frames). Its kind ([`KINDS`]), how, the
@@ -530,7 +530,7 @@ fn slow(how: &str, kind: usize, took: Duration, blob_bytes: usize, name: &str) {
     );
 }
 
-// CGBJ C3SIXTY: counts for the sixty line (`super::sixty_counts`).
+// C3SIXTY: counts for the sixty line (`super::sixty_counts`).
 /// Since the start: host pipelines created from their blob, made without
 /// one, and the microseconds both took.
 pub(super) fn sixty_counts() -> (u64, u64, u64) {
@@ -708,7 +708,7 @@ fn forget(name: &str) {
     COUNTS.queue.fetch_sub(1, Relaxed);
 }
 
-/// CGBJ C3COLD: the writers. One wrote an entry in 2.9 ms while the workers compiled, 340 a
+/// C3COLD: the writers. One wrote an entry in 2.9 ms while the workers compiled, 340 a
 /// second, where a first launch makes its first 50,000 in half a minute: 37,884 were still
 /// queued when they were made (c3release1), and 28,792 were lost with the run's end.
 const WRITERS: usize = 4;
@@ -815,7 +815,7 @@ pub(crate) fn save_soon() {
 }
 
 /// At the end (`end_title`): waits for the writers' queue to be written, then says the counts.
-/// CGBJ C3COLD: for as long as they get on with it (a first launch can have tens of thousands
+/// C3COLD: for as long as they get on with it (a first launch can have tens of thousands
 /// queued), up to [`END_MOST`]: `larp` started again waits 30 s for this process to be gone
 /// (`larp-hle` `lifecycle::wait_for_previous`).
 pub(crate) fn end() {
@@ -856,11 +856,11 @@ fn say(at: &str) {
         .join("; ");
     let loaded: u64 = COUNTS.with_blob.iter().map(Timed::n).sum();
     let made: u64 = COUNTS.without.iter().map(Timed::n).sum();
-    // CGBJ C3HITCH 2: INFO, and every 30 s with the siblings' line (`super::make`): every long
+    // C3HITCH 2: INFO, and every 30 s with the siblings' line (`super::make`): every long
     // frame of the plays of 2026-12-06 14:37 and 14:59 named a mesh pipeline's load (182-288 ms and
     // more running; 2 in 1,679 ms), where a vertex one's took 5.8 ms; `create_with_blob` by kind
     // says whether mesh pipelines' loads are slow as a rule.
-    // CGBJ C3NORT: static samplers made first, new in this run, and the pipelines not kept for one.
+    // C3NORT: static samplers made first, new in this run, and the pipelines not kept for one.
     let (known, new, unkept) = super::samplers::counts();
     tracing::info!(
         at,
@@ -889,7 +889,7 @@ fn say(at: &str) {
     );
 }
 
-/// CGBJ C3HITCH 2: the counts' line every 30 s from the first miss (`super::make`).
+/// C3HITCH 2: the counts' line every 30 s from the first miss (`super::make`).
 pub(crate) fn say_counts() {
     say("every 30 s");
 }

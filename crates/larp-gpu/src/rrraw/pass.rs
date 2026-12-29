@@ -1,4 +1,4 @@
-//! CGBJ C3RAW: how the raw reflections' programs (`super::shaders`) are recorded: one root
+//! C3RAW: how the raw reflections' programs (`super::shaders`) are recorded: one root
 //! signature for all of them, descriptor heaps lent to a list until it has run, the ledger and the
 //! planes.
 //!

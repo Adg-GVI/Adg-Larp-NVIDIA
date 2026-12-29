@@ -1,4 +1,4 @@
-//! CGBJ C3XEFG: Intel XeSS frame generation (XeSS-FG): the third of
+//! C3XEFG: Intel XeSS frame generation (XeSS-FG): the third of
 //! [`crate::dlssfg`]'s generators, with Intel's low latency library (XeLL),
 //! which it does not run without
 //! (docs/topics/xess-frame-generation.md).
@@ -454,7 +454,7 @@ pub(crate) fn live_flags() -> Option<u32> {
     live().then(|| LIVE_FLAGS.load(Relaxed))
 }
 
-/// CGBJ C3XELL (docs/topics/xess-frame-generation.md "Numbers"): the frames'
+/// C3XELL (docs/topics/xess-frame-generation.md "Numbers"): the frames'
 /// numbers for XeLL and XeSS-FG, which want each one above the last: XeLL
 /// refuses a sleep with another ("Sleep() called for frame: 36821 but expected
 /// frame: 36815"), and XeSS-FG generates nothing to its present. `crate::reflex`'s
@@ -551,7 +551,8 @@ impl Chain {
         };
         // Debugging: only the generated frames shown (1), or the generated
         // ones marked (2) (`xefg_swapchain_debug_feature_t`, 0 and 1).
-        if let Some(feature) = std::env::var("LARP_XESS_DEBUG").ok().and_then(|v| v.trim().parse::<u32>().ok())
+        let asked = std::env::var("LARP_XESS_DEBUG").ok().and_then(|v| v.trim().parse::<u32>().ok());
+        if let Some(feature) = asked.or(crate::dlssfg::only_generated().then_some(1))
             && (1..=2).contains(&feature)
         {
             debug(api, &context, feature - 1);

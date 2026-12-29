@@ -1763,7 +1763,7 @@ extern "system" fn release(texture: u64) -> u64 {
         let memory = get::<u64>(tex + 0x18);
         // 0x144FB0465
         if get::<u8>(tex + 0x44) & 0x40 != 0 && memory != 0 {
-            // CGBJ C3V9 (vodka 0.9, #4312, GPL-3.0-or-later): `int3; jmp 0x144FB0479`, an assertion of the title's
+            // C3V9 (vodka 0.9, #4312, GPL-3.0-or-later): `int3; jmp 0x144FB0479`, an assertion of the title's
             // after which it goes on with the release; the process stopped here before. A mod's picture given back
             // reaches it.
             warn(Warn::ReleaseFlag40, || {

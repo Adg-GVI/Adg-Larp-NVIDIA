@@ -10,7 +10,7 @@
 use crate::object::{self, DESCRIPTOR_HEAP, E_INVALIDARG, HRESULT, Iid, Object, Table, This, guid};
 use crate::resource::{Memory, PAGEABLE_IIDS};
 
-mod binder; // CGBJ C3BV
+mod binder; // C3BV
 pub(crate) mod host;
 pub(crate) mod stage;
 
@@ -23,7 +23,7 @@ pub fn translate_as_host(null_slot: u32) {
     larp_shader::emit::set_view_title_limit(host::title_end(null_slot.saturating_add(1)));
 }
 
-/// CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): the addresses
+/// C3ERRORS (docs/topics/core3-additions.md "Errors"): the addresses
 /// of the title's globals that place and split its view heap: its first
 /// descriptor, the bytes of its pool and blocks, the bytes of its ring
 /// (`larp_game::hooks` `Hooks::view_heap_split`). Call before the title runs.
@@ -180,7 +180,7 @@ fn shader_slot<'a>(handle: u64) -> Option<(&'a Heap, u32)> {
     Some((heap, heap.index(handle)?))
 }
 
-/// CGBJ C3OPEN: the number of the slot at `handle` in the shader-visible
+/// C3OPEN: the number of the slot at `handle` in the shader-visible
 /// heap it lies in; none if it lies in none (`crate::tablefill`'s census).
 pub(crate) fn slot_at(handle: u64) -> Option<u32> {
     shader_slot(handle).map(|(_, index)| index)
@@ -342,7 +342,7 @@ fn increment(kind: u32) -> Option<u32> {
 
 /// Device method.
 pub(crate) extern "system" fn increment_size(_: This, kind: u32) -> u32 {
-    let _api = api!("descriptor::increment_size"); // CGBJ C3MAP
+    let _api = api!("descriptor::increment_size"); // C3MAP
     increment(kind).unwrap_or(0)
 }
 
@@ -370,6 +370,21 @@ impl RtvRecord {
     ) -> Option<windows::Win32::Graphics::Direct3D12::D3D12_RENDER_TARGET_VIEW_DESC> {
         const TEXTURE_2D: u32 = 4;
         self.host_desc(TEXTURE_2D)
+    }
+
+    /// C3LOOSE: the level and the slice a render target view names (a view without a description: the first ones).
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn part(&self) -> [u32; 2] {
+        let [_, dimension, level, slice, ..] = self.desc;
+        match dimension {
+            _ if self.described == 0 => [0; 2],
+            // (1D, 2D: the third word is no slice)
+            2 | 4 => [level, 0],
+            // 1D and 2D arrays, 3D
+            3 | 5 | 8 => [level, slice],
+            // buffers and multisampled textures have one level; the third word is another thing
+            _ => [0; 2],
+        }
     }
 
     /// The depth view description in the host's type (the same layout).
@@ -411,7 +426,7 @@ pub(crate) extern "system" fn create_rtv(
     desc: *const [u32; 6],
     handle: u64,
 ) {
-    let _api = api!("descriptor::create_rtv"); // CGBJ C3MAP
+    let _api = api!("descriptor::create_rtv"); // C3MAP
     if handle == 0 {
         return;
     }
@@ -434,7 +449,7 @@ pub(crate) extern "system" fn create_dsv(
     desc: *const [u32; 6],
     handle: u64,
 ) {
-    let _api = api!("descriptor::create_dsv"); // CGBJ C3MAP
+    let _api = api!("descriptor::create_dsv"); // C3MAP
     create_rtv(this, resource, desc, handle);
     if handle != 0 {
         // SAFETY: just written by `create_rtv`.
@@ -605,7 +620,7 @@ fn shape_indexed(shape: &Shape, h: u64) -> Result<u32, usize> {
     }
 }
 
-/// CGBJ C3VIEWS: what [`views_second`] counts on the title's recording
+/// C3VIEWS: what [`views_second`] counts on the title's recording
 /// threads, in every build: placed views the title made (`create_placed_*`)
 /// and of them those with anything in the resource's or the view's junk
 /// words ([`note_junk`]); shapes numbered from the thread's own list and
@@ -643,7 +658,7 @@ fn tally(what: Tally) {
     });
 }
 
-/// CGBJ C3VIEWS: counted under [`VIEWS`]' lock: shapes another thread had
+/// C3VIEWS: counted under [`VIEWS`]' lock: shapes another thread had
 /// numbered by the time the lock was had, new shapes, shapes refused (all
 /// [`SHAPES`] taken: the view becomes a table entry), table entries made for
 /// views of placed memory (never freed: such views have no resource).
@@ -652,7 +667,7 @@ static SHAPES_NEW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 static SHAPES_REFUSED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static PLACED_ENTRIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// CGBJ C3VIEWS (docs/topics/core3-views.md "The keys and the junk
+/// C3VIEWS (docs/topics/core3-views.md "The keys and the junk
 /// words"): called with the frame line, about once a second; every
 /// 30 s an INFO line on what the views of placed memory keep: the shapes
 /// (kept for the run) and the view table, their bytes (an estimate), and
@@ -785,14 +800,14 @@ fn shape_number(shape: Shape) -> Option<u32> {
     if known.is_some() {
         #[cfg(feature = "diagnostics")]
         had(0);
-        tally(Tally::Own); // CGBJ C3VIEWS
+        tally(Tally::Own); // C3VIEWS
         return known;
     }
     let n = match shape_indexed(&shape, h) {
         Ok(n) => {
             #[cfg(feature = "diagnostics")]
             had(1);
-            tally(Tally::Indexed); // CGBJ C3VIEWS
+            tally(Tally::Indexed); // C3VIEWS
             n
         }
         Err(_) => {
@@ -855,7 +870,7 @@ fn constant_of(i: u32, generation: u32) -> View {
     View::Constant(payload & ((1 << CONSTANT_ADDRESS_BITS) - 1), size)
 }
 
-/// CGBJ C3VIEWS (docs/topics/core3-views.md "The keys and the junk
+/// C3VIEWS (docs/topics/core3-views.md "The keys and the junk
 /// words"): the view description words the console never reads, by
 /// kind and view dimension, as `[from, to)` word ranges of the 16-word
 /// `D3D12XBOX_SHADER_RESOURCE_VIEW_DESC` / `D3D12XBOX_UNORDERED_ACCESS_VIEW_DESC`
@@ -894,7 +909,7 @@ fn junk_words(unordered: bool, dimension: u32) -> [(usize, usize); 2] {
     }
 }
 
-/// CGBJ C3VIEWS: a placed view's descriptions with the words the console
+/// C3VIEWS: a placed view's descriptions with the words the console
 /// never reads zeroed: the resource description's padding (words 1 and 13,
 /// `crate::resource::placed_desc_key`) and the view's ([`junk_words`]).
 /// Every other word is kept, whatever reads it.
@@ -907,7 +922,7 @@ pub(crate) fn without_junk(unordered: bool, resource: &[u32; 14], desc: &[u32; 1
     (resource, desc)
 }
 
-/// CGBJ C3VIEWS: whether the title's descriptions held anything in the
+/// C3VIEWS: whether the title's descriptions held anything in the
 /// words [`without_junk`] zeroes, the resource's and the view's, for the
 /// counts of [`views_second`].
 fn note_junk(unordered: bool, resource: &[u32; 14], desc: &[u32; 16]) {
@@ -923,7 +938,7 @@ fn note_junk(unordered: bool, resource: &[u32; 14], desc: &[u32; 16]) {
 /// A placed view's shape and its address. The shape is of the view without
 /// its junk words ([`without_junk`]): with them, one view of the title's
 /// came as a new shape at nearly every making, and the shapes, kept for
-/// the run, grew without end (CGBJ C3VIEWS).
+/// the run, grew without end (C3VIEWS).
 fn shape_of(unordered: bool, resource: &[u32; 14], desc: &[u32; 16]) -> (Shape, u64) {
     let (resource, desc) = without_junk(unordered, resource, desc);
     let (resource, desc) = (&resource, &desc);
@@ -972,16 +987,16 @@ impl Views {
         use std::sync::atomic::Ordering::Relaxed;
         let place = match shape_indexed(&shape, h) {
             Ok(n) => {
-                SHAPES_FOUND_LOCKED.fetch_add(1, Relaxed); // CGBJ C3VIEWS
+                SHAPES_FOUND_LOCKED.fetch_add(1, Relaxed); // C3VIEWS
                 return Some(n);
             }
             Err(place) => place,
         };
         if self.shapes >= SHAPES {
-            SHAPES_REFUSED.fetch_add(1, Relaxed); // CGBJ C3VIEWS
+            SHAPES_REFUSED.fetch_add(1, Relaxed); // C3VIEWS
             return None;
         }
-        SHAPES_NEW.fetch_add(1, Relaxed); // CGBJ C3VIEWS
+        SHAPES_NEW.fetch_add(1, Relaxed); // C3VIEWS
         let at = self.shapes;
         let page = SHAPE_PAGES[at / SHAPE_PAGE].get_or_init(|| (0..SHAPE_PAGE).map(|_| std::sync::OnceLock::new()).collect());
         let _ = page[at % SHAPE_PAGE].set(shape);
@@ -997,7 +1012,7 @@ impl Views {
             Some(&i) => i,
             None => {
                 if matches!(view, View::Placed(..)) {
-                    PLACED_ENTRIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed); // CGBJ C3VIEWS
+                    PLACED_ENTRIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed); // C3VIEWS
                 }
                 let i = match self.free.pop() {
                     Some(i) => {
@@ -1308,7 +1323,7 @@ fn write_words(handle: u64, i: u32, generation: u32, carried: Option<[u32; 5]>) 
 /// keeps what it read only if no write was under way and none finished
 /// meanwhile; else it reads again. The reader pays two loads and takes no
 /// lock; writers in a stripe count with no lock either, and the stripes
-/// are a line of memory each. CGBJ C3V9 (vodka 0.9's
+/// are a line of memory each. C3V9 (vodka 0.9's
 /// `LARP_DESCRIPTOR_COARSE_STRIPES`): a stripe is that of a group of eight
 /// slots ([`group`]), 4,096 of them, so that a copy of a table counts once
 /// a group and a walk over it reads one line a group; by slot (64 stripes,
@@ -1415,7 +1430,14 @@ pub(crate) fn read_record<const N: usize>(handle: u64) -> [u32; N] {
     }
 }
 
-/// CGBJ C3V9 (vodka 0.9's `LARP_DESC_READ_YIELD`): the `spins`-th look at a stripe in vain. A write takes some tens of
+/// C4NATIVE: the whole record at `handle`, never parts of two writes ([`read_record`]): of a table that may be written
+/// while it is read (the title's persistent ones), to be looked at in place of the slot (as [`record_in`] does).
+pub(crate) fn record_now(handle: u64) -> [u64; 4] {
+    let words = read_record::<8>(handle);
+    std::array::from_fn(|k| u64::from(words[2 * k]) | u64::from(words[2 * k + 1]) << 32)
+}
+
+/// C3V9 (vodka 0.9's `LARP_DESC_READ_YIELD`): the `spins`-th look at a stripe in vain. A write takes some tens of
 /// nanoseconds; one still under way after 64 looks belongs to a thread the processor was taken from, which the looks
 /// keep from it where they run beside it: from there on its place is offered, and past 128 looks given up for a while.
 #[cold]
@@ -1625,7 +1647,7 @@ pub(crate) fn view(handle: u64) -> Option<View> {
     view_at(i, generation)
 }
 
-/// CGBJ C3NORT: the record of the view at `handle` (its words `i` and `generation`), if one is
+/// C3NORT: the record of the view at `handle` (its words `i` and `generation`), if one is
 /// there: what a replacement's input keeps of its source's table
 /// (`crate::shader_replace::source_bound`), found again by [`view_of_record`] at the reader's
 /// dispatch, ended by then if the title released the view's resource.
@@ -1637,7 +1659,7 @@ pub(crate) fn view_record(handle: u64) -> Option<(u32, u32)> {
     (tag == VIEW_TAG).then_some((i, generation))
 }
 
-/// CGBJ C3NORT: the view the record words `i` and `generation` name, if it lives
+/// C3NORT: the view the record words `i` and `generation` name, if it lives
 /// ([`view_record`]).
 pub(crate) fn view_of_record(i: u32, generation: u32) -> Option<View> {
     view_at(i, generation)
@@ -1675,7 +1697,7 @@ pub(crate) fn staged_record(handle: u64) -> Option<Record> {
     (tag == VIEW_TAG && generation >> KIND_SHIFT != CONSTANT).then_some(Record { i, generation, carried: [a, b, c, d, e] })
 }
 
-/// CGBJ C3V9 (cut `once`): [`staged_record`] of the slot at `handle` from its 32 bytes `known` where the caller has
+/// C3V9 (cut `once`): [`staged_record`] of the slot at `handle` from its 32 bytes `known` where the caller has
 /// read them and nothing writes them (a transient table's, by [`record_in`]), else read here.
 #[inline]
 pub(crate) fn staged_known(handle: u64, known: Option<&[u64; 4]>) -> Option<Record> {
@@ -1685,7 +1707,7 @@ pub(crate) fn staged_known(handle: u64, known: Option<&[u64; 4]>) -> Option<Reco
     }
 }
 
-/// CGBJ C3BV: the record in the 32 bytes of a view heap's slot, read whole
+/// C3BV: the record in the 32 bytes of a view heap's slot, read whole
 /// where nothing writes it, if it names a view: of any kind, a constant
 /// buffer view too (`stage::plain`).
 pub(crate) fn record_in(slot: &[u64; 4]) -> Option<Record> {
@@ -1703,7 +1725,7 @@ fn words<const N: usize>(desc: *const [u32; N]) -> Option<[u32; N]> {
 
 /// Device method.
 pub(crate) extern "system" fn create_cbv(_: This, desc: *const [u32; 4], handle: u64) {
-    let _api = api!("descriptor::create_cbv"); // CGBJ C3MAP
+    let _api = api!("descriptor::create_cbv"); // C3MAP
     let _zone = larp_tracy::zone_fine!("views: the title creates a view");
     if let Some([lo, hi, size, _]) = words(desc) {
         let address = u64::from(lo) | u64::from(hi) << 32;
@@ -1718,7 +1740,7 @@ pub(crate) extern "system" fn create_srv(
     desc: *const [u32; 10],
     handle: u64,
 ) {
-    let _api = api!("descriptor::create_srv"); // CGBJ C3MAP
+    let _api = api!("descriptor::create_srv"); // C3MAP
     let _zone = larp_tracy::zone_fine!("views: the title creates a view");
     record(handle, View::Shader(resource as usize, words(desc)));
 }
@@ -1731,7 +1753,7 @@ pub(crate) extern "system" fn create_uav(
     desc: *const [u32; 10],
     handle: u64,
 ) {
-    let _api = api!("descriptor::create_uav"); // CGBJ C3MAP
+    let _api = api!("descriptor::create_uav"); // C3MAP
     let _zone = larp_tracy::zone_fine!("views: the title creates a view");
     let view = View::Unordered(resource as usize, counter as usize, words(desc));
     record(handle, view);
@@ -1746,14 +1768,14 @@ pub(crate) extern "system" fn create_placed_srv(
     desc: *const [u32; 16],
     handle: u64,
 ) {
-    let _api = api!("descriptor::create_placed_srv"); // CGBJ C3MAP
+    let _api = api!("descriptor::create_placed_srv"); // C3MAP
     let _zone = larp_tracy::zone_fine!("views: the title creates a view");
     if let (Some(resource), Some(desc)) = (words(resource), words(desc)) {
-        // CGBJ C3VIEWS: the view as the console reads it, without the
+        // C3VIEWS: the view as the console reads it, without the
         // junk the title leaves in unread words ([`without_junk`]), so
         // every path keys one view of the title's as one.
         note_junk(false, &resource, &desc);
-        // CGBJ C3BV: one of the binder's, named from the words that vary.
+        // C3BV: one of the binder's, named from the words that vary.
         if handle != 0
             && crate::sixty::cut(crate::sixty::CUT_BINDER)
             && binder::placed(&resource, &desc, handle)
@@ -1849,10 +1871,10 @@ pub(crate) extern "system" fn create_placed_uav(
     desc: *const [u32; 16],
     handle: u64,
 ) {
-    let _api = api!("descriptor::create_placed_uav"); // CGBJ C3MAP
+    let _api = api!("descriptor::create_placed_uav"); // C3MAP
     let _zone = larp_tracy::zone_fine!("views: the title creates a view");
     if let (Some(resource), Some(desc)) = (words(resource), words(desc)) {
-        // CGBJ C3VIEWS: as in `create_placed_srv`.
+        // C3VIEWS: as in `create_placed_srv`.
         note_junk(true, &resource, &desc);
         let (resource, desc) = without_junk(true, &resource, &desc);
         placed_record(handle, View::Placed(true, resource, desc));
@@ -1876,7 +1898,7 @@ fn placed_record(handle: u64, view: View) {
 
 /// Device method.
 pub(crate) extern "system" fn create_sampler(_: This, desc: *const [u32; 13], handle: u64) {
-    let _api = api!("descriptor::create_sampler"); // CGBJ C3MAP
+    let _api = api!("descriptor::create_sampler"); // C3MAP
     if let Some(desc) = words(desc) {
         record(handle, View::Sampler(desc));
     }
@@ -1884,7 +1906,7 @@ pub(crate) extern "system" fn create_sampler(_: This, desc: *const [u32; 13], ha
 
 /// Device method 0x1e8.
 pub(crate) extern "system" fn create_sampler_x(_: This, desc: *const [u32; 27], handle: u64) {
-    let _api = api!("descriptor::create_sampler_x"); // CGBJ C3MAP
+    let _api = api!("descriptor::create_sampler_x"); // C3MAP
     if let Some(desc) = words(desc) {
         record(handle, View::ConsoleSampler(crate::sampler::biased(desc)));
     }
@@ -1892,7 +1914,7 @@ pub(crate) extern "system" fn create_sampler_x(_: This, desc: *const [u32; 27], 
 
 /// Device method: `count` descriptors of `kind` from `src` to `dst`.
 pub(crate) extern "system" fn copy_simple(_: This, count: u32, dst: u64, src: u64, kind: u32) {
-    let _api = api!("descriptor::copy_simple"); // CGBJ C3MAP
+    let _api = api!("descriptor::copy_simple"); // C3MAP
     let _zone = larp_tracy::zone_fine!("views: the title copies views");
     let step = u64::from(increment(kind).unwrap_or(0));
     let len = u64::from(count) * step;
@@ -1942,7 +1964,7 @@ pub(crate) extern "system" fn copy(
     src_sizes: *const u32,
     kind: u32,
 ) {
-    let _api = api!("descriptor::copy"); // CGBJ C3MAP
+    let _api = api!("descriptor::copy"); // C3MAP
     let _zone = larp_tracy::zone_fine!("views: the title copies views");
     let Some(step) = increment(kind) else {
         return;
@@ -2008,8 +2030,8 @@ pub(crate) extern "system" fn create_heap(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
-    let _api = api!("descriptor::create_heap"); // CGBJ C3MAP
-    // CGBJ C3BV: the lines of the binds' cuts.
+    let _api = api!("descriptor::create_heap"); // C3MAP
+    // C3BV: the lines of the binds' cuts.
     binder::begin();
     crate::draw::cuts_begin();
     // SAFETY: the title passes a description (null is tolerated).
@@ -2054,16 +2076,16 @@ pub(crate) extern "system" fn create_heap(
 }
 
 extern "system" fn query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {
-    let _api = api!("descriptor::query"); // CGBJ C3MAP
+    let _api = api!("descriptor::query"); // C3MAP
     let found = object::is(iid, &HEAP_IIDS).then_some(this);
     object::answer(DESCRIPTOR_HEAP, iid, found, out)
 }
 extern "system" fn release(this: This) -> u32 {
-    let _api = api!("descriptor::release"); // CGBJ C3MAP
+    let _api = api!("descriptor::release"); // C3MAP
     object::release_boxed::<Heap>(this)
 }
 extern "system" fn desc(this: This, out: *mut HeapDesc) {
-    let _api = api!("descriptor::desc"); // CGBJ C3MAP
+    let _api = api!("descriptor::desc"); // C3MAP
     if !out.is_null() {
         // SAFETY: checked non-null; the title passes room for a description.
         unsafe { out.write(heap(this).desc) };
@@ -2071,7 +2093,7 @@ extern "system" fn desc(this: This, out: *mut HeapDesc) {
 }
 /// The same address for the CPU and the GPU start.
 extern "system" fn start(this: This) -> u64 {
-    let _api = api!("descriptor::start"); // CGBJ C3MAP
+    let _api = api!("descriptor::start"); // C3MAP
     heap(this).start
 }
 
@@ -2087,7 +2109,7 @@ static FUNCTIONS: Table<24> = {
     Table(f)
 };
 
-/// CGBJ C3VIEWS (docs/topics/core3-views.md "The keys and the junk
+/// C3VIEWS (docs/topics/core3-views.md "The keys and the junk
 /// words"): the junk words are zeroed and nothing else, by the console's
 /// layouts (`d3d12_xs.h`), and one view of the title's with any junk is one
 /// shape.

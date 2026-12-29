@@ -333,7 +333,7 @@ unsafe fn row(count: u32, rows: *const Row, index: u32, state: *const u8, now: b
     out.cast::<Row>().cast_const()
 }
 
-/// CGBJ C3FPV: a pedal's values as the gearbox gives them (`crate::pedals`).
+/// C3FPV: a pedal's values as the gearbox gives them (`crate::pedals`).
 fn pedal_row(state: usize, copy: &mut Row) {
     if let Some((now, before)) = crate::pedals::read(state, f32::from_bits(copy[1])) {
         for (at, v) in [(0, now), (2, before)] {
@@ -350,7 +350,7 @@ fn pedal_row(state: usize, copy: &mut Row) {
 unsafe extern "system" fn digital_press(action: *const u8) -> bool {
     let base = BASE.load(Ordering::Relaxed);
     let native: unsafe extern "system" fn(*const u8) -> bool = std::mem::transmute(base + DIGITAL_PRESS as usize);
-    // CGBJ C3FPV: a pedal the gearbox answers for.
+    // C3FPV: a pedal the gearbox answers for.
     if !action.is_null()
         && let Some(down) = crate::pedals::down(action as usize + 0xD0)
     {

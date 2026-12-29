@@ -1,9 +1,9 @@
-//! CGBJ C3MAP: every call of the title's into the layer (each `extern
+//! C3MAP: every call of the title's into the layer (each `extern
 //! "system" fn` larp gives it), timed by name and thread with `LARP_SIXTY`
 //! on, and each call a `crate::defer` companion runs; summed by the thread's
 //! role every 5 s (`apitime: ...`, docs/topics/core3-sixty.md "The frame's
-//! map"). A call inside another one counts in the outer one only. Off, a
-//! call costs one load.
+//! map"). A call inside another one counts in the outer one only. Off
+//! (without `LARP_SIXTY`, or with `LARP_APITIME=0`), a call costs one load.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -45,7 +45,9 @@ fn enabled() -> bool {
         2 => true,
         1 => false,
         _ => {
-            let on = std::env::var("LARP_SIXTY").ok().and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(0) > 0;
+            let on = std::env::var("LARP_SIXTY").ok().and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(0) > 0
+                // C4STEPS: off for a comparison of cuts that save calls (a timed call costs some 50 ns more).
+                && std::env::var("LARP_APITIME").map_or(true, |v| v.trim() != "0");
             STATE.store(if on { 2 } else { 1 }, Relaxed);
             on
         }

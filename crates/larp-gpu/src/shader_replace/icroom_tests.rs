@@ -1,4 +1,4 @@
-//! CGBJ C3NORT icroom (switch bit 9 `roomb58e`; `docs/topics/ray-tracing-off.md` "The irradiance cache's rooms"):
+//! C3NORT icroom (switch bit 9 `roomb58e`; `docs/topics/ray-tracing-off.md` "The irradiance cache's rooms"):
 //! `shaders/replace-nort/icroom.hlsli` on the card (the camera's room, the walk through the room's cells, the count
 //! per cache entry and its take; the light bit 14 gives 3592's rays (r86-r87 also bit 10's, removed in r88): the met cell's light, else the room's, and the
 //! title's light-form word as CS_IrradianceCache_Shade decodes it), and the files that use it read the switch's word only

@@ -33,15 +33,15 @@ use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use larp_formats::bcpack::{self, Tables};
 use larp_gpu::mips::Destination;
 
-mod again; // CGBJ C3LMB
+mod again; // C3LMB
 mod inflate;
 mod readers;
-mod scratch; // CGBJ C3BV
+mod scratch; // C3BV
 mod stats;
 mod store;
 mod tally;
 
-pub(crate) use again::report as kept; // CGBJ C3LMB
+pub(crate) use again::report as kept; // C3LMB
 use scratch::{Scratch, Source, Stage};
 use stats::{Phase, Served, Stamp};
 
@@ -162,6 +162,10 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
         return from_win32(&error);
     }
     tracing::debug!(path = name, iid = iid_text(iid), "dstorage: file opened");
+    // C3MENU3: the world's packs are opened when its start screen is left, not before.
+    if name.contains("\\core_restofworld") {
+        crate::settings::title_left("it opens the world's packs");
+    }
     // SAFETY: a handle we just opened and nobody else owns.
     let file = unsafe { std::fs::File::from_raw_handle(handle) };
     let id = store::FileId::of(&name, &file);
@@ -371,7 +375,7 @@ struct Lanes {
     /// Bytes of staging held by running requests, and the limit.
     staged: u64,
     staging: u64,
-    /// CGBJ C3V9: reads that run now.
+    /// C3V9: reads that run now.
     running: usize,
     /// A start waited for staging space since the last finish.
     starved: bool,
@@ -459,25 +463,30 @@ fn scheduler() -> Option<&'static Scheduler> {
             .count();
         tracing::debug!(workers = started, "dstorage: workers");
         dropit_cpu::start(); // C3DROPIT
-        bv_cpu::start(); // CGBJ C3BV
+        bv_cpu::start(); // C3BV
+        // C3MENU3: the F3 stats' line of them.
+        larp_gpu::overlay::stats::storage(|| {
+            let (waiting, running) = depth_now();
+            [running, waiting]
+        });
         #[cfg(feature = "diagnostics")]
         larp_gpu::on_report(stats::report);
     });
     Some(scheduler)
 }
 
-/// CGBJ C3V9 (cut `readers`): how many reads may run at once.
+/// C3V9 (cut `readers`): how many reads may run at once.
 fn most_readers() -> usize {
     if larp_gpu::sixty::cut(larp_gpu::sixty::CUT_READERS) { larp_gpu::v09::readers() } else { usize::MAX }
 }
 
-/// CGBJ C3V9: how many workers `reads` waiting reads are woken for where `running` run and `most` may.
+/// C3V9: how many workers `reads` waiting reads are woken for where `running` run and `most` may.
 fn wakes(reads: usize, running: usize, most: usize) -> usize {
     reads.min(most.saturating_sub(running))
 }
 
 impl Scheduler {
-    /// CGBJ C3V9: reads were submitted: the workers that may start one wake, not all of them for the lock the caller
+    /// C3V9: reads were submitted: the workers that may start one wake, not all of them for the lock the caller
     /// still holds (without the cut: all, as before).
     fn wake(&self, lanes: &Lanes) {
         let most = most_readers();
@@ -501,7 +510,6 @@ pub fn use_cache(dir: std::path::PathBuf) {
 }
 
 /// Requests waiting for a worker and running, over every queue.
-#[cfg(feature = "diagnostics")]
 fn depth_now() -> (usize, usize) {
     let Some(scheduler) = scheduler() else {
         return (0, 0);
@@ -537,7 +545,7 @@ fn work(scheduler: &'static Scheduler) {
         let served = *result.as_ref().unwrap_or(&Served::Failed);
         tally::ended(served);
         stats::finished(&job.request, served);
-        // CGBJ C3LMB: for the longest frames' line.
+        // C3LMB: for the longest frames' line.
         larp_gpu::sixty::note(larp_gpu::sixty::Note::Requests, 1);
         larp_gpu::sixty::note(larp_gpu::sixty::Note::RequestKb, u64::from(job.request.destination_size) >> 10);
         lanes = scheduler.lock();
@@ -556,7 +564,7 @@ impl Lanes {
     fn start(&mut self) -> Option<Job> {
         let busy = || self.lanes.iter().filter(|(_, l)| !l.reads.is_empty());
         let (_, class) = busy().map(|(_, l)| (self.clock[l.class], l.class)).min()?;
-        // CGBJ C3V9: as many as may run at once do. Each goes on with the next read as it is done with one, so none is
+        // C3V9: as many as may run at once do. Each goes on with the next read as it is done with one, so none is
         // left behind.
         if self.running >= most_readers() {
             larp_gpu::v09::add(larp_gpu::v09::N::ReadsHeld, 1);
@@ -918,7 +926,7 @@ extern "system" fn submit(this: QueueRef) {
     let pending = lanes.lanes.get(&id).map_or(0, |l| l.unsubmitted.len());
     tracing::trace!(commands = pending, "dstorage: submit");
     lanes.submit(id);
-    // CGBJ C3BV (bandaid's `LARP_DSTORAGE_SKIP_EMPTY_WAKE`): nothing given, nobody woken. A worker that found no room
+    // C3BV (bandaid's `LARP_DSTORAGE_SKIP_EMPTY_WAKE`): nothing given, nobody woken. A worker that found no room
     // for a read is woken by the end of another ([`work`], `starved`).
     if pending > 0 {
         scheduler.wake(&lanes);
@@ -994,7 +1002,7 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         // at the failed request (runs amd-C and amd-C2, seconds after the
         // world's first frame). It is read beside and copied in: our copy
         // faults into the guard like the title's own writes.
-        // (CGBJ C3BV: a mip buffer is the layer's own memory, which nothing
+        // (C3BV: a mip buffer is the layer's own memory, which nothing
         // guards, and a failed read's bytes are never looked at: read there at
         // once. After vodka's.)
         let bounce = options & MEMORY_SOURCE == 0 && !(bv_cpu::scratch() && matches!(into, Some(Destination::Buffer(_))));
@@ -1060,7 +1068,7 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         })?;
         return Ok(Served::Stored);
     }
-    // CGBJ C3LMB (`keep`): a zlib block made before.
+    // C3LMB (`keep`): a zlib block made before.
     let again = again::wanted(request, file_id(request));
     if let Some(bytes) = again.as_ref().and_then(again::get) {
         let n = bytes.len().min(size);
@@ -1276,7 +1284,7 @@ fn read_file(file: &std::fs::File, offset: u64, out: &mut [u8]) -> Result<(), HR
     read_whole(offset, out, |out, at| file.seek_read(out, at), std::thread::sleep)
 }
 
-/// CGBJ C3V9 (vodka 0.9, #4657, GPL-3.0-or-later): how long a read that Windows refused for want of memory waits before
+/// C3V9 (vodka 0.9, #4657, GPL-3.0-or-later): how long a read that Windows refused for want of memory waits before
 /// it asks again, in milliseconds. The title takes a failed read for a broken file.
 const READ_WAITS_MS: [u64; 8] = [2, 5, 10, 20, 50, 100, 300, 1000];
 

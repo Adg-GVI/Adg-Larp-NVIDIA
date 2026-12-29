@@ -441,7 +441,7 @@ fn tiles_line() {
 
 // ------------------------------------------------- root signatures (C3FPS)
 
-/// CGBJ C3FPS (`docs/topics/core3-lessons.md` "Frame time (C3FPS)"): core 2's shared root
+/// C3FPS (`docs/topics/core3-lessons.md` "Frame time (C3FPS)"): core 2's shared root
 /// signatures (run core2rec7, by turns: root signature sets at binds 1,958 -> 357 a frame, frame
 /// 57.2 -> 51.8 ms). Larp makes a root signature per pipeline from its shaders' bindings
 /// (`pipeline::host` `root_signature`), but the runtime already gives one object for identical
@@ -531,8 +531,8 @@ pub(crate) fn report() {
     crate::indirect::parts_line();
     xor_line();
     tiles_line();
-    roots_line(); // CGBJ C3FPS
-    crate::cardwaits::line(); // CGBJ C3DROPIT
+    roots_line(); // C3FPS
+    crate::cardwaits::line(); // C3DROPIT
 }
 
 /// C3PORT: a device on the card (the system's default adapter: no WARP) and the plumbing the
@@ -618,6 +618,29 @@ pub(crate) mod testcard {
             }
         }
 
+        /// C4CARD: runs a closed list and waits for it; it can be run again.
+        pub(crate) fn again(&mut self, list: Option<ID3D12CommandList>) {
+            self.value += 1;
+            // SAFETY: a closed list whose last run is over, our queue and fence.
+            unsafe {
+                self.queue.ExecuteCommandLists(&[list]);
+                self.queue.Signal(&self.fence, self.value).expect("signalled");
+                self.fence.SetEventOnCompletion(self.value, windows::Win32::Foundation::HANDLE::default()).expect("waited");
+                if let Err(why) = self.device.GetDeviceRemovedReason() {
+                    panic!("the device is removed: {why}");
+                }
+            }
+        }
+
+        /// C4CARD: opens the card's own list, closed and run, for new work.
+        pub(crate) fn reopen(&mut self) {
+            // SAFETY: nothing of the allocator runs any more.
+            unsafe {
+                self.allocator.Reset().expect("reset");
+                self.list.Reset(&self.allocator, None).expect("reset");
+            }
+        }
+
         /// Closes the list, runs it, waits, and opens it again.
         pub(crate) fn run(&mut self) {
             self.value += 1;
@@ -640,11 +663,126 @@ pub(crate) mod testcard {
                 self.list.Reset(&self.allocator, None).expect("reset");
             }
         }
+
+        /// What a texture of two texels, 0 and 1, gives at `at` of its width (0 to 1) through two samplers of a
+        /// shader-visible heap: its slots `slots`, below 256.
+        pub(crate) fn sampled(&mut self, samplers: &ID3D12DescriptorHeap, slots: [u32; 2], at: f32) -> [f32; 2] {
+            use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R32_FLOAT;
+            const VIEWS: D3D12_DESCRIPTOR_HEAP_TYPE = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+            let device = self.device.clone();
+            let range = |kind, count| D3D12_DESCRIPTOR_RANGE1 {
+                RangeType: kind,
+                NumDescriptors: count,
+                Flags: D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE,
+                OffsetInDescriptorsFromTableStart: D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND,
+                ..Default::default()
+            };
+            let ranges = [
+                range(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1),
+                range(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1),
+                range(D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 256),
+            ];
+            let table = |ranges: &[D3D12_DESCRIPTOR_RANGE1]| D3D12_ROOT_PARAMETER1 {
+                ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+                Anonymous: D3D12_ROOT_PARAMETER1_0 {
+                    DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE1 {
+                        NumDescriptorRanges: ranges.len() as u32,
+                        pDescriptorRanges: ranges.as_ptr(),
+                    },
+                },
+                ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+            };
+            let out = D3D12_ROOT_PARAMETER1 {
+                ParameterType: D3D12_ROOT_PARAMETER_TYPE_UAV,
+                Anonymous: D3D12_ROOT_PARAMETER1_0 {
+                    Descriptor: D3D12_ROOT_DESCRIPTOR1 { ShaderRegister: 1, ..Default::default() },
+                },
+                ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+            };
+            let params = [table(&ranges[..2]), table(&ranges[2..]), out];
+            let (root, _) = crate::pipeline::host::root_signature(&device, &params, &[], true).expect("a root signature");
+            let program = |source: &str| -> ID3D12PipelineState {
+                let code = compute_program(source);
+                let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                    // SAFETY: borrowed for the call; the signature outlives it.
+                    pRootSignature: unsafe { std::mem::transmute_copy(&root) },
+                    CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
+                    ..Default::default()
+                };
+                // SAFETY: a plain creation; the code lives through it.
+                unsafe { device.CreateComputePipelineState(&desc) }.expect("a pipeline")
+            };
+            let fill = program(
+                "RWTexture2D<float> made : register(u0);
+                [numthreads(2, 1, 1)] void main(uint3 i : SV_DispatchThreadID) { made[i.xy] = i.x; }",
+            );
+            let read = program(&format!(
+                "Texture2D<float> t : register(t0); SamplerState s[256] : register(s0); RWByteAddressBuffer o : register(u1);
+                [numthreads(1, 1, 1)] void main() {{
+                    float2 at = float2({at:?}, 0.5), n = 0.0001;
+                    o.Store(0, asuint(t.SampleGrad(s[{}], at, n, n)));
+                    o.Store(4, asuint(t.SampleGrad(s[{}], at, n, n)));
+                }}",
+                slots[0], slots[1]
+            ));
+            // SAFETY: plain creations of a texture, a heap and its descriptors on a live device, and a list of ours that
+            // is run to its end before any of them goes.
+            unsafe {
+                let mut made: Option<ID3D12Resource> = None;
+                device
+                    .CreateCommittedResource(
+                        &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+                        D3D12_HEAP_FLAG_NONE,
+                        &D3D12_RESOURCE_DESC {
+                            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                            Width: 2,
+                            Height: 1,
+                            DepthOrArraySize: 1,
+                            MipLevels: 1,
+                            Format: DXGI_FORMAT_R32_FLOAT,
+                            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                            // (Any state in each list without a barrier.)
+                            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
+                            ..Default::default()
+                        },
+                        D3D12_RESOURCE_STATE_COMMON,
+                        None,
+                        &mut made,
+                    )
+                    .expect("a texture");
+                let texture = made.expect("a texture");
+                let views: ID3D12DescriptorHeap = device
+                    .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                        Type: VIEWS,
+                        NumDescriptors: 2,
+                        Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                        NodeMask: 0,
+                    })
+                    .expect("a heap");
+                let start = views.GetCPUDescriptorHandleForHeapStart();
+                device.CreateUnorderedAccessView(&texture, None::<&ID3D12Resource>, None, start);
+                let second = start.ptr + device.GetDescriptorHandleIncrementSize(VIEWS) as usize;
+                device.CreateShaderResourceView(&texture, None, D3D12_CPU_DESCRIPTOR_HANDLE { ptr: second });
+                let (_buffer, data, address) = self.shared(256);
+                for program in [&fill, &read] {
+                    let list = &self.list;
+                    list.SetDescriptorHeaps(&[Some(views.clone()), Some(samplers.clone())]);
+                    list.SetComputeRootSignature(&root);
+                    list.SetComputeRootDescriptorTable(0, views.GetGPUDescriptorHandleForHeapStart());
+                    list.SetComputeRootDescriptorTable(1, samplers.GetGPUDescriptorHandleForHeapStart());
+                    list.SetComputeRootUnorderedAccessView(2, address);
+                    list.SetPipelineState(program);
+                    list.Dispatch(1, 1, 1);
+                    self.run();
+                }
+                [0, 1].map(|k| f32::from_bits(word(data, k)))
+            }
+        }
     }
 
     use windows::core::Interface;
 
-    /// CGBJ C3FPS: a compute program's code from HLSL source (FXC, `cs_5_1`, entry `main`).
+    /// C3FPS: a compute program's code from HLSL source (FXC, `cs_5_1`, entry `main`).
     pub(crate) fn compute_program(source: &str) -> Vec<u8> {
         use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
         use windows::Win32::Graphics::Direct3D::ID3DBlob;

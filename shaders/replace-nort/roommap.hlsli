@@ -1,4 +1,4 @@
-// roommap.hlsli: what the programs of the set without ray tracing tell each other about rooms (CGBJ C3NORT,
+// roommap.hlsli: what the programs of the set without ray tracing tell each other about rooms (C3NORT,
 // docs/topics/ray-tracing-off.md "Indoors"), in the counters' buffer (u252 space1, "Counters" there):
 //   - the camera's room, as the title hands it to CS_ColorDownsampleFinal (b0095eb50222e808, its constants' bytes
 //     0xc0 and 0xc4); that file stores it once a frame;

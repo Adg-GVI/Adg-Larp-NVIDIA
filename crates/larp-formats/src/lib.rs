@@ -6,7 +6,7 @@
 //! hardware decompression.
 
 pub mod bcpack;
-// CGBJ (C3INPUT): the icons of the title's button prompts (keys, pads; `larp-controls`).
+// C3INPUT: the icons of the title's button prompts (keys, pads; `larp-controls`).
 pub mod keyglyphs;
 pub mod texture;
 pub mod xma;

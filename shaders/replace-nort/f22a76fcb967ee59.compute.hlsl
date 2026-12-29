@@ -1,4 +1,4 @@
-// f22a76fcb967ee59, compute: ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning_WithFar, without ray tracing (CGBJ C3NORT, gi family).
+// f22a76fcb967ee59, compute: ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning_WithFar, without ray tracing (C3NORT, gi family).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/f22a76fcb967ee59.compute.hlsl with its
 // 5 ray queries (structure views t248, t249, t250 space1) taken out: each query is a NoRayQuery below, a miss.

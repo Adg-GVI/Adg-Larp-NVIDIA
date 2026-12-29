@@ -12,12 +12,13 @@ blake3.workspace = true
 zlib-rs.workspace = true
 tracing.workspace = true
 larp-tracy.workspace = true
+larp-ui.workspace = true
 anyhow.workspace = true
 larp-formats.workspace = true
 larp-game.workspace = true
 larp-pipeline.workspace = true
 larp-shader.workspace = true
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Performance", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_System_Diagnostics_ToolHelp"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Performance", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_System_Diagnostics_ToolHelp"] }
 windows = { workspace = true, features = [
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D_Fxc",
@@ -36,12 +37,20 @@ windows = { workspace = true, features = [
 [build-dependencies]
 cc = "1"
 
+[dev-dependencies]
+larp-testkit.workspace = true
+
 [features]
 # Debugging switches (frame capture, the host debug layer, per-draw data).
 diagnostics = ["capture"]
 # Frame capture alone (`capture.rs`): a frame's operations, targets and
 # grid cells, without the rest of diagnostics.
 capture = []
+# C3LIVE: the live line's share of a dev build (docs/topics/live.md "The dev build"): the title's
+# pictures handed out (`livefeed.rs`, `livefilm.rs`), and what it is asked while it runs (`ask.rs`):
+# programs left out or put in place of others, the card's time by program, where the threads
+# stand, a frame's targets. Never in a release build.
+monitors = ["capture"]
 # NVIDIA's Aftermath (`aftermath.rs`): off in every build unless asked for.
 aftermath = []
 

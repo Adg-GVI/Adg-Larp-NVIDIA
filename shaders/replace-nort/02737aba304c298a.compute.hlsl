@@ -1,4 +1,4 @@
-// 02737aba304c298a, compute: ComputeClosestDepth, without ray tracing (CGBJ C3NORT, gi family).
+// 02737aba304c298a, compute: ComputeClosestDepth, without ray tracing (C3NORT, gi family).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/02737aba304c298a.compute.hlsl with its
 // 1 ray query (structure view t248 space1) taken out: each query is a NoRayQuery below, a miss.

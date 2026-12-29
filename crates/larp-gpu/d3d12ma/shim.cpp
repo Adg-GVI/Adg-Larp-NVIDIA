@@ -92,7 +92,7 @@ static bool on_4k(ID3D12Device* device, D3D12_RESOURCE_DESC* desc, D3D12_RESOURC
     return false;
 }
 
-// CGBJ C3DROPIT (after LarpCeption f23fa82, from NoxVI; GPL-3.0): asked whether a pool may make a heap of
+// C3DROPIT (after LarpCeption f23fa82, from NoxVI; GPL-3.0): asked whether a pool may make a heap of
 // `bytes`, only where the heaps there are have no room.
 using LateGrow = int (*)(UINT64 bytes);
 
@@ -169,7 +169,7 @@ extern "C" HRESULT larp_d3d12ma_texture(Heaps* heaps, ID3D12Device* device, cons
     return place(heaps, device, &desc, &whole, false, state, grow, nullptr, texture, how);
 }
 
-// CGBJ C3DROPIT: the sizes the device answers for a description (`whole`, and `small` placed on 4 KiB
+// C3DROPIT: the sizes the device answers for a description (`whole`, and `small` placed on 4 KiB
 // where `on_4k` allows it, `has_small`). They depend on the description alone: `larp_gpu::texheap` keeps
 // them per thread, so a texture of a description seen before asks the device nothing.
 struct Sizes {

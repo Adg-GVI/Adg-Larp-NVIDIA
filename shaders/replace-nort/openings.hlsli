@@ -1,4 +1,4 @@
-// openings.hlsli: the openings of the title's rooms to the outside (CGBJ C3NORT, docs/topics/ray-tracing-off.md
+// openings.hlsli: the openings of the title's rooms to the outside (C3NORT, docs/topics/ray-tracing-off.md
 // "Indoors"), for b48d48f8304e5bd3: the title's own enabled portals between a room and room 0, which larp-hle's
 // openings.rs reads from the title's interior instances and larp-gpu's openings.rs hands in at t244 space1 (the
 // `openings` line of the .inputs file), in the space of the probes (relative to the camera). Layout: word 0 how

@@ -217,5 +217,5 @@ Newest first. One entry per item. Grep before trying something.
   to +0x37fbf0's value, +0x1c70, +0x1c60 or +0x8f3960's output never moved it). Lesson: record raw
   memory in one unattended run and decide offline. camlook7: wanted vs turned +1.08/+0.98.
 - Saves: camlook7 on used "Chapter 1 - Jason's House" (SARC0001); the user's slots SARC0000,
-  SARC0015 were moved aside to `E:\CGBJ-deps\save-backups\20261129-073229` (unverified whether put
+  SARC0015 were moved aside to `<deps>\save-backups\20261129-073229` (unverified whether put
   back).

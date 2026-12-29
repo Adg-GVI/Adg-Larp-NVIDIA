@@ -31,7 +31,7 @@
 //! larger textures' heaps whole spaces.
 //! Counted with the budget's line (`crate::cardmem`).
 //!
-//! CGBJ C3DROPIT, the cut `tex` (docs/topics/dropit-ports.md "Third: long frames while the city
+//! C3DROPIT, the cut `tex` (docs/topics/dropit-ports.md "Third: long frames while the city
 //! streams in"; after LarpCeption f23fa82, from NoxVI, `LARP_TEXHEAP_FAST`, GPL-3.0): the device's
 //! sizes of a description are kept per thread ([`sizes_of`]), and the budget is asked only where
 //! the heaps there are have no room. A texture lands where it would without it.
@@ -358,7 +358,7 @@ mod tests {
         }
     }
 
-    /// CGBJ C3DROPIT: the sizes kept are the device's, the first time and from memory, and a texture
+    /// C3DROPIT: the sizes kept are the device's, the first time and from memory, and a texture
     /// placed with them takes what the device says of it, as one placed without them.
     #[test]
     fn sizes_from_memory_are_the_devices_and_place_the_same() {

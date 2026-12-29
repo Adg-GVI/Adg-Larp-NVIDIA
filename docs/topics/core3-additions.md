@@ -1,7 +1,7 @@
 # Core 3: our additions on larp
 
 What of ours runs on core 3 ([core3.md](core3.md)), how, and what the first run must show.
-Each of our edits in larp's files is marked with its line of work (`CGBJ C3...`).
+Each of our edits in larp's files is marked with its line of work (`C3...`).
 
 ## Our input on core 3
 
@@ -9,7 +9,7 @@ Each of our edits in larp's files is marked with its line of work (`CGBJ C3...`)
   and DualSense over HID) and the Z-ROX menu's shared page are `crates/larp-hle/src/modules/vinput/`.
   It is the default; `VICTORY_INPUT=larp` takes larp's own (Darner's `mnk.rs`, `menumouse.rs`,
   `mouselook.rs`, SDL pads), which stays compiled. larp's files are switched at the places marked
-  `CGBJ (C3INPUT)`. Details: [controls.md](controls.md).
+  `C3INPUT`. Details: [controls.md](controls.md).
 
 ## Our additions on core 3 (C3EXTRAS)
 
@@ -56,7 +56,7 @@ Our modules are new files; larp's own files carry a few lines marked `C3EXTRAS`
 
 As on core 2: outputs in [benchmark.md](benchmark.md) "Core 3", the flight in [benchmark-flight.md](benchmark-flight.md).
 
-- **The flight** is `mods/benchmark`, part of every larp.exe, placed by `apps/larp/src/run.rs`; its marks
+- **The flight** is the add-on `Addons/benchmark` ([addons.md](addons.md)), part of every larp.exe; its marks
   come to `larp_hle::bench::benchmark_says`. No mod menu needed (until 2026-12-10 it was the trainer's).
 - **Recording threads:** with the mod menu's trainer linked the title gets larp's 8 recording threads as in
   play. Runs c3bench1-3 had 5: the array move refused on a field of the trainer's section
@@ -71,14 +71,14 @@ As on core 2: outputs in [benchmark.md](benchmark.md) "Core 3", the flight in [b
   `benchrun` answers from `crate::bench`, Esc held 2 s stops it) and larp's (`gameinput.rs`,
   `mnk.rs`: no clip, no recentre, no raw mouse). `VICTORY_AUTOSTART` presses A briefly at the
   title's menu (`larp-hle/src/bench.rs`, asked by both inputs' polls).
-- **The F10 menu's Benchmark page** (C3BENCHPICK): All, or the spots, phases and passes picked
-  (`bench::Pick::plan`, e.g. `downtown,beach/settle,look*2`); output in `<data dir>/bench/bench-<time>`
-  (a launch `VICTORY_BENCH_OUT` as given, then `-run<n>`), the result in a panel for 60 s and above
-  the picks. Esc or the page stops it. Any number of runs a session (the user, 2026-12-06): each is
-  numbered (`VICTORY_BENCH_RUN`), the one before put aside; a later run keeps the player's switches.
-  The picks take presses whenever no run flies or is being written (`bench::picking`; until
-  2026-12-06 a run's result held every key but Run).
-- **Unattended:** `probes\Run-Bench.ps1 -Core 3` builds with `Build.ps1` and launches with
+- **Its page in F10's Addons tab** (`Addons/benchmark/src/page.rs`, through `bench::ask`, `stop`, `stands` and
+  `last_run`): all of it, or the places, parts, passes, world, hour and weather picked (`Pick::plan`, e.g.
+  `downtown,beach/settle,look*2`); output in `<data dir>/bench/bench-<time>` (a launch
+  `VICTORY_BENCH_OUT` as given, then `-run<n>`), the result in a panel for 60 s and under the picks. Esc or
+  the page stops it. Any number of runs a session (the user, 2026-12-06): each is numbered
+  (`VICTORY_BENCH_RUN`), the one before put aside; a later run keeps the player's switches. The picks take
+  presses whenever no run flies or is being written.
+- **Unattended:** `probes\Run-Bench.ps1` builds with `Build.ps1` and launches with
   `Run.ps1` (own cache and data copies, `VICTORY_WINDOW_FRONT=1`,
   `VICTORY_NO_CRASH_DIALOG=1`, the NVIDIA profile checked, `VICTORY_CLOCK` passed for the world
   clock line once it lands on core 3).
@@ -86,54 +86,40 @@ As on core 2: outputs in [benchmark.md](benchmark.md) "Core 3", the flight in [b
 ## Mod menu (C3MENU)
 
 - **What it is:** the Z-ROX trainer's own menu ([trainer.md](trainer.md), [zrox.md](zrox.md)),
-  not our presenter's: the trainer, linked into the title, draws it with the title's Scaleform
-  (`mods/zrox/crates/zrox/menu/menu.gfx`), reads the title's keyboard table and the pad through our
-  input's shared page (`vinput/gameinput.rs` `menu_share`). Its rows stay the trainer's: its
+  linked into the title, which reads the title's keyboard table and the pad through our
+  input's shared page (`vinput/gameinput.rs` `menu_share`). The layer draws it ([ui.md](ui.md) "The mod
+  menu"; the trainer's Scaleform movie where it cannot). Its rows stay the trainer's: its
   commands run only inside its hook (`Game` is lent per call).
-- **Linked when** (`larp_hle::modmenu::wanted`): `VICTORY_ZROX=1`/`0` wins;
-  then `mod_menu = on|off|default` in larp's `settings.ini` (section `[mods]`; read by
-  `apps/larp` before the image is prepared, skipped by larp's own reader); default **off**. Linked by
-  `apps/larp/src/zrox.rs` (`victory_zrox::link_with_config`; the cache key stays the original's hash).
+- **Linked when** its switch says so ([addons.md](addons.md)): `VICTORY_ZROX=1`/`0`, then `addon_zrox` in larp's
+  `settings.ini`, then `mod_menu` there (older versions' key), read before the image is prepared; default
+  **off**. Linked by `Addons/zrox/src/addon.rs` (the cache key stays the original's hash).
   Linking is not inert (code): the cheat-input handler `0x141bae8b0` gets a 7-byte jump to the
   trainer's dispatcher, which runs at every call; the trainer's start reads the player and learns
   outfits with title commands every 5 s. Bytes at the hook and the keyboard table's read
   (`0x1452399c1`) match `zrox-layout` (ghidra, 2026-12-06).
-- **F10 menu pages** (`larp-hle` `modmenu.rs`; larp's `settings/menu.rs` dispatches, marked
-  `C3MENU`): tabs **Game**, Picture, Untested, **Mods**, **Keys**, Benchmark.
-  - Game (`settings/menu.rs` `GameRow`): Enter game (at the start screen), Run benchmark,
-    Controller rumble (C3RUMBLE: 0-100 % in tens, Left/Right or A; at once through
-    `vinput/glue.rs` `settings::choose("VICTORY_RUMBLE")`, which every pad's motors are scaled by,
-    and written at once as `rumble` in `[game]` of `settings.ini`, where `owned_addons` stands too:
-    [ultimate.md](ultimate.md)), Restart the game, Exit game
-    (C3EXIT: asks twice, then `lifecycle::end_title` as closing the window does).
-  - Mods: "Mod menu (Z-ROX trainer)" (A flips on/off, written to `settings.ini`, next start;
-    "environment" when `VICTORY_ZROX` fixes it), "Open the mod menu now" (counts
-    as the Xbox button; our input only), this run's state, where the trainer's keys are set.
-  - Keys: what every key does, a group at a time, and the mouse's settings (`larp_controls::bindings`,
-    `controls.txt`): A on the group row goes to the next, A on a function waits for the next key or
-    mouse button (Esc or B keep the old one, F10 refused; every key is the page's until let go),
-    Left/Right change a mouse setting, Reset asks twice. Not with `VICTORY_INPUT=larp`.
-- **Keys, one menu each:** F10 (and our F1/F6) larp's settings menu; F4, the Xbox button or
-  RB + D-pad left the mod menu. The trainer's hotkeys are **off** (`apps/larp/zrox.toml`: `none`
+- **In the F10 menu:** its switch and page are the add-on's, under Addons ([addons.md](addons.md)); a row there opens
+  the mod menu as the Xbox button does (`vinput::open_mod_menu`; our input only). The menu's own pages:
+  [controls.md](controls.md) "The F10 menu".
+- **Keys, one menu each:** F10 (and our F1/F6) larp's settings menu; F4 (or the key set in F10), the Xbox button or
+  RB + D-pad left the mod menu. The trainer's hotkeys are **off** (`Addons/zrox/zrox.toml`: `none`
   but `menu`; the user, 2026-12-06), set in its own Settings > Key bindings, not in F10. Its clash
   check names our bindings' use of a key: page v6 carries the keys and what each does per group, and
   larp's own (`vinput/keyboard.rs` `taken_keys`, again at each change). A key is bound whatever
-  Shift does. `modmenu::tests` checks the file's keys against the default bindings and larp's keys.
+  Shift does. `settings::menu_tests` checks the file's keys against the default bindings.
   F10 over an open mod menu: the mod menu stays and gets no key until F10 closes. The menu's own
-  F3 (search) is also larp's panel key: both happen.
-- **The F3 panel and the menu** (C3OVERLAP, the user, 2026-12-06: the panel lower, under the HUD
-  row; the menu right of it): the panel 16 % down (`overlay::CORNER_TOP`); the host fills the
+  F3 (search) is also the key of larp's stats: both happen.
+- **The F3 stats and the menu** (C3OVERLAP, the user, 2026-12-06: the panel lower, under the HUD
+  row; the menu right of it): the stats 16 % down (`overlay::CORNER_TOP`); the host fills the
   page's v3 panel edges (`overlay::corner_covers`) and the trainer moves its root right of them
-  (`clear_panel`; mouse hit tests by `root_shift`). An older trainer's span still moves the panel
+  (its movie only: `clear_panel`, `root_shift`; the menu the layer draws is placed by `modview.rs`). An older trainer's span still moves the stats
   (`beside_menu`). UI size: the widest 16:9 view, else the widest screen-like one of all views
   (C3MENUSIZE: a 1024 x 1024 movie first left none, so the menu never moved; `pick_canvas`).
-- **Not brought:** our start-screen menu (START GAME, START BENCHMARK): F10 and its Benchmark
-  page are there at the start screen. No pad key opens F10 (larp has none either).
+- No pad key opens F10.
 - **Seen working** in the user's play (2026-12-06, `zrox.log`): F4, the menu, its keys, the D-pad.
 
 ## Errors (C3ERRORS)
 
-WARN/ERROR kinds of larpplay3 (play-20261206-033728), c3bench2/3/5: cause, handling (`CGBJ C3ERRORS`).
+WARN/ERROR kinds of larpplay3 (play-20261206-033728), c3bench2/3/5: cause, handling (`C3ERRORS`).
 
 - **`regions` "window ... over a buffer the GPU owns" (2 ERRORs).** Both asks lie wholly outside
   the taken buffers the lines list (measured): the check asked whether the 4 MiB *window* met one.
@@ -205,7 +191,7 @@ mapping and before its interface, off by default (`crates/larp-gpu/src/dlss5.rs`
   from NVIDIA's public package store (`packman-external.xml`). The package holds the NGX headers
   of the feature (`nvsdk_ngx_defs_dlssnr.h`, a Vulkan helper and no D3D12 helper) and the runtime
   `nvngx_dlssnr.dll` 310.9.16. We took that package. Its origin, hashes and signature (valid,
-  NVIDIA Corporation) are in `E:\CGBJ-deps\ngx-sdk-dlnr-2\SOURCE.txt`. NVIDIA's headers are not
+  NVIDIA Corporation) are in `<deps>\ngx-sdk-dlnr-2\SOURCE.txt`. NVIDIA's headers are not
   copied into the repository. `dlss5.rs` names the parameters it sets.
 - **The feature in NGX:** feature number 18 (`NVSDK_NGX_Feature_Reserved18`).
   - Capability parameters: `DLSSNR.Available`, `.NeedsUpdatedDriver`, `.MinDriverVersionMajor`
@@ -241,13 +227,13 @@ mapping and before its interface, off by default (`crates/larp-gpu/src/dlss5.rs`
   output size. The model works on what a display shows; that pass is what makes it (exposure,
   bloom, local tone mapping by place, looks, curve), into R10G10B10A2. No fixed curve before it
   can stand for it (c3d5b, the pass recorded). Later is too late: the title draws its interface
-  over the same picture. Only under DLSS; FSR and the title's own upscaler get none.
+  over the same picture. Only under DLSS; FSR and the title's own upscaler get none. HDR pictures go
+  through an SDR rendition and a gain map ([hdr.md](hdr.md) "DLSS 5 on an HDR picture").
 - **What it takes:** the depth and motion vectors DLSS took, copied where DLSS ran (`given`; the
   copies frame generation makes), and the title's reset.
 - **The passes** (shaders in `dlss5.rs`): `encode` copies the picture for the model and writes an
   all-ones control mask; NGX evaluates DLSSNR into a texture of ours; `decode` writes the
-  picture's format and it is copied over the picture. HDR10 pictures go through a display curve
-  and back (card test only). 600 DLSS pictures without a composite pass behind them are one WARN.
+  picture's format, copied over the picture. 600 DLSS pictures with no composite pass are one WARN.
 - **Measured:** `decode` sums how far the shown picture moved: the menu's line and the log line
   "DLSS 5: what it did to the picture" (`change_percent`; `level` is the mean of what the model saw).
 - **The feature:** made on the list for the output size, preset B. Its map comes from NGX's
@@ -263,7 +249,7 @@ mapping and before its interface, off by default (`crates/larp-gpu/src/dlss5.rs`
   - always: "DLSS 5: textures made", "DLSS 5: feature made", "DLSS 5: first evaluation
     recorded", and "DLSS 5: given up" with the reason; the panel's VRAM pool "DLSS 5";
   - in diagnostics builds, the report line "DLSS 5 ... per frame".
-- **In the game** (C3D5, 2026-12-23, 3440x1440 at DLSS Quality, model C). Until then it ran on
+- **In the game** (C3D5, 2026-12-23, SDR, 3440x1440 at DLSS Quality, model C). Until then it ran on
   DLSS's linear picture behind a curve of ours: the model saw a mean level of 0.47-0.53 where the
   screen showed 0.13-0.16 (c3d5a). Now it sees 0.124 of a shown 0.126 (c3d5c, Jason's kitchen at
   midnight), once every frame, none failed; by day it moves the picture by 1.4-1.5 % (c3d5d).
@@ -277,7 +263,7 @@ mapping and before its interface, off by default (`crates/larp-gpu/src/dlss5.rs`
 `dlss5::tests::dlss5_answers_and_runs_on_the_card` (`--ignored`, `--test-threads 1`, with
 `LARP_DLSS_PATH` and `LARP_DLSS5_PATH`): NGX answers, the feature is made at 3440x1440 from
 2288x960 inputs and runs with our passes on a test picture in R10G10B10A2. The model sees the
-picture's own level; at intensity 0 the picture comes back as it was, also as HDR10; at 1 it
+picture's own level; at intensity 0 the picture comes back as it was, also an HDR one; at 1 it
 moves. With `LARP_STREAMLINE_DIR` too it runs as the game does, Streamline up first. Result (RTX
 5090, 2026-12-23): the model 3.0 ms (preset B), 3.2 ms with our passes; 109 MB on the card.
 

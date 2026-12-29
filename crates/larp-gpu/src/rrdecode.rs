@@ -1,4 +1,4 @@
-//! CGBJ C3RR (docs/topics/ray-reconstruction.md): the decode pass of DLSS Ray Reconstruction's
+//! C3RR (docs/topics/ray-reconstruction.md): the decode pass of DLSS Ray Reconstruction's
 //! guides (`crate::gbuffer`): the title's G-buffer holds its albedo as sRGB, its normal as 24-bit
 //! octahedral bytes beside smoothness, and its specular albedo encoded; ray reconstruction takes
 //! linear albedo (no sRGB formats), world normals in `[-1, 1]` with roughness in their alpha
@@ -474,7 +474,7 @@ fn view_format(format: DXGI_FORMAT, srgb: bool) -> DXGI_FORMAT {
 /// specular targets, in a state a compute shader reads) into `list` for a
 /// `size` scene. Leaves the list's heaps, root signature and pipeline
 /// changed: the caller restores the title's state. The outputs are in
-/// [`READ`] and held by `list`; whether the hit distance was there. CGBJ C3RAW: `raw`: it is
+/// [`READ`] and held by `list`; whether the hit distance was there. C3RAW: `raw`: it is
 /// written by raw reflections' own pass after this (`crate::rrraw`), none is taken here.
 pub(crate) fn record(
     list: &crate::host::HostList,

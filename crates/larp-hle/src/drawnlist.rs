@@ -1,4 +1,4 @@
-//! CGBJ C3CH3: the title's list of all that a frame draws, longer and with an end. `docs/topics/chapter3-play.md`.
+//! C3CH3: the title's list of all that a frame draws, longer and with an end. `docs/topics/chapter3-play.md`.
 //!
 //! The visibility scan writes one record of 0x20 bytes for each entity it finds into one static list
 //! (title+0x940bff0), whose workers each add up to 320 at a time (`FUN_144f2aad0`). It has room for 47,500. The title
@@ -76,6 +76,122 @@ fn reserve(end: &AtomicUsize, list: usize, most: u32, asked: u32) -> (u32, u32) 
     }
 }
 
+/// C3GAMECPU: what the records are for (`LARP_DRAWN_KINDS=1`, a test's count; docs/topics/title-cpu.md "What the
+/// drawn list is for"). A record's word at +0x10 is a byte and above it a bit for each view that sees the entity; the
+/// title keeps which bits are the picture's (one mask), the shadows' (two) and the ray-tracing scene's.
+const PICTURE: usize = 0x98e_6410;
+const SHADOWS: [usize; 2] = [0x98e_6418, 0x98e_6420];
+const RAYS: usize = 0x98e_6428;
+/// The entity's kind: four bits of the record's last word (`FUN_144f2ab60`).
+const KIND: u32 = 33;
+/// The title's image, once the count is asked for.
+static COUNTED_AT: AtomicUsize = AtomicUsize::new(0);
+/// Records by what sees them (bit 0 the picture, 1 a shadow, 2 the ray-tracing scene; none of them: another view), by kind.
+static SEEN: [[AtomicU64; 16]; 8] = [const { [const { AtomicU64::new(0) }; 16] }; 8];
+/// The title's views (`FUN_142607b90`): a pointer to an array of them and its length (u16 behind it); a view's type is
+/// the word at +8, its bit's number the byte at +0xc.
+const VIEWS: usize = 0x983_c0e0;
+/// Records by the bits of the views that see them: all, and those no other view sees; those no view sees.
+static OF_BIT: [[AtomicU64; 56]; 2] = [const { [const { AtomicU64::new(0) }; 56] }; 2];
+static UNSEEN: AtomicU64 = AtomicU64::new(0);
+
+/// By bit the records it is set in, and those it alone is set in; the records with none.
+fn bits(records: &[[u64; 4]]) -> ([[u32; 56]; 2], u32) {
+    let (mut n, mut none) = ([[0; 56]; 2], 0);
+    for r in records {
+        let mut views = r[2] >> 8;
+        none += u32::from(views == 0);
+        if views.is_power_of_two() {
+            n[1][views.trailing_zeros() as usize] += 1;
+        }
+        while views != 0 {
+            n[0][views.trailing_zeros() as usize] += 1;
+            views &= views - 1;
+        }
+    }
+    (n, none)
+}
+
+/// The type of the view of each bit the title has given out; the last where several share one.
+fn view_types(base: usize) -> [Option<u32>; 64] {
+    let mut types = [None; 64];
+    // SAFETY: the title's array of its views, made before the first frame and kept until it ends.
+    unsafe {
+        let views = ((base + VIEWS) as *const usize).read_volatile();
+        if views != 0 {
+            let (array, n) = ((views as *const usize).read(), ((views + 8) as *const u16).read());
+            for i in 0..usize::from(n) {
+                let view = ((array + i * 8) as *const usize).read();
+                if view != 0 {
+                    types[usize::from(((view + 0xc) as *const u8).read() & 63)] = Some(((view + 8) as *const u32).read());
+                }
+            }
+        }
+    }
+    types
+}
+
+/// Lists begun: a batch that found the list empty.
+static LISTS: AtomicU64 = AtomicU64::new(0);
+
+/// The batch's records by what sees them and by kind.
+fn kinds(records: &[[u64; 4]], picture: u64, shadows: u64, rays: u64) -> [[u32; 16]; 8] {
+    let mut n = [[0; 16]; 8];
+    for r in records {
+        let views = r[2] >> 8;
+        let seen = usize::from(views & picture != 0) | usize::from(views & shadows != 0) << 1 | usize::from(views & rays != 0) << 2;
+        n[seen][(r[3] >> KIND & 0xf) as usize] += 1;
+    }
+    n
+}
+
+fn count_kinds(base: usize, records: &[[u64; 4]], first: bool) {
+    // SAFETY: four words of the title's data, written when its views are made.
+    let [picture, a, b, rays] = [PICTURE, SHADOWS[0], SHADOWS[1], RAYS].map(|at| unsafe { ((base + at) as *const u64).read_volatile() });
+    for (row, sums) in kinds(records, picture, a | b, rays).iter().zip(&SEEN) {
+        for (n, sum) in row.iter().zip(sums).filter(|(n, _)| **n > 0) {
+            sum.fetch_add(u64::from(*n), Relaxed);
+        }
+    }
+    let (n, none) = bits(records);
+    for (sum, n) in OF_BIT.iter().flatten().zip(n.iter().flatten()).filter(|(_, n)| **n > 0) {
+        sum.fetch_add(u64::from(*n), Relaxed);
+    }
+    UNSEEN.fetch_add(u64::from(none), Relaxed);
+    LISTS.fetch_add(u64::from(first), Relaxed);
+}
+
+fn kinds_line() {
+    let lists = LISTS.swap(0, Relaxed).max(1);
+    let n: Vec<Vec<u64>> = SEEN.iter().map(|row| row.iter().map(|n| n.swap(0, Relaxed) / lists).collect()).collect();
+    let words = ["other", "picture", "shadow", "picture+shadow", "rays", "picture+rays", "shadow+rays", "all"];
+    let by: Vec<String> = (words.iter().zip(&n))
+        .filter(|(_, row)| row.iter().sum::<u64>() > 0)
+        .map(|(word, row)| {
+            let mut kinds: Vec<(usize, u64)> = row.iter().copied().enumerate().filter(|k| k.1 > 0).collect();
+            kinds.sort_by_key(|k| std::cmp::Reverse(k.1));
+            let kinds: Vec<String> = kinds.iter().take(6).map(|(k, n)| format!("{k}:{n}")).collect();
+            format!("{word}={} ({})", row.iter().sum::<u64>(), kinds.join(" "))
+        })
+        .collect();
+    tracing::info!(target: "larp_hle::dropit", "c3gamecpu drawn for: lists={lists} a list: {}", by.join(", "));
+    let types = view_types(COUNTED_AT.load(Relaxed));
+    let mut views: Vec<(u64, u64, usize)> =
+        (0..56).map(|bit| (OF_BIT[1][bit].swap(0, Relaxed) / lists, OF_BIT[0][bit].swap(0, Relaxed) / lists, bit)).collect();
+    views.retain(|v| v.1 > 0);
+    views.sort_unstable_by(|a, b| b.cmp(a));
+    let views: Vec<String> = views
+        .iter()
+        .map(|(alone, all, bit)| format!("{}@{bit}={all}/{alone}", types[*bit].map_or("?".to_owned(), |t| format!("{t:#x}"))))
+        .collect();
+    tracing::info!(
+        target: "larp_hle::dropit",
+        "c3gamecpu drawn views: none={} type@bit=records/for_it_alone a list: {}",
+        UNSEEN.swap(0, Relaxed) / lists,
+        views.join(" ")
+    );
+}
+
 /// In place of the title's adding: the batch's records at the list's end, as many as fit, and the piece in the table.
 extern "system" fn add(scan: *const usize, batch: *const u8) {
     // SAFETY: the scan's parameters and the worker's batch, as the title's own function reads them.
@@ -110,6 +226,11 @@ extern "system" fn add(scan: *const usize, batch: *const u8) {
     let to = list + before as usize * RECORD;
     // SAFETY: `fit` records of the batch into the room just taken for them, which nothing else writes.
     unsafe { std::ptr::copy_nonoverlapping(batch.add(BATCH_RECORDS), to as *mut u8, fit as usize * RECORD) };
+    let base = COUNTED_AT.load(Relaxed);
+    if base != 0 {
+        // SAFETY: the records just written, this thread's alone; `RECORD` bytes each.
+        count_kinds(base, unsafe { std::slice::from_raw_parts(to as *const [u64; 4], fit as usize) }, before == 0);
+    }
     let n = piece.fetch_add(1, Relaxed);
     if n < PIECES {
         // SAFETY: an entry of the table, this thread's alone.
@@ -177,6 +298,10 @@ pub fn install(blake3_hex: &str, base: usize) {
         }
     }
     larp_gpu::threadset::each_step(line);
+    if std::env::var("LARP_DRAWN_KINDS").is_ok_and(|v| v.trim() == "1") {
+        COUNTED_AT.store(base, Relaxed);
+        larp_gpu::threadset::each_step(kinds_line);
+    }
 }
 
 #[cfg(test)]
@@ -243,6 +368,18 @@ mod tests {
         assert!(table[..pieces].iter().all(|t| (first..end.load(Relaxed)).contains(&t[0])));
     }
 
+    /// A record counts once, by all that sees it and by its kind.
+    #[test]
+    fn the_records_are_counted_by_what_sees_them() {
+        let record = |views: u64, kind: u64| [0, 0, views << 8 | 0xff, kind << KIND | 1 << 40];
+        let n = kinds(&[record(0b0001, 3), record(0b1000, 3), record(0b1000, 3), record(0b1111, 12), record(0b10000, 4)], 1, 0b110, 0b1000);
+        assert_eq!((n[1][3], n[4][3], n[7][12], n[0][4]), (1, 2, 1, 1));
+        assert_eq!(n.iter().flatten().sum::<u32>(), 5);
+        // By the views' own bits: in all, and alone.
+        let (n, none) = bits(&[record(0b0001, 3), record(0b0101, 3), record(1 << 55, 3), record(0, 3)]);
+        assert_eq!((n[0][0], n[1][0], n[0][2], n[1][2], n[1][55], none), (2, 1, 1, 0, 1, 1));
+    }
+
     /// Our numbers against each other, and the title's bounds on the room.
     #[test]
     fn the_room_is_within_the_titles_other_limits() {
@@ -257,7 +394,7 @@ mod tests {
     /// The move on the title's own image: every instruction is found, and what each kind of them now forms is the block.
     #[test]
     fn the_titles_code_follows_the_list() {
-        let pe = std::fs::read("E:/GTA 6/game_scarlett_master.exe").expect("the title's executable");
+        let pe = std::fs::read(larp_testkit::title().expect("the title's executable: LARP_GAME_DIR names its folder")).unwrap();
         assert_eq!(blake3::hash(&pe).to_hex().as_str(), BUILD);
         let u32_at = |at: usize| u32::from_le_bytes(pe[at..at + 4].try_into().unwrap()) as usize;
         let u16_at = |at: usize| u16::from_le_bytes(pe[at..at + 2].try_into().unwrap()) as usize;

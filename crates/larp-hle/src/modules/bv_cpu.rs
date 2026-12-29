@@ -1,4 +1,4 @@
-//! CGBJ C3BV: the ports to the audio's and the storage workers' processor
+//! C3BV: the ports to the audio's and the storage workers' processor
 //! work: whether their cuts are on (`larp_gpu::sixty`: `xma`, `reverb`,
 //! `scratch`, `opus`), what they counted, and a line each every five seconds
 //! (`c3bv xma: cut=...` and so on) in a run that has the cut in any of its
@@ -153,9 +153,9 @@ pub(crate) fn opus_kept(packets: usize, bytes: usize) {
 pub(crate) fn start() {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
-        let lines: [(u64, fn()); 4] =
+        let lines: [(larp_gpu::sixty::Cuts, fn()); 4] =
             [(CUT_XMA, xma_line), (CUT_REVERB, reverb_line), (CUT_SCRATCH, scratch_line), (CUT_OPUS, opus_line)];
-        // CGBJ C3CH3: the Opus line in every run: its longest packet tells of a mixer held up, with the cut or without.
+        // C3CH3: the Opus line in every run: its longest packet tells of a mixer held up, with the cut or without.
         for (_, line) in lines.into_iter().filter(|&(bit, _)| bit == CUT_OPUS || cut_asked(bit)) {
             COUNTED.store(true, Relaxed);
             each_step(line);

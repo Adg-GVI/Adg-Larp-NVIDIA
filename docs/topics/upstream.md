@@ -61,7 +61,7 @@ from elsewhere name the commit and its author.
   hold, and by larp-more-better's own notes rickestrickster/larp v1.3.0-rr-release before them (GPL-3.0-or-later).
 - **Raw reflections** under it: Beer's, as larp-more-better 0.8.1 has them (on CuddlyBlanket's larp-frontier; GPL-3.0-or-later):
   the places in the title, the programs' edits, the weighting, the distances, the water and glass guides.
-- Z-ROX (`mods/zrox/`): its own README and attribution headers ([zrox.md](zrox.md)).
+- Z-ROX (`Addons/zrox/game/`): its own README and attribution headers ([zrox.md](zrox.md)).
 - Changes were made with Claude Code.
 
 License: GPL-3.0-or-later, as VIctory (`LICENSE`); the files not covered are named in
@@ -72,7 +72,7 @@ License: GPL-3.0-or-later, as VIctory (`LICENSE`); the files not covered are nam
 - Same base as ours (`9c6e376`, the team tree of 2026-11-27), copied 2026-11-30. ~370
   conflicting hunks in 43 files (`watch.rs` 109); nothing measured better here. Take single
   features behind a switch, measured here. (unverified)
-- Where: `E:\Whiplash-Gta6` (no git history); local branch `whiplash/snapshot` (`4e9e9dc`, not
+- Where: local branch `whiplash/snapshot` (`4e9e9dc`, not
   pushed) with their docs under `docs/whiplash/` (`findings.md` FIX-nn/BUG-nnn,
   `external-rd-roadmap.md` from ~54 ms in the prison on an RTX 5090, ...). Compare a file: `git
   diff 9c6e376 whiplash/snapshot -- <path>`; their switches (298 not in ours on 2026-11-30): `git

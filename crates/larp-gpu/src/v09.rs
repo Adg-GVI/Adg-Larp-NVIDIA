@@ -1,4 +1,4 @@
-// CGBJ C3V9. SPDX-License-Identifier: GPL-3.0-or-later
+// C3V9. SPDX-License-Identifier: GPL-3.0-or-later
 //! What the ports of vodka 0.9's speedups did, counted and told every five seconds (`crate::sixty::CUTS_V9`,
 //! docs/topics/v9-ports.md): one line for each cut the run asks for in any pass, `c3v9 <cut>: cut=... check=...`,
 //! and `surplus` beside any other.
@@ -67,7 +67,9 @@ pub enum N {
 }
 const KINDS: usize = N::RecordsYielded as usize + 1;
 
-const SHARDS: usize = 64;
+const SHARDS: usize = 256;
+/// The shards one thread alone counts in, but for the first ([`add`]); the threads after them share the others.
+const ALONE: usize = 240;
 
 #[repr(align(128))]
 struct Shard([AtomicU64; KINDS]);
@@ -84,12 +86,20 @@ pub fn add(kind: N, n: u64) {
     let mine = MINE
         .try_with(|mine| {
             if mine.get() == usize::MAX {
-                mine.set(NEXT.fetch_add(1, Relaxed) % SHARDS);
+                let n = NEXT.fetch_add(1, Relaxed);
+                mine.set(if n < ALONE { n } else { ALONE + n % (SHARDS - ALONE) });
             }
             mine.get()
         })
         .unwrap_or(0);
-    COUNTS[mine].0[kind as usize].fetch_add(n, Relaxed);
+    let count = &COUNTS[mine].0[kind as usize];
+    if (1..ALONE).contains(&mine) {
+        // C3CPU: this thread's alone, so no locked addition (c3cpu13: 1.2 ms a frame of the recording threads at the
+        // two that each built table makes).
+        count.store(count.load(Relaxed) + n, Relaxed);
+    } else {
+        count.fetch_add(n, Relaxed);
+    }
 }
 
 /// Since the run's start.
@@ -160,7 +170,7 @@ fn warm_room(free: u64, commit: u64, was: u64) -> u64 {
 
 /// Has the lines written that the run asks for (once: `crate::sixty::cuts_init`).
 pub(crate) fn placed() {
-    let lines: [(u64, fn()); 8] = [
+    let lines: [(crate::sixty::Cuts, fn()); 8] = [
         (CUT_CLWB, clwb),
         (CUT_PIECES, pieces),
         (CUT_WARM, warm),

@@ -1,0 +1,14 @@
+[package]
+name = "zrox"
+description = "The Z-ROX mod SDK: GTA VI mods in Rust. Register actions bound to hotkeys; act on the game through typed, checked handles."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# C3LIVE: a run played from outside keeps the player's saved switches out, as a scripted one does.
+live = []
+
+[dependencies]
+zrox-rt = { path = "../zrox-rt" }

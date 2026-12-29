@@ -1,4 +1,4 @@
-# CS_ScreenProbes_TemporalResolve without ray tracing (CGBJ C3NORT ghost51, docs/topics/ray-tracing-off.md "The last
+# CS_ScreenProbes_TemporalResolve without ray tracing (C3NORT ghost51, docs/topics/ray-tracing-off.md "The last
 # frame's light"): the translation's code; its tables' entries as the translation reads them.
 views as the translation
 # The flag: a view here (the last frame's view depth of the title's screen trace of the probe rays, as b48d's t245) =

@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT, `CUT_PASS_AHEAD` (docs/topics/dropit-ports.md, the heap pass): the once-a-frame
+//! C3DROPIT, `CUT_PASS_AHEAD` (docs/topics/dropit-ports.md, the heap pass): the once-a-frame
 //! pass over the heap's buffer views that shaders pick by index (`crate::draw::State::heap_pass`)
 //! made ahead of the frame, on a thread of its own.
 //!
@@ -407,7 +407,7 @@ pub(crate) fn serves(heap: usize, host: &HostHeap) -> bool {
         return false;
     }
     // Slots written since the pass looked: the thread here catches them up before the list is
-    // sent. (A pass not begun sees them itself. CGBJ C3OPEN: the entries of the title's persistent
+    // sent. (A pass not begun sees them itself. C3OPEN: the entries of the title's persistent
     // tables, which the look leaves out, do not wake it.)
     let tables = crate::tablefill::persistent_slots(crate::descriptor::heap(heap as This)).unwrap_or_default();
     if !s.poked && !matches!(s.stage, Stage::Asked) && host.buffer_changes_beside(&tables) {

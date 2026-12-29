@@ -1,4 +1,4 @@
-//! CGBJ C3LMB: the threads that read the world in, awake on a full processor.
+//! C3LMB: the threads that read the world in, awake on a full processor.
 //!
 //! Three of the title's threads carry a load: the one that hands reads to
 //! DirectStorage and sees them end, the one that finishes them, and the

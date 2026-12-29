@@ -138,7 +138,7 @@ core 1 and in core 2. Translation itself: [shaders.md](shaders.md).
   lost at 610 s) named no view call and held only tile mappings ([display.md](display.md) "The fg2
   loss"). Slots are taken again or nulled only when `quiet`; a remake on a new copy (`remakes_due`)
   races a card read of the slot (worst case a torn view: a fault with an Xid, not this). (runs, code views.rs)
-- Corpus check: `victory translate "E:\GTA 6\shaders.rpf" --validate --list` (release,
+- Corpus check: `victory translate "<game folder>\shaders.rpf" --validate --list` (release,
   `VICTORY_HOST_WAVE=32`, ~2.5 min) fails a core 2 program binding a root view ("core 2: binds
   ..."): 0 of 26,084. 25,377 of 25,889 modules differ from core 1's. (unverified)
 - Not applied in core 2: the BVH builder's root-view clamp (`VICTORY_BVH_BOUNDS`, `root_memory`);
@@ -285,7 +285,7 @@ core 1 and in core 2. Translation itself: [shaders.md](shaders.md).
   - round 6 (table written in place in a ReBAR upload heap; abSV2h, defH): picture right, −1.40 ±
     0.29 on − off, about even with default (on 53.78, default 54.05-54.18 ms): the scan visits
     ~140,000 entries a frame and costs nearly what fresh tables did (timelines tlsv2, tldef2); (run defH)
-  - round 7 (per-frame memo, `E:\VictoryRecord\sv2i.patch`, not committed): abSV2j −0.73 ±
+  - round 7 (per-frame memo, `sv2i.patch`, not committed): abSV2j −0.73 ±
     0.32, but the user saw black boxes and bright/dark flashes the captures missed. (run abSV2j)
 - **Parked 2026-11-30;** off, the default path uses none of it. Lesson: on this title the per-draw
   table work (~90 ms a frame) is replaced by a per-entry scan of nearly the same cost; core 2's

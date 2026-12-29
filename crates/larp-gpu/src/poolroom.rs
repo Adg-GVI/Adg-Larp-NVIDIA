@@ -1,4 +1,4 @@
-//! CGBJ C3LMB: the title's streaming budgets follow this PC's memory.
+//! C3LMB: the title's streaming budgets follow this PC's memory.
 //!
 //! The title sets the budget of its pool of streamed memory, and one for each
 //! of ten categories in it, to constants of the console it sees: 6,236 MB in

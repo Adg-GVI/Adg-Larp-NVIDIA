@@ -1,4 +1,4 @@
-//! CGBJ C3NORT (docs/topics/pipelines.md "Static samplers in a kept pipeline"): the static
+//! C3NORT (docs/topics/pipelines.md "Static samplers in a kept pipeline"): the static
 //! samplers, made first and in one order at every start.
 //!
 //! NVIDIA's driver numbers a device's static samplers in the order their root signatures are made,
@@ -420,7 +420,7 @@ mod tests {
                             let Some(c) = containers.get(hash) else { continue };
                             let shader = super::super::fresh_shader(stage_of(stage), c);
                             let Some(t) = shader.translated() else { continue };
-                            let visible = visibility_of(stage);
+                            let visible = visibility_of(stage, &t.host.dxil);
                             let mut found = found.lock().unwrap();
                             for s in &t.host.static_samplers {
                                 found.0.insert(key(&super::super::host::static_sampler(s, 0, visible)));
@@ -444,8 +444,9 @@ mod tests {
     }
 
     /// As `HostPipeline::new` has it.
-    fn visibility_of(stage: &str) -> D3D12_SHADER_VISIBILITY {
+    fn visibility_of(stage: &str, dxil: &[u8]) -> D3D12_SHADER_VISIBILITY {
         match stage {
+            "mesh" if larp_shader::emit::is_vertex(dxil) => D3D12_SHADER_VISIBILITY_VERTEX,
             "vertex" => D3D12_SHADER_VISIBILITY_VERTEX,
             "pixel" => D3D12_SHADER_VISIBILITY_PIXEL,
             "mesh" => D3D12_SHADER_VISIBILITY_MESH,

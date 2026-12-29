@@ -7,7 +7,7 @@
 //! yields `&array[index]` instead, and the image's `_tls_index` (which CRT
 //! code does read, and adds to the array pointer) is set to 0.
 //!
-//! Optional staged transactional optimizations (both on unless `0`; CGBJ C3LMB, from larp-more-better v0.8.1, GPL-3.0-or-later):
+//! Optional staged transactional optimizations (both on unless `0`; C3LMB, from larp-more-better v0.8.1, GPL-3.0-or-later):
 //! - `LARP_TLS_ELIDE=1`: elides provably dead MSVC `__dyn_tls_on_demand_init`
 //!   guards (requiring both GPR and arithmetic `EFLAGS` liveness proofs and
 //!   matching CRT `__dyn_tls_init` in the image's TLS callback table).

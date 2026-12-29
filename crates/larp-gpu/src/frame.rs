@@ -52,7 +52,7 @@ pub(crate) extern "system" fn set_interval(
     _period: u32,
     _flags: u32,
 ) -> HRESULT {
-    let _api = api!("frame::set_interval"); // CGBJ C3MAP
+    let _api = api!("frame::set_interval"); // C3MAP
     let interval = match length {
         0 => SIXTIETH,
         us => Duration::from_micros(u64::from(us)),
@@ -77,6 +77,11 @@ fn clock_interval() -> Duration {
     clock().as_ref().map_or(SIXTIETH, |c| c.interval)
 }
 
+/// C3MENU3: [`clock_interval`] in milliseconds: what the title's frames are held to, for the F3 stats.
+pub(crate) fn interval_ms() -> f32 {
+    clock_interval().as_secs_f32() * 1e3
+}
+
 /// Device method: events are scheduled at every tick.
 pub(crate) extern "system" fn schedule(
     _: This,
@@ -85,7 +90,7 @@ pub(crate) extern "system" fn schedule(
     _list: *const u8,
     _flags: u32,
 ) -> HRESULT {
-    let _api = api!("frame::schedule"); // CGBJ C3MAP
+    let _api = api!("frame::schedule"); // C3MAP
     S_OK
 }
 
@@ -135,7 +140,7 @@ pub(crate) extern "system" fn wait(
     flags: u32,
     token: *mut u64,
 ) -> HRESULT {
-    let _api = api!("frame::wait"); // CGBJ C3MAP
+    let _api = api!("frame::wait"); // C3MAP
     larp_tracy::title_thread_name("title: waits for frame events");
     let _zones = crate::submitzones::enter(crate::submitzones::Place::FrameWait);
     let origin = kind == ORIGIN;
@@ -167,7 +172,7 @@ pub(crate) extern "system" fn wait(
         last(kind).fetch_max(tick, Ordering::Relaxed);
         S_OK
     };
-    // CGBJ C3BEAT: the title's flip wait (right before its present) held on
+    // C3BEAT: the title's flip wait (right before its present) held on
     // the frames' even beat with the cut `pace` (`crate::pace`); its costs
     // and line are kept either way.
     if kind == FLIP && hr == S_OK {
@@ -177,6 +182,7 @@ pub(crate) extern "system" fn wait(
             crate::pace::sleep_until(came + hold);
         }
         crate::pace::flip_end(Instant::now(), hold);
+        crate::pipeline::held_frame(); // C3CPU: a menu nobody plays
     }
     #[cfg(feature = "diagnostics")]
     {
@@ -220,7 +226,7 @@ pub(crate) extern "system" fn statistics(
     count: *mut u32,
     _out: *mut u8,
 ) -> HRESULT {
-    let _api = api!("frame::statistics"); // CGBJ C3MAP
+    let _api = api!("frame::statistics"); // C3MAP
     if !count.is_null() {
         // SAFETY: checked non-null.
         unsafe { count.write(0) };

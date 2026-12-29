@@ -1,4 +1,4 @@
-//! CGBJ C3BV: what the thread of an item the frame waits for does in it
+//! C3BV: what the thread of an item the frame waits for does in it
 //! (`LARP_SIXTY=2`): lighting's and the ray-tracing instances'
 //! (`crate::weigh`), one of which is the longest of nearly every frame. The
 //! recording threads' own figures (`split_rec`, `hot_rec`) are over all

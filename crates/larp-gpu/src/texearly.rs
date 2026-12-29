@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT, the cut `tex`: a mip handle's host texture made ahead of the drain that records
+//! C3DROPIT, the cut `tex`: a mip handle's host texture made ahead of the drain that records
 //! its upload (`Host::mips_send`), on one thread of its own.
 //! Ported from larpcity/larp #3092 by muffincobra (`LARP_TEX_EARLY`), GPL-3.0-or-later:
 //! docs/topics/dropit-ports.md "Third: long frames while the city streams in".

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use crate::object::{self, E_INVALIDARG, HRESULT, Iid, Object, QUEUE, S_OK, Table, This, guid};
 use crate::resource::PAGEABLE_IIDS;
 
-mod held; // CGBJ C3BV (cut `held`)
+mod held; // C3BV (cut `held`)
 
 const QUEUE_IIDS: [Iid; 4] = [
     guid(
@@ -79,7 +79,7 @@ static WAITING: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new())
 /// being freed while a pass reads it from its copy of [`WAITING`]
 /// ([`release`]).
 ///
-/// CGBJ C3BV: with cut `held` only a fence's signal, a present and the
+/// C3BV: with cut `held` only a fence's signal, a present and the
 /// release of a queue wait for it; the others leave a word for its holder
 /// ([`held`]), who looks at it after each let-go ([`look_again`]).
 static RELEASING: held::Passes = held::Passes::new();
@@ -113,7 +113,7 @@ fn releasing(by: Releaser) -> std::sync::MutexGuard<'static, ()> {
     let one = RELEASING.wait();
     let us = waiting.elapsed().as_micros() as u64;
     RELEASE_WAITED[by as usize].fetch_add(us, Ordering::Relaxed);
-    held::waited(by as usize, us); // CGBJ C3BV
+    held::waited(by as usize, us); // C3BV
     one
 }
 
@@ -265,7 +265,7 @@ fn submit_cut(this: This, lists: &[This]) {
         // from the title's lists (which it may reset before they have run)
         // and come back, with their tables' slots, when they are settled.
         let (taken, order) = crate::list::detach(&lists[..first]);
-        // CGBJ C3DROPIT: the heap pass made ahead goes with the first list that awaits it.
+        // C3DROPIT: the heap pass made ahead goes with the first list that awaits it.
         let _pass = crate::passahead::sending(order.iter().map(|&i| taken[i].host()));
         host.execute_late(taken, order, crate::queues::for_kind(queue(this).kind), [0; 2]);
     } else if first > 0 {
@@ -273,7 +273,7 @@ fn submit_cut(this: This, lists: &[This]) {
             .iter()
             .flat_map(|&l| crate::list::host_lists_of(l))
             .collect();
-        let _pass = crate::passahead::sending(now.iter().copied()); // CGBJ C3DROPIT
+        let _pass = crate::passahead::sending(now.iter().copied()); // C3DROPIT
         host.execute(&now);
         // They have run: their descriptor tables' slots are free again, as
         // on the path without cuts ([`execute`]). This path replaced that
@@ -337,7 +337,7 @@ fn hold(this: This, what: impl FnOnce() -> Held) -> bool {
 /// one. `by` says who calls, for the count of waits to take
 /// [`RELEASING`].
 ///
-/// CGBJ C3BV: with cut `held` a call of the title's queues, the thread
+/// C3BV: with cut `held` a call of the title's queues, the thread
 /// after a landing and the one that watches a memory value do not wait for
 /// another thread's pass: that thread looks again for them ([`held`]), and
 /// what this caller's queue holds goes out a moment later, in its order, as
@@ -364,7 +364,7 @@ pub(crate) fn release_held(all: bool, by: Releaser) {
     look_again();
 }
 
-/// CGBJ C3BV: after [`RELEASING`] was let go, by whoever had it: a pass for
+/// C3BV: after [`RELEASING`] was let go, by whoever had it: a pass for
 /// each word left meanwhile ([`held`]). Never a forced one.
 fn look_again() {
     while let Some(one) = RELEASING.word_left() {
@@ -382,7 +382,7 @@ fn release_pass(all: bool, one: &std::sync::MutexGuard<'_, ()>) {
     // Whether a queue is left standing at a memory value: the last pass
     // over the queues says (it moves nothing).
     let mut at_value;
-    // CGBJ C3ERRORS: a forced pass (`all`) first forces only fence waits
+    // C3ERRORS: a forced pass (`all`) first forces only fence waits
     // and runs the queues as far as their memory values are met, and passes
     // an unmet value wait only once nothing else moves: a list held behind a
     // fence in one queue may hold the write another queue's value wait
@@ -434,11 +434,11 @@ fn release_pass(all: bool, one: &std::sync::MutexGuard<'_, ()>) {
                         if all && met.is_none() {
                             static SEEN: AtomicU64 = AtomicU64::new(0);
                             if SEEN.fetch_add(1, Ordering::Relaxed) < 16 {
-                                // CGBJ C3ERRORS: the queue's kind and the value in memory then
+                                // C3ERRORS: the queue's kind and the value in memory then
                                 // (how far behind the write that meets it was).
                                 // SAFETY: a live queue, as above.
                                 let kind = unsafe { (*(q as *const Queue)).kind };
-                                // CGBJ C3ERRORS round 8: whether a recorded list writes
+                                // C3ERRORS round 8: whether a recorded list writes
                                 // the value (else the title's CPU stores it, which the
                                 // present waited for: `wait_for_cpu_stores`).
                                 let (address, bytes) = wait.place();
@@ -479,7 +479,7 @@ fn release_pass(all: bool, one: &std::sync::MutexGuard<'_, ()>) {
                                 crate::copystat::add(crate::copystat::C::PartsTogether, 1);
                             }
                         }
-                        // CGBJ C3DROPIT: as in `submit_cut`, when the part runs.
+                        // C3DROPIT: as in `submit_cut`, when the part runs.
                         let _pass = crate::passahead::sending(order.iter().map(|&i| lists[i].host()));
                         if crate::host::late()
                             && let Some(host) = crate::host::host()
@@ -606,7 +606,7 @@ fn value_met(wait: &crate::list::ValueWait) -> Option<[u64; 2]> {
     if crate::host::late() { crate::host::late_met(wait) } else { None }
 }
 
-// CGBJ C3ERRORS round 8: a present waits for the title's CPU store of a
+// C3ERRORS round 8: a present waits for the title's CPU store of a
 // memory value a queue stands at (docs/topics/core3-additions.md, "Errors
 // (C3ERRORS)"; docs/topics/title.md, "Queues"). The title's CPU gate: each frame FUN_140624cb0 counts its
 // frame-pool counter up ([0x146891a00]) and starts the write-back job
@@ -651,7 +651,7 @@ fn cpu_store_waits() -> Vec<crate::list::ValueWait> {
         }));
     }
     drop(one);
-    look_again(); // CGBJ C3BV
+    look_again(); // C3BV
     standing.retain(|wait| {
         let (address, bytes) = wait.place();
         let (address, bytes) = (address as u64, bytes as u64);
@@ -748,13 +748,13 @@ pub(crate) extern "system" fn create(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
-    let _api = api!("queue::create"); // CGBJ C3MAP
+    let _api = api!("queue::create"); // C3MAP
     // SAFETY: the title passes a description (null is tolerated).
     let Some(&desc) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;
     };
     tracing::debug!(?desc, "queues: command queue made");
-    held::queue_made(); // CGBJ C3BV
+    held::queue_made(); // C3BV
     let queue = Box::new(Queue {
         object: if crate::device::newer() {
             Object::new(&NEWER_FUNCTIONS)
@@ -787,7 +787,7 @@ pub(crate) extern "system" fn create_x(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
-    let _api = api!("queue::create_x"); // CGBJ C3MAP
+    let _api = api!("queue::create_x"); // C3MAP
     // SAFETY: the title passes a description (null is tolerated).
     let Some(&x) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;
@@ -803,7 +803,7 @@ pub(crate) extern "system" fn create_x(
 }
 
 extern "system" fn query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {
-    let _api = api!("queue::query"); // CGBJ C3MAP
+    let _api = api!("queue::query"); // C3MAP
     object::answer(
         QUEUE,
         iid,
@@ -820,12 +820,12 @@ extern "system" fn query(this: This, iid: *const Iid, out: *mut This) -> HRESULT
 /// one finds it there freed. A release that leaves a reference takes
 /// neither.
 ///
-/// CGBJ C3BV: with cut `held` a submission or signal of this queue's may
+/// C3BV: with cut `held` a submission or signal of this queue's may
 /// have left what it holds to another thread's pass ([`held`]), and this
 /// thread may come to the lock before that one looks again: what can go out
 /// goes first, as it did when the submission waited for the pass itself.
 extern "system" fn release(this: This) -> u32 {
-    let _api = api!("queue::release"); // CGBJ C3MAP
+    let _api = api!("queue::release"); // C3MAP
     let left = object::release_boxed_held::<Queue, _>(this, || {
         let one = releasing(Releaser::Queue);
         if !lock(&queue(this).held).is_empty() {
@@ -835,25 +835,25 @@ extern "system" fn release(this: This) -> u32 {
         waiting.retain(|&q| q != this as usize);
         (one, waiting)
     });
-    look_again(); // CGBJ C3BV
+    look_again(); // C3BV
     left
 }
 
 /// Runs the lists' host lists and waits for them (decision 0007). A queue
 /// that waits for a fence keeps them until the fence is reached.
 extern "system" fn execute(this: This, count: u32, lists: *const This) {
-    let _api = api!("queue::execute"); // CGBJ C3MAP
+    let _api = api!("queue::execute"); // C3MAP
     if lists.is_null() {
         return;
     }
     let _timed = crate::framewaits::call(crate::framewaits::Call::Execute);
-    let _sixty = crate::sixty::timed(crate::sixty::Call::Execute); // CGBJ C3SIXTY
+    let _sixty = crate::sixty::timed(crate::sixty::Call::Execute); // C3SIXTY
     if let Some(host) = crate::host::host() {
         // SAFETY: the title passes `count` lists.
         let lists = unsafe { std::slice::from_raw_parts(lists, count as usize) };
         larp_tracy::title_thread_name("title: submits");
         let _zones = crate::submitzones::enter(crate::submitzones::Place::Queue);
-        // CGBJ C3DEFER: the lists' queued calls have run before any is read.
+        // C3DEFER: the lists' queued calls have run before any is read.
         {
             let _zone = crate::submitzones::enter(crate::submitzones::Place::Drain);
             for &list in lists {
@@ -896,7 +896,7 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
             .iter()
             .flat_map(|&l| crate::list::host_lists_of(l))
             .collect();
-        let pass = crate::passahead::sending(host_lists.iter().copied()); // CGBJ C3DROPIT
+        let pass = crate::passahead::sending(host_lists.iter().copied()); // C3DROPIT
         host.execute(&host_lists);
         drop(pass);
         crate::list::tables_done(lists);
@@ -912,7 +912,7 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
     }
 }
 
-/// CGBJ C3HDR: `DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`, the game plane's
+/// C3HDR: `DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`, the game plane's
 /// colour space under HDR (the title's frame end, image+0x24846d0).
 const HDR10: u32 = 12;
 
@@ -928,7 +928,7 @@ pub(crate) struct Plane {
     resources: *const This,
     _source: *const u8,
     _placement: *const u8,
-    /// CGBJ C3HDR: a `DXGI_COLOR_SPACE_TYPE`; 12 (HDR10) for the game's
+    /// C3HDR: a `DXGI_COLOR_SPACE_TYPE`; 12 (HDR10) for the game's
     /// plane once the title was told HDR is on (`crate::hdr`).
     colour_space: u32,
     _rest: [u32; 7],
@@ -937,7 +937,7 @@ const _: () = assert!(std::mem::size_of::<Plane>() == 72);
 /// Submission tagged with the frame it belongs to `(count, lists, frame
 /// token, flags)`; frames are paced elsewhere, so it runs as a plain one.
 extern "system" fn execute_x(this: This, count: u32, lists: *const This, _token: u64, _flags: u32) {
-    let _api = api!("queue::execute_x"); // CGBJ C3MAP
+    let _api = api!("queue::execute_x"); // C3MAP
     execute(this, count, lists);
 }
 /// Signal with sync settings for the top and bottom of the pipe; our
@@ -949,15 +949,15 @@ extern "system" fn signal2_x(
     _bottom: *const u8,
     _top: *const u8,
 ) -> HRESULT {
-    let _api = api!("queue::signal2_x"); // CGBJ C3MAP
+    let _api = api!("queue::signal2_x"); // C3MAP
     signal(this, fence, value)
 }
 /// Markers and events only matter to profilers.
 extern "system" fn marker(_: This) {
-    let _api = api!("queue::marker"); // CGBJ C3MAP
+    let _api = api!("queue::marker"); // C3MAP
 }
 extern "system" fn signal(this: This, fence: This, value: u64) -> HRESULT {
-    let _api = api!("queue::signal"); // CGBJ C3MAP
+    let _api = api!("queue::signal"); // C3MAP
     if fence.is_null() {
         return E_INVALIDARG;
     }
@@ -984,7 +984,7 @@ extern "system" fn signal(this: This, fence: This, value: u64) -> HRESULT {
 /// ([`Held`]) until a signal or a list's bottom-of-pipe write gets the
 /// fence there.
 extern "system" fn wait(this: This, fence: This, value: u64) -> HRESULT {
-    let _api = api!("queue::wait"); // CGBJ C3MAP
+    let _api = api!("queue::wait"); // C3MAP
     if fence.is_null() {
         return E_INVALIDARG;
     }
@@ -1036,7 +1036,7 @@ extern "system" fn wait(this: This, fence: This, value: u64) -> HRESULT {
 }
 /// Ticks per second of GPU timestamps (see [`Written::GpuTimestamp`]).
 extern "system" fn timestamp_frequency(_: This, out: *mut u64) -> HRESULT {
-    let _api = api!("queue::timestamp_frequency"); // CGBJ C3MAP
+    let _api = api!("queue::timestamp_frequency"); // C3MAP
     if out.is_null() {
         return E_INVALIDARG;
     }
@@ -1159,11 +1159,11 @@ extern "system" fn present(
     plane_parameters: *const Plane,
     _parameters: *const u8,
 ) -> HRESULT {
-    let _api = api!("queue::present"); // CGBJ C3MAP
+    let _api = api!("queue::present"); // C3MAP
     larp_tracy::title_thread_name("title: presents");
     let _zones = crate::submitzones::enter(crate::submitzones::Place::Present);
     let _timed = crate::framewaits::call(crate::framewaits::Call::Present);
-    let _sixty = crate::sixty::timed(crate::sixty::Call::Present); // CGBJ C3SIXTY
+    let _sixty = crate::sixty::timed(crate::sixty::Call::Present); // C3SIXTY
     #[cfg(feature = "diagnostics")]
     crate::copystat::present_begins();
     #[cfg(feature = "diagnostics")]
@@ -1174,7 +1174,7 @@ extern "system" fn present(
     if crate::host::late() {
         release_held(false, Releaser::Present);
     }
-    // CGBJ C3ERRORS round 8: a queue standing at a value the title's CPU
+    // C3ERRORS round 8: a queue standing at a value the title's CPU
     // stores waits for the store first (at most `CPU_STORE_WAIT`).
     wait_for_cpu_stores();
     // shortcut: what a queue still holds at a present runs now, whatever
@@ -1197,7 +1197,7 @@ extern "system" fn present(
     // memory value was not met at a present" (each wait passed so, the first
     // 16) and "a queue still held a submission at a present" (once).
     release_held(true, Releaser::Present);
-    // CGBJ C3DROPIT: every list of the ended frame is sent: the next frame's heap pass begins.
+    // C3DROPIT: every list of the ended frame is sent: the next frame's heap pass begins.
     crate::passahead::kick();
     let frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
     if frame.is_power_of_two() {
@@ -1225,15 +1225,15 @@ extern "system" fn present(
         }
     }
     crate::capture::frame_drew(frame, crate::draw::drawn());
-    // CGBJ C3NORT round 3: the replacement inputs' windows (LARP_REPLACE_INPUTS=alternate).
+    // C3NORT round 3: the replacement inputs' windows (LARP_REPLACE_INPUTS=alternate).
     crate::shader_replace::frame_presented(frame, crate::draw::drawn());
-    // CGBJ C3ERRORS round 9: the frame's draws, for the long-frame watch.
+    // C3ERRORS round 9: the frame's draws, for the long-frame watch.
     crate::stall::presented(crate::draw::drawn());
     #[cfg(feature = "capture")]
     if crate::capture::listed(frame) {
         crate::capture::dump_targets(frame);
     }
-    // CGBJ C3HDR: under HDR the title gives the interface plane first and the
+    // C3HDR: under HDR the title gives the interface plane first and the
     // game's (HDR10) second (`crate::hdr`); the game's is the picture, the
     // others are laid over it in their order. Otherwise the first.
     let base = if planes > 1 && !plane_parameters.is_null() {
@@ -1330,7 +1330,7 @@ fn blinks(frame: u64, resource: This, shown: Option<bool>) {
 }
 
 extern "system" fn desc(this: This, out: *mut QueueDesc) {
-    let _api = api!("queue::desc"); // CGBJ C3MAP
+    let _api = api!("queue::desc"); // C3MAP
     if !out.is_null() {
         // SAFETY: checked non-null; the title passes room for a description.
         unsafe { out.write(queue(this).desc) };
@@ -1387,7 +1387,7 @@ const fn queue_table(newer: bool) -> [*const (); 38] {
 static FUNCTIONS: Table<38> = Table(queue_table(false));
 static NEWER_FUNCTIONS: Table<38> = Table(queue_table(true));
 
-/// CGBJ C3ERRORS round 8: the present's wait for the title's CPU store.
+/// C3ERRORS round 8: the present's wait for the title's CPU store.
 #[cfg(test)]
 mod cpu_store_tests {
     use super::wait_while;
@@ -1491,7 +1491,7 @@ mod cpu_store_tests {
     }
 }
 
-/// CGBJ C3BV: a queue's last reference let go with work left to another
+/// C3BV: a queue's last reference let go with work left to another
 /// thread's pass (cut `held`).
 #[cfg(test)]
 mod last_release_tests {

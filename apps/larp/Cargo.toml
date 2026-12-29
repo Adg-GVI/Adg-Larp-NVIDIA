@@ -8,13 +8,13 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+larp-addon.workspace = true
 larp-core.workspace = true
 larp-pe.workspace = true
 larp-loader.workspace = true
 larp-hle.workspace = true
 larp-shader = { workspace = true, features = ["host"] }
 larp-game.workspace = true
-larp-spotify.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 memchr.workspace = true
@@ -23,13 +23,20 @@ clap.workspace = true
 walkdir.workspace = true
 larp-tracy.workspace = true
 tracing.workspace = true
-# (ours, C3BENCH) The built-in benchmark's flight (src/run.rs places it).
+# C3MENU3: the add-ons (src/addons.rs names them; docs/topics/addons.md).
 larp-benchmark.workspace = true
-# (ours, C3MENU) The Z-ROX trainer, linked into the title when the mod menu is on (src/zrox.rs).
-victory-zrox = { path = "../../crates/victory-zrox" }
+larp-fpv.workspace = true
+larp-keep-station.workspace = true
+larp-live = { workspace = true, optional = true } # C3LIVE: a dev build's alone (feature `dev`)
+larp-owned.workspace = true
+larp-spotify.workspace = true
+victory-zrox = { path = "../../Addons/zrox" }
 # (ours, C3RELEASE) The first start's folder picker (src/play.rs).
-# CGBJ C3OPEN: and the console's window (src/console.rs).
+# C3OPEN: and the console's window (src/console.rs).
 windows = { workspace = true, features = ["Win32_System_Com", "Win32_System_Console", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+larp-controls.workspace = true
 
 [features]
 # Debug-level logs and the debugging switches (frame capture, stack dumps,
@@ -46,6 +53,10 @@ diagnostics = [
 # without the rest of diagnostics (`cargo build --profile capture -p larp
 # --features capture`). Diagnostics includes it.
 capture = ["larp-hle/capture"]
+# C3LIVE: the dev build (`probes\Build.ps1 -Dev`, docs/topics/live.md "The dev build"): the live line's add-on, its
+# monitors and tools, and its hooks in the layer and the mod menu. A release or play build has none of it: not the
+# add-on in the menu, not the code (`Build.ps1` and `Package.ps1` look into the finished exe).
+dev = ["capture", "dep:larp-live", "larp-hle/monitors", "victory-zrox/live"]
 # A Tracy profiler client (`larp-tracy`): zones, frame marks, plots and
 # thread names for `tracy-profiler` or `tracy-capture` to read. Off in the
 # release and diag builds.

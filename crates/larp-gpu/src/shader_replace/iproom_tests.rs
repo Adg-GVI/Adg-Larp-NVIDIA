@@ -1,4 +1,4 @@
-//! CGBJ C3NORT r85 iproom (switch bit 13 `roomprimary`; `docs/topics/ray-tracing-off.md` "The primary probes' rooms"):
+//! C3NORT r85 iproom (switch bit 13 `roomprimary`; `docs/topics/ray-tracing-off.md` "The primary probes' rooms"):
 //! `shaders/replace-nort/iproom.hlsli` on the card (whether a probe lies beyond an opening, the region per primary entry
 //! and its take), its copy of openings.hlsli's crossing test and its state's place; r90: the regions stay with their
 //! probes over frames that number the entries anew, and 3592 and fb35 use one index; r85's bits 10-12 removed (r86), by

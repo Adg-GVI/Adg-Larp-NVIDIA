@@ -21,10 +21,10 @@ use std::collections::BTreeMap;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-// CGBJ C3DROPIT: the ranges read without a lock.
+// C3DROPIT: the ranges read without a lock.
 mod fast;
 use fast::{Ask, OwnedFast, OwnedTable, Ranges};
-mod gap; // CGBJ C3BV
+mod gap; // C3BV
 
 /// What is counted per reservation.
 #[derive(Clone, Copy)]
@@ -157,7 +157,7 @@ enum Owner {
 /// ([`reserved`]). Taken buffers come and
 /// go with the title's creation and release ([`take`], [`untake`]).
 static OWNED: RwLock<OwnedTable> = RwLock::new(OwnedTable::new());
-/// CGBJ C3DROPIT: [`OWNED`]'s counts and bounds, read without its lock
+/// C3DROPIT: [`OWNED`]'s counts and bounds, read without its lock
 /// (published under its write lock by every change of it).
 static OWNED_FAST: OwnedFast = OwnedFast::new();
 /// Whether [`OWNED`] holds any range (asked first by [`owned`] and
@@ -356,7 +356,7 @@ pub(crate) fn touches_taken(at: usize, len: usize) -> bool {
         return false;
     }
     let end = at.saturating_add(len.max(1));
-    // CGBJ C3BV (cut `gap`): from the thread's own last answers first.
+    // C3BV (cut `gap`): from the thread's own last answers first.
     let on = crate::sixty::cut(crate::sixty::CUT_GAP);
     gap::GAPS.with(|gaps| gap::touches_taken(on, &OWNED_FAST, &OWNED, gaps, at, end))
 }
@@ -379,7 +379,7 @@ pub(crate) fn taken_meeting(at: usize, len: usize) -> Vec<usize> {
     meeting(&owned_map(), at, end).filter(|r| r.2 == Owner::Taken).map(|r| r.0).collect()
 }
 
-/// CGBJ C3NORT errors71 (docs/topics/card-memory.md "Windows asked before a
+/// C3NORT errors71 (docs/topics/card-memory.md "Windows asked before a
 /// take"): the parts of `[from, to)` outside every taken buffer, in order,
 /// what a host copy of title memory may read (`crate::shadow` `Shadow::copy`):
 /// a taken buffer's bytes are its copy's on the card, title memory there is
@@ -401,7 +401,7 @@ pub(crate) fn outside_taken(from: usize, to: usize) -> Vec<(usize, usize)> {
 /// of it is the GPU's already.
 pub(crate) fn take(start: usize, len: usize) -> bool {
     let Some(end) = start.checked_add(len).filter(|_| len > 0) else { return false };
-    gap::begun(); // CGBJ C3BV
+    gap::begun(); // C3BV
     let mut owned = OWNED.write().unwrap_or_else(|e| e.into_inner());
     if !owned.insert_taken(start, end) {
         return false;
@@ -1014,7 +1014,7 @@ pub(crate) enum Refused {
     /// A window outside buffers made partly over a taken buffer.
     WindowPart,
     /// A window outside buffers asked for bytes of a buffer, in frames
-    /// whose lists may not have run, when it was taken (CGBJ C3ERRORS,
+    /// whose lists may not have run, when it was taken (C3ERRORS,
     /// C3REGIONS: one only lying over it is [`taken_beside_window`], one
     /// whose asks have run [`taken_after_window_asks`]); said each by
     /// [`taken_over_window`].
@@ -1037,18 +1037,18 @@ pub(crate) fn refused(kind: Refused, at: usize, len: usize) {
 }
 
 thread_local! {
-    /// CGBJ C3OPEN: the title's view-heap slot this thread's heap pass
+    /// C3OPEN: the title's view-heap slot this thread's heap pass
     /// (`crate::draw` `State::heap_pass`) looks at; none outside it.
     static PASS_SLOT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
-/// CGBJ C3OPEN: the heap pass on this thread looks at title slot `slot`
+/// C3OPEN: the heap pass on this thread looks at title slot `slot`
 /// (none: it is done), which the lines of the asks it makes name.
 pub(crate) fn pass_looks(slot: Option<u32>) {
     PASS_SLOT.set(slot);
 }
 
-/// CGBJ C3OPEN: the title slot an ask made now on this thread is for, if
+/// C3OPEN: the title slot an ask made now on this thread is for, if
 /// the heap pass makes it ([`pass_looks`]).
 pub(crate) fn pass_slot() -> Option<u32> {
     PASS_SLOT.get()
@@ -1058,7 +1058,7 @@ pub(crate) fn pass_slot() -> Option<u32> {
 /// title memory outside buffers `[start, start + bytes)`, meets a taken
 /// buffer: the window is mirrored as any window, so on the card the ask
 /// reads title memory's bytes there and not what the GPU wrote into the
-/// buffer. (CGBJ C3ERRORS: asked of the ask's own bytes, at the window's
+/// buffer. (C3ERRORS: asked of the ask's own bytes, at the window's
 /// making and at every later ask of it; a window that only lies beside a
 /// taken buffer is [`window_beside_taken`].)
 /// Counted with [`REFUSED`] and said as an error, the first [`SAID_EACH`]
@@ -1077,7 +1077,7 @@ pub(crate) fn window_over_taken(at: usize, len: usize, start: usize, bytes: usiz
             nth,
             frame = crate::frame::current(),
             buffers = %taken_met(start, bytes),
-            // CGBJ C3REGIONS: the buffers let go under the ask.
+            // C3REGIONS: the buffers let go under the ask.
             released = %gone_meeting(at, at.saturating_add(len.max(1))),
             "memory the GPU owns: an ask answered by a window of title memory outside buffers meets a buffer \
              the GPU owns: it reads title memory's bytes there, not what the GPU holds (the first 16 said, then \
@@ -1086,7 +1086,7 @@ pub(crate) fn window_over_taken(at: usize, len: usize, start: usize, bytes: usiz
     }
 }
 
-// CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): a window
+// C3ERRORS (docs/topics/core3-additions.md "Errors"): a window
 // made beside a taken buffer, the ask itself outside every taken buffer.
 /// Windows of title memory outside buffers made over a taken buffer for an
 /// ask that meets none (since the start): the ask's bytes are mirrored
@@ -1115,10 +1115,10 @@ pub(crate) fn window_beside_taken(at: usize, len: usize, start: usize, bytes: us
             nth,
             frame = crate::frame::current(),
             buffers = %taken_met(start, bytes),
-            // CGBJ C3REGIONS: the buffers let go under the ask (a view of
+            // C3REGIONS: the buffers let go under the ask (a view of
             // one read after its release).
             released = %gone_meeting(at, at.saturating_add(len.max(1))),
-            // CGBJ C3ERRORS: the title's call that asked (its view's maker
+            // C3ERRORS: the title's call that asked (its view's maker
             // or the draw that reads it).
             chain = %crate::descriptor::host::title_frames(),
             "memory the GPU owns: a window of title memory outside buffers is made beside a buffer the GPU owns; \
@@ -1127,12 +1127,12 @@ pub(crate) fn window_beside_taken(at: usize, len: usize, start: usize, bytes: us
     }
 }
 
-/// CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): buffers taken
+/// C3ERRORS (docs/topics/core3-additions.md "Errors"): buffers taken
 /// under a window of title memory outside buffers whose asks met none of
 /// their bytes (since the start).
 pub(crate) static TAKEN_BESIDE_WINDOWS: AtomicU64 = AtomicU64::new(0);
 
-/// CGBJ C3ERRORS: a buffer taken at `[at, at + len)` lies under the window
+/// C3ERRORS: a buffer taken at `[at, at + len)` lies under the window
 /// `[start, start + bytes)`, whose asks so far span `[low, high)` (empty:
 /// none) and met none of the buffer ([`TAKEN_BESIDE_WINDOWS`]): the
 /// window's asked bytes stay title memory's, as before, and later asks
@@ -1160,7 +1160,7 @@ pub(crate) fn taken_beside_window(at: usize, len: usize, start: usize, bytes: us
     }
 }
 
-/// CGBJ C3REGIONS (docs/topics/card-memory.md "Windows asked before a
+/// C3REGIONS (docs/topics/card-memory.md "Windows asked before a
 /// take"): a buffer taken at `[at, at + len)` lies under the window
 /// `[start, start + bytes)`, an ask of which met the buffer's bytes in the
 /// frames whose lists may not have run yet (`crate::shadow::ASK_FLIGHT_FRAMES`),
@@ -1201,12 +1201,12 @@ pub(crate) fn taken_over_window(
     }
 }
 
-/// CGBJ C3REGIONS: buffers taken under a window of title memory outside
+/// C3REGIONS: buffers taken under a window of title memory outside
 /// buffers whose asks met their bytes only in frames whose lists have run
 /// (since the start).
 pub(crate) static TAKEN_AFTER_ASKS: AtomicU64 = AtomicU64::new(0);
 
-/// CGBJ C3REGIONS (docs/topics/card-memory.md "Windows asked before a
+/// C3REGIONS (docs/topics/card-memory.md "Windows asked before a
 /// take"): a buffer taken at `[at, at + len)` lies under the window
 /// `[start, start + bytes)`, whose asks met its bytes only in frames whose
 /// lists have run ([`TAKEN_AFTER_ASKS`]): what they read was the memory's
@@ -1251,7 +1251,7 @@ pub(crate) fn taken_after_window_asks(
     }
 }
 
-/// CGBJ C3REGIONS: a title buffer of the write-combined or coherent heaps
+/// C3REGIONS: a title buffer of the write-combined or coherent heaps
 /// the layer let go (its release, or a buffer registered over it), for the
 /// lines of windows whose asks meet it ([`gone_meeting`]).
 struct Gone {
@@ -1262,28 +1262,28 @@ struct Gone {
     gone: u64,
     /// The GPU owned it (`crate::wcheap`).
     taken: bool,
-    /// CGBJ C3TAKES: its number among all let-gos ([`let_gos`]), which
+    /// C3TAKES: its number among all let-gos ([`let_gos`]), which
     /// orders it against window asks in the same frame.
     nth: u64,
 }
 
-/// CGBJ C3TAKES (docs/topics/card-memory.md "Windows asked before a
+/// C3TAKES (docs/topics/card-memory.md "Windows asked before a
 /// take"): the [`Gone`] buffers so far, counted under [`GONE`]'s lock.
 static LET_GOS: AtomicU64 = AtomicU64::new(0);
 
-/// CGBJ C3TAKES: how many buffers were let go so far ([`buffer_gone`]): an
+/// C3TAKES: how many buffers were let go so far ([`buffer_gone`]): an
 /// ask made with this count came after every let-go numbered up to it.
 pub(crate) fn let_gos() -> u64 {
     LET_GOS.load(Relaxed)
 }
 
-/// CGBJ C3TAKES: of the let-gos up to number `gones`, the newest whose
+/// C3TAKES: of the let-gos up to number `gones`, the newest whose
 /// buffer holds all of `[at, end)`.
 fn let_go_holding(all: &std::collections::VecDeque<Gone>, at: usize, end: usize, gones: u64) -> Option<&Gone> {
     all.iter().rev().find(|g| g.nth <= gones && g.start <= at && end <= g.end)
 }
 
-/// CGBJ C3TAKES: for a window ask of `[at, end)` made after `gones`
+/// C3TAKES: for a window ask of `[at, end)` made after `gones`
 /// let-gos, the buffer let go before it that held it all (range, frame,
 /// number): the ask read the memory of a buffer already gone.
 pub(crate) fn asked_after_let_go(at: usize, end: usize, gones: u64) -> Option<String> {
@@ -1292,7 +1292,7 @@ pub(crate) fn asked_after_let_go(at: usize, end: usize, gones: u64) -> Option<St
         .map(|g| format!("after the let-go #{} of {:#x}+{:#x} in frame {}", g.nth, g.start, g.end - g.start, g.gone))
 }
 
-/// CGBJ C3OPEN: the ranges of the let-gos kept, for many questions at once
+/// C3OPEN: the ranges of the let-gos kept, for many questions at once
 /// ([`let_go_holding`] looks through all of them at each): in order of
 /// their starts, each with the furthest end of those up to it.
 pub(crate) struct LetGone(Vec<(usize, usize)>);
@@ -1323,7 +1323,7 @@ impl LetGone {
     }
 }
 
-/// CGBJ C3NORT errors71: whether a buffer let go before a window ask of
+/// C3NORT errors71: whether a buffer let go before a window ask of
 /// `[at, end)` made after `gones` let-gos in `frame` held all of it, let go
 /// at most `crate::shadow::ASK_FLIGHT_FRAMES` frames before the ask
 /// ([`asked_after_let_go`] without the words): a view of a buffer just gone.
@@ -1340,12 +1340,12 @@ fn held_by_recent(all: &std::collections::VecDeque<Gone>, at: usize, end: usize,
     let_go_holding(all, at, end, gones).is_some_and(|g| frame.saturating_sub(g.gone) <= crate::shadow::ASK_FLIGHT_FRAMES)
 }
 
-/// CGBJ C3NORT errors71: buffers taken under a window of title memory
+/// C3NORT errors71: buffers taken under a window of title memory
 /// outside buffers whose asks of its bytes in frames whose lists may not
 /// have run were all of buffers let go before them (since the start).
 pub(crate) static TAKEN_AFTER_GONE_ASKS: AtomicU64 = AtomicU64::new(0);
 
-/// CGBJ C3NORT errors71 (docs/topics/card-memory.md "Windows asked before a
+/// C3NORT errors71 (docs/topics/card-memory.md "Windows asked before a
 /// take"): a buffer taken at `[at, at + len)` lies under the window
 /// `[start, start + bytes)`, whose asks of its bytes in frames whose lists
 /// may not have run each came after the let-go of a buffer that held all of
@@ -1398,7 +1398,7 @@ const GONE_KEPT: usize = 16384;
 /// dropped): before it, [`gone_meeting`] cannot say.
 static GONE_SINCE: AtomicU64 = AtomicU64::new(0);
 
-/// CGBJ C3REGIONS: the layer let go the title buffer `[start, end)`,
+/// C3REGIONS: the layer let go the title buffer `[start, end)`,
 /// registered in frame `made` (`taken`: the GPU owned it). Kept only in
 /// the write-combined and coherent heaps, where taken buffers and windows
 /// over them lie.
@@ -1417,7 +1417,7 @@ pub(crate) fn buffer_gone(start: usize, end: usize, made: u64, taken: bool) {
     all.push_back(Gone { start, end, made, gone, taken, nth });
 }
 
-/// CGBJ C3REGIONS: the buffers let go lately ([`buffer_gone`]) sharing a
+/// C3REGIONS: the buffers let go lately ([`buffer_gone`]) sharing a
 /// byte with `[from, to)`, newest first (at most 6), each with its range,
 /// the frames it was registered and let go in, and whether the GPU owned
 /// it; else that none was since the oldest kept.
@@ -1676,7 +1676,7 @@ pub(crate) fn log(frames: f64) {
     }
 }
 
-/// CGBJ C3ERRORS: larpplay3's two windows lay over taken buffers; the asks
+/// C3ERRORS: larpplay3's two windows lay over taken buffers; the asks
 /// they were made for met none.
 #[cfg(test)]
 mod c3errors_tests {
@@ -1710,7 +1710,7 @@ mod c3errors_tests {
     }
 }
 
-/// CGBJ C3NORT errors71: a host copy of title memory reads only the parts
+/// C3NORT errors71: a host copy of title memory reads only the parts
 /// outside taken buffers.
 #[cfg(test)]
 mod errors71_tests {
@@ -1779,7 +1779,7 @@ mod errors71_tests {
     }
 }
 
-/// CGBJ C3TAKES: an ask is ordered against the let-gos by their numbers.
+/// C3TAKES: an ask is ordered against the let-gos by their numbers.
 #[cfg(test)]
 mod c3takes_tests {
     use super::{Gone, let_go_holding};
@@ -1800,7 +1800,7 @@ mod c3takes_tests {
     }
 }
 
-/// CGBJ C3OPEN: the let-gos' ranges answer many questions as a look
+/// C3OPEN: the let-gos' ranges answer many questions as a look
 /// through all of them does.
 #[cfg(test)]
 mod c3open_tests {

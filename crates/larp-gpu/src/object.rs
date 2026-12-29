@@ -72,13 +72,13 @@ pub(crate) struct Table<const N: usize>(pub [*const (); N]);
 unsafe impl<const N: usize> Sync for Table<N> {}
 
 pub(crate) extern "system" fn add_ref(this: This) -> u32 {
-    let _api = api!("object::add_ref"); // CGBJ C3MAP
+    let _api = api!("object::add_ref"); // C3MAP
     // SAFETY: `this` is one of our objects.
     unsafe { &*this }.refs.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 pub(crate) extern "system" fn release(this: This) -> u32 {
-    let _api = api!("object::release"); // CGBJ C3MAP
+    let _api = api!("object::release"); // C3MAP
     // SAFETY: `this` is one of our objects.
     let refs = &unsafe { &*this }.refs;
     let _ = refs.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
@@ -174,7 +174,7 @@ extern "system" fn get_private_data(
     size: *mut u32,
     data: *mut u8,
 ) -> HRESULT {
-    let _api = api!("object::get_private_data"); // CGBJ C3MAP
+    let _api = api!("object::get_private_data"); // C3MAP
     // SAFETY: the title passes an id and its buffer size (null is tolerated).
     let (Some(id), Some(size)) = (unsafe { (id.as_ref(), size.as_mut()) }) else {
         return E_INVALIDARG;
@@ -204,7 +204,7 @@ extern "system" fn set_private_data(
     size: u32,
     data: *const u8,
 ) -> HRESULT {
-    let _api = api!("object::set_private_data"); // CGBJ C3MAP
+    let _api = api!("object::set_private_data"); // C3MAP
     // SAFETY: the title passes an id (null is tolerated).
     let Some(&id) = (unsafe { id.as_ref() }) else {
         return E_INVALIDARG;
@@ -244,7 +244,7 @@ pub(crate) fn title_name(this: This) -> Option<String> {
 /// The object methods' name setter: names reach our log, and the host copy
 /// made after it where host objects are named.
 pub(crate) extern "system" fn set_name(this: This, name: *const u16) -> HRESULT {
-    let _api = api!("object::set_name"); // CGBJ C3MAP
+    let _api = api!("object::set_name"); // C3MAP
     let name = if name.is_null() {
         String::new()
     } else {
@@ -268,7 +268,7 @@ pub(crate) extern "system" fn set_name(this: This, name: *const u16) -> HRESULT 
 /// The device-child method: the device that made the object, as any of
 /// the interfaces the device itself answers to.
 pub(crate) extern "system" fn parent_device(_: This, iid: *const Iid, out: *mut This) -> HRESULT {
-    let _api = api!("object::parent_device"); // CGBJ C3MAP
+    let _api = api!("object::parent_device"); // C3MAP
     let device = crate::device::device();
     answer(
         DEVICE,
@@ -323,7 +323,7 @@ static REPORTED: [[AtomicBool; MAX_SLOTS]; KINDS.len()] =
 /// image for title calls). Wrong for a slot that returns a value instead of
 /// an `HRESULT`.
 extern "system" fn missing<const KIND: usize, const SLOT: usize>() -> HRESULT {
-    let _api = api!("object::missing"); // CGBJ C3MAP
+    let _api = api!("object::missing"); // C3MAP
     if !REPORTED[KIND][SLOT].swap(true, Ordering::Relaxed) {
         tracing::warn!(
             object = KINDS[KIND],
@@ -367,7 +367,7 @@ fn caller() -> String {
 
 /// Accepts and ignores (debug-only settings).
 pub(crate) extern "system" fn ignore() -> HRESULT {
-    let _api = api!("object::ignore"); // CGBJ C3MAP
+    let _api = api!("object::ignore"); // C3MAP
     S_OK
 }
 

@@ -60,7 +60,7 @@
 //! switch off for the run, after which everything takes the title's path; a
 //! set still waiting then is counted as dropped.
 //!
-//! Host-side ordering of the title's own code: no GDK counterpart. CGBJ C3LMB: from larp-more-better v0.8.1
+//! Host-side ordering of the title's own code: no GDK counterpart. C3LMB: from larp-more-better v0.8.1
 //! (GPL-3.0-or-later; docs/topics/lmb-ports.md).
 //!
 //! On by default for build 1.0.2.1; set `LARP_WATER_DISTURBER_ORDER=0` to
@@ -1626,7 +1626,7 @@ unsafe fn image_bytes<'a>(base: usize, size: usize, at: usize, len: usize) -> Op
 /// # Safety
 /// `size` bytes are mapped and readable at `base`.
 unsafe fn checks(base: usize, size: usize) -> Result<(), String> {
-    // The title's code as it was before the loader rewrote its TLS loads (CGBJ C3LMB: the lock's load may be inline
+    // The title's code as it was before the loader rewrote its TLS loads (C3LMB: the lock's load may be inline
     // now, neither the title's bytes nor a call), so the load is compared as the title has it.
     // SAFETY: the caller's image.
     checks_with(size, false, |at, len| {

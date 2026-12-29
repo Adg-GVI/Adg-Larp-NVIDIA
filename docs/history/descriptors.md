@@ -59,7 +59,7 @@ Newest first. One entry per item. Grep before trying something.
   bucket copies 55.75 ms a frame; round 6 (ReBAR table in place) abSV2h −1.40, even with defH;
   round 7 memo abSV2j −0.73 with black boxes and flashes the user saw live.
 - Why it failed: the per-entry scan (~140,000 entries a frame) costs nearly what per-draw tables
-  did. Patches sv2b/sv2e/sv2g/sv2i in `E:\VictoryRecord`. Topic: descriptors.md.
+  did. Patches sv2b/sv2e/sv2g/sv2i. Topic: descriptors.md.
 
 ## 2026-11-30 Table-builder hook designed; renderer port #2 measured instead (port2ab)
 - Design (`VICTORY_TABLE_HOOK`, never built): patch the two 12-byte builder wrappers, report each

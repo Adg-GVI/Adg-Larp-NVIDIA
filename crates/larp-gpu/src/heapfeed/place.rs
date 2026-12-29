@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT, cut `place` (`crate::sixty::CUT_PLACE`): the fed heap's
+//! C3DROPIT, cut `place` (`crate::sixty::CUT_PLACE`): the fed heap's
 //! card buffer lies in card memory the CPU maps (a GPU upload heap,
 //! `crate::host::mapped`), and an announcement writes its bytes there in
 //! place, with no copy, no upload memory and none of the feed's lock. After
@@ -29,17 +29,29 @@
 //!   their ends (cache lines). The first thread could read title memory, the
 //!   second announce newer bytes and write them, and the first then land its
 //!   older ones. (bandaid leaves this window.) So each [`SPAN`]-byte stripe
-//!   has a lock, held from the read of title memory to the write: whoever
-//!   comes later has read later.
+//!   has places for the ranges being written there ([`Stripe`]), entered
+//!   before title memory is read and left once the write is out: who meets
+//!   a range that overlaps its own waits until that one is gone, and so has
+//!   read later.
 //! - *Beside queued copies* (the first fill; the cut off for a while). A copy
-//!   not yet run could land over a newer write in place. The stripe's lock
-//!   holds the number of the submission the newest queued copy goes with,
-//!   set before the copy's bytes are taken; until that one has finished the
-//!   stripe's announcements are queued behind it.
+//!   not yet run could land over a newer write in place. The stripe holds the
+//!   number of the submission the newest queued copy goes with, set before
+//!   the copy's bytes are taken; until that one has finished the stripe's
+//!   announcements are queued behind it.
+//!
+//! C3CPU (cut `apart`): the stripe was a lock, held until the bus had
+//! taken the bytes. 20,500 announcements a frame of 1.9 KB lie beside each
+//! other in the stripes, and the title gives their exact bytes, so nearly all
+//! that waited had nothing to wait for (c3cpu13: 21 to 29 ms a frame of the
+//! title's threads in here, about 12 of it at work). Nor does a writer wait
+//! for the bus: a store fence keeps what it tells afterwards (its place left,
+//! the title's own word that the bytes are there) behind the bytes, which is
+//! all that a reader of that word needs. With the cut off a writer takes the
+//! whole stripe, under the lock, and waits for the bus.
 
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release, Ordering::SeqCst};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release, Ordering::SeqCst};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::Feed;
@@ -95,21 +107,99 @@ pub(super) struct Place {
     /// Where the CPU maps the card buffer. Write-combined, over the bus:
     /// never read.
     map: usize,
-    /// Per stripe the submission the newest copy queued into it goes with,
-    /// under the lock its writes in place are made under. Taken with the
-    /// feed's lock held or without it; the feed's never with one of these.
-    stripes: Box<[Mutex<u64>]>,
+    /// Entered with the feed's lock held or without it; the feed's never
+    /// taken by one who has entered.
+    stripes: Box<[Stripe]>,
 }
 
-fn held(stripe: &Mutex<u64>) -> MutexGuard<'_, u64> {
-    stripe.lock().unwrap_or_else(|e| e.into_inner())
+/// Ranges written at once in a stripe; one more waits for a place.
+const PLACES: usize = 8;
+
+/// A stripe of the heap: who writes there now, and the copies queued into it.
+#[repr(align(64))]
+struct Stripe {
+    /// The ranges being written: 0 none, else the first byte in the stripe
+    /// above 13 bits of the one after the last. Set by a compare-exchange
+    /// from 0, cleared by a store of who set it.
+    now: [AtomicU32; PLACES],
+    /// The submission the newest copy queued into the stripe goes with.
+    copy: AtomicU64,
+    /// The cut `apart` off: held by who writes.
+    whole: Mutex<()>,
+}
+
+/// A range as [`Stripe::now`] has it.
+fn range(from: usize, to: usize) -> u32 {
+    debug_assert!(from < to && to <= SPAN);
+    (from << 13 | to) as u32
+}
+
+/// Whether two ranges have a byte in common (0: none has).
+fn meet(a: u32, b: u32) -> bool {
+    a >> 13 < b & 0x1FFF && b >> 13 < a & 0x1FFF
+}
+
+/// Waits a little longer each time: its holder may have no processor.
+fn wait(turn: &mut u32) {
+    match *turn {
+        0..64 => std::hint::spin_loop(),
+        64..256 => std::thread::yield_now(),
+        _ => std::thread::sleep(Duration::from_micros(100)),
+    }
+    *turn += 1;
+}
+
+impl Stripe {
+    fn new(copy: u64) -> Stripe {
+        Stripe { now: [const { AtomicU32::new(0) }; PLACES], copy: AtomicU64::new(copy), whole: Mutex::new(()) }
+    }
+
+    /// Enters `mine`: the place, once no range that meets it is written.
+    ///
+    /// Both of two that meet set their place before they look (two locked
+    /// operations: at least one sees the other). Who sees one in a place
+    /// before its own goes back and tries again; who sees one behind it
+    /// stays and waits, as that one either goes back or is at work and ends.
+    /// So all wait for places behind their own, and none in a ring.
+    fn enter(&self, mine: u32) -> usize {
+        let mut turn = 0;
+        loop {
+            let free = |p: &AtomicU32| p.load(Relaxed) == 0 && p.compare_exchange(0, mine, SeqCst, Relaxed).is_ok();
+            let Some(place) = self.now.iter().position(free) else {
+                add(&[(FULL, usize::from(turn == 0))]);
+                wait(&mut turn);
+                continue;
+            };
+            if self.now[..place].iter().any(|p| meet(p.load(SeqCst), mine)) {
+                self.now[place].store(0, Release);
+                add(&[(MET, usize::from(turn == 0))]);
+                wait(&mut turn);
+                continue;
+            }
+            for p in &self.now[place + 1..] {
+                while meet(p.load(SeqCst), mine) {
+                    add(&[(MET, usize::from(turn == 0))]);
+                    wait(&mut turn);
+                }
+            }
+            return place;
+        }
+    }
+
+    /// Leaves `place` behind the bytes written, whether the bus has taken
+    /// them yet or not.
+    fn leave(&self, place: usize) {
+        // SAFETY: every x86-64 processor has it.
+        unsafe { std::arch::x86_64::_mm_sfence() };
+        self.now[place].store(0, Release);
+    }
 }
 
 impl Place {
     /// A heap of `len` bytes mapped at `map` whose first fill is queued,
     /// with submissions up to `cut` cut.
     fn new(map: usize, len: usize, cut: u64) -> Place {
-        Place { map, stripes: (0..len.div_ceil(SPAN)).map(|_| Mutex::new(cut + 1)).collect() }
+        Place { map, stripes: (0..len.div_ceil(SPAN)).map(|_| Stripe::new(cut + 1)).collect() }
     }
 
     /// Where heap offset `at` is written.
@@ -118,23 +208,31 @@ impl Place {
     }
 
     /// Heap offsets `[from, to)` written in place: `put` takes the title's
-    /// bytes of each part and writes them, under the part's stripe's lock.
+    /// bytes of each part and writes them, with the part's range entered in
+    /// its stripe.
     /// Where it stopped: `to`, or the first part whose stripe has a queued
     /// copy to come (or lies past the heap), from which on the caller queues.
     fn write(&self, from: usize, to: usize, finished: impl Fn() -> u64, mut put: impl FnMut(usize, usize)) -> usize {
         let mut at = from;
+        let apart = crate::sixty::cut(crate::sixty::CUT_APART);
         while at < to {
             let Some(stripe) = self.stripes.get(at / SPAN) else { return at };
-            let end = ((at / SPAN + 1) * SPAN).min(to);
-            let copy = held(stripe);
-            if *copy > finished() {
+            let first = at / SPAN * SPAN;
+            let end = (first + SPAN).min(to);
+            let whole = (!apart).then(|| stripe.whole.lock().unwrap_or_else(|e| e.into_inner()));
+            let place = stripe.enter(if apart { range(at - first, end - first) } else { range(0, SPAN) });
+            let queued = stripe.copy.load(SeqCst) > finished();
+            if !queued {
+                put(at, end);
+            }
+            if !apart {
+                std::sync::atomic::fence(SeqCst);
+            }
+            stripe.leave(place);
+            drop(whole);
+            if queued {
                 return at;
             }
-            put(at, end);
-            // The processor's write-combining buffers are emptied before the
-            // lock goes: the next holder's bytes land after these.
-            std::sync::atomic::fence(SeqCst);
-            drop(copy);
             at = end;
         }
         to
@@ -144,7 +242,15 @@ impl Place {
     /// not yet taken: it goes with the submission after `cut`.
     fn queued(&self, from: usize, to: usize, cut: u64) {
         for stripe in self.stripes.iter().take(to.div_ceil(SPAN)).skip(from / SPAN) {
-            *held(stripe) = cut + 1;
+            stripe.copy.store(cut + 1, SeqCst);
+            // Who enters from now on sees it; who had entered before has
+            // ended before the copy's bytes are taken.
+            for p in &stripe.now {
+                let mut turn = 0;
+                while p.load(SeqCst) != 0 {
+                    wait(&mut turn);
+                }
+            }
         }
     }
 }
@@ -295,7 +401,8 @@ pub(super) fn wrote(began: Option<Instant>) {
 /// Since the last line, by thread ([`SHARDS`]), so that the threads that
 /// write in place share no line of the cache for their counts:
 /// announcements, their bytes; of them written in place, in the card's own
-/// ranges, left to the queue; announcements that met the card's own ranges.
+/// ranges, left to the queue; announcements that met the card's own ranges;
+/// parts that waited for another whose bytes met theirs, and for a place.
 #[repr(align(128))]
 struct Shard([AtomicU64; KINDS]);
 const ALL: usize = 0;
@@ -304,11 +411,62 @@ const BYTES: usize = 2;
 const OWN_BYTES: usize = 3;
 const LEFT_BYTES: usize = 4;
 const OWN_MET: usize = 5;
-const KINDS: usize = 6;
+const MET: usize = 6;
+const FULL: usize = 7;
+const KINDS: usize = 8;
 const SHARDS: usize = 32;
 static COUNTED: [Shard; SHARDS] = [const { Shard([const { AtomicU64::new(0) }; KINDS]) }; SHARDS];
 
+/// C4NATIVE (cut `tallies`): counts one thread alone adds to, by a load and a store; they only grow. In c4prof1 the
+/// five locked adds an announcement of [`COUNTED`] took 3.6 ms a frame of the title's threads.
+struct Tally(&'static Shard);
+/// Every tally there is, and those whose thread has ended, for the next.
+static TALLIES: Mutex<(Vec<&'static Shard>, Vec<&'static Shard>)> = Mutex::new((Vec::new(), Vec::new()));
+
+impl Tally {
+    fn new() -> Tally {
+        let mut t = TALLIES.lock().unwrap_or_else(|e| e.into_inner());
+        let shard = t.1.pop().unwrap_or_else(|| {
+            let made: &'static Shard = Box::leak(Box::new(Shard([const { AtomicU64::new(0) }; KINDS])));
+            t.0.push(made);
+            made
+        });
+        Tally(shard)
+    }
+
+    fn add(&self, counts: &[(usize, usize)]) {
+        for &(kind, n) in counts {
+            let c = &self.0.0[kind];
+            c.store(c.load(Relaxed).wrapping_add(n as u64), Relaxed);
+        }
+    }
+}
+
+impl Drop for Tally {
+    fn drop(&mut self) {
+        TALLIES.lock().unwrap_or_else(|e| e.into_inner()).1.push(self.0);
+    }
+}
+
+/// What the tallies have grown by since the last call.
+fn take_tallies(taken: &mut [u64; KINDS]) -> [u64; KINDS] {
+    let mut now = [0u64; KINDS];
+    for shard in &TALLIES.lock().unwrap_or_else(|e| e.into_inner()).0 {
+        now.iter_mut().zip(&shard.0).for_each(|(sum, c)| *sum = sum.wrapping_add(c.load(Relaxed)));
+    }
+    let grown = std::array::from_fn(|kind| now[kind].wrapping_sub(taken[kind]));
+    *taken = now;
+    grown
+}
+
 fn add(counts: &[(usize, usize)]) {
+    thread_local! {
+        static OWN: Tally = Tally::new();
+    }
+    // (A thread that is ending counts with the shared ones.)
+    if crate::sixty::cut(crate::sixty::CUT_TALLIES) && OWN.try_with(|t| t.add(counts)).is_ok() {
+        return;
+    }
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     thread_local! {
         static MINE: usize = NEXT.fetch_add(1, Relaxed) % SHARDS;
@@ -328,6 +486,11 @@ pub(super) fn take_counts() -> [u64; 4] {
         for (sum, c) in sums.iter_mut().zip(&shard.0) {
             *sum += c.swap(0, Relaxed);
         }
+    }
+    {
+        static TAKEN: Mutex<[u64; KINDS]> = Mutex::new([0; KINDS]);
+        let grown = take_tallies(&mut TAKEN.lock().unwrap_or_else(|e| e.into_inner()));
+        sums.iter_mut().zip(grown).for_each(|(sum, n)| *sum += n);
     }
     let mut since = SINCE.lock().unwrap_or_else(|e| e.into_inner());
     since.iter_mut().zip(sums).for_each(|(s, n)| *s += n);
@@ -365,6 +528,7 @@ impl Every {
 /// buffer objects' closes went up, a frame.
 pub(super) fn line(frames: f64) {
     static EVERY: Every = Every::new();
+    static APART: crate::threadset::Held = crate::threadset::Held::new();
     if !asked() {
         return;
     }
@@ -388,7 +552,7 @@ pub(super) fn line(frames: f64) {
         "c3dropit place: on={} obj_on={} heap={} frames={frames:.0} inplace={:.1} inplace_mb={:.2} own_mb={:.3} left_mb={:.3} \
          queued={:.1} queued_mb={:.2} why_copy={:.1} why_off={:.1} write_rec_ms={:.2} write_other_ms={:.2} writes_timed={} \
          obj={:.1} obj_inplace={:.1} obj_inplace_mb={:.2} obj_queued={:.1} obj_queued_mb={:.2} \
-         obj_why_copy={:.1} obj_why_flight={:.1} obj_why_off={:.1} check={}",
+         obj_why_copy={:.1} obj_why_flight={:.1} obj_why_off={:.1} apart={} met={:.2} full={:.2} check={}",
         u8::from(crate::sixty::cut(crate::sixty::CUT_PLACE)),
         u8::from(crate::sixty::cut(crate::sixty::CUT_OBJ_PLACE)),
         if PLACE.get().is_some() { "mapped" } else { "default" },
@@ -411,6 +575,9 @@ pub(super) fn line(frames: f64) {
         obj_why(Verdict::Copy),
         obj_why(Verdict::Flight),
         obj_why(Verdict::Off),
+        APART.over(crate::sixty::CUT_APART),
+        n(here[MET]),
+        n(here[FULL]),
         if ok { "ok" } else { "bad" },
     );
 }
@@ -419,6 +586,112 @@ pub(super) fn line(frames: f64) {
 mod tests {
     use super::*;
     use std::collections::VecDeque;
+
+    /// Every thread's counts add up once, also those of threads that have ended, whose tallies the next ones take.
+    #[test]
+    fn c4native_tallies_add_up_over_threads_that_come_and_go() {
+        // (This test's own counts among those of tests beside it: at least these, by a kind few use.)
+        let mut taken = [0u64; KINDS];
+        take_tallies(&mut taken);
+        for _ in 0..3 {
+            std::thread::scope(|s| {
+                for _ in 0..4 {
+                    s.spawn(|| {
+                        let tally = Tally::new();
+                        for _ in 0..10_000 {
+                            tally.add(&[(ALL, 1), (LEFT_BYTES, 1 << 32)]);
+                        }
+                    });
+                }
+            });
+        }
+        let grown = take_tallies(&mut taken);
+        assert!(grown[ALL] >= 120_000);
+        assert_eq!(grown[LEFT_BYTES] >> 32, 120_000);
+        assert_eq!(take_tallies(&mut taken)[LEFT_BYTES] >> 32, 0);
+        let t = TALLIES.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(!t.1.is_empty() && t.1.len() <= t.0.len(), "{} of {} free", t.1.len(), t.0.len());
+    }
+
+    #[test]
+    fn c3cpu_ranges_meet_where_they_share_a_byte() {
+        for (a, b, both) in [
+            ((0, 64), (64, 128), false),
+            ((0, 65), (64, 128), true),
+            ((10, 20), (0, SPAN), true),
+            ((10, 20), (19, 20), true),
+            ((SPAN - 1, SPAN), (0, SPAN - 1), false),
+            ((SPAN - 1, SPAN), (0, SPAN), true),
+        ] {
+            let (a, b) = (range(a.0, a.1), range(b.0, b.1));
+            assert_eq!((meet(a, b), meet(b, a), meet(a, 0), meet(0, b)), (both, both, false, false));
+        }
+    }
+
+    /// Threads write ranges of one stripe at once, among them ones that
+    /// meet: never two that meet, never more than there are places.
+    #[test]
+    fn c3cpu_no_two_ranges_that_meet_are_written_at_once() {
+        let stripe = Stripe::new(0);
+        let at_work: Vec<AtomicU32> = (0..SPAN / 16).map(|_| AtomicU32::new(0)).collect();
+        let done = AtomicU64::new(0);
+        std::thread::scope(|s| {
+            for t in 0..12u64 {
+                let (stripe, at_work, done) = (&stripe, &at_work, &done);
+                s.spawn(move || {
+                    let mut state = 0xC3C9 + t;
+                    for _ in 0..20_000 {
+                        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                        let (a, b) = ((state >> 33) as usize % at_work.len(), (state >> 48) as usize % at_work.len());
+                        let (a, b) = (a.min(b), (a.max(b) + 1).min(a.min(b) + 40));
+                        let place = stripe.enter(range(a * 16, b * 16));
+                        for w in &at_work[a..b] {
+                            assert_eq!(w.fetch_add(1, SeqCst), 0, "another writes there");
+                        }
+                        for w in &at_work[a..b] {
+                            w.fetch_sub(1, SeqCst);
+                        }
+                        stripe.leave(place);
+                        done.fetch_add(1, Relaxed);
+                    }
+                });
+            }
+        });
+        assert_eq!(done.load(Relaxed), 12 * 20_000);
+        assert!(stripe.now.iter().all(|p| p.load(Relaxed) == 0));
+    }
+
+    /// The bytes of overlapping announcements end as the newest: writers
+    /// count a word up, then announce a range that holds it and more.
+    #[test]
+    fn c3cpu_the_newest_bytes_of_every_announcement_stay() {
+        let title: Vec<AtomicU64> = (0..3 * SPAN / 8).map(|_| AtomicU64::new(0)).collect();
+        let card: Vec<AtomicU64> = (0..title.len()).map(|_| AtomicU64::new(0)).collect();
+        let p = Place::new(0, 3 * SPAN, 0);
+        std::thread::scope(|s| {
+            for t in 0..8usize {
+                let (title, card, p) = (&title, &card, &p);
+                s.spawn(move || {
+                    let mut state = 0x5EED + t as u64;
+                    for _ in 0..30_000 {
+                        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                        let w = (state >> 40) as usize % title.len();
+                        title[w].fetch_add(1, SeqCst);
+                        let (from, to) = (w.saturating_sub((state >> 33) as usize % 30), (w + 1 + (state >> 36) as usize % 30).min(title.len()));
+                        let left = p.write(from * 8, to * 8, || 1, |a, b| {
+                            for i in a / 8..b / 8 {
+                                card[i].store(title[i].load(Relaxed), Relaxed);
+                            }
+                        });
+                        assert_eq!(left, to * 8);
+                    }
+                });
+            }
+        });
+        let sum = |v: &[AtomicU64]| v.iter().map(|w| w.load(Relaxed)).collect::<Vec<_>>();
+        assert_eq!(sum(&title), sum(&card));
+        assert_eq!(sum(&title).iter().sum::<u64>(), 8 * 30_000);
+    }
 
     #[test]
     fn a_buffer_objects_rule() {

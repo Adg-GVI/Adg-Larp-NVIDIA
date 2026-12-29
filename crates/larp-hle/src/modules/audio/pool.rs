@@ -16,8 +16,8 @@ use larp_formats::xma;
 
 use super::{SAMPLES_PER_BLOCK, lock};
 
-/// A voice's samples on their way out, the frame being decoded, and (CGBJ
-/// C3BV) that frame's bits.
+/// A voice's samples on their way out, the frame being decoded, and
+/// (C3BV) that frame's bits.
 type Buffers = (VecDeque<i16>, Vec<i16>, Vec<u8>);
 
 static SPARE: Mutex<Vec<Buffers>> = Mutex::new(Vec::new());

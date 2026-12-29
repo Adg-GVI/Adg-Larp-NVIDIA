@@ -1,5 +1,5 @@
-# CS_GatherAlphaVBuffer_WithFar (the light of see-through things: particles, glass) without ray tracing (CGBJ
-# C3NORT, gi.hlsli "Indoors"): a missed cell in a closed-in pixel keeps the miss, its tint the room's light over
+# CS_GatherAlphaVBuffer_WithFar (the light of see-through things: particles, glass) without ray tracing
+# (C3NORT, gi.hlsli "Indoors"): a missed cell in a closed-in pixel keeps the miss, its tint the room's light over
 # the sky's.
 # The pixels' bounce light of an earlier frame: the history CS_ScreenProbes_TemporalResolve reads.
 t243 from 34fb51b8a0312e82 compute table 5 byte 0x120

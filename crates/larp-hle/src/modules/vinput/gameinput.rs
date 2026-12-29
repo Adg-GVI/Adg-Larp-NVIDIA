@@ -70,7 +70,7 @@ const DEVICES: usize = PADS + 2;
 const HISTORY: usize = 256;
 const POLL: Duration = Duration::from_millis(4);
 
-/// The scripted keys' gamepad (virtual key, button); README lists it.
+/// The scripted keys' gamepad (virtual key, button).
 /// Sticks: W/A/S/D left, I/J/K/L right; triggers Z and C.
 const FALLBACK_BUTTONS: [(u8, u32); 14] = [
     (0x1B, MENU), // Esc
@@ -151,10 +151,14 @@ fn fallback(keys: &[KeyState]) -> PadState {
     }
 }
 
+/// The one of two readings of an axis that is pushed further.
+fn further(x: f32, y: f32) -> f32 {
+    if y.abs() > x.abs() { y } else { x }
+}
+
 /// Two pads as one: buttons of both, and of each axis and trigger the one
 /// pushed further.
 fn merged(a: PadState, b: PadState) -> PadState {
-    let further = |x: f32, y: f32| if y.abs() > x.abs() { y } else { x };
     PadState {
         buttons: a.buttons | b.buttons,
         left_trigger: further(a.left_trigger, b.left_trigger),
@@ -163,6 +167,131 @@ fn merged(a: PadState, b: PadState) -> PadState {
         left_y: further(a.left_y, b.left_y),
         right_x: further(a.right_x, b.right_x),
         right_y: further(a.right_y, b.right_y),
+    }
+}
+
+/// C3LIVE: a pad and keys held by whoever drives the run (docs/topics/live.md "The hands"): merged in where the host's own
+/// are read, so the F10 menu, the mod menu, the phone and the title all get them, whatever window is in front. Each hold
+/// ends by itself: a driver that stops leaves no throttle down. In a dev build alone.
+#[cfg(feature = "monitors")]
+pub mod live {
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    /// Buttons by their names on an Xbox pad.
+    const BUTTONS: [(&str, u32); 15] = [
+        ("menu", MENU),
+        ("view", VIEW),
+        ("a", A),
+        ("b", B),
+        ("x", X),
+        ("y", Y),
+        ("up", UP),
+        ("down", DOWN),
+        ("left", LEFT),
+        ("right", RIGHT),
+        ("lb", LEFT_SHOULDER),
+        ("rb", RIGHT_SHOULDER),
+        ("ls", LEFT_STICK),
+        ("rs", RIGHT_STICK),
+        ("guide", GUIDE),
+    ];
+
+    struct Held {
+        pad: Option<(PadState, Instant)>,
+        keys: Vec<(u8, Instant)>,
+    }
+
+    static HELD: Mutex<Held> = Mutex::new(Held { pad: None, keys: Vec::new() });
+
+    fn held() -> MutexGuard<'static, Held> {
+        HELD.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `a+rb+up` as a pad's buttons.
+    fn buttons(text: &str) -> Result<u32, String> {
+        let names = text.split('+').map(str::trim).filter(|n| !n.is_empty());
+        names.map(|n| BUTTONS.iter().find(|(b, _)| b.eq_ignore_ascii_case(n)).map(|(_, bit)| *bit).ok_or(format!("no button {n}"))).try_fold(0, |all, bit| Ok(all | bit?))
+    }
+
+    /// Holds the pad as `text` says for `ms` from now, in place of what was held before: `lx`, `ly`, `rx`, `ry` (-1 to 1, up
+    /// and right positive), `lt`, `rt` (0 to 1) and `buttons` (`a+rb`); what is not named is at rest.
+    pub fn hold_pad(text: &str, ms: u64) -> Result<(), String> {
+        let mut pad = PadState::default();
+        for word in text.split_whitespace() {
+            let (name, value) = word.split_once('=').ok_or(format!("{word}: not <name>=<value>"))?;
+            if name == "buttons" {
+                pad.buttons = buttons(value)?;
+                continue;
+            }
+            let v = value.parse::<f32>().ok().filter(|v| v.is_finite()).ok_or(format!("{word}: not a number"))?;
+            match name {
+                "lx" => pad.left_x = v.clamp(-1.0, 1.0),
+                "ly" => pad.left_y = v.clamp(-1.0, 1.0),
+                "rx" => pad.right_x = v.clamp(-1.0, 1.0),
+                "ry" => pad.right_y = v.clamp(-1.0, 1.0),
+                "lt" => pad.left_trigger = v.clamp(0.0, 1.0),
+                "rt" => pad.right_trigger = v.clamp(0.0, 1.0),
+                _ => return Err(format!("{name}: no such part of a pad")),
+            }
+        }
+        held().pad = Some((pad, Instant::now() + Duration::from_millis(ms)));
+        Ok(())
+    }
+
+    /// Holds a key (its name as in `VICTORY_KEYS`) for `ms` from now, beside those held already.
+    #[cfg(windows)]
+    pub fn hold_key(name: &str, ms: u64) -> Result<(), String> {
+        let vk = super::host::script_key(name).filter(|vk| *vk < 0xFE).ok_or(format!("no key {name}"))?;
+        let mut held = held();
+        held.keys.retain(|(k, _)| *k != vk);
+        held.keys.push((vk, Instant::now() + Duration::from_millis(ms)));
+        Ok(())
+    }
+
+    /// The F10 menu's pointer or its wheel, as in `VICTORY_KEYS=@<file>`: `mouse 0.5 0.4 left`, `mouse off`, `wheel 3`.
+    pub fn pointer(text: &str) {
+        let mut words = text.split_whitespace();
+        if let Some(what @ ("mouse" | "wheel")) = words.next() {
+            crate::settings::script_pointer(what, words);
+        }
+    }
+
+    /// Lets everything go.
+    pub fn release() {
+        *held() = Held { pad: None, keys: Vec::new() };
+    }
+
+    /// The pad held now.
+    pub(super) fn pad() -> Option<PadState> {
+        let mut held = held();
+        if held.pad.is_some_and(|(_, until)| Instant::now() >= until) {
+            held.pad = None;
+        }
+        held.pad.map(|(pad, _)| pad)
+    }
+
+    /// The keys held now.
+    pub(super) fn keys() -> Vec<u8> {
+        let (now, mut held) = (Instant::now(), held());
+        held.keys.retain(|(_, until)| now < *until);
+        held.keys.iter().map(|(vk, _)| *vk).collect()
+    }
+
+    #[test]
+    fn a_pad_is_read_from_words_and_goes_by_itself() {
+        assert_eq!(buttons("a+RB"), Ok(A | RIGHT_SHOULDER));
+        assert!(buttons("a+fire").is_err() && hold_pad("lx=left", 10).is_err() && hold_pad("speed=1", 10).is_err());
+        hold_pad("lx=-0.5 rt=2 buttons=x", 40).unwrap();
+        let pad_now = pad().unwrap();
+        assert_eq!((pad_now.left_x, pad_now.right_trigger, pad_now.buttons, pad_now.left_y), (-0.5, 1.0, X, 0.0));
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(pad(), None);
+        hold_pad("", 10_000).unwrap();
+        release();
+        assert_eq!(pad(), None);
     }
 }
 
@@ -405,7 +534,7 @@ fn blank(pads: &mut [Option<PadState>; PADS], keys: &mut Vec<KeyState>, stand_in
     *stand_in = PadState::default();
 }
 
-/// CGBJ C3FPV: the pads and keys through `larp-fpv`: all pads as one go in, and what it changed
+/// C3FPV: the pads and keys through `larp-fpv`: all pads as one go in, and what it changed
 /// is changed on them (what it adds, on the first).
 #[cfg(windows)]
 fn through_fpv(
@@ -458,7 +587,7 @@ fn through_fpv(
     step
 }
 
-/// CGBJ C3SPOTIFY: the phone's Spotify app has its buttons and keys while it is open; the title does
+/// C3SPOTIFY: the phone's Spotify app has its buttons and keys while it is open; the title does
 /// not see them (docs/topics/spotify.md "The phone").
 #[cfg(windows)]
 fn through_spotify(pads: &mut [Option<PadState>; PADS], keys: &mut Vec<KeyState>, stand_in: &mut PadState) {
@@ -604,7 +733,8 @@ impl Hub {
         let ours = {
             let all = pads.iter().flatten().fold(0, |all, p| all | p.buttons);
             let vks: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
-            crate::modules::vinput::glue::menu::input(all & !GUIDE, &vks, Instant::now())
+            let left = pads.iter().flatten().fold([0.0f32; 2], |[x, y], p| [further(x, p.left_x), further(y, p.left_y)]);
+            crate::modules::vinput::glue::menu::input(all & !GUIDE, left, &vks, Instant::now())
         };
         #[cfg(not(windows))]
         let ours = false;
@@ -615,8 +745,8 @@ impl Hub {
             stand_in = PadState::default();
             keys.clear();
         }
-        // START GAME in the menu at the title's start screen: A, as the
-        // Enter or A that picked it would have been.
+        // Enter game in the menu at the title's start screen: A, until the
+        // title has left it.
         #[cfg(windows)]
         let mut accept = !ours && crate::modules::vinput::glue::menu::start_press(Instant::now());
         // The auto-start (`VICTORY_AUTOSTART`, docs/topics/controls.md,
@@ -640,6 +770,15 @@ impl Hub {
                 keys.push(host::key_state(vk));
             }
         }
+        // C3MENU3: out of the title's pause menu, for what was picked in ours: as Esc and the pad's button do it.
+        #[cfg(windows)]
+        if !ours && crate::modules::vinput::glue::menu::leave_press() {
+            stand_in.buttons |= MENU;
+            if let Some(pad) = pads[0].as_mut() {
+                pad.buttons |= MENU;
+            }
+            keys.push(host::key_state(0x1B));
+        }
         // The Z-ROX mod menu: it reads the host pads' buttons from the page,
         // the Xbox button opens and closes it, and while it is open the
         // buttons that drive it are held back from the title, and the keys do
@@ -650,23 +789,26 @@ impl Hub {
         let panel = crate::modules::vinput::glue::panel_covers();
         #[cfg(not(windows))]
         let panel = None;
-        // CGBJ (C3MENU): the F10 menu's "Open the mod menu" counts as the Xbox button.
+        // C3MENU: the Z-ROX add-on's "Open the mod menu" counts as the Xbox button.
         #[cfg(windows)]
-        let asked = crate::modules::vinput::glue::mod_menu_press() && !blocking;
+        let asked = !blocking && crate::modules::vinput::glue::mod_menu_press(self.menu.open());
         #[cfg(not(windows))]
         let asked = false;
-        // CGBJ: the bindings' keys for the trainer's clash check, again whenever they change.
-        self.menu.publish_keys(larp_controls::bindings::version(), super::keyboard::taken_keys);
+        self.menu.set_away(ours);
+        // Ours: the bindings' keys for the trainer's clash check, again whenever they or an add-on's change.
+        self.menu.publish_keys((larp_controls::bindings::version(), larp_addon::keys_version()), super::keyboard::taken_keys);
         let held = self
             .menu
             .exchange(buttons & !GUIDE, buttons & GUIDE != 0 || asked, panel, Instant::now());
+        // C3MENU3: the open menu as we draw it, under our own menu while that is open.
+        self.menu.draw(ours, panel, Instant::now());
         for pad in pads.iter_mut().flatten() {
             pad.buttons &= !(held | GUIDE);
         }
         if held != 0 {
             stand_in = PadState::default();
         }
-        // CGBJ C3FPV: the manual gears, the mirrors, the gauges' menu (docs/topics/fpv.md), unless
+        // C3FPV: the manual gears, the mirrors, the gauges' menu (docs/topics/fpv.md), unless
         // something above has the input.
         #[cfg(windows)]
         let fpv = {
@@ -676,12 +818,17 @@ impl Hub {
                 larp_fpv::input::Step::default()
             } else {
                 through_spotify(&mut pads, &mut keys, &mut stand_in);
+                // C3NIGHT: Esc closes the vehicle and radio menu, and does not pause with the same press.
+                let down: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
+                let hidden = larp_controls::hide_closing(&down);
+                keys.retain(|k| !hidden.contains(&k.virtual_key));
                 through_fpv(&mut pads, &mut keys, &mut stand_in, larp_controls::pad_in_use())
             }
         };
         #[cfg(not(windows))]
         let fpv = larp_fpv::input::Step::default();
-        larp_controls::set_pointer(fpv.menu);
+        // C3MENU3: the F10 menu has the mouse too.
+        larp_controls::set_pointer(fpv.menu || (ours && crate::settings::menu_open()));
         // The controls: no key or mouse while a benchmark or our menu has the
         // input; with the trainer's menu open the keys are its.
         larp_controls::set_held(blocking || ours || fpv.menu);
@@ -804,8 +951,8 @@ impl State {
 }
 
 /// A page shared with the Z-ROX mod menu running inside the title
-/// (`crates/victory-zrox`, `mods/zrox/`). From the Z-ROX author's patch for CGBJ
-/// (`cgbj-controller-hold.patch`), with the Xbox button added (version 2):
+/// (`Addons/zrox`, `Addons/zrox/game/`). From the Z-ROX author's patch
+/// (their controller hold), with the Xbox button added (version 2):
 ///
 /// * we publish the host pads' buttons, which the menu reads for its D-pad,
 ///   A, B, LB and RB and for RB + D-pad left;
@@ -823,28 +970,42 @@ impl State {
 ///   (the user's run of 2026-12-01 at 4296 x 1800: the menu 690 stage
 ///   pixels wide showed 552 pixels wide on the 3440-pixel screen), so a
 ///   share of the picture is not a share of the 1920-pixel stage, and a
-///   version-3 menu moved 293 pixels where 716 were needed.
+///   version-3 menu moved 293 pixels where 716 were needed;
+/// * (version 7, C3MENU3) a second block after it carries what stands
+///   on the open menu, which we draw ourselves (`crate::modview`);
+/// * (version 8, C3MENU3) the menu says which key opens it and takes
+///   another from us (the F10 menu's "Opens with"), and leaves the keyboard
+///   and mouse alone while our own menu has them.
 ///
 /// The page is mapped whether or not the menu was linked: an injected Z-ROX
 /// finds it too.
-mod menu_share {
+pub(super) mod menu_share {
     use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
     use std::sync::{LazyLock, Mutex, PoisonError};
     use std::time::{Duration, Instant};
 
     use super::{A, B, DOWN, LEFT, LEFT_SHOULDER, MENU, RIGHT, RIGHT_SHOULDER, UP};
+    use crate::modview::{Block, Viewer};
 
     /// "ZROX" in the address, 64 KiB aligned; the menu looks for the page here.
     pub const ADDRESS: usize = 0x5A52_4F58_0000;
     const MAGIC: u32 = 0x5A52_4F58;
     /// 2: with the Xbox button's count; 3: with the stats panel's edges; 4:
-    /// with the picture's size; 5 (CGBJ C3OVERLAP): with where the menu is
+    /// with the picture's size; 5 (C3OVERLAP): with where the menu is
     /// drawn, which our performance panel keeps clear of; 6: with the keys
-    /// our key map takes, for the trainer's clash check ([`Share::publish_keys`]).
-    const VERSION: u32 = 6;
-    /// The page's size, and the room for the key lines after the words.
+    /// our key map takes, for the trainer's clash check ([`Share::publish_keys`]);
+    /// 7 (C3MENU3): with the menu's own block right after the page;
+    /// 8 (C3MENU3): with the key that opens the menu, ours to change
+    /// ([`Share::ask_key`]), and with whether our own menu has the keyboard.
+    const VERSION: u32 = 8;
+    /// The page's size, and the room for the key lines between the words.
     const PAGE_BYTES: usize = 4096;
-    const KEYS_BYTES: usize = PAGE_BYTES - 64;
+    const KEYS_BYTES: usize = PAGE_BYTES - 64 - 20;
+    /// In a key's word: Ctrl, Shift and Alt held with the virtual key of the low byte (0: none); the word is written.
+    pub const CTRL: u32 = 0x100;
+    pub const SHIFT: u32 = 0x200;
+    pub const ALT: u32 = 0x400;
+    const WRITTEN: u32 = 0x8000_0000;
     /// Where the stats panel covers the picture (right and bottom edges in
     /// 1/10000ths of it) and the picture's size in pixels.
     pub type Panel = ((u32, u32), (u32, u32));
@@ -892,6 +1053,17 @@ mod menu_share {
         pub keys_seq: AtomicU32,
         pub keys_len: AtomicU32,
         pub keys: [AtomicU8; KEYS_BYTES],
+        /// Written by the menu (version 8): the key that opens it.
+        pub menu_key: AtomicU32,
+        /// Written by us: the key that is to open it, then how often we asked
+        /// for one.
+        pub asked_key: AtomicU32,
+        pub asked: AtomicU32,
+        /// Written by the menu: the last ask it took.
+        pub taken: AtomicU32,
+        /// Written by us: 1 while our own menu has the keyboard and the mouse,
+        /// which the trainer reads from Windows: they do nothing there.
+        pub away: AtomicU32,
     }
 
     impl Default for Page {
@@ -913,6 +1085,11 @@ mod menu_share {
     const _: () = assert!(std::mem::offset_of!(Page, keys_seq) == 56);
     const _: () = assert!(std::mem::offset_of!(Page, keys_len) == 60);
     const _: () = assert!(std::mem::offset_of!(Page, keys) == 64);
+    const _: () = assert!(std::mem::offset_of!(Page, menu_key) == 4076);
+    const _: () = assert!(std::mem::offset_of!(Page, asked_key) == 4080);
+    const _: () = assert!(std::mem::offset_of!(Page, asked) == 4084);
+    const _: () = assert!(std::mem::offset_of!(Page, taken) == 4088);
+    const _: () = assert!(std::mem::offset_of!(Page, away) == 4092);
     const _: () = assert!(std::mem::size_of::<Page>() == PAGE_BYTES);
 
     /// The key lines the page carries for `keys` (`(virtual key, what it
@@ -958,18 +1135,21 @@ mod menu_share {
         /// The Xbox button was down at the last poll.
         guide: bool,
         /// The key map's version the page's key lines are of.
-        keys_of: Option<u64>,
+        keys_of: Option<(u64, u64)>,
     }
 
     pub struct Share {
         page: Option<&'static Page>,
+        /// Draws the menu; none in the tests.
+        viewer: Option<Viewer>,
         seen: Mutex<Seen>,
     }
 
     impl Share {
-        fn over(page: Option<&'static Page>) -> Share {
+        fn over(page: Option<&'static Page>, viewer: Option<Viewer>) -> Share {
             Share {
                 page,
+                viewer,
                 seen: Mutex::new(Seen {
                     beat: 0,
                     beat_at: None,
@@ -981,7 +1161,10 @@ mod menu_share {
 
         /// The page at its fixed address, mapped at the first use.
         pub fn host() -> &'static Share {
-            static HOST: LazyLock<Share> = LazyLock::new(|| Share::over(map()));
+            static HOST: LazyLock<Share> = LazyLock::new(|| {
+                let (page, block) = map().unzip();
+                Share::over(page, block.map(Viewer::new))
+            });
             &HOST
         }
 
@@ -990,7 +1173,7 @@ mod menu_share {
         pub fn local() -> &'static Share {
             let page: &'static Page = Box::leak(Box::default());
             page.init();
-            Box::leak(Box::new(Share::over(Some(page))))
+            Box::leak(Box::new(Share::over(Some(page), None)))
         }
 
         #[cfg(test)]
@@ -998,9 +1181,18 @@ mod menu_share {
             self.page.expect("a page")
         }
 
-        /// Puts the keys our key map takes on the page (`keys`, asked for
-        /// only when `version`, the key map's, is not the one there yet).
-        pub fn publish_keys(&self, version: u64, keys: impl FnOnce() -> Vec<(u8, String)>) {
+        /// C3MENU3: has the menu drawn as it stands now, right of our
+        /// stats panel (`panel`); not while our own menu covers it.
+        pub fn draw(&'static self, covered: bool, panel: Option<Panel>, now: Instant) {
+            if let (Some(page), Some(viewer)) = (self.page, &self.viewer) {
+                let left = panel.map_or(0, |((right, _), _)| right);
+                viewer.tick(page.heartbeat.load(Ordering::Acquire), covered, left, now);
+            }
+        }
+
+        /// Puts the keys our key map and our add-ons take on the page (`keys`,
+        /// asked for only when `version`, theirs, is not the one there yet).
+        pub fn publish_keys(&self, version: (u64, u64), keys: impl FnOnce() -> Vec<(u8, String)>) {
             let Some(page) = self.page else { return };
             let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
             if seen.keys_of == Some(version) {
@@ -1016,6 +1208,40 @@ mod menu_share {
             page.keys_len.store(lines.len() as u32, Ordering::Relaxed);
             page.keys_seq.fetch_add(1, Ordering::Release);
             tracing::info!(keys = lines.iter().filter(|b| **b == b'\n').count(), bytes = lines.len(), "mod menu: our key map's keys shared for the trainer's clash check");
+        }
+
+        /// (Version 8) The key that opens the trainer's menu, by the bits
+        /// above: the one asked for last until the trainer took it, then its
+        /// own word; `None` while it has said none.
+        pub fn key(&self) -> Option<u32> {
+            let page = self.page?;
+            let word = if page.taken.load(Ordering::Acquire) == page.asked.load(Ordering::Acquire) {
+                page.menu_key.load(Ordering::Acquire)
+            } else {
+                page.asked_key.load(Ordering::Acquire)
+            };
+            (word & WRITTEN != 0).then_some(word & !WRITTEN)
+        }
+
+        /// (Version 8) Has the trainer's menu open with virtual key `vk` from
+        /// its next step on; the trainer saves it with its settings.
+        pub fn ask_key(&self, vk: u8) -> bool {
+            let Some(page) = self.page else { return false };
+            page.asked_key.store(u32::from(vk) | WRITTEN, Ordering::Release);
+            page.asked.fetch_add(1, Ordering::AcqRel);
+            true
+        }
+
+        /// (Version 8) Whether the keyboard and the mouse are our own menu's.
+        pub fn set_away(&self, away: bool) {
+            if let Some(page) = self.page {
+                page.away.store(away.into(), Ordering::Release);
+            }
+        }
+
+        /// Whether the trainer's menu is open, as it says.
+        pub fn open(&self) -> bool {
+            self.page.is_some_and(|p| p.menu_open.load(Ordering::Acquire) == 1)
         }
 
         /// Publishes the host pads' `buttons` and where the stats panel
@@ -1052,14 +1278,14 @@ mod menu_share {
                 larp_gpu::overlay::set_mod_menu(None);
                 return 0;
             }
-            // CGBJ C3OVERLAP: where the open menu is drawn, for the performance panel.
+            // C3OVERLAP: where the open menu is drawn, for the performance panel.
             larp_gpu::overlay::set_mod_menu(page.menu_span());
             MENU_BUTTONS
         }
     }
 
     #[cfg(windows)]
-    fn map() -> Option<&'static Page> {
+    fn map() -> Option<(&'static Page, &'static Block)> {
         use windows_sys::Win32::System::Memory::{
             MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
         };
@@ -1068,7 +1294,7 @@ mod menu_share {
         let at = unsafe {
             VirtualAlloc(
                 ADDRESS as *const _,
-                4096,
+                PAGE_BYTES + size_of::<Block>(),
                 MEM_RESERVE | MEM_COMMIT,
                 PAGE_READWRITE,
             )
@@ -1078,14 +1304,14 @@ mod menu_share {
             return None;
         }
         // SAFETY: committed, zeroed, ours for the process' life; only atomics
-        // live there.
-        let page = unsafe { &*(at as *const Page) };
+        // live there, the block right after the page.
+        let (page, block) = unsafe { (&*(at as *const Page), &*(at.cast::<u8>().add(PAGE_BYTES).cast::<Block>())) };
         page.init();
-        Some(page)
+        Some((page, block))
     }
 
     #[cfg(not(windows))]
-    fn map() -> Option<&'static Page> {
+    fn map() -> Option<(&'static Page, &'static Block)> {
         None
     }
 }
@@ -2382,6 +2608,10 @@ mod host {
                     })
                     .collect();
                 pad = merged(pad, fallback(&keys));
+                #[cfg(feature = "monitors")] // C3LIVE
+                if let Some(live) = super::live::pad() {
+                    pad = merged(pad, live);
+                }
             }
             Some(pad)
         }
@@ -2408,6 +2638,8 @@ mod host {
             self.esc.step(false, Instant::now());
             let mut down = scripted();
             down.retain(|&vk| vk != SCRIPT_PAD && vk != SCRIPT_KEYS);
+            #[cfg(feature = "monitors")] // C3LIVE: as a keyboard's own.
+            down.extend(super::live::keys().into_iter().filter(|vk| !down.contains(vk)).collect::<Vec<u8>>());
             if focused {
                 // Left/right modifier keys only, as devices report them; no
                 // mouse buttons (below 0x08).
@@ -2443,6 +2675,13 @@ mod host {
                 self.in_use.pad_used(now);
                 self.pad_cause = Some((0, "VICTORY_KEYS".to_owned()));
             }
+            #[cfg(feature = "monitors")] // C3LIVE: a pad is played with while one is held.
+            let live = super::live::pad();
+            #[cfg(feature = "monitors")]
+            if live.is_some() {
+                self.in_use.pad_used(now);
+                self.pad_cause = Some((0, "live".to_owned()));
+            }
             let pad = self.in_use.step(key, larp_controls::mouse::take_used(), now);
             self.in_use.log(std::mem::replace(&mut self.was_pad, pad), self.pad_cause.as_ref(), now);
             larp_controls::set_ds4(super::super::keyboard::ds4(sony::seen().is_some()));
@@ -2455,7 +2694,10 @@ mod host {
                 && !crate::modules::vinput::glue::menu::open()
                 && !larp_controls::cursor_wanted();
             larp_controls::mouse::hold(hold.then_some(self.game as HWND));
-            Some(fallback(&script_keys))
+            let pad = fallback(&script_keys);
+            #[cfg(feature = "monitors")]
+            let pad = live.map_or(pad, |live| merged(pad, live));
+            Some(pad)
         }
 
         fn rumble(&mut self, slot: usize, low: u16, high: u16) {
@@ -2494,45 +2736,91 @@ mod host {
     /// No key either: [`scripted`]'s `Keys`.
     const SCRIPT_KEYS: u8 = 0xFE;
 
+    /// A key's name in `VICTORY_KEYS`.
+    pub(super) fn script_key(name: &str) -> Option<u8> {
+        Some(match name.trim() {
+            "Enter" => 0x0D,
+            "Esc" => 0x1B,
+            "Tab" => 0x09,
+            "Back" => 0x08,
+            "Up" => 0x26,
+            "Down" => 0x28,
+            "Left" => 0x25,
+            "Right" => 0x27,
+            "Pad" => SCRIPT_PAD,
+            "Keys" => SCRIPT_KEYS,
+            // F1 to F12 (F6 the settings menu).
+            k if k.len() >= 2 && k.starts_with(['F', 'f']) && k[1..].parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)) => {
+                0x6F + k[1..].parse::<u8>().unwrap_or(1)
+            }
+            // C3FPV: any other by its virtual key (`0xDB`).
+            k if k.starts_with("0x") => u8::from_str_radix(&k[2..], 16).ok()?,
+            k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => {
+                k.as_bytes()[0].to_ascii_uppercase()
+            }
+            _ => return None,
+        })
+    }
+
+    /// `VICTORY_KEYS=@<file>` (C3MENU3): the keys come from lines added to the file while the game runs, so whoever
+    /// drives the run looks first and presses then. A line is a key and how long it is held (`F10`, `W 2000`; 200 ms
+    /// without), or the F10 menu's pointer, in parts of the picture (`mouse 0.5 0.4 left`, `mouse 0.5 0.4`, `mouse off`)
+    /// and its wheel (`wheel 3`).
+    fn live(path: &str) -> Vec<u8> {
+        struct Live {
+            read: usize,
+            look: Instant,
+            held: Vec<(Instant, u8)>,
+        }
+        static LIVE: Mutex<Option<Live>> = Mutex::new(None);
+        let now = Instant::now();
+        let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+        let live = live.get_or_insert(Live { read: 0, look: now, held: Vec::new() });
+        if now >= live.look {
+            live.look = now + Duration::from_millis(50);
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            let new = text.get(live.read..).unwrap_or_default();
+            let whole = new.rfind('\n').map_or(0, |end| end + 1);
+            for line in new[..whole].lines() {
+                tracing::info!("VICTORY_KEYS: {line}");
+                let mut words = line.split_whitespace();
+                let Some(first) = words.next() else { continue };
+                if matches!(first, "mouse" | "wheel") {
+                    crate::settings::script_pointer(first, words);
+                } else if let Some(vk) = script_key(first) {
+                    let ms = words.next().and_then(|w| w.parse().ok()).unwrap_or(200);
+                    live.held.push((now + Duration::from_millis(ms), vk));
+                }
+            }
+            live.read += whole;
+        }
+        live.held.retain(|&(until, _)| now < until);
+        live.held.iter().map(|&(_, vk)| vk).collect()
+    }
+
     /// Debugging aid: `VICTORY_KEYS=<seconds>:<key>,...` holds each key for
     /// 0.2 s that long after input starts (`<from>-<to>:<key>`: all that
     /// time), with or without focus. A key is a
     /// letter, a digit, or `Enter`, `Esc`, `Tab`, `Back`, `Up`, `Down`,
     /// `Left`, `Right` (the stand-in pad's table maps them to buttons), or
     /// `Pad`: a pad is played with meanwhile (the switch of device, without one), or `Keys`: the
-    /// keys meanwhile are a keyboard's alone, without the pad's buttons beside them (CGBJ C3SPOTIFY).
+    /// keys meanwhile are a keyboard's alone, without the pad's buttons beside them (C3SPOTIFY).
     ///
-    /// `VICTORY_KEYS_FROM=load` (CGBJ C3NORT, with `VICTORY_CLOCK`): the seconds count from the
+    /// `VICTORY_KEYS_FROM=load` (C3NORT, with `VICTORY_CLOCK`): the seconds count from the
     /// load instead (when the save's clock record was applied, as `VICTORY_CLOCK_STEPS` counts), so
     /// a start that compiles shaders for minutes does not use up the keys on a loading screen
     /// (run c3nort53off: every key and capture fell on the start screen). No key before the load.
     fn scripted() -> Vec<u8> {
+        static FILE: LazyLock<Option<String>> =
+            LazyLock::new(|| Some(std::env::var("VICTORY_KEYS").ok()?.trim().strip_prefix('@')?.to_owned()));
+        if let Some(path) = &*FILE {
+            return live(path);
+        }
         static SCRIPT: LazyLock<(Instant, Vec<(Duration, Duration, u8)>)> = LazyLock::new(|| {
             let list = std::env::var("VICTORY_KEYS").unwrap_or_default();
             let keys = list.split(',').filter_map(|entry| {
                 let (at, key) = entry.split_once(':')?;
-                let vk = match key.trim() {
-                    "Enter" => 0x0D,
-                    "Esc" => 0x1B,
-                    "Tab" => 0x09,
-                    "Back" => 0x08,
-                    "Up" => 0x26,
-                    "Down" => 0x28,
-                    "Left" => 0x25,
-                    "Right" => 0x27,
-                    "Pad" => SCRIPT_PAD,
-                    "Keys" => SCRIPT_KEYS,
-                    // F1 to F12 (F6 the settings menu).
-                    k if k.len() >= 2 && k.starts_with(['F', 'f']) && k[1..].parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)) => {
-                        0x6F + k[1..].parse::<u8>().unwrap_or(1)
-                    }
-                    // CGBJ C3FPV: any other by its virtual key (`0xDB`).
-                    k if k.starts_with("0x") => u8::from_str_radix(&k[2..], 16).ok()?,
-                    k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => {
-                        k.as_bytes()[0].to_ascii_uppercase()
-                    }
-                    _ => return None,
-                };
+                let vk = script_key(key)?;
                 let time = |t: &str| Duration::try_from_secs_f64(t.trim().parse().ok()?).ok();
                 let (from, to) = match at.split_once('-') {
                     Some((from, to)) => (time(from)?, time(to)?),
@@ -2918,12 +3206,46 @@ mod tests {
             // SAFETY: inside the page, which outlives the test.
             unsafe { *((page as *const menu_share::Page as *const u8).add(offset) as *const u32) }
         };
-        assert_eq!(word(4), 6, "version");
+        assert_eq!(word(4), 8, "version");
         menu.exchange(0, false, Some(((1778, 2209), (4296, 1800))), Instant::now());
         assert_eq!((word(24), word(28)), (1778, 2209));
         assert_eq!((word(32), word(36)), (4296, 1800));
         menu.exchange(0, false, None, Instant::now());
         assert_eq!((word(24), word(28), word(32), word(36)), (0, 0, 0, 0));
+    }
+
+    /// (C3MENU3) The key that opens the trainer's menu: the trainer's word at offset 4076; one asked for at 4080, with the
+    /// count at 4084, holds until the trainer has taken it, which it says at 4088.
+    #[test]
+    fn the_menus_key_is_asked_for_and_taken() {
+        let menu = menu_share::Share::local();
+        let page = menu.page();
+        assert_eq!(menu.key(), None, "nothing said yet");
+        page.menu_key.store(0x8000_0273, Ordering::Release);
+        assert_eq!(menu.key(), Some(menu_share::SHIFT | 0x73), "Shift + F4");
+        assert!(menu.ask_key(0x4B));
+        assert_eq!((page.asked_key.load(Ordering::Acquire), page.asked.load(Ordering::Acquire)), (0x8000_004B, 1));
+        assert_eq!(menu.key(), Some(0x4B), "the one asked for, until the trainer has it");
+        page.menu_key.store(0x8000_0000, Ordering::Release);
+        page.taken.store(1, Ordering::Release);
+        assert_eq!(menu.key(), Some(0), "then its own word: none is set");
+    }
+
+    /// (C3MENU3) The page as the title finds it: at its address, with the menu's block right after it in the same
+    /// region (the trainer writes there only when the region is this large).
+    #[cfg(windows)]
+    #[test]
+    fn the_mapped_page_holds_the_menus_block() {
+        use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
+        let page = std::ptr::from_ref(menu_share::Share::host().page());
+        assert_eq!(page as usize, menu_share::ADDRESS);
+        // SAFETY: a plain structure of our own to write into.
+        let region = unsafe {
+            let mut m: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+            VirtualQuery(page.cast(), &mut m, size_of::<MEMORY_BASIC_INFORMATION>());
+            m
+        };
+        assert!(region.RegionSize >= 4096 + crate::modview::BYTES, "{}", region.RegionSize);
     }
 
     /// (C3OVERLAP) The menu's span at offsets 40 to 52 (version 5), as Z-ROX's runtime writes it
@@ -2955,16 +3277,16 @@ mod tests {
             let len = page.keys_len.load(Ordering::Acquire) as usize;
             String::from_utf8(page.keys[..len].iter().map(|b| b.load(Ordering::Relaxed)).collect()).unwrap()
         };
-        menu.publish_keys(7, || vec![(0x46, "enter or exit a vehicle".into()), (0x01, "shoot (on foot)".into())]);
+        menu.publish_keys((7, 0), || vec![(0x46, "enter or exit a vehicle".into()), (0x01, "shoot (on foot)".into())]);
         assert_eq!(text(page), "46 enter or exit a vehicle\n01 shoot (on foot)\n");
         assert_eq!(page.keys_seq.load(Ordering::Acquire) % 2, 0, "even once written");
-        menu.publish_keys(7, || panic!("the same version is not written again"));
-        menu.publish_keys(8, || vec![(0x72, "larp's performance panel".into())]);
+        menu.publish_keys((7, 0), || panic!("the same version is not written again"));
+        menu.publish_keys((7, 1), || vec![(0x72, "larp's performance panel".into())]);
         assert_eq!(text(page), "72 larp's performance panel\n");
         // Too many lines for the page: the ones that fit, whole.
         let many: Vec<(u8, String)> = (0..200u8).map(|vk| (vk, "x".repeat(40))).collect();
         let lines = menu_share::key_lines(&many);
-        assert!(lines.len() <= 4096 - 64 && lines.ends_with(b"\n"), "{}", lines.len());
+        assert!(lines.len() <= 4096 - 84 && lines.ends_with(b"\n"), "{}", lines.len());
     }
 
     fn key(virtual_key: u8) -> KeyState {

@@ -1,4 +1,4 @@
-# LightMixOutputCS_Scene_Emitters without ray tracing (CGBJ C3NORT phone65-67, docs/topics/ray-tracing-off.md
+# LightMixOutputCS_Scene_Emitters without ray tracing (C3NORT phone65-67, docs/topics/ray-tracing-off.md
 # "Indoors", the phone's screen): the translation's code; its tables' entries as the translation reads them.
 views as the translation
 # The emitter records of both lists; the adaptive ones at their ambient luma; of them those within 3 m of the camera

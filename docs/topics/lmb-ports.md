@@ -26,7 +26,7 @@ Bit 31 of the cuts (`LARP_SIXTY_CUTS`), its parts by `LARP_LMB=keep+mips+...` or
 - **`keep`** (ours): decompressed blocks that cost only zlib are kept in memory, up to 2 GB with 47 GB of RAM or more, 512 MB with
   23 GB, else none (`LARP_INFLATE_CACHE_MB`); the title reads the same blocks again as it streams back and forth (`kept_hits`,
   `kept_hit_mb`). `crates/larp-hle/src/modules/dstorage/again.rs`.
-- **`mips`, `whole`, `aniso`, `point`, `hold`, `wide`**: textures, the sections below.
+- **`mips`, `aniso`, `point`, `hold`, `wide`**: textures, the sections below.
 - **`awake`** (ours): the title's reading threads at normal priority, below.
 - **`occl`**: the occluders' depth picture, below.
 - **`fed`, `look`, `meter`** (ours): a draw's look at its tables; not judged alone.
@@ -34,16 +34,20 @@ Bit 31 of the cuts (`LARP_SIXTY_CUTS`), its parts by `LARP_LMB=keep+mips+...` or
 
 ## The samplers' second bias
 
-The title gives its samplers a level bias of log2(render / output) - 1 for its own upscaler, and makes them with only the
-first of the two biases of the console's sampler taken over. The part `mips` takes the second too. Proven (run c3lmb16, parts
-`mips` and one since taken out by turns of 20 s, two still views; mean gradient off and on): near ground 8.08 to 14.63 and 8.07 to 13.76, middle
-15.24 to 17.73 and 17.64 to 20.14, far 20.56 to 22.55 and 20.35 to 21.72. Flicker: the first view's median 0.12 to 0.48 of 255,
-the second's 1.02 to 0.97.
+The title gives its samplers a level bias of log2(render / output) - 1 for its FidelityFX upscaler, the Series S's path, which
+larp has it take so that DLSS can answer; its Series X path (TAA2) asks for none. The part `mips` takes over the
+log2(render / output) and leaves the 1 out (C3LIGHT, `larp_gpu::sampler` `level_bias`): textures are read at the level a
+picture drawn at the output's own lines reads, 0 at the output's own size. With the title's own upscaler the number is the player's
+`manual_mip_bias` alone and is taken as it is.
 
-The part `whole` (ours) takes it whole at the output's own size too, -0.95 where larp-more-better leaves it out near that size.
-Proven (run c3lmb35, native, six passes along the route by turns): detail far off 22.0 to 23.6, in the middle 15.0 to 16.6, the
-road ahead 9.3 to 11.4, near 7.9 to 10.7, no pass of one kind within the range of the other; tiles that turn sharp and soft
-again, 11.7 and 12.0 a metre, the same; frame 62.8 and 61.5 ms, the same.
+With the 1 (from C3LMB to C3LIGHT, -1.538 at 2288x960 for 3440x1440) a road's cross grooves stood at two to a line of the picture, and
+curved rings lay on the ground around the player. Proven by turns in one view (run c3light2, highway at night): the rings are there with
+the 1 and gone without it. So are the sparks in the light of the player's headlights on that road (c3light4, full beam, two pairs): grain of the
+settled picture 4.93 and 4.97 with the 1, 3.57 and 3.67 without, of the first picture after a move 4.27 and 4.56 against 3.33 and 3.40. A part `whole`, which took the 1 at the output's own size too, went with it. What the 1 gave: c3lmb16, near
+ground's mean gradient 8.1 without any bias, 13.8 to 14.6 with all of it; a part of that gain was the grooves' own noise.
+
+`LARP_MIP_FINER=<levels>` reads so many levels finer (0.95: as before C3LIGHT); in a trial `mipfiner=0.95`
+([live.md](live.md) "A change beside the picture without it").
 
 ## Slants and points
 
@@ -162,14 +166,20 @@ they were the title's own tables, not draws ([card-memory.md](card-memory.md) "V
 
 ## Built from a profile
 
-`probes\Build.ps1 -Collect` builds an exe that counts what runs; one flight of it (now c3spotpgo: suburbs-south and Key Lento, two
-passes each), `-Merge`, and `-Fast` builds by `E:\CGBJ-deps\pgo\larp.profdata`, with link-time optimisation over everything, one
+`probes\Build.ps1 -Collect` builds an exe that counts what runs; one flight of it (now c4pgo2: suburbs-south and Key Lento, two
+passes each), `-Merge`, and `-Fast` builds by `<deps>\pgo\larp.profdata`, with link-time optimisation over everything, one
 codegen unit and x86-64-v3. Functions changed after the flight are built as without it: collect again after big changes.
 
 A function is known by its crate's id, which cargo makes from the crate's version, features, dependencies and `--target`. Both
 builds therefore take `--target` and the same features (the collecting one is told by `--cfg larp_pgo`), and `-Fast` ends with a
 line a crate (`probes\pgo_ids.py`): `known`, or `OTHER ID`, which gets nothing of the profile. Until 2026-12-22 no crate of ours was
 known, so the play build and v2026.12.22 have none of it ([v9-ports.md](v9-ports.md)). A new dependency changes the id too.
+
+The counts are written every 20 s, since the title's end skips LLVM's own write, and a write adds the file to the counters first. Until
+2026-12-27 they were not set back to 0 after it, so every write doubled all that was counted before: what ran as the game started weighed 2^20
+times and more what ran in play, and the builds from such profiles were laid out for the start. In the profile of c3spotpgo the loader and the
+shader translation had 68 % of all counts and larp-gpu 11 %, with 14 of its functions for draws counted as hot; in that of c4pgo2 8 %, 57 % and 91.
+`-Merge` prints the greatest counts and refuses a profile with more than 10^13 in one place, leaving the one before as it was.
 
 ## Against main
 

@@ -292,7 +292,7 @@ what a translation costs, and the descriptor and address forms `resource.rs` fol
   executable's *name*; fixed-size files, a 4 GB one and nine of 512 MB for `victory.exe`) does not
   keep the largest pipelines a ten-process warm makes; a run then compiles them again (seconds to
   minutes each). The host library does not depend on the driver's cache. The library is ~1.3 GB;
-  with `VICTORY_LIBRARY_MAP=0` (GTA6_PC_CGBJ.bat) a run reads it into memory. (unverified)
+  with `VICTORY_LIBRARY_MAP=0` (core 1's launcher) a run reads it into memory. (unverified)
 - Warm with the `victory.exe` the game starts with, at the same path. (unverified)
-- Experiments use their own cache (`VICTORY_CACHE_DIR`, e.g. `E:\VictoryRecord\cache-core2`): a
+- Experiments use their own cache (`VICTORY_CACHE_DIR`, e.g. `cache-core2`): a
   core 2 run once overwrote the user's core 1 shader cache. (unverified)

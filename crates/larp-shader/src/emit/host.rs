@@ -324,8 +324,12 @@ impl Host {
                 Format: format(e),
                 InputSlot: 0,
                 AlignedByteOffset: D3D12_APPEND_ALIGNED_ELEMENT,
-                InputSlotClass: D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,
-                InstanceDataStepRate: 0,
+                // (A mesh program's group, in its form as a vertex program: an instance.)
+                InputSlotClass: match e.name == super::GROUP_SEMANTIC {
+                    true => D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA,
+                    false => D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,
+                },
+                InstanceDataStepRate: u32::from(e.name == super::GROUP_SEMANTIC),
             })
             .collect();
         let outputs = sig(ps, FourCC::OSG1)?;
@@ -541,14 +545,42 @@ pub fn stub_ps() -> HostShader {
     stub(true, vec![target])
 }
 
+/// A pixel shader that writes its depth into target 0.
+#[cfg(test)]
+pub fn depth_ps() -> HostShader {
+    let element = |name: &str, kind, interp, usage| SigElement {
+        name: name.into(),
+        index: 0,
+        kind,
+        comp: 9,
+        interp,
+        row: Some(0),
+        col: 0,
+        cols: 4,
+        usage,
+        half: false,
+    };
+    stub_of(true, vec![element("SV_Position", 3, 4, 0b100)], vec![element("SV_Target", 16, 0, 0)])
+}
+
 fn stub(pixel: bool, outputs: Vec<SigElement>) -> HostShader {
+    stub_of(pixel, Vec::new(), outputs)
+}
+
+/// Writes zeros, or the third column of its one input.
+fn stub_of(pixel: bool, inputs: Vec<SigElement>, outputs: Vec<SigElement>) -> HostShader {
     use super::bitcode::{Attr, Term};
     let mut s = super::shader::Shader::new(pixel);
     let b = s.entry;
+    let read = (!inputs.is_empty()).then(|| {
+        let args = [s.m.i32(0), s.m.i32(0), s.m.i8(2), s.m.undef(s.t.i32)];
+        s.op(b, "loadInput.f32", Attr::ReadNone, s.t.f32, 4, &args)
+    });
+    s.inputs = inputs;
     for (id, e) in outputs.iter().enumerate() {
         for col in 0..e.cols {
             let (suffix, zero) = if e.comp == 9 {
-                (".f32", s.m.f32(0))
+                (".f32", read.unwrap_or_else(|| s.m.f32(0)))
             } else {
                 (".i32", s.m.i32(0))
             };
@@ -590,5 +622,6 @@ fn stub(pixel: bool, outputs: Vec<SigElement>) -> HostShader {
         lds_meetings: [0; 2],
         constant_reads: Vec::new(),
         slot_views: Vec::new(),
+        rooted: Vec::new(),
     }
 }

@@ -40,7 +40,7 @@ fn read<T: Copy + Default>(at: u64) -> Option<T> {
     // SAFETY: `v` is plain data of that many bytes.
     let bytes = unsafe { std::slice::from_raw_parts_mut((&raw mut v).cast::<u8>(), size_of::<T>()) };
     if crate::safecopy::named(at, bytes) {
-        return Some(v); // CGBJ C3LMB
+        return Some(v); // C3LMB
     }
     crate::host::read_into(at as *const u8, bytes).then_some(v)
 }
@@ -106,7 +106,7 @@ pub(crate) fn structure_view(view: &crate::descriptor::View) -> Option<u64> {
 /// answer for the D3D12 inputs at `inputs` (`crate::rt`), or without host ray tracing the
 /// DLL's own.
 pub extern "system" fn prebuild(this: usize, inputs: *const u8, stream: *const u8, info: *mut u8) {
-    let _api = api!("bvh::prebuild"); // CGBJ C3MAP
+    let _api = api!("bvh::prebuild"); // C3MAP
     let _zone = larp_tracy::zone!("ray tracing: the title asks a structure's sizes");
     match crate::rt::prebuild(inputs as u64, stream as u64) {
         Some(sizes) if !info.is_null() => {
@@ -127,7 +127,7 @@ pub extern "system" fn prebuild(this: usize, inputs: *const u8, stream: *const u
 /// In place of `XboxBvhBuilder::BuildRaytracingAccelerationStructureBatched2X(
 /// list, count, descs)`: the host structures alone.
 pub extern "system" fn build(_this: usize, list: usize, count: u32, descs: *const u8) {
-    let _api = api!("bvh::build"); // CGBJ C3MAP
+    let _api = api!("bvh::build"); // C3MAP
     let _zone = larp_tracy::zone!("ray tracing: the title builds structures");
     crate::rt::built(list, count, descs);
 }
@@ -137,7 +137,7 @@ pub extern "system" fn build(_this: usize, list: usize, count: u32, descs: *cons
 /// call is an HRESULT (E_INVALIDARG for a source that is not dehydrated); the host
 /// build does not read the source, and answers S_OK.
 pub extern "system" fn rehydrate(_this: usize, list: usize, count: u32, descs: *const u8, cpu: *const u64) -> i32 {
-    let _api = api!("bvh::rehydrate"); // CGBJ C3MAP
+    let _api = api!("bvh::rehydrate"); // C3MAP
     let _zone = larp_tracy::zone!("ray tracing: the title rehydrates structures");
     crate::rt::rehydrated(list, count, descs, cpu);
     0
@@ -147,7 +147,7 @@ pub extern "system" fn rehydrate(_this: usize, list: usize, count: u32, descs: *
 /// source, mode)` (the title compacts with it): the host structures alone (a compaction
 /// compacts the host's).
 pub extern "system" fn copy(_this: usize, list: usize, dest: u64, source: u64, mode: u32) {
-    let _api = api!("bvh::copy"); // CGBJ C3MAP
+    let _api = api!("bvh::copy"); // C3MAP
     let _zone = larp_tracy::zone!("ray tracing: the title copies a structure");
     crate::rt::copied(list, dest, source, mode);
 }

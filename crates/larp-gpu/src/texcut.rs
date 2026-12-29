@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT: the cut `tex` (`crate::sixty::CUT_TEX`): what it counts, and its line.
+//! C3DROPIT: the cut `tex` (`crate::sixty::CUT_TEX`): what it counts, and its line.
 //! The parts are ported from forks of larp, all GPL-3.0-or-later, as docs/topics/dropit-ports.md
 //! "Third: long frames while the city streams in" lists them: `crate::texearly` (muffincobra),
 //! the sizes kept in `crate::texheap` (LarpCeption, from NoxVI), `crate::pipeline`'s limit of workers
@@ -102,9 +102,6 @@ pub(crate) enum N {
     WcKept,
     WcDecommits,
     WcWrong,
-    /// Panels of ours drawn anew on the presenting thread.
-    Panels,
-    PanelNs,
     Count,
 }
 
@@ -298,7 +295,7 @@ fn line() -> String {
          events_ms={:.1} flips_ms={:.1} lingers_ms={:.1} stage_us_each={:.0} \
          mesh_direct_first={} mesh_direct_over5={} mesh_direct_ms={:.1} mesh_direct_top_ms={:.2} mesh_indirect_first={} \
          mesh_indirect_over5={} mesh_indirect_ms={:.1} mesh_indirect_top_ms={:.2} play_made={} play_left={} wc_served={} wc_committed={} wc_freed_kept={} wc_decommits={} \
-         wc_kept_mb={:.1} panels={} panel_ms={:.2} check={}",
+         wc_kept_mb={:.1} check={}",
         u8::from(on()),
         u8::from(in_world()),
         d(N::Given),
@@ -353,8 +350,6 @@ fn line() -> String {
         d(N::WcKept),
         d(N::WcDecommits),
         crate::wckeep::kept_bytes() as f64 / 1048576.0,
-        d(N::Panels),
-        ms(N::PanelNs),
         wrong.unwrap_or("ok"),
     )
 }

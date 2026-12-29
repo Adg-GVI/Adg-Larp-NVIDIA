@@ -1,4 +1,4 @@
-// roomcells.hlsli: the light of the rooms' surfaces, kept where they are in the world (CGBJ C3NORT,
+// roomcells.hlsli: the light of the rooms' surfaces, kept where they are in the world (C3NORT,
 // docs/topics/ray-tracing-off.md "Indoors"), for b48d48f8304e5bd3: what a room's ray that leaves the screen meets does
 // not depend on where the camera looks.
 //   - Every sixteenth ray of a pixel of the camera's interior, or of any room's with the camera outside (rc_learns),

@@ -27,7 +27,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-# Of the window: without the panel at the left and the benchmark's line at the bottom.
+from roots import ROOT
+
+# Of the window: without the benchmark's line at the bottom. The F3 stats reach further in than this leaves out at the left:
+# record with Run-Bench -NoPanel.
 PART = (0.15, 0.85, 0.30, 0.92)
 EVERY_S = 0.1
 TILE = 32
@@ -106,9 +109,7 @@ class Window:
 
 def record(tag, folder, minutes=15.0):
     until, begun = time.time() + 60 * minutes, time.time()
-    log = Path(__file__).resolve().parents[1] / "Logs" / f"probe-{tag}.log"
-    if not log.parent.exists():  # A worktree in Work\: the runs' logs are the main checkout's.
-        log = Path("E:/CGBJ/Logs") / log.name
+    log = ROOT / "Logs" / f"probe-{tag}.log"
     out = Path(folder)
     out.mkdir(parents=True, exist_ok=True)
     while time.time() < until and not (log.exists() and log.stat().st_mtime > begun):

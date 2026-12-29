@@ -1,4 +1,4 @@
-//! CGBJ C3BV: a global on cache lines of its own.
+//! C3BV: a global on cache lines of its own.
 //!
 //! The recording threads and the title's job workers ask some globals at every
 //! bind, draw and announcement (the cuts on now, the fed heap's range) that

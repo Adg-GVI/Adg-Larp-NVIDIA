@@ -31,7 +31,7 @@ fn entry(line: &str) -> Option<(&str, &str)> {
 pub(super) fn section(page: Page) -> &'static str {
     match page {
         Page::Picture => "picture",
-        Page::Untested => "untested",
+        Page::Quality => "quality",
     }
 }
 
@@ -67,10 +67,12 @@ impl File {
     /// not have goes at the end of its section, a section it does not have
     /// at the end of the file.
     pub(super) fn set(&mut self, key: &str, value: &str, page: Page) {
-        self.set_in(key, value, section(page));
+        // C3LIGHT: a file written before 2026-12-28 has the levels under the tab's name of then.
+        let old = page == Page::Quality && self.lines.iter().any(|l| l.trim() == "[untested]");
+        self.set_in(key, value, if old { "untested" } else { section(page) });
     }
 
-    /// CGBJ C3MENU: [`File::set`] in a section named here (ours: `crate::modmenu`).
+    /// C3MENU: [`File::set`] in a section named here (the Game page's, the add-ons').
     pub(super) fn set_in(&mut self, key: &str, value: &str, section: &str) {
         let line = format!("{key} = {value}");
         if let Some(i) = self
@@ -146,6 +148,27 @@ pub(super) fn when(when: When) -> String {
     }
 }
 
+/// C3MENU3: the default file's part for `addons`, each one's switch with what it is; empty for none.
+fn addons_text(addons: &[&larp_addon::Info]) -> String {
+    if addons.is_empty() {
+        return String::new();
+    }
+    let mut out = format!(
+        "\n; The add-ons (F10, tab Addons): on, off, or default.\n[{}]\n",
+        larp_addon::SECTION
+    );
+    for i in addons {
+        let default = if i.on { "on" } else { "off" };
+        let when = if i.live { "at once" } else { "at the next start" };
+        out.push_str(&format!("\n; {}. {} Values: default ({default}), on, off. Takes effect {when}.", i.name, i.line));
+        if let Some(var) = i.env {
+            out.push_str(&format!(" {var} wins over it."));
+        }
+        out.push_str(&format!("\n{} = default\n", i.key()));
+    }
+    out
+}
+
 /// The file as it is written when there is none: every option at its
 /// default, which leaves the title's own values.
 pub(super) fn default_text() -> String {
@@ -155,18 +178,18 @@ pub(super) fn default_text() -> String {
 ;
 ; `default` leaves the title's own value (the layer's, for one of the layer's options): with every key at
 ; default this file changes nothing. The menu over the game (F10) shows the same options and writes
-; each change here at once, keeping these comments. An environment variable that sets the same thing
+; each change here when it is applied, keeping these comments. An environment variable that sets the same thing
 ; (each option's comment names it) wins over this file. Unknown keys and values not listed are
 ; reported in the log and ignored.
 ",
     );
-    for page in [Page::Picture, Page::Untested] {
+    for page in [Page::Picture, Page::Quality] {
         out.push('\n');
         match page {
             Page::Picture => out.push_str("; Settings whose effect was read in the title's code.\n"),
-            Page::Untested => out.push_str(
-                "; Untested: settings the title reads whose effect on this host is not known. Quality levels:\n\
-                 ; low, medium, high, ultra.\n",
+            Page::Quality => out.push_str(
+                "; The title's own quality levels and distances. The menu's presets set half of them together; what some of\n\
+                 ; them do on this PC was not looked at.\n",
             ),
         }
         out.push_str(&format!("[{}]\n", section(page)));
@@ -181,21 +204,8 @@ pub(super) fn default_text() -> String {
             out.push_str(&format!("{} = default\n", s.key));
         }
     }
-    // CGBJ C3OWNED: not an option of the menu (docs/topics/ultimate.md).
-    out.push_str(&format!(
-        "
-[{}]
-
-; Owned add-ons. Store ids, separated by commas, of the add-ons you own on your console account (an edition
-; upgrade, a pre-order pack), and gtaplus for a running GTA+ subscription: the title gives what they hold.
-; Name only what you bought.
-; Values: default (none), store ids, gtaplus. Takes effect at the next start. {} wins over it.
-{} = default
-",
-        super::menu::GAME_SECTION,
-        crate::modules::xstore::OWNED_ENV,
-        crate::modules::xstore::OWNED_KEY,
-    ));
+    let addons = larp_addon::all();
+    out.push_str(&addons_text(&addons.iter().map(|(a, _)| a.info()).collect::<Vec<_>>()));
     out
 }
 
@@ -203,18 +213,46 @@ pub(super) fn default_text() -> String {
 mod tests {
     use super::*;
 
-    /// The written file reads back whole (no stray line), and the owned
-    /// add-ons stand in the Game page's section, none named.
+    /// The written file reads back whole, no stray line.
     #[test]
-    fn the_default_file_names_no_owned_addons() {
+    fn the_default_file_reads_back_whole() {
         let file = File::parse(&default_text());
         assert_eq!(file.strays().count(), 0);
-        let owned: Vec<&str> = file
-            .entries()
-            .filter(|e| e.key == crate::modules::xstore::OWNED_KEY)
-            .map(|e| e.value)
-            .collect();
-        assert_eq!(owned, ["default"]);
-        assert!(default_text().contains("\n[game]\n"));
+        assert!(file.entries().count() > 20 && file.entries().all(|e| e.value == "default"));
+    }
+
+    /// A level the file does not have yet goes to the section its levels are in: the one of a file written before the
+    /// tab was called Quality too.
+    #[test]
+    fn a_level_goes_to_the_section_of_its_file() {
+        for (has, name) in [("[picture]\ngamma = 3\n\n[untested]\ngrass_lod = 1\n", "untested"), ("[quality]\ngrass_lod = 1\n", "quality"), ("", "quality")] {
+            let mut file = File::parse(has);
+            file.set("tree_quality", "low", Page::Quality);
+            let text = file.text();
+            let (at, header) = (text.find("tree_quality = low").unwrap(), text.find(&format!("[{name}]")).unwrap());
+            assert!(at > header && text.matches('[').count() == has.matches('[').count().max(1), "{text}");
+        }
+    }
+
+    /// The add-ons' part names every one with its key at `default`, and is not there with none.
+    #[test]
+    fn the_default_file_names_the_addons() {
+        assert_eq!(addons_text(&[]), "");
+        let info = larp_addon::Info {
+            id: "first-person",
+            name: "First person",
+            line: "See through his eyes.",
+            about: "",
+            icon: larp_addon::Icon::Eye,
+            on: true,
+            env: Some("VICTORY_FPV"),
+            live: false,
+            builds: &[],
+        };
+        let text = addons_text(&[&info]);
+        let file = File::parse(&text);
+        assert_eq!(file.strays().count(), 0, "{text}");
+        assert_eq!(file.entries().map(|e| (e.key, e.value)).collect::<Vec<_>>(), [("addon_first_person", "default")]);
+        assert!(text.contains("\n[addons]\n") && text.contains("default (on)") && text.contains("VICTORY_FPV wins"), "{text}");
     }
 }

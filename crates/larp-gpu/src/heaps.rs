@@ -47,7 +47,7 @@
 //! installed under the lock afterwards, its number looked for again there
 //! ([`take`]). A heap is released after the lock is let go ([`put_back`]).
 //!
-//! **One making a kind at a time** (CGBJ C3DROPIT). A take that finds no room
+//! **One making a kind at a time** (C3DROPIT). A take that finds no room
 //! while a heap of its kind is being made waits for that one, or for a piece
 //! given back meanwhile ([`Table::take`]). Each made its own before: 14 heaps
 //! in one go after a jump, 22 held before and 21 after, in the second of a
@@ -55,7 +55,7 @@
 //! Waiting cannot lock up: the maker needs no lock a waiter may hold, and runs
 //! at normal priority until the others are told.
 //!
-//! **Ahead** (CGBJ C3DROPIT, cut `ahead`): where a kind has no room left for
+//! **Ahead** (C3DROPIT, cut `ahead`): where a kind has no room left for
 //! the longest piece, a worker makes its next heap before a take finds none
 //! (`crate::heapahead`, which says why that stays bounded).
 
@@ -359,7 +359,7 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         kind as usize,
         len,
         |pool| {
-            // CGBJ C3DROPIT: the next heap made before a take finds no room.
+            // C3DROPIT: the next heap made before a take finds no room.
             let ask = crate::sixty::cut(crate::sixty::CUT_AHEAD) && !pool.refused && !pool.ahead && crate::heapahead::low(pool);
             if ask {
                 pool.ahead = crate::heapahead::ask(kind);
@@ -412,7 +412,7 @@ fn heap_of(device: &ID3D12Device, kind: Kind) -> Option<ID3D12Heap> {
     unsafe { device.CreateHeap(&desc, &mut heap) }.ok().and(heap)
 }
 
-/// CGBJ C3DROPIT: makes the next heap of `kind` (`crate::heapahead`'s
+/// C3DROPIT: makes the next heap of `kind` (`crate::heapahead`'s
 /// worker), with no lock held, and puts it in the table empty, unless one is
 /// empty or being made there. One that cannot be made is left to the take that
 /// needs it, which says so.
@@ -494,7 +494,7 @@ const KEY: GUID = GUID::from_u128(0x8f3a_2c51_6d0b_4e7a_9c14_5b2e_71d8_a6f3);
 
 impl Piece {
     unsafe extern "system" fn query(this: *mut c_void, iid: *const GUID, out: *mut *mut c_void) -> HRESULT {
-        let _api = api!("heaps::query"); // CGBJ C3MAP
+        let _api = api!("heaps::query"); // C3MAP
         if out.is_null() {
             return windows::Win32::Foundation::E_POINTER;
         }
@@ -511,13 +511,13 @@ impl Piece {
     }
 
     unsafe extern "system" fn add_ref(this: *mut c_void) -> u32 {
-        let _api = api!("heaps::add_ref"); // CGBJ C3MAP
+        let _api = api!("heaps::add_ref"); // C3MAP
         // SAFETY: a live `Piece`.
         unsafe { &*this.cast::<Piece>() }.refs.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     unsafe extern "system" fn release(this: *mut c_void) -> u32 {
-        let _api = api!("heaps::release"); // CGBJ C3MAP
+        let _api = api!("heaps::release"); // C3MAP
         // SAFETY: a live `Piece`.
         let left = unsafe { &*this.cast::<Piece>() }.refs.fetch_sub(1, Ordering::AcqRel) - 1;
         if left == 0 {

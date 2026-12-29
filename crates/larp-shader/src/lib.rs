@@ -52,8 +52,13 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("dxil.rs"),
         include_str!("emit/alike.rs"),
         include_str!("emit/bitcode.rs"),
+        include_str!("emit/bitcode/fastfp.rs"),
+        include_str!("emit/bitcode/loops.rs"),
         include_str!("emit/bitcode/opt.rs"),
         include_str!("emit/bitcode/pairs.rs"),
+        include_str!("emit/bitcode/reach.rs"),
+        include_str!("emit/bitcode/unmesh.rs"),
+        include_str!("emit/bitcode/whole.rs"),
         include_str!("emit/by_hash.rs"),
         include_str!("emit/container.rs"),
         include_str!("emit/counted.rs"),
@@ -62,6 +67,8 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("emit/intersect.rs"),
         include_str!("emit/lower.rs"),
         include_str!("emit/made.rs"),
+        include_str!("emit/meetings.rs"),
+        include_str!("emit/meshexact.rs"),
         include_str!("emit/mod.rs"),
         include_str!("emit/own_bits.rs"),
         include_str!("emit/rect.rs"),
@@ -85,6 +92,32 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("spill.rs"),
         include_str!("structure.rs"),
     ]
+}
+
+/// Every source file is among them, but for those named there and the tests' own: one left out would have old translations
+/// served after it changed.
+#[cfg(test)]
+#[test]
+fn c4mesh_every_source_file_is_among_the_sources() {
+    fn walk(dir: &std::path::Path, root: &std::path::Path, missing: &mut Vec<String>) {
+        for file in std::fs::read_dir(dir).expect("the sources") {
+            let path = file.expect("a file").path();
+            let name = path.strip_prefix(root).expect("below it").to_string_lossy().replace('\\', "/");
+            let apart = name.starts_with("emit/by_hash/") || name.ends_with("tests.rs");
+            if path.is_dir() {
+                walk(&path, root, missing);
+            } else if name.ends_with(".rs") && !apart && !["emit/sites/table.rs", "emit/bitcode/sameness.rs"].contains(&&*name) {
+                let text = std::fs::read_to_string(&path).expect("text");
+                if !sources().contains(&&*text) {
+                    missing.push(name);
+                }
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut missing = Vec::new();
+    walk(&root, &root, &mut missing);
+    assert!(missing.is_empty(), "not in sources(): {missing:?}");
 }
 
 /// The switches the translation of a shader reads (`LARP_...`): part of

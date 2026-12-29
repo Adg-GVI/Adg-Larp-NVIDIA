@@ -2,7 +2,7 @@
 
 **None of the game's own files is ever stored in this repository** (the user, 2026-12-06: "none
 of my game dump directly"). Everything is built on the user's machine from the files the user
-supplies (`E:\GTA 6`). The same applies to other titles used for testing, and to GDK text
+supplies. The same applies to other titles used for testing, and to GDK text
 (under NDA).
 
 ## Not allowed
@@ -32,12 +32,12 @@ In any form (files, string literals, fixtures, snapshots, docs):
   models, index rank tables, control codes, per-format dictionaries). Nothing decodes without them
   and they cannot be derived (owner's decision 2026-11-23). Part of the format, not covered by the
   repository's licence. Nothing else of this kind is accepted. (code policy.rs)
-- `mods/zrox/crates/zrox/menu/menu.gfx` (58 KB): the Z-ROX menu's Scaleform movie, built by Z-ROX from
+- `Addons/zrox/game/crates/zrox/menu/menu.gfx` (58 KB): the Z-ROX menu's Scaleform movie, built by Z-ROX from
   its own Haxe sources (GPL-3.0-or-later); beside it its `.hx`/`.py` sources and the DejaVu Sans
   fonts `DejaVuSans.ttf`, `DejaVuSans-Bold.ttf` (`DejaVu-LICENSE.txt`). Owner's decision
   2026-11-30. (code policy.rs)
 - Z-ROX plus5 (taken in 2026-12-06; the owner's decision: their whole tree in the repository, with
-  exceptions; GPL-3.0-or-later, KLVS and Z-ROX): `mods/zrox/crates/zrox/src/lang_tables.bin` (the
+  exceptions; GPL-3.0-or-later, KLVS and Z-ROX): `Addons/zrox/game/crates/zrox/src/lang_tables.bin` (the
   menu's language tables, 266 KB; `.gitignore` lets this one `.bin` in), the trainer's
   `src/esp/esp.gfx` (its overlay movie) and `src/vignette.xml`, and its generated name tables
   over the size or long-run limits: `props_data.rs` (1.6 MB), `wardrobe_data.rs`,
@@ -45,7 +45,7 @@ In any form (files, string literals, fixtures, snapshots, docs):
   (code policy.rs)
 
 - Larp's tree (the user, 2026-12-06): besides the list below the repository may hold
-  `.cpp`/`.h` (D3D12 Memory Allocator, NIS, licences beside them), `.interface`/`.views` (the
+  `.cpp`/`.h` (D3D12 Memory Allocator, its licence beside it), `.interface`/`.views` (the
   replacement shaders' text interfaces) and `.larp-root`; files in `shaders/replace` may
   be up to 4 MiB, and so may those of the set without ray tracing, `shaders/replace-nort` (C3NORT,
   2026-12-09: the same kind of file, the user's request). (code policy.rs `EXTRA_EXTENSIONS`,
@@ -53,9 +53,9 @@ In any form (files, string literals, fixtures, snapshots, docs):
 
 ## Where data lives
 
-- The game stays outside the repository (`LARP_GAME_DIR`, `E:\GTA 6`).
-- Output folders (the user, 2026-12-06: every cache, data and log of the project under
-  `E:\CGBJ`): what larp derives from the game is written only to `Cache\`, `Data\`, `Logs\` and
+- The game stays outside the repository (`LARP_GAME_DIR`).
+- Output folders (the user, 2026-12-06: every cache, data and log of the project in the main
+  checkout): what larp derives from the game is written only to `Cache\`, `Data\`, `Logs\` and
   `Work\` at the repository's root, all four in `.gitignore`, so git and the policy check never
   see them ([workflow.md](workflow.md) "Where things live"). Big outputs go on E:, never D: (HDD).
 
@@ -66,7 +66,8 @@ In any form (files, string literals, fixtures, snapshots, docs):
    install-hooks`) is an allowlist: types `rs toml md txt lock yml yaml json hlsl hlsli ps1 cmd sh
    hx py` and a few names; under 640 KiB; no binary data or known signatures; no hex/base64 run
    over 512 characters. Tables in docs are Markdown (`.tsv` is not allowed; the user's rule, not to
-   be widened). (code xtask/src/policy.rs)
+   be widened). It refuses a full path too, by file and line (`full_path`; `CLAUDE.md` "No full paths in tracked files"); made-up
+   ones in tests take a folder of its list. (code xtask/src/policy.rs)
 3. At runtime everything that writes derived data calls `larp_core::ensure_outside_repo`: it
    refuses a place inside a source tree (one holding `.larp-root`) unless it is in one of the
    output folders (`OUTPUT_FOLDERS`). (code larp-core policy.rs)

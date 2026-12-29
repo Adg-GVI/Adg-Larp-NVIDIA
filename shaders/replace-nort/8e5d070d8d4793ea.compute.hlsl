@@ -1,4 +1,4 @@
-// 8e5d070d8d4793ea, compute: RaytraceVBuffer_RayBinning_ShaderBinning_Shared_WithFar, without ray tracing (CGBJ C3NORT).
+// 8e5d070d8d4793ea, compute: RaytraceVBuffer_RayBinning_ShaderBinning_Shared_WithFar, without ray tracing (C3NORT).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/8e5d070d8d4793ea.compute.hlsl
 // (32-bit node-test form, with the far structure) with its ray queries taken out; its header there reads every site. The program takes

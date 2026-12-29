@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT: what the cuts `waits` and `rtwaits` leave the card to wait for, and their line
+//! C3DROPIT: what the cuts `waits` and `rtwaits` leave the card to wait for, and their line
 //! (docs/topics/dropit-ports.md "Fourth: card time, the same picture").
 //!
 //! - `waits` ([`crate::sixty::CUT_WAITS`]): the title's barriers in compute chains, in
@@ -117,11 +117,16 @@ fn count(which: usize) {
     C[which].fetch_add(1, Relaxed);
 }
 
-/// The barrier of `site`, with the cut on.
-pub(crate) fn scoped(l: &HostList, site: Site) {
+/// The barrier of `site`, with the cut on, about to be recorded.
+pub(crate) fn barrier(site: Site) -> Global {
     count(SCOPED);
     let tracers = if GRAPHICS_TRACES.load(Relaxed) { SYNC_ALL_SHADING } else { SYNC_COMPUTE_SHADING };
-    crate::barriers::global(l, site.scoped(tracers));
+    site.scoped(tracers)
+}
+
+/// Records the barrier of `site`, with the cut on.
+pub(crate) fn scoped(l: &HostList, site: Site) {
+    crate::barriers::global(l, barrier(site));
 }
 
 /// Behind the compacted sizes' copies into the title's memory, with the cut on: what follows any
@@ -154,7 +159,7 @@ fn asked() -> bool {
     *ASKED.get_or_init(|| {
         std::env::var("LARP_SIXTY_CUTS")
             .is_ok_and(|t| t.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "waits" || w == "rtwaits"))
-            || crate::sixty::cut(crate::sixty::CUT_WAITS | crate::sixty::CUT_RTWAITS)
+            || crate::sixty::cut(crate::sixty::CUT_WAITS)
     })
 }
 

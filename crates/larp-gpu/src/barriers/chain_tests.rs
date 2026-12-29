@@ -1,4 +1,4 @@
-//! CGBJ C3DROPIT: the chain's rules on recorded sequences, without a device, and the barriers it
+//! C3DROPIT: the chain's rules on recorded sequences, without a device, and the barriers it
 //! leaves on the card, with D3D12's debug layer.
 
 use super::super::{

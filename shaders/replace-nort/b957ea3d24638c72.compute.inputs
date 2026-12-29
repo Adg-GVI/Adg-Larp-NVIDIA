@@ -1,4 +1,4 @@
-# CS_LightMixer_SampleIrradianceCache without ray tracing (CGBJ C3NORT r87, switch bit 11 nodayb48d's day gate,
+# CS_LightMixer_SampleIrradianceCache without ray tracing (C3NORT r87, switch bit 11 nodayb48d's day gate,
 # icroom.hlsli, roomcells.hlsli nort_daygate; docs/topics/ray-tracing-off.md "The day gate"): the run's translation; its
 # tables' entries as the translation reads them (slots, bytes by place, twins).
 views as the translation

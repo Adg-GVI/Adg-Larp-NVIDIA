@@ -1,4 +1,4 @@
-//! CGBJ C3LMB: the title's software depth picture of its occluders
+//! C3LMB: the title's software depth picture of its occluders
 //! (`CPreScanGraph`, by which it leaves out what stands behind them), its
 //! three hot loops in Rust with AVX2 and FMA. After larp-more-better's
 //! `larp-recomp` `occlusion`
@@ -1190,10 +1190,28 @@ mod tests {
         }
     }
 
+    /// Both graphs, byte for byte; where they are not alike, the words that differ, by their place in the graph. (Case 343 of the
+    /// first part, whose corners hold NaN and infinities, was not alike in some builds and is in others: not explained.)
+    fn assert_graphs_eq(got: &[u8], exp: &[u8], ctx: &str) {
+        if got == exp {
+            return;
+        }
+        let word = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
+        let differ: Vec<String> = (got.chunks_exact(4).zip(exp.chunks_exact(4)).enumerate())
+            .filter(|(_, (g, e))| g != e)
+            .map(|(i, (g, e))| format!("{:#x}: rust={:#010x} retail={:#010x}", i * 4, word(g), word(e)))
+            .collect();
+        panic!("{ctx}: {} words differ: {}", differ.len(), differ.iter().take(16).cloned().collect::<Vec<_>>().join(", "));
+    }
+
         /// A tile's depths, aligned as the title's own are: its functions load them with `vmovaps ymm`, which faults
         /// at any other address (a plain vector's was aligned by chance, until it was not).
         #[repr(C, align(64))]
         struct Aligned([f32; 3072]);
+        /// A corner of a triangle, aligned as the title's own are: `FUN_144de98b0` loads all three with `vmovaps xmm`. (A
+        /// plain array's was aligned by chance too: at 0x4de991d the first one's was not, with the merge of C4NATIVE.)
+        #[repr(C, align(16))]
+        struct Corner([f32; 4]);
         struct Depths(Box<Aligned>);
         impl Depths {
             fn new() -> Self {
@@ -1214,9 +1232,8 @@ mod tests {
 
     #[test]
         fn the_occluders_depths_are_the_titles_to_the_bit() {
-        let pe_path = std::env::var("LARP_RETAIL_PE")
-            .unwrap_or_else(|_| "E:/GTA 6/game_scarlett_master.exe".to_string());
-        let retail = MappedRetailPe::load(Path::new(&pe_path));
+        let title = larp_testkit::title().expect("the title's executable: LARP_GAME_DIR names its folder");
+        let retail = MappedRetailPe::load(&title);
         IMAGE_BASE.store(retail.base as usize, Relaxed);
 
         // Verify all 4 retail beginnings match the mapped retail PE byte-for-byte.
@@ -1228,7 +1245,7 @@ mod tests {
 
         type FnSmall = unsafe extern "C" fn(*const u16, u32, *const u8, *mut f32, *const [f32; 4]);
         type FnLarge = unsafe extern "C" fn(*const u16, i32, *const u8, *mut f32, *const [f32; 4]);
-        type FnSetup = unsafe extern "C" fn(*mut u8, *const [f32; 4], *const [f32; 4], *const [f32; 4], *mut u8, i32, i32) -> u64;
+        type FnSetup = unsafe extern "C" fn(*mut u8, *const Corner, *const Corner, *const Corner, *mut u8, i32, i32) -> u64;
         type FnMesh = unsafe extern "C" fn(*mut u8, *const [f32; 4], *const u8, i32, i32, u8);
 
         let retail_small: FnSmall = unsafe { retail.fn_at(SMALL.0) };
@@ -1296,15 +1313,16 @@ mod tests {
                 ),
             };
 
+            let [v0, v1, v2] = [v0, v1, v2].map(Corner);
             let local_idx = (case % 32) as i32;
             let base_idx = ((case / 32) % 64) as i32;
             let out_ref = unsafe { g_ref.as_mut_ptr().add(GRAPH_TRI_BUFFER_OFF) };
             let out_tst = unsafe { g_tst.as_mut_ptr().add(GRAPH_TRI_BUFFER_OFF) };
 
             let r_ref = unsafe { retail_setup(g_ref.as_mut_ptr(), &v0, &v1, &v2, out_ref, local_idx, base_idx) };
-            let r_tst = unsafe { setup_one(g_tst.as_mut_ptr(), &v0, &v1, &v2, out_tst, local_idx, base_idx) };
+            let r_tst = unsafe { setup_one(g_tst.as_mut_ptr(), &v0.0, &v1.0, &v2.0, out_tst, local_idx, base_idx) };
             assert_eq!(r_tst, r_ref, "0x4de98b0 return mismatch on case {case}");
-            assert_eq!(g_tst, g_ref, "0x4de98b0 graph byte mismatch on case {case} (flags={flags})");
+            assert_graphs_eq(&g_tst, &g_ref, &format!("0x4de98b0 graph on case {case} (flags={flags}, corners {:?} {:?} {:?})", v0.0, v1.0, v2.0));
             if r_ref != 0 {
                 setup_binned += 1;
             }
@@ -1378,7 +1396,7 @@ mod tests {
                 vcount,
                 clip_flag,
             ) };
-            assert_eq!(g_tst, g_ref, "0x4de9760 graph mismatch on mesh case {case} (clip={clip_flag})");
+            assert_graphs_eq(&g_tst, &g_ref, &format!("0x4de9760 graph on mesh case {case} (clip={clip_flag})"));
             let after = i32::from_le_bytes(g_ref[GRAPH_TRI_COUNT_OFF..GRAPH_TRI_COUNT_OFF + 4].try_into().unwrap());
             mesh_total_emitted += (after - base_cnt).max(0) as usize;
         }
@@ -1411,6 +1429,7 @@ mod tests {
                 let v0 = [x, y, rng.f32_range(0.2, 20.0), 1.0];
                 let v1 = [x + rng.f32_range(0.2, span), y + rng.f32_range(-2.0, span), rng.f32_range(0.2, 20.0), 1.0];
                 let v2 = [x + rng.f32_range(-2.0, span), y + rng.f32_range(0.2, span), rng.f32_range(0.2, 20.0), 1.0];
+                let [v0, v1, v2] = [v0, v1, v2].map(Corner);
                 let emitted = unsafe {
                     retail_setup(g_ref.as_mut_ptr(), &v0, &v1, &v2, tri_buf.as_mut_ptr(), k, 0)
                 };
@@ -1548,6 +1567,7 @@ mod tests {
             let v0 = [rng.f32_range(0.0, 24.0), rng.f32_range(0.0, 18.0), rng.f32_range(0.5, 10.0), 1.0];
             let v1 = [v0[0] + rng.f32_range(6.0, 16.0), v0[1] + rng.f32_range(-2.0, 6.0), rng.f32_range(0.5, 10.0), 1.0];
             let v2 = [v0[0] + rng.f32_range(0.0, 10.0), v0[1] + rng.f32_range(6.0, 14.0), rng.f32_range(0.5, 10.0), 1.0];
+            let [v0, v1, v2] = [v0, v1, v2].map(Corner);
             if unsafe { retail_setup(g_ref.as_mut_ptr(), &v0, &v1, &v2, tri_buf.as_mut_ptr(), k, 0) } != 0 {
                 l_ids.push(k as u16);
                 k += 1;
@@ -1557,6 +1577,7 @@ mod tests {
             let v0 = [rng.f32_range(1.0, 26.0), rng.f32_range(1.0, 18.0), rng.f32_range(0.5, 10.0), 1.0];
             let v1 = [v0[0] + rng.f32_range(1.5, 3.5), v0[1] + rng.f32_range(0.0, 1.5), rng.f32_range(0.5, 10.0), 1.0];
             let v2 = [v0[0] + rng.f32_range(0.0, 2.0), v0[1] + rng.f32_range(1.5, 3.5), rng.f32_range(0.5, 10.0), 1.0];
+            let [v0, v1, v2] = [v0, v1, v2].map(Corner);
             if unsafe { retail_setup(g_ref.as_mut_ptr(), &v0, &v1, &v2, tri_buf.as_mut_ptr(), k, 0) } != 0 {
                 s_ids.push(k as u16);
                 k += 1;

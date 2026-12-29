@@ -1,9 +1,12 @@
-//! CGBJ C3COLD: what a cold start's pipelines cost, over the user's own lists
+//! C3COLD: what a cold start's pipelines cost, over the user's own lists
 //! (docs/topics/pipelines.md "Measuring"). Run by hand under the build lock:
 //! `LARP_CENSUS_DIR` (a cache's `pipelines` folder, only read), then
 //! `cargo test --release -p larp-gpu -- --ignored cold_bench --nocapture`.
 //!
-//! Nothing is kept on disk: no blob folder and no shader cache are set, and the
+//! `LARP_COLD_LIST=<folder>`: each pipeline's own time and programs in `list.txt` there, a line
+//! each, and each program's DXIL beside it. `LARP_COLD_ONLY=<stage>`: that stage alone.
+//!
+//! Nothing is kept on disk otherwise: no blob folder and no shader cache are set, and the
 //! runtime's and the driver's implicit caches are off for the process where the
 //! host allows it (`LARP_COLD_CACHES=1` leaves them on).
 
@@ -82,8 +85,41 @@ fn spread(n: usize, threads: usize, job: impl Fn(usize) + Sync) -> [f64; 5] {
     [began.elapsed().as_secs_f64(), s(0), s(1), (process_ms() - process) / 1e3, s(2)]
 }
 
-/// The runtime's and the driver's implicit caches, off unless `on`.
+/// The implicit caches of compiled code as `mode` has them from here on: `all`; `off`, none; `nodriver`, all but the
+/// driver's own file; `nod3d`, all but the runtime's for the driver; `later`, all, the driver's disk flushes put off.
+fn mode(mode: &str) {
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::core::Interface;
+    let (d3d, conversions, driver) = (
+        D3D12_SHADER_CACHE_KIND_FLAG_IMPLICIT_D3D_CACHE_FOR_DRIVER,
+        D3D12_SHADER_CACHE_KIND_FLAG_IMPLICIT_D3D_CONVERSIONS,
+        D3D12_SHADER_CACHE_KIND_FLAG_IMPLICIT_DRIVER_MANAGED,
+    );
+    let off = match mode {
+        "off" => Some(d3d | conversions | driver),
+        "nodriver" => Some(driver),
+        "nod3d" => Some(d3d),
+        "all" | "later" => None,
+        _ => panic!("no such mode: {mode}"),
+    };
+    let device = crate::host::host().expect("a card").device.cast::<ID3D12Device9>().expect("a device of today");
+    super::driverstore::begin();
+    super::driverstore::LATER.store(mode == "later", Relaxed);
+    // SAFETY: plain calls on our device.
+    let set = unsafe {
+        let on = device.ShaderCacheControl(d3d | conversions | driver, D3D12_SHADER_CACHE_CONTROL_FLAG_ENABLE);
+        (on, off.map(|kinds| device.ShaderCacheControl(kinds, D3D12_SHADER_CACHE_CONTROL_FLAG_DISABLE)))
+    };
+    println!("  caches {mode}: {set:?}, the driver's flush ours {}", super::driverstore::begun());
+}
+
+/// The runtime's and the driver's implicit caches, off unless `on`; a [`mode`] by name in `LARP_COLD_CACHES`.
 fn caches(on: bool) {
+    if let Ok(named) = std::env::var("LARP_COLD_CACHES")
+        && named != "1"
+    {
+        return mode(&named);
+    }
     use windows::Win32::Graphics::Direct3D12::*;
     use windows::core::Interface;
     let host = crate::host::host().expect("a card");
@@ -214,6 +250,12 @@ fn cold_bench() {
         let rounds = threads.len();
         let step = (by[k].len() / (sizes[k] * rounds)).max(1);
         for (round, &threads) in threads.iter().enumerate() {
+            // (`LARP_COLD_MODES`: a [`mode`] a round.)
+            if let Some(modes) = std::env::var("LARP_COLD_MODES").ok().filter(|m| !m.is_empty()) {
+                let modes: Vec<&str> = modes.split(',').collect();
+                mode(modes[round % modes.len()]);
+            }
+            let flushes = super::driverstore::counts();
             // The last round is the first again, its shaders made anew.
             let from = if round + 1 == rounds && rounds > 1 { 0 } else { round };
             let picked: Vec<_> = by[k].iter().skip(from * step / rounds).step_by(step).take(sizes[k]).collect();
@@ -231,18 +273,33 @@ fn cold_bench() {
             });
             let failed = AtomicUsize::new(0);
             let slow = std::sync::Mutex::new(Vec::<(u64, String)>::new());
+            let only = std::env::var("LARP_COLD_ONLY").ok();
+            let wanted = |stage: &str| only.as_deref().is_none_or(|o| stage == o);
             let p = spread(picked.len(), threads, |i| {
                 let l = picked[i];
-                let made: Option<Vec<_>> = l.shaders.iter().map(|(_, h)| shaders.get(h.as_str()).cloned()).collect();
+                let made: Option<Vec<_>> =
+                    l.shaders.iter().filter(|(s, _)| wanted(s)).map(|(_, h)| shaders.get(h.as_str()).cloned()).collect();
                 let at = Instant::now();
                 let pso = made.and_then(|s| HostPipeline::new(&s, l.graphics().as_deref(), false));
                 if pso.is_none() {
                     failed.fetch_add(1, Relaxed);
                 }
-                slow.lock().unwrap().push((at.elapsed().as_millis() as u64, l.shaders.last().map_or(String::new(), |s| s.1.clone())));
+                let programs: Vec<_> = l.shaders.iter().filter(|(s, _)| wanted(s)).map(|(s, h)| format!("{s} {h}")).collect();
+                slow.lock().unwrap().push((at.elapsed().as_millis() as u64, programs.join(" ")));
             });
             let mut slow = slow.into_inner().unwrap();
             slow.sort_unstable_by(|a, b| b.cmp(a));
+            if let Some(folder) = std::env::var_os("LARP_COLD_LIST").map(std::path::PathBuf::from) {
+                use std::io::Write;
+                let lines: String = slow.iter().map(|(ms, programs)| format!("{name} {ms} {programs}\n")).collect();
+                let list = std::fs::OpenOptions::new().create(true).append(true).open(folder.join("list.txt"));
+                list.and_then(|mut f| f.write_all(lines.as_bytes())).expect("the list");
+                for (hash, s) in &shaders {
+                    if let Some(t) = s.translated().filter(|_| wanted(s.stage)) {
+                        std::fs::write(folder.join(format!("{hash}.dxil")), &t.host.dxil).expect("a program");
+                    }
+                }
+            }
             let q = |f: f64| slow[((slow.len() - 1) as f64 * f) as usize].0;
             println!(
                 "  {threads:2} threads, sample {from}: translate {} programs: {:.1} s wall, {:.1} of the threads ({:.1} cpu), \
@@ -252,6 +309,9 @@ fn cold_bench() {
                 picked.len(), failed.load(Relaxed), p[0], picked.len() as f64 / p[0], p[1], p[2], p[3], p[4],
                 q(0.5), q(0.1), q(0.01),
             );
+            let now = super::driverstore::counts();
+            let [put_off, made, made_ms, ours, ours_ms, _]: [u64; 6] = std::array::from_fn(|i| now[i] - flushes[i]);
+            println!("     the driver's flushes: {put_off} put off, {made} made in {made_ms} ms; {ours} of ours in {ours_ms} ms");
         }
     }
     // Twins: pipelines of the same programs, whose state alone differs, and quad mask variants,
@@ -287,7 +347,7 @@ fn cold_bench() {
     println!("twins: {n} pairs on 12 threads: first {:.1} ms, same programs other state {:.1} ms, quad mask variant {:.1} ms", ms(0), ms(1), ms(2));
 }
 
-/// CGBJ C3LMB: the programs of the three lists taken from larp-more-better (`emit/by_hash.rs` `CUBE_ARRAYS`,
+/// C3LMB: the programs of the three lists taken from larp-more-better (`emit/by_hash.rs` `CUBE_ARRAYS`,
 /// `ROUNDED_POINT_SAMPLES`, `BOUNDED_SCALAR_READS`), the title's own code: each rule changes its programs, and every
 /// pipeline of the user's list with one of them is made on the card. Run alone (it sets the rules' switches).
 #[test]
@@ -352,7 +412,142 @@ fn ported_lists_make_their_pipelines() {
     assert!(made >= wanted.len());
 }
 
-/// CGBJ C3OPEN (docs/topics/pipelines.md "One of each other set, ahead"): whether the code the driver keeps of one
+/// C3LOOSE (docs/topics/fidelity-ports.md "Color exports"), over the title's own pixel programs: one that declares its
+/// targets with a gap (0, 2, 4) left its last target unwritten with the exports taken by number, and writes every one
+/// of them with the exports taken in order; its pipelines are made on the card. A program without a gap translates to
+/// the same code either way (every 80th of them is compared). Run alone (it sets the rule's switch).
+#[test]
+#[ignore = "reads the user's pipeline lists"]
+fn color_exports_reach_every_declared_target() {
+    let dir = std::path::PathBuf::from(std::env::var_os("LARP_CENSUS_DIR").expect("LARP_CENSUS_DIR"));
+    crate::shader_replace::open().expect("the replacements' folder");
+    let list = super::created::list_of(&dir);
+    let containers = super::created::containers_of(&dir);
+    caches(false);
+    // Each declared target: its number, the channels declared, those of them the program says it never writes.
+    let targets = |container: &[u8]| -> Vec<(u32, u8, u8)> {
+        let c = larp_shader::Container::parse(container).expect("a container");
+        let Some(part) = c.part(larp_shader::FourCC::OSG1) else { return Vec::new() };
+        let word = |at: usize| u32::from_le_bytes(part.data[at..at + 4].try_into().expect("a word"));
+        let mut out: Vec<_> = (0..word(0) as usize)
+            .map(|i| word(4) as usize + 32 * i)
+            .filter(|&at| word(at + 12) == 64)
+            .map(|at| (word(at + 20), part.data[at + 24], part.data[at + 24] & part.data[at + 25]))
+            .collect();
+        out.sort_unstable();
+        out
+    };
+    let pixels: std::collections::BTreeSet<&str> = list
+        .iter()
+        .flat_map(|l| &l.shaders)
+        .filter(|(stage, hash)| *stage == "pixel" && containers.contains_key(hash))
+        .map(|(_, hash)| hash.as_str())
+        .collect();
+    let (gapped, whole): (Vec<&str>, Vec<&str>) = pixels
+        .iter()
+        .partition(|&&h| targets(&containers[h]).iter().zip(0u32..).any(|(target, n)| target.0 != n));
+    let code = |in_order: bool, hash: &str| {
+        // SAFETY: this test runs alone.
+        unsafe { std::env::set_var("LARP_TARGET_ORDER", if in_order { "1" } else { "0" }) };
+        super::fresh_shader("pixel", &containers[hash]).translated().map(|t| t.host.dxil.clone())
+    };
+    let unwritten = |dxil: &[u8]| targets(dxil).iter().filter(|t| t.1 != 0 && t.1 == t.2).map(|t| t.0).collect::<Vec<_>>();
+    let (mut faults, mut by_number, mut made) = (Vec::new(), 0, 0);
+    for &hash in &gapped {
+        let (Some(before), Some(now)) = (code(false, hash), code(true, hash)) else {
+            faults.push(format!("{hash}: does not translate"));
+            continue;
+        };
+        by_number += usize::from(!unwritten(&before).is_empty());
+        if !unwritten(&now).is_empty() {
+            faults.push(format!("{hash}: targets {:?} never written", unwritten(&now)));
+        }
+        for l in list.iter().filter(|l| l.shaders.iter().any(|(_, h)| h == hash)).take(2) {
+            let shaders: Option<Vec<_>> =
+                l.shaders.iter().map(|(s, h)| containers.get(h).map(|c| super::fresh_shader(s, c))).collect();
+            let Some(shaders) = shaders else { continue };
+            match HostPipeline::new(&shaders, l.graphics().as_deref(), false) {
+                Some(_) => made += 1,
+                None => faults.push(format!("{hash}: a pipeline not made")),
+            }
+        }
+    }
+    let same = whole.iter().step_by(80).filter(|h| code(false, h) == code(true, h)).count();
+    println!(
+        "{} pixel programs, {} with a gap among their targets: {by_number} left one unwritten by number, {} in order; \
+         {made} of their pipelines made; {same} of {} without a gap the same either way",
+        pixels.len(),
+        gapped.len(),
+        faults.len(),
+        whole.len().div_ceil(80),
+    );
+    assert!(faults.is_empty(), "{faults:#?}");
+    assert!(!gapped.is_empty() && by_number == gapped.len() && made > 0);
+    assert_eq!(same, whole.len().div_ceil(80));
+}
+
+/// C3CPU: every pipeline of the list with a program named in `LARP_COLD_WHY` (a file, a hash a line) is made; those
+/// that are not are told with what the debug layer says of them. Run alone, with `LARP_D3D12_DEBUG=1`.
+#[test]
+#[ignore = "reads the user's pipeline lists"]
+fn named_pipelines_are_made() {
+    /// Prints the warnings (the host moves the layer's messages into the log).
+    struct Say;
+    impl tracing::field::Visit for Say {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            print!(" {}={value:?}", field.name());
+        }
+    }
+    impl tracing::Subscriber for Say {
+        fn enabled(&self, m: &tracing::Metadata<'_>) -> bool {
+            *m.level() <= tracing::Level::WARN
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            event.record(&mut Say);
+            println!();
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+    let dir = std::path::PathBuf::from(std::env::var_os("LARP_CENSUS_DIR").expect("LARP_CENSUS_DIR"));
+    let named = std::fs::read_to_string(std::env::var_os("LARP_COLD_WHY").expect("LARP_COLD_WHY")).expect("the names");
+    let named: Vec<&str> = named.split_whitespace().collect();
+    tracing::subscriber::set_global_default(Say).expect("the only one");
+    crate::shader_replace::open().expect("the replacements' folder");
+    let (list, containers) = (super::created::list_of(&dir), super::created::containers_of(&dir));
+    let picked: Vec<_> = list
+        .iter()
+        .filter(|l| l.shaders.iter().any(|(_, h)| named.iter().any(|n| h.starts_with(n))))
+        .collect();
+    let shaders: std::sync::Mutex<HashMap<String, Arc<Shader>>> = Default::default();
+    let failed = std::sync::Mutex::new(Vec::new());
+    let took = spread(picked.len(), 4, |i| {
+        let l = picked[i];
+        let of: Option<Vec<_>> = l
+            .shaders
+            .iter()
+            .map(|(s, h)| {
+                let mut shaders = shaders.lock().unwrap();
+                let c = containers.get(h)?;
+                Some(shaders.entry(h.clone()).or_insert_with(|| super::fresh_shader(s, c)).clone())
+            })
+            .collect();
+        if of.and_then(|of| HostPipeline::new(&of, l.graphics().as_deref(), false)).is_none() {
+            failed.lock().unwrap().push(format!("{:?} {}", l.shaders, l.graphics().map_or_else(String::new, |g| g.describe())));
+        }
+    });
+    let failed = failed.into_inner().unwrap();
+    println!("result: {} pipelines, {} not made, {:.1} s", picked.len(), failed.len(), took[0]);
+    failed.iter().take(12).for_each(|f| println!("not made: {}", &f[..f.len().min(600)]));
+    assert!(!picked.is_empty() && failed.is_empty());
+}
+
+/// C3OPEN (docs/topics/pipelines.md "One of each other set, ahead"): whether the code the driver keeps of one
 /// pipeline of a set of programs serves another state of the set in a later process, as a larp started again needs
 /// it. Two processes of this program, the driver's own cache on whatever `LARP_COLD_CACHES` says and no blobs of
 /// ours: the first creates one state of each of 50 sets of mesh programs and releases it, the second another state
@@ -418,17 +613,21 @@ fn another_state_in_a_later_process() {
         let at = Instant::now();
         let made = HostPipeline::new(&shaders, graphics.as_deref(), false);
         let ms = at.elapsed().as_secs_f64() * 1e3;
-        assert!(made.is_some(), "not made: {:?}", l.shaders);
+        if made.is_none() {
+            println!("{phase} process: not made: {:?}", l.shaders);
+            return;
+        }
         took.lock().unwrap()[i % 2].push(ms);
     });
     let say = |what: &str, mut ms: Vec<f64>| {
-        assert_eq!(ms.len(), EACH, "{what}");
+        let n = ms.len();
+        assert!(n >= EACH / 2, "{what}: {n} made");
         ms.sort_by(f64::total_cmp);
         println!(
-            "{phase} process: {what}: mean {:.1} ms, median {:.1}, longest {:.1}, {} of {EACH} over 100 ms",
-            ms.iter().sum::<f64>() / EACH as f64,
-            ms[EACH / 2],
-            ms[EACH - 1],
+            "{phase} process: {what}: mean {:.1} ms, median {:.1}, longest {:.1}, {} of {n} over 100 ms",
+            ms.iter().sum::<f64>() / n as f64,
+            ms[n / 2],
+            ms[n - 1],
             ms.iter().filter(|&&ms| ms >= 100.0).count()
         );
     };

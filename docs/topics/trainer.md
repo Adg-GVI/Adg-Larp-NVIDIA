@@ -101,7 +101,7 @@ shots, speed, zoom, follow, hold). The camera described here is the **test tour'
 (`mods/trainer/src/benchcam.rs`, our free camera of 2026-12-01), flown by `tour.rs` only. The benchmark is
 not the trainer's since 2026-12-10 ([benchmark-flight.md](benchmark-flight.md)). The menu's **Teleport >
 Benchmark spots** (`spots.rs` `rows`, `selected`) goes to each of its places, whose list it takes from
-`mods/benchmark/src/spots.rs`: on foot by the fixed landing, in a vehicle as Saved places does
+`Addons/benchmark/src/spots.rs`: on foot by the fixed landing, in a vehicle as Saved places does
 (`more::go`). (test the_menu_page_lists_every_spot_and_its_texts_fit; not yet used in a run)
 
 - **The tour's camera** (`mods/trainer/src/benchcam.rs`; until 2026-12-06 the menu's free camera):
@@ -178,11 +178,17 @@ frames (`mods/trainer/src/probe.rs`; the GPU side: [core2-textures.md](core2-tex
   point drew the living room in one run and the yard in the next).
 - Once play has begun (10 s after the trainer's start, the player within 0.3 m for 5 s): the player
   is put near the first view (`teleport_to_ground`; `VICTORY_PROBE_PLAYER=x,y` on the ground there,
-  `x,y,z` exactly there), settled 2 s (at most 20 s), held there each hook call and invincible; the
-  clock stopped (`freeze_clock`; `VICTORY_PROBE_WEATHER=clear|sunny|...|0x<hash>` holds a
-  weather); a script camera at FOV 60, no blend, moved at once to each next view. (code probe.rs)
+  `x,y,z` exactly there), held there each hook call and invincible. On the ground he counts as there once he has
+  stayed within 2 m of his landing for 5 s (`landing N kept`); one that comes undone is made again after 1.5 s
+  (`landing N undone`), for 120 s at most; then the views come all the same, and `placement NOT reached` says how far
+  off he is. After a landing something of the title's draws him back in a straight line towards where the save put
+  him; what it is is not known. So he is sent on with the title's own warp as well (`warp_entity`, SET_ENTITY_COORDS
+  with its second BOOL true): the second landing held, 15 to 17 s after play began (c3loose2, 4 to 7); without the
+  warp the fourteenth, after 40 s (c3loose3), and with one teleport every 20 s none (fidlast1). (test probe::tests)
+  The clock stopped (`freeze_clock`; `VICTORY_PROBE_WEATHER=clear|sunny|...|0x<hash>` holds a weather);
+  a script camera at FOV 60, no blend, moved at once to each next view. (code probe.rs)
 - `VICTORY_PROBE_CAR=<x>,<y>` (C3FPV, on its own): once play has begun the player is put on the ground
-  there and in a new car, free to drive by `VICTORY_KEYS`. (code probe.rs `register_car`)
+  there and, once a landing is kept (as above), in a new car, free to drive by `VICTORY_KEYS`. (code probe.rs `register_car`)
 - `VICTORY_PROBE_DO=<s>:<step>[/<s>:<step>...]` (C3XELL, on its own or with the views): the test hook's
   steps (`mods/trainer/src/testhook.rs`) at seconds after the trainer's start, the save's load; no file
   is read or written, and like the views it leaves the player's saved switches alone. `70:boom 0 0 5` is an

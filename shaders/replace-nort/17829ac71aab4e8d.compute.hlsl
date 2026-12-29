@@ -1,4 +1,4 @@
-// 17829ac71aab4e8d, compute: CS_RTDistantShadowTraceTemporalUpsample4X32_Tiled, without ray tracing (CGBJ C3NORT, lightshadows family).
+// 17829ac71aab4e8d, compute: CS_RTDistantShadowTraceTemporalUpsample4X32_Tiled, without ray tracing (C3NORT, lightshadows family).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/17829ac71aab4e8d.compute.hlsl with its ray
 // queries taken out. Each query is a NortQuery (lightshadows.hlsli): the code around it is the first set's, the
@@ -85,7 +85,7 @@ ByteAddressBuffer view_shifts : register(t253, space1);
 uint shifted(uint slot, uint off) { uint s = view_shifts.Load<uint>(min(slot, 2097151u) * 4); uint b = off + s; return b < s ? off : b; }
 ByteAddressBuffer heap_srv_raw(uint i) { ByteAddressBuffer r = ResourceDescriptorHeap[i]; return r; }
 Texture2D<float4> heap_tex2d(uint i) { Texture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
-// CGBJ C3NORT: the ray queries' stand-in (lightshadows.hlsli).
+// C3NORT: the ray queries' stand-in (lightshadows.hlsli).
 #define NORT_DISTANT_CASCADE
 #define NORT_DISTANT_COUNTS_AT 0x10c0u
 #define NORT_DISTANT_LISTS_AT 0x1100u // siblings75: the title's tile lists, one block alike in a1b20, 1782, e8c9

@@ -1,4 +1,4 @@
-//! Ours (CGBJ, not larp's; C2METER, brought to core 3 by C3EXTRAS): picture meters, on by default,
+//! Ours (not larp's; C2METER, brought to core 3 by C3EXTRAS): picture meters, on by default,
 //! `VICTORY_METERS=0` off: numbers about every second's picture, so a run's picture faults are
 //! measured over the whole run instead of judged from a few shots (docs/decisions.md 2026-12-05
 //! "Picture faults are measured over the whole run"; docs/topics/picture-meters.md).
@@ -35,7 +35,7 @@
 //! again or more), or whose colour area does past [`COLOUR_ALARM_PCT`], is logged with its box
 //! ("picture meters: alarm"; core 3 has no pixel watch yet).
 //! `VICTORY_METERS_SAVE=<n>` saves every n s the small image (PNG) and its detail (16-bit PNG)
-//! to `VICTORY_METERS_DIR` (default `E:\VictoryRecord\meters\<date-time>`), at most 30 MB a run.
+//! to `VICTORY_METERS_DIR` (default `meters\run-<unix s>` in `LARP_DATA_DIR`), at most 30 MB a run.
 
 use std::sync::Mutex;
 use std::sync::OnceLock;
@@ -65,7 +65,7 @@ pub(crate) fn on() -> bool {
     *ON.get_or_init(|| !std::env::var("VICTORY_METERS").is_ok_and(|v| v.trim() == "0"))
 }
 
-/// CGBJ C3FPV: `VICTORY_METERS_FRAMES=1`: a sample of every present, not one a second, for a fault of a
+/// C3FPV: `VICTORY_METERS_FRAMES=1`: a sample of every present, not one a second, for a fault of a
 /// single frame (docs/topics/picture-meters.md "Every frame"). Read once.
 fn every_frame() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -920,7 +920,8 @@ impl Saver {
             std::env::var_os("VICTORY_METERS_DIR").filter(|d| !d.is_empty()).map_or_else(
                 || {
                     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                    std::path::PathBuf::from(format!("E:\\VictoryRecord\\meters\\run-{secs}"))
+                    let data = std::env::var_os("LARP_DATA_DIR").map_or_else(|| std::path::PathBuf::from("."), std::path::PathBuf::from);
+                    data.join("meters").join(format!("run-{secs}"))
                 },
                 std::path::PathBuf::from,
             )
@@ -934,7 +935,7 @@ impl Saver {
         Saver { every, dir, next: 0, bytes: 0, full_told: false }
     }
 
-    /// CGBJ C3FPV ([`every_frame`]): a line for each frame whose luma's middle is near black, and its small
+    /// C3FPV ([`every_frame`]): a line for each frame whose luma's middle is near black, and its small
     /// image where `VICTORY_METERS_SAVE` and its folder are set.
     fn black(&mut self, s: &Sample, m: &Meters) {
         if m.l50 > f32::from(DARK) {

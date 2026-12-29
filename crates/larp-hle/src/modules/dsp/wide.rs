@@ -1,4 +1,4 @@
-//! CGBJ C3BV (`sixty::CUT_REVERB`): a reverb block's sums and butterflies
+//! C3BV (`sixty::CUT_REVERB`): a reverb block's sums and butterflies
 //! made with fewer loads and stores, where the processor has AVX2: four of
 //! the response's partitions added to the sum while it stays in a register
 //! ([`sum`]), and the half-size transform's butterflies four at a time

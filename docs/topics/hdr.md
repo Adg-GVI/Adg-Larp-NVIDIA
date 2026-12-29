@@ -11,10 +11,13 @@ and `settings.rs`, `larp-game` `settings.rs`.
   effect at the next start (the menu offers Apply and restart).
 - On takes effect only where Windows' HDR is on for the primary monitor (DXGI's output colour
   space is G2084). Otherwise the run is SDR, as with the setting off, and the log says why.
-- The menu line says how this run stands: "This run: HDR10 on <display> (up to N nits)" or
-  "This run: SDR; HDR <reason>".
+- The menu says beside the list, under "This run", how this run stands: "HDR10 on <display> (up to
+  N nits)" or "SDR; HDR <reason>".
 - With the setting off nothing changes: the title is told "disabled", gives colour space 0, and
   larp never calls `SetColorSpace1`.
+- `LARP_HDR_FORCE=1` (for tests, with the setting on): the title is told so on any display, as one of
+  1000 nits, so its HDR rendering runs where Windows' HDR is off. The swap chain is HDR10 then and
+  Windows shows it in SDR (clipped whites): judge by recorded passes, not by the window.
 
 ## How the title selects HDR (read in Ghidra)
 
@@ -36,8 +39,23 @@ and `settings.rs`, `larp-game` `settings.rs`.
   `hdrFilmicMode`. The parser's member table is at image+0x6c36ab3. Their block offsets
   (`larp_game::settings::HDR_FIELDS`, +0x470 to +0x48c) follow from that order, the part's table
   pointer and version words at +0x460, and `gamma` at +0x490.
-- Not read: which back buffer format the title picks under HDR, and how its tone map (the
-  composite pass) uses the luminances and these settings. The run's log names the format.
+- Its levels, `u32` nits of its own: paper white at image+0x9162c5c (300) and peak at
+  image+0x9162c68 (1000), worked out from `hdrIntensity`, `hdrPeakBrightness` and `hdrBlackLevels`
+  (image+0x25f3140; paper white from 70 to 1200). larp reads the two words
+  (`hdr::levels_at`, `larp-game` `SettingsManager.hdr_levels`).
+
+## The title's passes under HDR (recorded, run c3hdr5b)
+
+| Pass | What it writes |
+|---|---|
+| composite (`PS_Composite`, 7c649c422f6208e4) | R11G11B10_FLOAT: linear light in ACEScg's primaries (AP1), 1 as one of its nits (968 at most, peak 1000) |
+| the interface laid over it (6cf64d35bc433830) | the same format |
+| `PS_BlitHDRACES` (76cf21306691cd0c) | the back buffer, R10G10B10A2: times 0.6444, AP1 to BT.2020, PQ |
+
+- The primaries and the scale are fitted on 109,604 saturated pixels of the last pass's input and
+  output: the matrix is AP1's to BT.2020 (Bradford) to 0.0003 in every element; BT.709's would be 0.40
+  off, BT.2020's 0.03. The scale is a constant of the pass (0.64453); where the title gets it is not read.
+- In SDR the composite pass writes a display's values into R10G10B10A2.
 
 ## What larp does
 
@@ -61,7 +79,68 @@ and `settings.rs`, `larp-game` `settings.rs`.
 - **Frame generation**: FSR's takes HDR10 pictures as PQ with the display's range (`fsrfg.rs`).
   DLSS-G gets the swap chain as it is.
 - **Not converted to PQ**: larp's own drawing on the back buffer (the F9 panel, `planes`), which
-  look dimmer in HDR. The picture meters assume SDR values; DLSS 5 converts there and back (card test only).
+  look dimmer in HDR. The picture meters assume SDR values.
+- **DLSS 5** works on an SDR rendition of the HDR picture, and the original's gain map goes on what
+  comes back ("DLSS 5 on an HDR picture" below).
+
+## DLSS 5 on an HDR picture (C3HDR5)
+
+The model ([core3-additions.md](core3-additions.md) "DLSS 5 (C3DLSS5)") takes SDR values, and the title's HDR picture is
+light: linear, in AP1, 1 as one of its nits, in R11G11B10_FLOAT (above). As in libultrahdr (ISO 21496-1), but per
+pixel in our own two passes, in full float, with no JPEG and no smaller map:
+
+- **`encode`:** the light goes to BT.709 in the title's own paper white. The gain is the brightest channel over
+  its tone-mapped value: 1 up to half of paper white, then extended Reinhard up to 1 at the title's peak.
+  Light / gain, in sRGB, is the SDR rendition the model is shown.
+- **`decode`:** the model's change to the rendition (its output less what it was shown, both linear) times the
+  original picture's gain is added to the original light. So where the model changed nothing the picture is exactly
+  the title's, colours outside BT.709 included, and a highlight keeps its height.
+- **The format's steps:** R11G11B10_FLOAT has six and five bits. The pass rounds by chance in proportion (a fixed
+  pattern), so that a change smaller than a step is there on average.
+- **By format, under HDR:** R11G11B10_FLOAT and 16- or 32-bit floats run so. Any other format is left as it is, with
+  one WARN: the title has shown none.
+- **Log:** "DLSS 5: the HDR picture it worked on, ..." with `coding`, `white_nits`, `peak_nits`,
+  `above_white_percent`, `brightest_nits`, `mean_nits_before` and `mean_nits_after`. `level` beside it is the
+  rendition's mean.
+- **In the game** (measured: c3hdr5d under `LARP_HDR_FORCE=1`, c3hdr5e in SDR; Jason's living room at noon, one fixed
+  view, model C, frame generation off): 1200 evaluations and more in each, none failed.
+
+  | | HDR | SDR |
+  |---|---|---|
+  | mean level the model sees | 0.307 | 0.326 |
+  | how far it moves the shown picture | 1.25 % | 1.25 % |
+  | mean light after it, by blocks | -2.8 % | -2.7 to -3.6 % |
+  | shadows / bright parts | +2 to 3 % / -4 to 5 % | +1 to 4 % / -4 to 6 % |
+
+  The rendition and the title's own SDR picture agree by blocks of 40 pixels with a correlation of 0.999. 5 % of the
+  picture lay above paper white, up to 968 nits. Before the unit and the primaries were known (c3hdr5b: 1 taken as 100
+  nits, BT.709) the model was shown a level of 0.83 to 0.95. Not seen: a display in HDR.
+- **Card test:** `dlss5::tests::an_hdr_picture_keeps_its_light_through_the_gain_map_on_the_card`: our two passes around a model of the
+  test's own, in both float formats, black to 4000 nits. Unchanged, every pixel comes back bit for bit; darkened by a
+  fifth, each is within a step of what the same arithmetic on the processor says, and within 0.06 % on average.
+
+## Frame generation on it (C3HDR5)
+
+All three generators work on the HDR10 back buffer, behind the title's last pass, with DLSS 5 on (measured under
+`LARP_HDR_FORCE=1`, 2x, 20 frames of the title a second, Jason's house at noon; no display in HDR):
+
+| | DLSS | FSR | XeSS |
+|---|---|---|---|
+| normal play (c3hdr5i): generated to the title's frames, a second | 20.3 to 20.3 | 21.0 to 21.0 | 21.0 to 21.0 |
+| failed; status | 0.00; 0x0, 2 shown a present | 0.00; none shown late | 0.00; missed 0, XeLL refused 0 |
+| light of its generated frames alone, against the title's own | 0.993 to 0.999 | 0.994 to 1.003 | 0.992 to 0.998 |
+| the same, bright parts | 1.001 to 1.003 | 1.001 to 1.005 | 1.001 to 1.003 |
+
+- The last two rows are c3hdr5f's and c3hdr5g's (its last turn), with `LARP_ONLY_GENERATED=1` at one fixed view. The title's own
+  frames vary there by 0.991 to 1.013 among themselves. In c3hdr5g's earlier turns both varied more: FSR 0.980 to 1.040, the
+  title's own 0.971 to 1.016.
+- DLSS 5 ran once in every frame of the world, with none failed, under each.
+- **The swap chain.** XeSS has one of its own, so a change to or from it makes a new one, which begins in DXGI's own colour space.
+  `Host::present` sets HDR10 on every new one, also on one made after a present that could make none. The log shows "colour
+  space set colour_space=12" behind each "swap chain: presenting to a window" (c3hdr5i: 5 of 5).
+- **FSR** is told PQ and the display's nits (`transfer`, `luminance`). It uses them to weigh and compare; its frame stays in PQ.
+- FSR doubles the minimap's icons in some generated frames while the map turns, in SDR alike (c3hdr5h): the share of steep edges
+  in it falls from 0.272 to 0.230 under HDR, from 0.242 to 0.199 in SDR. None in DLSS's 6 pictures; in XeSS's 9 only the player's arrow, once.
 
 ## Runs
 
@@ -75,12 +154,15 @@ and `settings.rs`, `larp-game` `settings.rs`.
   the offsets are right.
 - c3hdr-on (`LARP_HDR=1`): "HDR: asked for, but \\.\DISPLAY2 is not in HDR (its colour space is
   0 ...)". Windows' HDR is off on this PC's primary monitor, so the title was told "disabled"
-  and the run was SDR. Not seen yet: the title under HDR (its back buffer format, the colour
-  space set on the swap chain, the picture). That needs a run with Windows' HDR on.
+  and the run was SDR.
+- c3hdr5b, c3hdr5c, c3hdr5d (`LARP_HDR=1`, `LARP_HDR_FORCE=1`): "HDR: on", `hdr=1` in the title's fields,
+  "swap chain: colour space set colour_space=12 ... format=24"; the title renders HDR (above). So c3hdr5f, g and i. Not
+  seen yet: the picture on a display in HDR. That needs a run with Windows' HDR on.
 
 ## Tests
 
-- `hdr::tests` (larp-gpu): the answer (off, not in HDR, on with luminances), the colour space
+- `hdr::tests` (larp-gpu): the answer (off, not in HDR, on with luminances, taken for HDR), the
+  title's levels within its ranges, the colour space
   against the format, `ModeInfo`'s 12 bytes, and on the card
   `a_ten_bit_swap_chain_takes_hdr10_and_presents_on_the_card`: a 10-bit composition swap chain
   takes HDR10 through `apply` and presents a PQ frame (`--test-threads 1`).

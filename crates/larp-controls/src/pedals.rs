@@ -1,4 +1,4 @@
-//! CGBJ C3FPV: the keyboard's gas and brake through a gearbox of ours (docs/topics/fpv.md "Manual
+//! C3FPV: the keyboard's gas and brake through a gearbox of ours (docs/topics/fpv.md "Manual
 //! gears"). A pad's triggers are changed before the title gets them; a key's press becomes the
 //! action's value inside the title (S is the title's own binding, W the engine's), so here the
 //! values are changed where the title reads them ([`crate::hooks`] `row`): what it would have read

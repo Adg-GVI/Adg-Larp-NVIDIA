@@ -230,7 +230,7 @@ fn same(a: &D3D12_RESOURCE_DESC, b: &D3D12_RESOURCE_DESC) -> bool {
         == (b.Dimension, b.Width, b.Height, b.DepthOrArraySize, b.MipLevels, b.Format, b.SampleDesc.Count, b.SampleDesc.Quality, b.Flags)
 }
 
-/// CGBJ C3RR: whether `desc` is as the targets Ray Reconstruction's guides are read from
+/// C3RR: whether `desc` is as the targets Ray Reconstruction's guides are read from
 /// (`crate::gbuffer`): RGBA8 of a scene's size, one level, layer and sample. In the pool's shared
 /// heap another of its textures is drawn over them before the upscaler runs: while Ray
 /// Reconstruction is taken they get memory of their own.
@@ -342,7 +342,7 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
     let mut by_page: HashMap<[usize; 2], Vec<usize>> = HashMap::new();
     let reconstructs = crate::dlss::reconstructs();
     for (&address, m) in members.range(range.0..range.1) {
-        // CGBJ C3RR: never placed ([`place`]).
+        // C3RR: never placed ([`place`]).
         if reconstructs && guide(&m.desc) {
             continue;
         }
@@ -605,7 +605,7 @@ mod tests {
         }
     }
 
-    /// CGBJ C3RR: the G-buffer's targets of a scene, and neither the smaller ones nor the light's.
+    /// C3RR: the G-buffer's targets of a scene, and neither the smaller ones nor the light's.
     #[test]
     fn ray_reconstructions_guides_are_known_by_their_shape() {
         assert!(guide(&target(2288, 960, DXGI_FORMAT_R8G8B8A8_UNORM)));

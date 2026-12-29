@@ -92,7 +92,7 @@ a call in the game against ~0.9 µs offline: the process's other threads make it
 `VICTORY_WINDOW_REFRESH` (abWin +0.96 ± 0.67: no runs to batch) and `VICTORY_ASK_LEAN` (abLean
 +0.42 ± 0.52) are off. The lever would be fewer guard faults on physical-page views (~500 a frame). (run tldef)
 
-- **Compare instead of guard (`VICTORY_PHYS_COMPARE`, patch `E:\VictoryRecord\physcmp.patch`, not
+- **Compare instead of guard (`VICTORY_PHYS_COMPARE`, patch `physcmp.patch`, not
   committed): no-go.** physcen1: ranges submissions read in physical-page memory are ~3.9 GB
   distinct per submission (gpu window 1,701 MB counted once a frame), 85-195 ms of compares against
   the guards' ~40-50 ms. The guards make a refresh cheap. (run physcen1)
@@ -188,9 +188,9 @@ Suspects (read from code; unmeasured unless noted):
 6. Never pruned: `PLACED_TEXTURES`; RT `BOUND` TLAS buffers and `State::extras` (A3b fixes RT). (unverified)
 7. Nothing manages residency (no `Evict`, no `SetResidencyPriority`). (unverified)
 
-Built (switches; see README "Switches"):
+Built (switches; see [victory-readme.md](../archive/victory-readme.md) "Switches"):
 - `VICTORY_GROWTH_LOG` (on; `0` off; `crates/victory-gpu/src/growth.rs`): every 30 s a line of
-  `name=value` fields to `growth-<start>.log` in `VICTORY_DATA_DIR` (launcher: `E:\CGBJ\Data`)
+  `name=value` fields to `growth-<start>.log` in `VICTORY_DATA_DIR` (launcher: `Data`)
   and at info as `growth: ...`. Fields: `frame_ms`, `submit_ms`, `list_ms`, `title_ms`,
   `card_idle_pct`, `vram_mb`/`budget_mb`, `shared_mb`, `private_mb`, copies, textures
   (`tex_gone`/`tex_again`, `tex_read_mb_f`, `blind_mb_f`), by-address (`ba_copies`,

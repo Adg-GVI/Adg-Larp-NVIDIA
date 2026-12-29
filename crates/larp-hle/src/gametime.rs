@@ -1,4 +1,4 @@
-//! Ours (CGBJ, not larp's): the title's game step at real time below 15 fps, and a meter of
+//! Ours (not larp's): the title's game step at real time below 15 fps, and a meter of
 //! game speed (docs/topics/display.md "Game time"). Retail b99f876b only; every site is
 //! checked byte for byte first.
 //!
@@ -92,6 +92,8 @@ pub fn install(base: usize) {
         tracing::info!(why, "game time: not this title's build; no step fix, no game-speed meter");
         return;
     }
+    #[cfg(feature = "monitors")]
+    BASE.store(base, Ordering::Relaxed);
     if on() {
         match patch(base) {
             Ok(slot) => {
@@ -108,6 +110,59 @@ pub fn install(base: usize) {
     if std::env::var_os("VICTORY_GAME_SPEED_LOG").is_none_or(|v| v != "0") {
         let _ = std::thread::Builder::new().name("victory game speed".into()).spawn(move || meter(base));
     }
+}
+
+/// The image, once it is known to be the retail build's.
+#[cfg(feature = "monitors")]
+static BASE: AtomicUsize = AtomicUsize::new(0);
+/// While this byte is set the floor is [`FLOOR_LOCKED`].
+#[cfg(feature = "monitors")]
+const LOCKED: usize = 0x745_3cc0;
+
+/// C3LIVE: the title's clock goes on by at least `step` seconds a frame, for `most` seconds or until asked again with 0: the
+/// world's load waits by that clock (25 s of it), so a run that only wants to be in play has it pass quickly
+/// (docs/topics/live.md "The start"). A dev build's alone.
+#[cfg(feature = "monitors")]
+pub fn least_step(step: f32, most: f32) -> Result<String, String> {
+    use std::sync::Mutex;
+    use std::sync::atomic::AtomicU32;
+    /// What the title had there, while ours is; and which asking the last one was.
+    static OWN: Mutex<Option<(f32, u8)>> = Mutex::new(None);
+    static ASKED: AtomicU32 = AtomicU32::new(0);
+    fn put(base: usize, value: f32, locked: u8) {
+        // SAFETY: two values of the title's writable data, which it reads once a frame and writes when its frame rate is set.
+        unsafe {
+            ((base + FLOOR_LOCKED) as *mut f32).write_volatile(value);
+            ((base + LOCKED) as *mut u8).write_volatile(locked);
+        }
+    }
+    fn back(base: usize) {
+        if let Some((value, locked)) = OWN.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            put(base, value, locked);
+        }
+    }
+    let base = BASE.load(Ordering::Relaxed);
+    if base == 0 {
+        return Err("not the retail build".into());
+    }
+    let this = ASKED.fetch_add(1, Ordering::Relaxed) + 1;
+    if step <= 0.0 {
+        back(base);
+    } else {
+        let mut own = OWN.lock().unwrap_or_else(|e| e.into_inner());
+        own.get_or_insert_with(|| (read(base + FLOOR_LOCKED), read(base + LOCKED)));
+        put(base, step.min(0.2), 1);
+        drop(own);
+        let _ = std::thread::Builder::new().name("live clock".into()).spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs_f32(most.clamp(1.0, 120.0)));
+            if ASKED.load(Ordering::Relaxed) == this {
+                back(base);
+            }
+        });
+    }
+    let now = format!("a frame's least step {:.1} ms, locked {}", read::<f32>(base + FLOOR_LOCKED) * 1000.0, read::<u8>(base + LOCKED));
+    tracing::info!("live: the title's clock: {now}");
+    Ok(now)
 }
 
 /// Whether the image at `base` is the retail build's: big enough for the clocks, and the

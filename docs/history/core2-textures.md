@@ -494,7 +494,7 @@ Newest first. One entry per item. Grep before trying something.
 - The water's programs in a frame (core2lake4 strips, frame 4400, in order): CullWaterPatches,
   RasterizeWater, ResolveWaterSurface, RayPrePass_Water_SSR, WaterTransmittanceOpticalDepth,
   Disocclusion, TemporalResolve2_Water (9a33a94e), ResolveDeferred_0/2 (2de553a0, 49adec10),
-  Classification_Water. `dxc_xs -dumpbin` of the title's containers (`E:\VictoryRecord\containers`)
+  Classification_Water. `dxc_xs -dumpbin` of the title's containers (`containers`)
   gives ISA only (DXIL stripped): which input is depth or history is not named there.
 - Ruled out in core2water4: screen targets detiled again from the arena (`c2_card_redetiled`
   named 256x256 BC kinds only). Added `VICTORY_CORE2_READS_OF` to name each read's last writer.

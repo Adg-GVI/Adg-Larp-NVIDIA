@@ -47,6 +47,13 @@ float4 table_cbv(uint e, uint row)
 // view from the heap, except where the sum passes 2^32, as the translation does.
 ByteAddressBuffer view_shifts : register(t253, space1);
 uint shifted(uint slot, uint off) { uint s = view_shifts.Load<uint>(min(slot, 2097151u) * 4); uint b = off + s; return b < s ? off : b; }
+// C3LIGHT: whether view heap slot `slot` (a light record's) shows a host ray-tracing structure: one of the title's
+// slots whose dword is the structure mark (larp_shader::emit::SHIFT_STRUCTURE), which the layer writes with the
+// slot's structure view and with nothing else. Any other slot is not traced (the ray misses): another kind of
+// view, or none, read as a structure is undefined. After Tequila (GPL-3.0), whose players' RDNA 2 cards faulted on it.
+static const uint TITLE_LIMIT = 606782u;
+static const uint SHIFT_STRUCTURE = 0x80u;
+bool shows_structure(uint slot) { return slot < TITLE_LIMIT && view_shifts.Load<uint>(slot * 4) == SHIFT_STRUCTURE; }
 ByteAddressBuffer heap_srv_raw(uint i) { ByteAddressBuffer r = ResourceDescriptorHeap[i]; return r; }
 RWByteAddressBuffer heap_uav_raw(uint i) { RWByteAddressBuffer r = ResourceDescriptorHeap[i]; return r; }
 Texture2D<float4> heap_tex2d(uint i) { Texture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
@@ -603,8 +610,9 @@ ShadowRaysHit shadow_rays_miss(float tmax)
 //   let one go on that the console would have ended.
 // - The LDS stack and the walk's registers are gone with the walk.
 // - `kind` and `bound`: the hit kind the walk is entered with and the matched path's bound (shadow_rays_body_at).
-ShadowRaysHit shadow_rays_trace_at(RaytracingAccelerationStructure scene, float3 origin, float tmin, float3 direction,
-                                   float tmax, ShadowRaysPass p, SamplerState s0, uint kind, float bound)
+// `mask`: 0xD5 but for hair (shadow_rays_trace_at).
+ShadowRaysHit shadow_rays_walk(RaytracingAccelerationStructure scene, float3 origin, float tmin, float3 direction,
+                               float tmax, ShadowRaysPass p, SamplerState s0, uint kind, float bound, uint mask)
 {
     ShadowRaysHit h = shadow_rays_miss(tmax);
     float t0 = max(tmin, 0.0f);
@@ -614,7 +622,7 @@ ShadowRaysHit shadow_rays_trace_at(RaytracingAccelerationStructure scene, float3
     }
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> q;
     RayDesc ray = { origin, t0, direction, tmax };
-    q.TraceRayInline(scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xD5u, ray);
+    q.TraceRayInline(scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, mask, ray);
     while (q.Proceed())
     {
         // The stop (above): a capped lane leaves with nothing committed.
@@ -653,6 +661,58 @@ ShadowRaysHit shadow_rays_trace_at(RaytracingAccelerationStructure scene, float3
         h.geometry = q.CommittedGeometryIndex();
         h.primitive = q.CommittedPrimitiveIndex();
         h.kind = q.CommittedTriangleFrontFace() ? 254u : 255u;
+    }
+    return h;
+}
+
+// Hair, an addition of ours. The title leaves a character's hair out of the lamps' scene while these programs
+// trace it, and the layer puts it in (apps/larp hair.rs, LARP_HAIR_LAMP_SHADOWS): one instance, the only one
+// under mask 0x01, whose triangles are opaque and cull neither face, so a ray from a hair, or from the skin
+// under it, meets the strand it stands on. A hit on hair nearer than HAIR_GAP (metres) is therefore not
+// taken: the ray is walked again without hair, and if nothing else stands in its way, once more for hair alone
+// from the gap on. No other ray is walked twice, and without hair in the scene none is.
+// Hair is known by its record: kind 5 (R +0 & 7), which no other record had in the scenes looked at.
+static const float HAIR_GAP = 0.01f;
+static const uint HAIR_KIND = 5u;
+static const uint HAIR_MASK = 0x01u;
+
+bool shadow_rays_on_hair(ShadowRaysHit h, ShadowRaysPass p)
+{
+    uint at = ((h.contribution & 16383u) + h.geometry) * 116u;
+    uint kinds = heap_srv_raw(p.records).Load<uint>(shifted(p.records, (min(at, 2147483584u) >> 2u) * 4));
+    return (kinds & 7u) == HAIR_KIND;
+}
+
+ShadowRaysHit shadow_rays_trace_at(RaytracingAccelerationStructure scene, float3 origin, float tmin, float3 direction,
+                                   float tmax, ShadowRaysPass p, SamplerState s0, uint kind, float bound)
+{
+    uint mask = 0xD5u;
+    float from = tmin;
+    ShadowRaysHit h = shadow_rays_miss(tmax);
+    // One query in the program, walked up to three times.
+    [loop]
+    for (uint k = 0u; k < 3u; k++)
+    {
+        h = shadow_rays_walk(scene, origin, from, direction, tmax, p, s0, kind, bound, mask);
+        bool again = false;
+        if (k == 0u)
+        {
+            if (h.hit && (h.t < HAIR_GAP))
+            {
+                again = shadow_rays_on_hair(h, p);
+            }
+            mask = 0xD5u & ~HAIR_MASK;
+        }
+        else
+        {
+            again = !h.hit && (h.cap == 0u);
+            mask = HAIR_MASK;
+            from = max(tmin, HAIR_GAP);
+        }
+        if (!again)
+        {
+            break;
+        }
     }
     return h;
 }

@@ -1,4 +1,4 @@
-// CGBJ C3V9. SPDX-License-Identifier: GPL-3.0-or-later
+// C3V9. SPDX-License-Identifier: GPL-3.0-or-later
 //! The scratch chunks the pool has no room for (cut `surplus`, docs/topics/v9-ports.md), after vodka 0.9's `Surplus`
 //! and its release thread (`crates/larp-gpu/src/host.rs`), GPL-3.0-or-later, written anew for our pool.
 //!

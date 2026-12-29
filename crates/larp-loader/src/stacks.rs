@@ -66,7 +66,7 @@ pub fn dump_stacks() {
     }
 }
 
-/// CGBJ C3ERRORS (docs/topics/core3-additions.md "Errors"): every other
+/// C3ERRORS (docs/topics/core3-additions.md "Errors"): every other
 /// thread of the process, one line each: its id, name, start, priority and
 /// unwound stack as `module+rva`, innermost first. Each thread is suspended
 /// only while its context is read and unwound into a buffer allocated
@@ -218,7 +218,7 @@ mod tests {
         Some((module, usize::from_str_radix(rva, 16).ok()?))
     }
 
-    /// CGBJ C3ERRORS: a thread of the test's own, blocked in a function of
+    /// C3ERRORS: a thread of the test's own, blocked in a function of
     /// its own, is in the lines with its name, and its stack unwinds
     /// through the system's wait into that function and the test's module.
     #[test]

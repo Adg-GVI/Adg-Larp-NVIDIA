@@ -98,11 +98,11 @@ mod tests {
     /// With the game here: its movie and font are where this looks, and the library reads back.
     #[test]
     fn the_players_archive_gives_the_library() {
-        let game = std::env::var_os("VICTORY_GAME_DIR").unwrap_or_else(|| "E:\\GTA 6".into());
-        if !Path::new(&game).join("data.rpf").exists() {
+        let Some(exe) = larp_testkit::title() else {
+            println!("skipped: no title here");
             return;
-        }
-        let lib = make(Path::new(&game), &Config::layered(&[crate::bindings::DEFAULT]).0).expect("made");
+        };
+        let lib = make(exe.parent().unwrap(), &Config::layered(&[crate::bindings::DEFAULT]).0).expect("made");
         kg::verify(&lib.bytes).expect("reads back");
         for n in [4, 30, 39, 58, 1000, 2000, 2008, 3030, 4017] {
             assert!(lib.numbers.contains(&n), "{n}");

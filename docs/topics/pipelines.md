@@ -6,39 +6,25 @@ after it (C3COLD, 2026-12-10), and one of each set of programs no run has drawn 
 `created.rs` the PC's own lists, `blobs.rs` the compiled pipelines on disk, `ready.rs` which are there,
 `coldbench.rs` the measuring).
 
-## How many, and when the title creates them
-
-From the play cache's list (89,035 creations, 15,036 sets of programs):
-
-| When the title creates them | Pipelines |
-|---|---|
-| on the way to its menu | 60,629 |
-| on its loading screen (its render phases) | 22,639 |
-| once its renderer is reset: the sun's shadow pipelines with half the depth bias | 5,000 |
-| in play | 767 |
-
-It draws with more than it creates: a fading object takes the quad mask variant of its pipeline
-(`Pending::quad_of`), which larp makes. With the variants of the eight target sets that fades draw
-to (`GraphicsState::fades`) the whole is about 102,800.
-
-Without the seed (below) a first launch learned each batch only when the title created it: the
-menu's count left out all the others, and the reset's, the play's and the variants were compiled
-at their first draws.
+How many there are, and what the title's files say of them: [pipeline-count.md](pipeline-count.md).
 
 ## The first launch
 
 - **The seed** (`pipeline/seed/`, in the program): every pipeline of the list as hashes and D3D12
   state. `programs.txt`: the programs, 12 hex digits of each container's hash, by stage;
   `pipelines.txt`: state values, states, lists of states, and the sets of programs made with
-  each list (format: `seed.rs` `parse`); `drawn.txt`: the keys of the 5,911 pipelines draws asked for.
+  each list (format: `seed.rs` `parse`); `drawn.txt`: the keys of the 6,698 pipelines draws asked for.
 - **The programs come from the player's own game**: `shaders.rpf` beside the executable (SGD5
-  records, `larp-game` `sgd5.rs`) has 19,088 of the 19,092, the executable the other 4. Read and
+  records, `larp-game` `sgd5.rs`) has nearly all of the 23,722 (19,088 of the 19,092 the seed had before), the executable the others. Read and
   hashed on up to 16 threads: 273 ms (test `the_game_has_every_program`). Nothing of them is in
   the repository or the program.
 - `make::listed` queues the PC's own list first, then what the seed has beyond it, each with
   what goes with it (`make::queue_others`): its fade variant, and the shadow pipeline it has after
   a renderer reset (`GraphicsState::shadow_after_reset`). The title is held at its menu until none
   is left to compile, so the count there is the whole one.
+- **While it is held the title draws its menu four times a second** (`pipeline/held.rs`): its threads stand above the workers' and took their
+  processors for a picture nobody plays. `LARP_HOLD_FPS`: `0` its own pace, a number the frames a second, `alternate` by turns. The line
+  "compiling while the title is held" says every 30 s what was made and how many processors the workers and the rest had.
 - Programs the player's game does not have (another version of the title) are passed over
   (`seed_without_a_program`); the title's own creations then bring the rest as before the seed.
 - `LARP_PIPELINES_SEED=0` leaves the seed out, for a comparison.
@@ -48,10 +34,11 @@ at their first draws.
 
 ### Writing the seeds anew
 
-After a new version of the title, or once play found more: play until `Cache\pipelines` has it,
-then (under the build lock) `LARP_CENSUS_DIR=E:\CGBJ\Cache\pipelines cargo test --release -p larp-gpu
---lib -- --ignored write_the_seeds --nocapture`. It only reads the cache, checks that the files
-read back give the list's own keys, and writes the three files.
+After a new version of the title, or once play found more: play until `Cache\pipelines` has it, then (under the build lock)
+`LARP_CENSUS_DIR=Cache\pipelines cargo test --release -p larp-gpu --lib -- --ignored
+write_the_seeds --nocapture`. It only reads the cache and the game, adds the list's pipelines to what the files have already (those
+predicted from the title's files stand in no cache's list; one whose program the game no longer has goes), checks that the files read back
+give the same keys, and writes the three files.
 
 ## Order and workers
 
@@ -69,6 +56,10 @@ read back give the list's own keys, and writes the three files.
   programs about 11 minutes, the first pipeline of each set (nearly all of it mesh programs) 25 and
   a half, the other 80,000 one and a half. Nothing was compiled after the hold: `made_without`
   stayed at 89,592 through the loading screen and the flight.
+- **With C3CPU's changes, run c3cpu12**: 121,593 pipelines, a fifth more than c3cold2, in 16 min 47 s. What makes the difference: fewer
+  instructions a program (shader-size.md "Fewer instructions for the driver"), the menu at four pictures a second, the driver's disk
+  flushes put off (below). It flatters a little: the driver still knew the compute programs and about 10,000 pipelines of a run before,
+  and against it every fourth half minute had the slow flush. With nothing known it is about 25 minutes (inferred, not run).
 
 ## Saved before the end
 
@@ -89,7 +80,9 @@ early goes on from there at the next.
   build that changes none of them keeps it). One nothing has drawn with is left alone without
   reading its translations or hashing its code; the translations are read on two threads after the
   hold. `LARP_PIPELINES_INDEX=0` off. After a change of the tag the start finds each blob by its
-  programs, with the title held, and writes the file anew.
+  programs, with the title held (some 90 s, c3live1), and writes the file anew. The other build's file is then set aside
+  under its own tag (`ready-pipelines.<tag>.bin`, the six newest; C3LIVE), so builds that take turns on one cache all
+  start warm; a worktree always has a tag of its own (its replacement shaders' times).
 - **`shader_cache.rs` is part of its own key**: any edit of it, a visibility included, has all 19,092
   stored translations made anew at the next start (run c3play1, stopped; undone before any play).
 - `host.txt`: the card and driver the blobs are for, and since when. After a driver update the old
@@ -120,12 +113,32 @@ input after 2.8 s, but its loads took 55 s and the world came at 57.9 s: c3warm4
 7.3 s. Mesh loads took 466 to 671 ms each in the first run from a folder (c3lmb37base1, c3bv1, c3xefg1,
 c3shad10) and 11 to 17 in a later one: the driver's own cache, below.
 
+## The quad sample mask
+
+A fading object's pipeline has a variant that leaves out samples by the quad (`Pending::quad_of`). A depth test after the pixel program, which
+such a program has anyway if it kills pixels or writes its own depth, lets the program take the mask itself from a constant: one
+translation and one pipeline for both (`emit::masks_itself`, `HostPipeline`; `LARP_SHADER_OPT` bit 1024). Of the pixel programs 3,041 do, 5,502 keep a variant;
+in the first launch 4,011 variants fewer are made. Test `a_program_that_masks_itself_is_its_variant`.
+
 ## The driver's own cache
 
 - NVIDIA's driver keeps compiled code per program in `D3DSCache`, beside our blobs. Loading 400
   pipelines from blobs on 12 threads took per pipeline, with that cache off and warm: compute
   102-115 against 4.4-6.3 ms, vertex 29-48 against 2.0-2.5, mesh 229-238 against 6-8. An exe in a
   new folder starts without it; one rebuilt in its place kept it (c3warm3).
+- **A second store, with one lock and a disk flush in it.** The driver's `NvMemMapStoragex.dll` keeps the code of single programs in a file
+  it maps (`%USERPROFILE%\AppData\LocalLow\NVIDIA\DXCache\*.nvph`, one for each exe path, up to 4 GB). It stores one shader at a time under
+  one lock, and calls `FlushViewOfFile` and `FlushFileBuffers` before it lets go: 33 to 45 ms a shader with larp's 4 GB file, under 1 ms
+  with a small one. In a first launch 13 of 16 workers stood at that lock (stacks of the live workers, c3cpu10).
+  `ShaderCacheControl` does not stop it: with every implicit cache off it stores and flushes as before.
+- **So its two calls are answered at once** (`pipeline/driverstore.rs`, through the library's import table in our process alone) and a thread
+  of ours makes the same calls every 30 s. In one run by turns of 30 s (c3cpu12) the workers had 13.3 to 14.2 processors busy with the
+  flushes put off and 5.5 to 8.6 with them as they are, and made 1.7 times as many pipelines. A later process loads as fast as before
+  (11 to 13 ms a pipeline either way, `another_state_in_a_later_process`).
+  - Not to be done there: `VirtualQuery` of the mapping walks all its pages, 30 ms, which cost all the gain in the first version (c3cpu11).
+  - The end of the game loses nothing. If the PC goes down within those 30 s the file may be half written: a mark in the pipelines'
+    folder (`driver-flush.txt`) says so to the next start, which warns and names the file. It is never removed by larp.
+  - `LARP_DRIVER_FLUSH=1`: the calls as the driver has them; `alternate`: so in every fourth window of the hold's line.
 - `ID3D12ApplicationIdentity` (the same name for every build) was taken by the runtime and did not
   share the cache: a second program with the name compiled as cold as the first. Not used.
 - `LARP_DRIVER_CACHE=off` turns it off for our process alone, for a test; the files are left as they are.
@@ -162,9 +175,9 @@ the first of them at its first draw.
   frame in 7 minutes. Twelve at once beside the running game make few more (3.5 a second against 2.8) and are not for
   play: c3open7 had two long frames, one of 8.6 s (what held it is not known).
 - **They are counted apart** (`make::AHEAD_NOW`): the menu's hold, the wait at the render phases, frame
-  generation's steady stretch, the stall watch and the panel's "compiling" do not see them. One a draw
+  generation's steady stretch, the stall watch and the stats' "now" ("Compiled by the driver") do not see them. One a draw
   asks for while it is made is an ordinary one from then on, and kept. The totals over all creations do
-  have them: the panel's pipelines, the blobs' line, the sixty line's `pso_loaded`, `pso_made`, `pso_ms`.
+  have them: the stats' "Pipelines", the blobs' line, the sixty line's `pso_loaded`, `pso_made`, `pso_ms`.
   The long frames' warning names them (`of_them_ahead`, `ahead_ms`).
 - With less than 25 GB free where the driver's cache (`%LOCALAPPDATA%\D3DSCache`, a junction counts as
   the disk it leads to) or the blobs lie, looked at every 30 s, the pass ends.
@@ -228,7 +241,7 @@ Cold, driver's cache off, a second: vertex 257-325 on 12 threads, 372 on 16; mes
 ## Programs left out
 
 `LARP_SKIP_PIPELINES` leaves out, in a game run, every draw, dispatch and indirect execution whose
-pipeline has one of the programs it names (16 hex digits each). Three forms:
+pipeline has one of the programs it names (16 hex digits each). Four forms:
 
 - `<hash>,<hash>,...`: for the whole run; their pipelines are not made. Said once, at the title's
   first pipeline ("these programs' pipelines are not made ..., as asked"). The play launcher switches
@@ -242,6 +255,8 @@ pipeline has one of the programs it names (16 hex digits each). Three forms:
   n) skips [...]; d draws and dispatches skipped in window w-1`: the switch's self-check). Picture
   faults are pinned to a program with it (`docs/topics/ray-tracing-off.md` "The fixes' switch").
   (test pipeline::skip_tests::a_cycle_skips_its_lists_by_world_window_in_turn)
+- `trial:<hash>,<hash>,...` (C3LIGHT): for the whole run, but for the states of `LARP_TRIAL` that say `skipped=1`
+  ([live.md](live.md) "A change beside the picture without it"); their pipelines are made. Without a trial they are left out throughout.
 
 **Left out as asked is not dropped** (C3OPEN). A drop is a fault to look for, so the two are counted
 apart (`HostPipeline::skipped_as_asked`, `list::note_skipped`):

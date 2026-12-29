@@ -1,8 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/*", "mods/benchmark", "xtask"]
-# mods/zrox/ is the Z-ROX mod menu's own workspace (crates/victory-zrox builds it).
-exclude = ["mods/zrox"]
+members = ["crates/*", "apps/*", "Addons/*", "xtask"]
+# What cargo builds without `-p`. Not all members: Addons/live asks the layer for the dev tools, and cargo would
+# build them into every exe made beside it (docs/topics/live.md "The dev build").
+default-members = ["apps/larp"]
+# Addons/zrox/game/ is the Z-ROX mod menu's own workspace (Addons/zrox builds it).
+exclude = ["Addons/zrox/game"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,19 +17,25 @@ publish = false
 [workspace.dependencies]
 # Internal crates
 larp-core = { path = "crates/larp-core" }
+larp-testkit = { path = "crates/larp-testkit" }
 larp-pe = { path = "crates/larp-pe" }
 larp-loader = { path = "crates/larp-loader" }
 larp-hle = { path = "crates/larp-hle" }
 larp-gpu = { path = "crates/larp-gpu" }
 larp-shader = { path = "crates/larp-shader" }
 larp-controls = { path = "crates/larp-controls" }
-larp-fpv = { path = "crates/larp-fpv" }
-larp-spotify = { path = "crates/larp-spotify" }
+larp-fpv = { path = "Addons/first-person" }
+larp-spotify = { path = "Addons/spotify" }
+larp-ui = { path = "crates/larp-ui" }
+larp-addon = { path = "crates/larp-addon" }
 larp-formats = { path = "crates/larp-formats" }
 larp-pipeline = { path = "crates/larp-pipeline" }
 larp-game = { path = "crates/larp-game" }
 larp-tracy = { path = "crates/larp-tracy" }
-larp-benchmark = { path = "mods/benchmark" }
+larp-benchmark = { path = "Addons/benchmark" }
+larp-owned = { path = "Addons/owned" }
+larp-keep-station = { path = "Addons/keep-station" }
+larp-live = { path = "Addons/live" }
 
 # External crates
 anyhow = "1.0.104"
@@ -41,7 +50,7 @@ windows-core = "0.62.2"
 blake3 = "1.8.7"
 memchr = "2.8.3"
 # x86-64 instruction decoding, for the loader's search of title code (MIT).
-# CGBJ C3LMB: larp.exe's global allocator (MIT; Microsoft's, built from source).
+# C3LMB: larp.exe's global allocator (MIT; Microsoft's, built from source).
 mimalloc = { version = "0.1.52", default-features = false }
 iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder", "instr_info"] }
 # SIMD-accelerated pure-Rust zlib/deflate (Zlib license, runtime AVX2/SSE4.2 dispatch).
@@ -98,4 +107,23 @@ inherits = "release"
 # or a file `now` in `LARP_CAPTURE`'s folder, dumps a frame whole, at
 # release speed otherwise.
 [profile.capture]
+inherits = "release"
+
+# C3LIVE: the dev build (`probes\Build.ps1 -Dev`, docs/topics/live.md "The dev build"): made again in as little time as can be,
+# with the `dev` feature's monitors. Nothing is inlined across crates and only what changed is compiled again; the crates of
+# others are optimised as ever. Not for frame times against a release build.
+[profile.quick]
+inherits = "release"
+opt-level = 2
+lto = "off"
+codegen-units = 256
+incremental = true
+
+[profile.quick.package."*"]
+opt-level = 3
+codegen-units = 16
+
+# C3LIVE: the dev build at a release build's speed (`probes\Build.ps1 -Dev -Full`), in a folder of its own: no exe in
+# a `release` folder has the dev tools.
+[profile.devrel]
 inherits = "release"

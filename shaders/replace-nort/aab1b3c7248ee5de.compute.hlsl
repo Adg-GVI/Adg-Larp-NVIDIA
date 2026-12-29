@@ -1,4 +1,4 @@
-// aab1b3c7248ee5de, compute: CS_Alpha_Schedule, without ray tracing (CGBJ C3NORT; docs/topics/ray-tracing-off.md
+// aab1b3c7248ee5de, compute: CS_Alpha_Schedule, without ray tracing (C3NORT; docs/topics/ray-tracing-off.md
 // "Indoors").
 //
 // The title's schedule of the see-through things' light (particles, smoke, glass): one thread a cell of the volume
@@ -49,7 +49,7 @@ RWTexture3D<float4> heap_RWTexture3D_float4(uint i) { RWTexture3D<float4> r = Re
 #include "roommap.hlsli"
 
 #ifdef LARP_COUNTS
-// CGBJ C3NORT blocks58: the scene's device depth (reversed: the sky writes none, 0), the views the .inputs file names
+// C3NORT blocks58: the scene's device depth (reversed: the sky writes none, 0), the views the .inputs file names
 // (t242 where t241 is the null view: the title runs one variant by size).
 Texture2D<float4> nort_depth_a : register(t241, space1);
 Texture2D<float4> nort_depth_b : register(t242, space1);
@@ -423,7 +423,7 @@ void comp_main()
                 uint _817 = _811 ? (((int(0u) < int(_549)) && ((int(0u) < int(_551)) && _811)) ? 4294967295u : 0u) : _549;
                 bool _818 = !_811;
                 bool nort_probes = 4294967295u == (_818 ? (((int(0u) < int(_818 ? (_817 + _551) : _817)) && _818) ? 4294967295u : 0u) : _817);
-                // CGBJ C3NORT: a room's cell goes on the list all the same, unless the sky lies behind it (blocks58); so
+                // C3NORT: a room's cell goes on the list all the same, unless the sky lies behind it (blocks58); so
                 // does one whose slice middle (_441, view depth) lies within NORT_NEAR_ROOM of the camera, whatever its
                 // tile (roommap.hlsli: what Jason holds is in his room; its primary probes hold the open sky).
                 // room73: with the camera outside, a room's tile's cell beyond where the camera looks into the room

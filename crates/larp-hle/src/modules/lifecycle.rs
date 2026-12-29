@@ -60,7 +60,7 @@ pub extern "system" fn UnregisterAppStateChangeNotification(registration: usize)
 /// known (docs/topics/controls.md "The game's window").
 const TITLE_PROC: PCWSTR = larp_loader::game_window::MARK;
 
-/// CGBJ: the project's name in the title bar from the window's creation (the title names its
+/// Ours: the project's name in the title bar from the window's creation (the title names its
 /// window "Americas"; the frame reports put the rate after the name later, `larp_gpu` host).
 const WINDOW_NAME: PCWSTR = w!("Adg-Larp-NVIDIA");
 const WINDOW_NAME_A: PCSTR = s!("Adg-Larp-NVIDIA");
@@ -173,6 +173,7 @@ fn hook(hwnd: HWND) {
         wm::SetPropW(hwnd, TITLE_PROC, title as *mut c_void);
         wm::SetWindowLongPtrW(hwnd, wm::GWLP_WNDPROC, window_proc as *const () as isize);
     }
+    larp_gpu::window_made(); // C3LOOSE
 }
 
 extern "system" fn window_proc(
@@ -202,7 +203,7 @@ extern "system" fn window_proc(
     if larp_gpu::alt_enter(hwnd, message, wparam, lparam) {
         return 0;
     }
-    // CGBJ C3BV: another display mode under the running title (a remote desktop's display, a cable): a run
+    // C3BV: another display mode under the running title (a remote desktop's display, a cable): a run
     // that has one does not count. The title is not told (it asks nothing).
     if message == wm::WM_DISPLAYCHANGE {
         tracing::info!("window: the display is now {}x{}", lparam & 0xFFFF, lparam >> 16 & 0xFFFF);
@@ -222,7 +223,7 @@ extern "system" fn window_proc(
     }
 }
 
-/// CGBJ C3MENU2: the settings menu's Apply and restart (its changes already
+/// C3MENU2: the settings menu's Apply and restart (its changes already
 /// written): the title ends as when its window closes, and `larp` starts
 /// again with the same arguments; the new process reads `settings.ini` at its
 /// start. A benchmark asked for from the menu is not asked for again.
@@ -337,18 +338,29 @@ fn end() {
     unsafe { TerminateProcess(GetCurrentProcess(), 0) };
 }
 
+/// C3LOOSE: the title's one look for its messages (FUN_1424846d0, on the thread of its window), passed on and
+/// counted: the window watch tells it from the looks our waits make for it (`larp_gpu::window_wait`).
+extern "system" fn PeekMessageA(message: *mut wm::MSG, hwnd: HWND, first: u32, last: u32, remove: u32) -> i32 {
+    // SAFETY: the title's own call, passed on unchanged.
+    let found = unsafe { wm::PeekMessageA(message, hwnd, first, last, remove) };
+    larp_gpu::window_pumped();
+    found
+}
+
 pub(crate) fn module() -> HleModule {
     HleModule {
         name: "lifecycle",
         dlls: &[
             "api-ms-win-core-psm-appnotify-*",
             "ext-ms-win-rtcore-ntuser-window-*",
+            "ext-ms-win-rtcore-ntuser-message-ansi-*",
         ],
         exports: vec![
             hle_export!(RegisterAppStateChangeNotification),
             hle_export!(UnregisterAppStateChangeNotification),
             hle_export!(CreateWindowExW),
             hle_export!(CreateWindowExA),
+            hle_export!(PeekMessageA),
         ],
     }
 }

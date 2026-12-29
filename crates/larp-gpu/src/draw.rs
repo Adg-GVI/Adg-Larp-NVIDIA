@@ -25,7 +25,7 @@ use crate::object::This;
 use crate::pipeline::host::HostPipeline;
 use crate::tablefill::Described;
 
-/// CGBJ C3SIXTY round 6: the kinds of draw a program marker names, each a
+/// C3SIXTY round 6: the kinds of draw a program marker names, each a
 /// slot of a host pipeline's markers (`HostPipeline::marks`).
 pub(crate) const MARK_KINDS: [&str; 5] = ["dispatch", "mesh", "draw", "indexed", "indirect"];
 
@@ -98,10 +98,12 @@ thread_local! {
     };
 }
 
-/// The pixel shaders of the title's decoration bake (the title:
-/// `PS_BakeDecorations_*`), by the first 16 hex digits of their hash as the
-/// frame listings print it. They draw into a 256x256 corner of 2048x2048
-/// targets and name no texture in a table.
+/// Pixel shaders of the title's character decorations, by the first 16 hex
+/// digits of their hash as the frame listings print it: `c0a7fe77b1862e10`
+/// is a `PS_BakeDecorations_*` program, the other three are
+/// `PS_DecorationBlend_*` ones. The title draws them while a character
+/// loads. Other programs of the two families are drawn too and are not
+/// named here.
 pub(crate) const BAKE_PIXEL_SHADERS: [&str; 4] =
     ["c0a7fe77b1862e10", "0d1575a396dfe513", "b7cfd8dda91ebb6b", "280967ad158cee0b"];
 
@@ -122,6 +124,19 @@ enum Quad {
     /// has a sample enabled; and whether a pixel has some of its samples but
     /// not all (drawn as if all were: the variant kills whole pixels).
     Pixels(u32, bool),
+}
+
+/// C3CPU (docs/topics/pipelines.md "The quad sample mask"): draws whose mask leaves out pixels,
+/// since they were last said: with the pipeline itself (`HostPipeline::masks_itself`), with its
+/// variant, and drawn whole while that is made.
+static MASKED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+/// Says [`MASKED`], if there were any (`crate::pipeline`'s progress, every 30 s).
+pub(crate) fn say_masked() {
+    let [own, variant, whole] = std::array::from_fn(|i| MASKED[i].swap(0, Ordering::Relaxed));
+    if own + variant + whole > 0 {
+        tracing::info!(own, variant, whole, "draws with a quad sample mask in 30 s: by their own pixel program, by a variant, unmasked");
+    }
 }
 
 /// Diagnostics: the quad sample mask's counts ([`quad_report`]).
@@ -425,6 +440,8 @@ pub(crate) struct State {
     /// What stands in a list's place while [`State::stand`] has it: a list
     /// is taken out and put back by its pointer, at every bind of a table.
     lent: Option<Box<Built>>,
+    /// C3CPU: its part in the one memory all tables' words lie in ([`native`]).
+    native: native::Tables,
     /// Single dynamic slots the list took and has not used yet, and the
     /// title heap they are of.
     singles: (usize, Vec<u32>),
@@ -452,16 +469,18 @@ pub(crate) struct State {
     /// the copy, the address and bytes asked): a draw that records nothing
     /// again still notes its use of each ([`crate::shadow::Shadow::used_by`]).
     input_copies: Vec<(bool, Copied, u64, u64)>,
-    /// CGBJ C3SKIP: per kind (graphics, compute), what the title set since
+    /// C3SKIP: per kind (graphics, compute), what the title set since
     /// that kind's last bind ([`Rebind`]).
     rebind: [Rebind; 2],
-    /// CGBJ C3DROPIT: what the host list has of the state the title sets on
+    /// C3DROPIT: what the host list has of the state the title sets on
     /// it directly, and the pipelines it was told of (`crate::bindfast`).
     given: crate::bindfast::Given,
+    /// C4MESH: how the pipeline of the mesh dispatch being recorded draws a group; none: as a mesh program.
+    vertices: Option<meshverts::Vertices>,
     noted: crate::bindfast::Noted,
 }
 
-/// CGBJ C3SKIP: what a kind's root arguments saw since its last whole
+/// C3SKIP: what a kind's root arguments saw since its last whole
 /// bind: the setters that ran (`REBIND_*` bits) and the host pipeline that
 /// bind set (0: none, or the host list's state was lost since).
 #[derive(Default, Clone, Copy)]
@@ -474,7 +493,7 @@ const REBIND_TABLES: u8 = 2;
 const REBIND_VIEWS: u8 = 4;
 const REBIND_OTHER: u8 = 8;
 
-/// CGBJ C3SKIP: the class of a bind for the counts: 0 nothing set since
+/// C3SKIP: the class of a bind for the counts: 0 nothing set since
 /// the last bind of the same pipeline, 1 constants only, 2 a table (with
 /// anything else), 3 views (with constants or not), 4 another pipeline,
 /// heaps or state lost.
@@ -492,11 +511,11 @@ fn rebind_class(changed: u8, same: bool) -> usize {
     }
 }
 
-/// CGBJ C3SKIP: per kind (graphics, compute): binds by [`rebind_class`],
+/// C3SKIP: per kind (graphics, compute): binds by [`rebind_class`],
 /// cycles in `bind`; then cycles in the host `Dispatch`.
 static REBIND: [[AtomicU64; 8]; 2] = [const { [const { AtomicU64::new(0) }; 8] }; 2];
 const REBIND_CYCLES: usize = 6;
-/// CGBJ C3SKIP: per kind, `bind`'s cycles by part ([`BIND_PART_NAMES`]).
+/// C3SKIP: per kind, `bind`'s cycles by part ([`BIND_PART_NAMES`]).
 static BIND_PARTS: [[AtomicU64; 7]; 2] = [const { [const { AtomicU64::new(0) }; 7] }; 2];
 const BIND_PART_NAMES: [&str; 7] = ["sets", "checks", "tables", "memory", "user", "views", "uavs"];
 
@@ -511,7 +530,7 @@ fn bind_part(k: usize, part: usize, mark: &mut u64) {
     *mark = now;
 }
 thread_local! {
-    /// CGBJ C3LMB: what this bind's times and table counts stand for: one
+    /// C3LMB: what this bind's times and table counts stand for: one
     /// bind, or, timed at one in [`crate::lmbparts::EVERY`] (the part
     /// `meter`), so many; 0 at the binds between. Then the count to the next.
     static METERED: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
@@ -530,8 +549,8 @@ fn meter_bind() {
 }
 static DISPATCH_CYCLES: AtomicU64 = AtomicU64::new(0);
 
-/// CGBJ C3DROPIT (docs/topics/dropit-ports.md "Lookups without a shared lock
-/// (locks)"): the counts above and those of what ran are one line of memory
+/// C3DROPIT (docs/topics/dropit-ports.md "What is in"
+/// (`locks`)): the counts above and those of what ran are one line of memory
 /// for all recording threads, written some ten times a bind. With the cut
 /// `locks` each thread sums them for itself and adds them every
 /// [`BINDS_TOGETHER`] binds, as [`tables_flush`] does: a report misses what a
@@ -643,11 +662,11 @@ impl Drop for BindTimer {
         let cycles = crate::host::send_tsc().wrapping_sub(self.0);
         bind_sum(BindSum::Rebind(self.1, REBIND_CYCLES), cycles);
         bind_sums_flush();
-        crate::sixty::bind_cycles(cycles); // CGBJ C3PATHS
+        crate::sixty::bind_cycles(cycles); // C3PATHS
     }
 }
 
-/// CGBJ C3RECALL: per kind (graphics, compute), the tables part of a bind
+/// C3RECALL: per kind (graphics, compute), the tables part of a bind
 /// ([`State::stage_lists`]) by place ([`TABLE_PART_NAMES`], cycles), its
 /// counts ([`TABLE_COUNT_NAMES`]) and the cycles of the build's entries
 /// found anew (`bytes_word` or `list_entry`). Summed per thread and added to
@@ -672,7 +691,7 @@ const TC_LISTED: usize = TC + 7;
 const TC_BYTES: usize = TC + 8;
 const TC_STOOD: usize = TC + 9;
 const T_ENTRY_CYCLES: usize = TC + TABLE_COUNT_NAMES.len();
-/// CGBJ C3PATHS: a build's entries found anew by the path that found each
+/// C3PATHS: a build's entries found anew by the path that found each
 /// ([`ENTRY_PATH`]): count, then cycles.
 const ENTRY_PATH_NAMES: [&str; 9] = ["bytes", "null", "repeat", "found", "made", "refused", "constants", "view", "other"];
 const EP_BYTES: u8 = 0;
@@ -693,7 +712,7 @@ thread_local! {
     static TABLE_K: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Whether the last [`State::stand`] built its list (else it stood).
     static STAND_BUILT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// CGBJ C3PATHS: the path the last [`State::list_entry`] took (`EP_*`).
+    /// C3PATHS: the path the last [`State::list_entry`] took (`EP_*`).
     static ENTRY_PATH: std::cell::Cell<u8> = const { std::cell::Cell::new(EP_OTHER) };
 }
 
@@ -735,7 +754,7 @@ fn tables_flush() {
     });
 }
 
-/// CGBJ C3SKIP: the report's line, per frame: draw and dispatch binds by
+/// C3SKIP: the report's line, per frame: draw and dispatch binds by
 /// what the title set since the kind's last bind, ms in `bind` (by part:
 /// the parts add up to it but a failed bind's rest) and in the host
 /// `Dispatch`.
@@ -751,7 +770,7 @@ pub(crate) fn rebind_line(frames: f64) {
             .collect::<Vec<_>>()
             .join(",")
     });
-    // CGBJ C3RECALL: the tables part by place, its counts and the entries
+    // C3RECALL: the tables part by place, its counts and the entries
     // found anew, per kind.
     let tables: [String; 2] = std::array::from_fn(|k| {
         let v: [u64; TN] = std::array::from_fn(|i| TABLE_TOTALS[k][i].swap(0, Ordering::Relaxed));
@@ -869,7 +888,7 @@ impl Asker {
     }
 }
 
-/// CGBJ C3LMB: a host copy as [`Memo::find`] gives it. The fed heap's is
+/// C3LMB: a host copy as [`Memo::find`] gives it. The fed heap's is
 /// lent: it stands for the run ([`crate::heapfeed::copy_holding`]), and a
 /// count of it is one word that every recording thread wrote twice for each
 /// constant, vertex, index and root view a draw names.
@@ -910,11 +929,11 @@ struct Memo {
     /// The count of changes and the frame the answers were given at.
     seq: u64,
     frame: u64,
-    /// CGBJ C3BV (cut `spans`): the answers kept by the span they hold for,
+    /// C3BV (cut `spans`): the answers kept by the span they hold for,
     /// emptied with those above, and what the asks came to.
     spans: spans::Spans<std::sync::Arc<crate::shadow::Shadow>>,
     sums: spans::Sums,
-    /// CGBJ C3DROPIT: the refreshes the list was asked (they go by the
+    /// C3DROPIT: the refreshes the list was asked (they go by the
     /// list's own key, not with the answers).
     asked: crate::bindfast::Refreshes,
 }
@@ -992,7 +1011,7 @@ impl Memo {
             self.sums.kept += 1;
             return Some(Copied::Own(shadow.clone()));
         }
-        // CGBJ C3BV: by the span of an answer before (no piece's: those are
+        // C3BV: by the span of an answer before (no piece's: those are
         // answered ahead of the table; never a window's copy, whose use
         // would be noted).
         let by_span = spans::on();
@@ -1130,16 +1149,19 @@ struct Scratch {
     words: Vec<u32>,
     starts: Vec<Placed>,
     selected: Vec<u32>,
-    /// CGBJ C3SIXTY round 7: [`State::stage_lists`]' entries of a table
+    /// C3SIXTY round 7: [`State::stage_lists`]' entries of a table
     /// read as a slot alone by their bytes' place (`viewed`), kept so a
     /// draw does not make a vector for them.
     viewed: Vec<(u32, ResourceType)>,
+    /// C4SECOND: the list's copies of constants for root constant buffers.
+    rooted: rooted::Copies,
 }
 
 impl Scratch {
     fn clear(&mut self) {
         use crate::host::Reuse;
-        let Scratch { values, made, addresses, constants, rtvs, words, starts, selected, viewed } = self;
+        let Scratch { values, made, addresses, constants, rtvs, words, starts, selected, viewed, rooted } = self;
+        rooted.clear();
         viewed.reuse();
         values.reuse();
         made.reuse();
@@ -1193,6 +1215,8 @@ impl State {
         self.input_copies.clear();
         // The staged slots its lists named may be given back.
         self.live.end();
+        // C3CPU: and the memory its tables' words lie in.
+        self.native.clear();
         if self.tables_gone && self.dynamic.is_empty() {
             return;
         }
@@ -1372,6 +1396,8 @@ impl Reads<'_> {
 struct SlotTable {
     table: u64,
     described: Described,
+    /// C3CPU: its words in the one memory ([`native`]).
+    native: native::Table,
     built: Box<Built>,
 }
 
@@ -1379,6 +1405,7 @@ impl SlotTable {
     fn forget(&mut self) {
         self.table = 0;
         self.described = Described::None;
+        self.native.epoch = 0;
         self.built.made = false;
     }
 }
@@ -1725,7 +1752,7 @@ impl Bits {
     }
 }
 
-/// CGBJ C3V9: how many entries ahead a table's walk fetches ([`crate::descriptor::stage::fetch_ahead`]).
+/// C3V9: how many entries ahead a table's walk fetches ([`crate::descriptor::stage::fetch_ahead`]).
 const STAND_AHEAD: usize = 3;
 
 /// Single dynamic slots a list takes at a time (`State::single`).
@@ -1782,6 +1809,9 @@ enum Constants {
     /// At this byte of a buffer of the host's, on 256 bytes with room for
     /// the view: a raw view is made of them at a slot of the list's own.
     At(ID3D12Resource, u64),
+    /// C4NATIVE: as [`Constants::At`], in memory of the list's own that its submission (or its close) fills from title
+    /// memory as it is then.
+    Filled(ID3D12Resource, u64),
 }
 
 /// Where a table's constant view of `size` bytes at `address` reads its
@@ -1903,7 +1933,7 @@ fn table_constants(
     list.defer_fill(to, address as *const u8, size as usize, crate::host::StepFrom::FillTable);
     #[cfg(feature = "diagnostics")]
     drawstat::add(drawstat::CONSTANTS_FILLED, 1);
-    Some(Constants::At(buffer.to_owned(), offset))
+    Some(Constants::Filled(buffer.to_owned(), offset))
 }
 
 /// Diagnostics: the hash of the program of `pipeline` translated as `t`.
@@ -1974,8 +2004,8 @@ pub(crate) static HEAP_BUFFER_PASSES: AtomicU64 = AtomicU64::new(0);
 pub(crate) static HEAP_BUFFER_MICROS: AtomicU64 = AtomicU64::new(0);
 /// Buffer views the pass looked at, and the host copies it refreshed.
 pub(crate) static HEAP_PASS_VIEWS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
-/// Of the views looked at, by what named them: the slot was written (CGBJ
-/// C3OPEN: without the persistent tables' entries, which are left out); a
+/// Of the views looked at, by what named them: the slot was written
+/// (C3OPEN: without the persistent tables' entries, which are left out); a
 /// release ended its view; the host copies of its memory changed; a pass
 /// over every slot (a heap's first, or after more releases or changes than
 /// their logs keep); in a diagnostics build, the sweep's share
@@ -2007,7 +2037,7 @@ struct Picked {
 }
 
 impl Picked {
-    /// CGBJ C3SIXTY round 8: whether `other` is what this is: the same copy
+    /// C3SIXTY round 8: whether `other` is what this is: the same copy
     /// (the same object: [`Picks`] keys its spans by the copy's address,
     /// and a held copy's address is no other's) and range, watch and entry.
     /// Taking a slot kept as `self` and putting `other` leaves every map of
@@ -2029,10 +2059,10 @@ impl Picked {
 #[derive(Default)]
 struct Picks {
     passes: u64,
-    /// CGBJ C3DROPIT: what the looks after the last pass ([`State::heap_pass`] with no list) found
+    /// C3DROPIT: what the looks after the last pass ([`State::heap_pass`] with no list) found
     /// the slots' views to read (copy, from, to), not yet asked of a list.
     caught: Vec<(std::sync::Arc<crate::shadow::Shadow>, u64, u64)>,
-    /// CGBJ C3DROPIT (`CUT_QUICK`): the spans as the quick ask takes them, while the cut is on.
+    /// C3DROPIT (`CUT_QUICK`): the spans as the quick ask takes them, while the cut is on.
     quick: Option<Box<heapquick::Quick>>,
     /// The counts of copy changes (`descriptor::stage::seq`) and of ended
     /// views (`descriptor::ended_count`) the last pass began at.
@@ -2046,7 +2076,7 @@ struct Picks {
     by_entry: std::collections::BTreeSet<(u32, u32)>,
     /// The slots of each watched range.
     by_watch: crate::host::FastMap<(u64, u64), std::collections::BTreeSet<u32>>,
-    /// CGBJ C3SIXTY round 7: `by_watch`'s ranges in order, and the longest
+    /// C3SIXTY round 7: `by_watch`'s ranges in order, and the longest
     /// one ever kept: a pass finds the ranges a change meets among those
     /// that begin at most that far before it ([`Watches::meeting`]), not by
     /// a look at every range (c3bench10: the look at every range was about
@@ -2060,7 +2090,7 @@ struct Picks {
     spans: crate::host::FastMap<usize, Span>,
     /// The slots whose view reads a copy.
     views: u32,
-    /// CGBJ C3SIXTY round 9, while the line is on: the view each slot was
+    /// C3SIXTY round 9, while the line is on: the view each slot was
     /// last made of by a pass, and the views the last pass and this one
     /// made (`crate::sixty`'s `heap_pass_made_same`, `heap_pass_made_seen`:
     /// how many of a pass's makings a skip of an equal view could save).
@@ -2076,7 +2106,7 @@ struct Span {
     shadow: std::sync::Arc<crate::shadow::Shadow>,
     from: std::collections::BTreeMap<u64, u32>,
     to: std::collections::BTreeMap<u64, u32>,
-    /// CGBJ C3SIXTY round 8: `from`'s lowest and `to`'s highest, kept as
+    /// C3SIXTY round 8: `from`'s lowest and `to`'s highest, kept as
     /// slots are taken and put: the pass asks every copy's span a frame
     /// (some 6,400), and reading both ends out of the two trees then was
     /// two trees' nodes per copy (c3bench11 `heap_pass` 12-14 ms a frame,
@@ -2182,15 +2212,24 @@ impl Picks {
     }
 }
 
-/// CGBJ C3DROPIT: the heap pass's ask under one lock, its holds as one shared set.
+/// C3DROPIT: the heap pass's ask under one lock, its holds as one shared set.
 pub(crate) mod heapquick;
-/// CGBJ C3BV: the entries and lists a bind has nothing to do for.
+/// C4MESH: mesh dispatches whose program is a vertex program.
+pub(crate) mod meshverts;
+/// C3CPU: the title's tables read where one memory holds them all.
+mod native;
+pub(crate) use native::{asked as native_asked, checked as roots_checked, open as native_open};
+/// C3BV: the entries and lists a bind has nothing to do for.
 mod plain;
+/// C4SECOND: constants of tables bound as root constant buffers.
+mod rooted;
 mod spans;
 
-/// CGBJ C3BV: the lines of the cuts of the binds, where the run asks for them.
+/// C3BV: the lines of the cuts of the binds, where the run asks for them.
 pub(crate) fn cuts_begin() {
     plain::begin();
+    native::begin();
+    crate::titleroots::begin(); // C4STEPS
     spans::begin();
 }
 
@@ -2210,7 +2249,7 @@ fn joined(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     out
 }
 
-/// CGBJ C3SIXTY round 7: a set of ranges `[start, end)` in order of their
+/// C3SIXTY round 7: a set of ranges `[start, end)` in order of their
 /// starts, with the longest one ever held: the ranges that meet another are
 /// among those that begin less than that length before it.
 #[derive(Default)]
@@ -2258,7 +2297,18 @@ fn meets(joined: &[(u64, u64)], (start, end): (u64, u64)) -> bool {
 }
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 
-/// Counts a draw or mesh dispatch of `pipeline` that did not run on the host: dropped, or (CGBJ C3OPEN) left out as asked
+/// Whether the work of pipeline `this` is to be left out: as `LARP_SKIP_PIPELINES` asks, or (C3LIVE) as a dev build was asked
+/// while it runs.
+#[inline(always)]
+fn left_out(this: This) -> bool {
+    #[cfg(feature = "monitors")]
+    if HostPipeline::leaves_out(this) {
+        return true;
+    }
+    crate::pipeline::is_skipped(this)
+}
+
+/// Counts a draw or mesh dispatch of `pipeline` that did not run on the host: dropped, or (C3OPEN) left out as asked
 /// (docs/topics/pipelines.md "Programs left out").
 fn not_run(pipeline: usize) {
     if HostPipeline::skipped_as_asked(pipeline as This) {
@@ -2313,17 +2363,19 @@ fn root_view(list: &HostList, memo: &mut Memo, address: u64, size: u64) -> Optio
     if shadow.owned() {
         memo.asked.refresh(list, &shadow, address, len, ask);
         if let Some(gpu) = list.card_constants(&shadow, address, len) {
+            steps::fresh();
             crate::host::CARD_CONSTANTS[6].fetch_add(1, Ordering::Relaxed);
             return Some(gpu);
         }
         crate::regions::refused(crate::regions::Refused::Constants, address as usize, len as usize);
     }
     let (gpu, to) = list.scratch(len)?;
+    steps::fresh();
     list.defer_fill(to, address as *const u8, len as usize, crate::host::StepFrom::FillRoot);
     Some(gpu)
 }
 
-/// CGBJ C3RAW: the first bytes (256 at most) of the buffer `view` reads, for a pass of ours that
+/// C3RAW: the first bytes (256 at most) of the buffer `view` reads, for a pass of ours that
 /// takes them as constants: the title keeps its reflections' scales in a structured buffer
 /// (`crate::rrraw` `SCALES`). Copied on the card where the list stands, from the host copy a
 /// shader's view of it reads: what earlier dispatches of the list wrote is in it, and an element
@@ -2341,6 +2393,27 @@ pub(crate) fn buffer_constants(list: &HostList, view: &View) -> Option<u64> {
     }
     copy.refresh(list, address, len, Ask::sized(Who::TableSrv, len));
     list.card_constants(&copy, address, len)
+}
+
+/// C3PT: the card address of the first byte of the buffer `view` reads, for a root view of a pass of ours (on 4 bytes, not on
+/// 16), and how many bytes there are from there on: up to date where the list stands, as [`buffer_constants`], but the title's
+/// buffer itself, no copy of a part.
+pub(crate) fn buffer_bytes(list: &HostList, view: &View) -> Option<(u64, u64)> {
+    let (copy, address, bytes) = match *view {
+        View::Constant(address, size) => (crate::shadow::found(address, u64::from(size))?, address, u64::from(size)),
+        _ => crate::descriptor::host::buffer_copy(view)?,
+    };
+    let len = bytes.min(copy.left(address));
+    if len < 4 || !address.is_multiple_of(4) {
+        return None;
+    }
+    if crate::regions::touches_owned(address as usize, len as usize) && !copy.only_held() {
+        crate::regions::refused(crate::regions::Refused::Constants, address as usize, len as usize);
+        return None;
+    }
+    copy.refresh(list, address, len, Ask::sized(Who::TableSrv, len));
+    list.keep(&copy.buffer);
+    Some((copy.gpu(address), len))
 }
 
 /// The user-data dword `USER_VIEW_BIAS` of the root view at `slot` of
@@ -2435,7 +2508,7 @@ struct Had {
 impl Had {
     /// The parameter is to hold the constants `values`, its whole: the first
     /// word to send and how many, or nothing if the list has them. `cut`
-    /// (CGBJ C3DROPIT, `crate::bindfast`): over a block as long the list has
+    /// (C3DROPIT, `crate::bindfast`): over a block as long the list has
     /// there, only from the first word that is another to the last.
     fn constants(&mut self, cut: bool, values: &[u32]) -> Option<(usize, usize)> {
         use crate::bindcount::{N, add};
@@ -2484,6 +2557,9 @@ impl Had {
 #[derive(Default)]
 struct Sent {
     had: [Vec<Had>; 2],
+    /// C4STEPS: arguments sent so far, and the last one's root parameter and [`Arg`] (for the check of [`steps`]).
+    sends: u32,
+    last: (u32, u8),
 }
 
 impl Sent {
@@ -2523,6 +2599,7 @@ impl Sent {
             return;
         }
         (had.kind, had.value) = (kind as u8, value);
+        (self.sends, self.last) = (self.sends.wrapping_add(1), (param, kind as u8));
         add(if table { N::RootTables } else { N::RootViews }, 1);
         let l = list.list.quiet();
         // SAFETY: the caller's.
@@ -2554,6 +2631,7 @@ impl Sent {
             add(N::RootConstantsSame, 1);
             return;
         };
+        (self.sends, self.last) = (self.sends.wrapping_add(1), (param, Arg::Constants as u8));
         add(N::RootConstants, 1);
         let (l, words) = (list.list.quiet(), values[first..first + count].as_ptr().cast());
         // SAFETY: the caller's; the words lie in `values`.
@@ -2573,6 +2651,9 @@ macro_rules! once {
         ONCE.call_once(|| tracing::warn!($($arg)*));
     }};
 }
+
+/// C4STEPS: what a bind of a pipeline has to set, laid out once (after `once!`, which it says things by).
+pub(crate) mod steps;
 
 fn set(roots: &mut Vec<Root>, slot: u32, root: Root) {
     let slot = slot as usize;
@@ -2640,6 +2721,7 @@ impl State {
             table_slots,
             persistent,
             lent: _,
+            native,
             singles,
             list_views,
             tables_gone,
@@ -2652,6 +2734,7 @@ impl State {
             input_copies,
             rebind,
             given,
+            vertices,
             // (Keyed by the list's number, which a reset changes.)
             noted: _,
         } = self;
@@ -2702,6 +2785,7 @@ impl State {
         // (Kept with their vectors' room: a list reset forgets them.)
         table_slots.iter_mut().flatten().for_each(SlotTable::forget);
         persistent.iter_mut().for_each(|b| b.made = false);
+        native.clear();
         singles.0 = 0;
         singles.1.reuse();
         list_views.reuse();
@@ -2716,6 +2800,7 @@ impl State {
         input_copies.clear();
         *rebind = Default::default();
         given.lost();
+        *vertices = None;
     }
 
     /// The list handed `[at, at + len)` out to the title (`list.rs`,
@@ -2766,7 +2851,7 @@ impl State {
             }
             t => t,
         };
-        // CGBJ C3DROPIT: not again what the list has (`crate::bindfast`).
+        // C3DROPIT: not again what the list has (`crate::bindfast`).
         if !self.given.topology(crate::bindfast::on(), host as i32) {
             return;
         }
@@ -2779,6 +2864,9 @@ impl State {
 
     pub(crate) fn set_pipeline(&mut self, pipeline: This) {
         self.pipeline = pipeline as usize;
+        if crate::sixty::cut(crate::sixty::CUT_STEPS) {
+            crate::pipeline::make::ahead(pipeline); // C4STEPS
+        }
         // A pipeline set puts its own sample mask back on the four pixels of
         // the quad.
         #[cfg(feature = "diagnostics")]
@@ -2862,8 +2950,11 @@ impl State {
     /// its quad mask variant (`crate::pipeline::quad_pipeline`) when the quad
     /// sample mask leaves out pixels of the quad, with their bits for its
     /// pixel stage; `p` itself otherwise, and while the variant is being made
-    /// or when it cannot be (drawn whole, as without the mask).
+    /// or when it cannot be (drawn whole, as without the mask). C3CPU: and `p` with those
+    /// bits where its own pixel stage takes them (`HostPipeline::masks_itself`), all four of an
+    /// unmasked draw.
     fn quad_pipeline<'p>(&mut self, p: &'p HostPipeline) -> &'p HostPipeline {
+        self.quad_bits = 0b1111;
         #[cfg(feature = "diagnostics")]
         if self.quad_mask.is_some() {
             self.quad_used();
@@ -2878,17 +2969,24 @@ impl State {
                 quad_count(QuadN::Partial, 1);
             }
         }
+        if p.masks_itself {
+            MASKED[0].fetch_add(1, Ordering::Relaxed);
+            self.quad_bits = pixels;
+            return p;
+        }
         match crate::pipeline::quad_pipeline(self.pipeline as This) {
             // (the same geometry stage, or none, as the draw was checked for)
             Some(v) if v.rects == p.rects && v.mesh == p.mesh => {
                 #[cfg(feature = "diagnostics")]
                 quad_count(QuadN::Variant, 1);
+                MASKED[1].fetch_add(1, Ordering::Relaxed);
                 self.quad_bits = pixels;
                 v
             }
             _ => {
                 #[cfg(feature = "diagnostics")]
                 quad_count(QuadN::Whole, 1);
+                MASKED[2].fetch_add(1, Ordering::Relaxed);
                 p
             }
         }
@@ -2903,7 +3001,7 @@ impl State {
     }
 
     pub(crate) fn set_heaps(&mut self, heaps: &[This]) {
-        self.rebind.iter_mut().for_each(|r| r.changed |= REBIND_OTHER); // CGBJ C3SKIP
+        self.rebind.iter_mut().for_each(|r| r.changed |= REBIND_OTHER); // C3SKIP
         self.heaps = [0; 2];
         for &h in heaps {
             if !h.is_null() {
@@ -2931,30 +3029,65 @@ impl State {
     /// and a slot nothing described asks again at its next bind (the
     /// persistent tables are read once the title has made them).
     pub(crate) fn set_table(&mut self, compute: bool, slot: u32, handle: u64) {
-        self.rebind[usize::from(compute)].changed |= REBIND_TABLES; // CGBJ C3SKIP
+        self.set_table_of(compute, slot, handle, crate::tablefill::noted(handle));
+    }
+
+    /// C4STEPS: the root arguments of a draw or dispatch, all of them at once (`crate::titleroots`), in the order the title
+    /// binds them.
+    pub(crate) fn set_roots(&mut self, compute: bool, roots: &crate::titleroots::Roots) {
+        for &(slot, handle, filled) in roots.tables {
+            self.set_table_of(compute, slot, handle, filled);
+        }
+        for (slot, &(address, size)) in (roots.srvs.0..).zip(roots.srvs.1) {
+            self.set_view(compute, slot, address, size);
+        }
+        for (slot, &address) in (roots.uavs.0..).zip(roots.uavs.1) {
+            self.set_view(compute, slot, address, 0);
+        }
+        if !roots.constants.1.is_empty() {
+            self.set_constants(compute, roots.constants.0, roots.constants.1, 0);
+        }
+    }
+
+    /// C4STEPS: the root argument of the draws or dispatches at `slot`, for the check of `crate::titleroots`.
+    pub(crate) fn root(&self, compute: bool, slot: u32) -> crate::titleroots::Has<'_> {
+        use crate::titleroots::Has;
+        match if compute { &self.compute } else { &self.graphics }.get(slot as usize) {
+            Some(&Root::Table(handle)) => Has::Table(handle),
+            Some(&Root::View(address, _)) => Has::View(address),
+            Some(Root::Constants(words)) => Has::Constants(words),
+            _ => Has::Nothing,
+        }
+    }
+
+    /// Sets the table at `handle`; `filled`: the layout of the fill just before, if the title filled it for this bind.
+    fn set_table_of(&mut self, compute: bool, slot: u32, handle: u64, filled: Option<u64>) {
+        self.rebind[usize::from(compute)].changed |= REBIND_TABLES; // C3SKIP
         let slots = &mut self.table_slots[usize::from(compute)];
         let s = slot as usize;
         if slots.len() <= s {
             slots.resize_with(s + 1, SlotTable::default);
         }
         let at = &mut slots[s];
-        if let Some(layout) = crate::tablefill::noted(handle) {
+        if let Some(layout) = filled {
             // (Whether the list of the fill before stands: a build from it.)
             at.built.prior = at.built.made;
+            at.native.epoch = 0;
             (at.table, at.described, at.built.made) = (handle, Described::Transient(layout), false);
         } else if at.table != handle || at.described == Described::None {
+            at.native.epoch = 0;
             (at.table, at.described, at.built.made) = (handle, crate::tablefill::unfilled(handle), false);
         }
         set(self.roots(compute), slot, Root::Table(handle));
     }
 
     pub(crate) fn set_view(&mut self, compute: bool, slot: u32, address: u64, size: u64) {
-        self.rebind[usize::from(compute)].changed |= REBIND_VIEWS; // CGBJ C3SKIP
+        self.rebind[usize::from(compute)].changed |= REBIND_VIEWS; // C3SKIP
         set(self.roots(compute), slot, Root::View(address, size));
     }
 
     pub(crate) fn set_constants(&mut self, compute: bool, slot: u32, values: &[u32], offset: u32) {
-        self.rebind[usize::from(compute)].changed |= REBIND_CONSTANTS; // CGBJ C3SKIP
+        self.rebind[usize::from(compute)].changed |= REBIND_CONSTANTS; // C3SKIP
         let roots = self.roots(compute);
         let s = slot as usize;
         if !matches!(roots.get(s), Some(Root::Constants(_))) {
@@ -3002,7 +3135,7 @@ impl State {
     }
 
     /// Render targets and depth, set on the host list at once, with the
-    /// views' records read at the title's call (CGBJ C3DEFER: its handles' slots may hold other views by the
+    /// views' records read at the title's call (C3DEFER: its handles' slots may hold other views by the
     /// time a companion records it): `records[i]` is `handles[i]`'s.
     pub(crate) fn set_targets_read(
         &mut self,
@@ -3048,7 +3181,7 @@ impl State {
         self.targets.clear();
         let mut rtvs = std::mem::take(&mut self.scratch.rtvs);
         rtvs.clear();
-        // CGBJ C3RR: the G-buffer's targets are Ray Reconstruction's guides (`crate::gbuffer`).
+        // C3RR: the G-buffer's targets are Ray Reconstruction's guides (`crate::gbuffer`).
         if crate::gbuffer::watching() {
             self.gbuffer_seen();
         }
@@ -3096,7 +3229,7 @@ impl State {
         self.scratch.rtvs = rtvs;
     }
 
-    /// CGBJ C3RR: the targets the title set, shown to `crate::gbuffer`.
+    /// C3RR: the targets the title set, shown to `crate::gbuffer`.
     fn gbuffer_seen(&self) {
         let (mut formats, mut slots) = ([0u32; 9], [0usize; 8]);
         for ((format, slot), record) in formats.iter_mut().zip(&mut slots).zip(&self.target_views) {
@@ -3110,7 +3243,7 @@ impl State {
         crate::gbuffer::targets_bound(&formats, &slots, depth);
     }
 
-    /// CGBJ C3RR: the program of `p` is about to be dispatched: at the reflections' resolve the
+    /// C3RR: the program of `p` is about to be dispatched: at the reflections' resolve the
     /// distance their rays went is taken (`crate::rrhit`), as Ray Reconstruction is the upscaler.
     fn reflections_seen(&self, list: &HostList, p: &crate::pipeline::host::HostPipeline) {
         use crate::rrhit;
@@ -3129,7 +3262,7 @@ impl State {
         }
     }
 
-    /// CGBJ C3RR: the title's view `dwords` into the table bound at root `slot`.
+    /// C3RR: the title's view `dwords` into the table bound at root `slot`.
     fn table_view(&self, compute: bool, (slot, dwords): (usize, u64)) -> Option<View> {
         let Some(Root::Table(table)) = self.roots_ref(compute).get(slot) else { return None };
         let handle = table + dwords * 4;
@@ -3137,7 +3270,7 @@ impl State {
         crate::descriptor::view(handle)
     }
 
-    /// CGBJ C3RAW: a program of the title's reflections was dispatched (`compute`) or drawn right
+    /// C3RAW: a program of the title's reflections was dispatched (`compute`) or drawn right
     /// before, while they are raw: what `crate::rrraw` records after it.
     fn raw_reflections(&mut self, list: &HostList, part: crate::rrraw::Part, compute: bool, gate: crate::rrraw::Gate) {
         let constants = part.role.constants().map(|slot| match self.table_view(compute, slot?)? {
@@ -3145,6 +3278,88 @@ impl State {
             view => buffer_constants(list, &view),
         });
         if crate::rrraw::after(list, part, gate, constants, &|slot| self.table_view(compute, slot)) {
+            self.after_foreign(list);
+        }
+    }
+
+    /// C3PT: a program the path tracing (`crate::pt`) has to do with is about to be bound, with the title's tables set.
+    fn path_part(&mut self, list: &HostList, p: &HostPipeline, part: crate::pt::Part) {
+        use crate::pt::{self, Part};
+        match part {
+            Part::Resolve(kind) => {
+                if pt::turn(kind) {
+                    self.path_traced(list);
+                }
+            }
+            Part::Strikes(class) => {
+                if !pt::full() {
+                    return;
+                }
+                let Some(stage) = p.stages.first() else { return };
+                let bin = stage.translated().host.user_data.iter().find(|u| u.index == pt::BIN);
+                let bin = bin.map(|u| self.user_value(true, u.slot, u.root, u.dword));
+                pt::struck(class, bin, |place| self.table_view(true, place));
+            }
+        }
+    }
+
+    /// C3PT: a temporal resolve of the bounced light is about to be bound, with the title's tables set: the path tracing's
+    /// passes before it (`crate::pt`).
+    fn path_traced(&mut self, list: &HostList) {
+        use crate::pt;
+        // What a texture's view of the title's names, readable for a compute program from here on, as the resolve's own are
+        // at its bind.
+        let texture = |s: &Self, place| {
+            let view = s.table_view(true, place).filter(crate::descriptor::host::is_texture_view)?;
+            readable(list, ResourceType::Srv, &view, None);
+            Some(crate::descriptor::host::placed_texture(&view).unwrap_or(view))
+        };
+        let Some(light) = texture(&*self, pt::LIGHT) else { return };
+        if !pt::fresh(list, &light) {
+            return;
+        }
+        let constants = match self.table_view(true, pt::CONSTANTS) {
+            Some(View::Constant(address, size)) => root_view(list, &mut self.memo, address, u64::from(size)),
+            view => view.and_then(|view| buffer_constants(list, &view)),
+        };
+        let buffers = pt::BUFFERS_AT.map(|place| buffer_bytes(list, &self.table_view(true, place)?));
+        let textures = pt::TEXTURES_AT.map(|place| texture(&*self, place));
+        let more = if pt::full() {
+            let own = pt::MORE_AT.map(|place| buffer_bytes(list, &self.table_view(true, place)?));
+            let motion = texture(&*self, pt::MOTION_AT);
+            let (materials, lamps) = pt::noted();
+            let (materials, lamps) = (materials.map(|v| buffer_bytes(list, &v?)), lamps.map(|v| buffer_bytes(list, &v?)));
+            let heaps = self.path_heaps(list);
+            Some(pt::More { own, materials, lamps, motion, heaps })
+        } else {
+            None
+        };
+        if pt::before(list, &pt::Tables { light, constants, buffers, textures, more }) {
+            self.after_foreign(list);
+        }
+    }
+
+    /// C3PT: the host's heaps for the ones the title has set, held by `list`, for a program of ours that takes buffers and
+    /// textures by the title's slots; and the address of the table of raw views' shifts. As [`Self::bind`] readies them for the
+    /// title's own such programs.
+    fn path_heaps(&mut self, list: &HostList) -> Option<(Vec<Option<ID3D12DescriptorHeap>>, u64)> {
+        self.heap_buffers(list)?;
+        let shifts = self.view_shifts(list)?;
+        let set = self.heaps.iter().filter(|&&h| h != 0);
+        let heaps: Vec<_> = set.filter_map(|&h| crate::descriptor::heap(h as This).host()).map(|h| Some(h.heap.clone())).collect();
+        heaps.iter().flatten().for_each(|h| list.keep(h));
+        Some((heaps, shifts))
+    }
+
+    /// C3NIGHT: after a dispatch of the bound program, in a captured frame: what the bounced light's passes used
+    /// (`crate::raysave`).
+    #[cfg(feature = "capture")]
+    fn save_rays(&mut self, list: &HostList, p: &HostPipeline) {
+        if !crate::capture::dumping() || !p.compute {
+            return;
+        }
+        let Some(hash) = p.stages.first().map(|s| &s.shader.hash) else { return };
+        if crate::raysave::after(list, hash, &|place| self.table_view(true, place)) {
             self.after_foreign(list);
         }
     }
@@ -3172,7 +3387,7 @@ impl State {
     pub(crate) fn set_viewports(&mut self, list: &HostList, viewports: &[D3D12_VIEWPORT]) {
         self.viewports.clear();
         self.viewports.extend_from_slice(viewports);
-        // CGBJ C3DROPIT: not again what the list has (`crate::bindfast`); the
+        // C3DROPIT: not again what the list has (`crate::bindfast`); the
         // setters below likewise.
         if self.given.viewports(crate::bindfast::on(), viewports) {
             crate::draw::viewports(list, viewports);
@@ -3211,7 +3426,7 @@ impl State {
     /// Work of the layer's recorded on the host list set its own compute root signature and
     /// pipeline (`crate::rt`): the next dispatch sets the title's again.
     pub(crate) fn host_compute_lost(&mut self) {
-        self.rebind[1].pso = 0; // CGBJ C3SKIP
+        self.rebind[1].pso = 0; // C3SKIP
         self.host_pipeline = 0;
         self.host_roots[1] = 0;
     }
@@ -3245,13 +3460,17 @@ impl State {
     /// The host list has none of the state the title set: the pipeline, root
     /// signatures and heaps are set by the next bind, the rest here.
     fn set_again(&mut self, list: &HostList) {
-        self.given.lost(); // CGBJ C3DROPIT: every setter below sends
-        self.rebind.iter_mut().for_each(|r| r.pso = 0); // CGBJ C3SKIP
+        self.given.lost(); // C3DROPIT: every setter below sends
+        self.rebind.iter_mut().for_each(|r| r.pso = 0); // C3SKIP
         self.host_pipeline = 0;
         self.host_roots = [0; 2];
         self.host_heaps = [0; 2];
         self.input_vertex = None;
         self.input_index = None;
+        // C4ASYNC: the rest is a draw's. A compute list refuses it (`OMSetRenderTargets`: its `Close` fails).
+        if list.kind() == crate::allocators::COMPUTE {
+            return;
+        }
         if self.topology_set {
             self.set_topology(list, self.topology);
         }
@@ -3333,6 +3552,9 @@ impl State {
         use larp_shader::emit::{
             USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS,
         };
+        if let Some(word) = crate::sunrays::word(kind).or_else(|| crate::sway::word(kind)).or_else(|| crate::farcut::word(kind)) {
+            return word; // C3LIGHT
+        }
         // Set between the parts of a large dispatch (`group_base`).
         if kind == USER_GROUP_BASE {
             return 0;
@@ -3430,7 +3652,7 @@ impl State {
 
     /// As [`State::prepare`], for draws (`mesh` false) or mesh dispatches.
     fn prepare_for(&mut self, list: &HostList, indexed: bool, mesh: bool) -> bool {
-        if crate::pipeline::is_skipped(self.pipeline as This) {
+        if left_out(self.pipeline as This) {
             return false;
         }
         let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else {
@@ -3447,6 +3669,10 @@ impl State {
         let p = self.quad_pipeline(p);
         if !self.bind(list, p, false) {
             return false;
+        }
+        self.vertices = p.vertices;
+        if !mesh {
+            self.title_topology(list);
         }
         if !self.input_buffers(list, p.slots, indexed) {
             return false;
@@ -3518,6 +3744,7 @@ impl State {
             // SAFETY: an open list; the views name live host buffers.
             unsafe {
                 if count > 0 {
+                    self.given.numbers &= count < views.len();
                     l.IASetVertexBuffers(0, Some(&views[..count]));
                 }
             }
@@ -3623,13 +3850,14 @@ impl State {
         if list.pass_state_left() {
             self.set_again(list);
         }
-        // CGBJ C3SKIP: what the title set since this kind's last bind of
+        // C3SKIP: what the title set since this kind's last bind of
         // the same pipeline (c3skip1: never nothing, so no bind is left out)
         // and the bind's time by part, for the `rebind` line.
         let k = usize::from(compute);
-        meter_bind(); // CGBJ C3LMB
+        meter_bind(); // C3LMB
         let _timer = BindTimer(crate::host::send_tsc(), k);
         let mut mark = crate::host::send_tsc();
+        let steps = self.steps_for(p, compute); // C4STEPS
         let pso = p.pso.as_raw() as usize;
         let was = self.rebind[k];
         bind_sum(BindSum::Rebind(k, rebind_class(was.changed, was.pso == pso)), 1);
@@ -3673,17 +3901,21 @@ impl State {
             }
             self.host_roots[usize::from(compute)] = root;
             self.sent.begin(compute);
-            // CGBJ C3FPS (docs/topics/core3-lessons.md "Frame time (C3FPS)").
+            // C3FPS (docs/topics/core3-lessons.md "Frame time (C3FPS)").
             crate::ported::bind_set(true);
         }
         // By host object: a title pipeline released and another made at its
         // address is another host pipeline (the list keeps the old one).
-        if self.host_pipeline != p.pso.as_raw() as usize {
+        let changed = self.host_pipeline != p.pso.as_raw() as usize;
+        if changed {
             // SAFETY: an open list and a live pipeline.
-            p.first_bind.with(p.pso.as_raw() as usize, || unsafe { l.SetPipelineState(&p.pso) });
+            let set = &p.pso;
+            #[cfg(feature = "monitors")] // C3LIVE: with other code, as asked while it runs.
+            let set = HostPipeline::other_for(p, self.pipeline as This).map_or(set, |other| &other.pso);
+            p.first_bind.with(p.pso.as_raw() as usize, || unsafe { l.SetPipelineState(set) });
             self.host_pipeline = p.pso.as_raw() as usize;
-            crate::ported::bind_set(false); // CGBJ C3FPS
-            // CGBJ C3DROPIT: once a list (`crate::bindfast`).
+            crate::ported::bind_set(false); // C3FPS
+            // C3DROPIT: once a list (`crate::bindfast`).
             let cut = crate::bindfast::on();
             let tell = !cut || self.noted.first(list.id(), pso, root, &p.name);
             if cut {
@@ -3698,10 +3930,51 @@ impl State {
                 list.keep(&p.root);
             }
         }
-        bind_part(k, 0, &mut mark); // CGBJ C3SKIP: heaps, root signature, pipeline
+        bind_part(k, 0, &mut mark); // C3SKIP: heaps, root signature, pipeline
+        let done = match steps {
+            Some(steps) if native::checked() => self.steps_checked(list, p, steps, compute, k, &mut mark),
+            Some(steps) => self.bind_by_steps(list, p, steps, compute, k, &mut mark),
+            None => self.bind_stages(list, p, compute, k, &mut mark),
+        };
+        if !done {
+            return false;
+        }
+        #[cfg(feature = "diagnostics")]
+        if CAST_USE.with_borrow(|c| c.both) {
+            crate::formatviews::both_ways(&p.name);
+        }
+        // C3SKIP: what the title sets from here on is since this bind.
+        self.rebind[k].pso = pso;
+        if crate::bindfast::on() {
+            crate::bindcount::tick(); // C3DROPIT
+        }
+        true
+    }
+
+    /// C4STEPS: the steps a bind of `p` goes by, their lines asked for; none for one that goes by its stages.
+    fn steps_for<'a>(&self, p: &HostPipeline, compute: bool) -> Option<&'a steps::Steps> {
+        // (With ray tracing off the programs of a dispatch are looked up: `shader_replace::without_ray_tracing`.)
+        if cfg!(feature = "diagnostics") || !crate::sixty::cut(crate::sixty::CUT_STEPS) || compute && crate::nort::off() {
+            return None;
+        }
+        let steps = crate::pipeline::make::steps_of(self.pipeline as This, p);
+        match steps {
+            Some(steps) => steps.ahead(),
+            None => {
+                let mut sums = native::Sums::default();
+                sums.of[native::STEPS_NOT] = 1;
+                native::add(&sums);
+            }
+        }
+        steps
+    }
+
+    /// A bind's stages, each by its plan and lists: the tables, the user data, the root views. False if the draw or dispatch
+    /// must not run.
+    fn bind_stages(&mut self, list: &HostList, p: &HostPipeline, compute: bool, k: usize, mark: &mut u64) -> bool {
         let near = crate::sixty::cut(crate::sixty::CUT_NEAR);
         for stage in &p.stages {
-            // CGBJ C3BV: read beside the stage, or of the translation, which says the same.
+            // C3BV: read beside the stage, or of the translation, which says the same.
             let (stores, stores_by_address, user_data) = if near {
                 (stage.near.stores, stage.near.stores_by_address, &stage.near.user_data[..])
             } else {
@@ -3717,15 +3990,15 @@ impl State {
             if plan.memory || plan.structures {
                 crate::bvh::walker_bound(&stage.shader.hash);
             }
-            // CGBJ C3NORT: a program from the set without ray tracing has no walks left.
-            let nort = crate::shader_replace::without_ray_tracing(&stage.shader.hash, stage.shader.stage);
+            // C3NORT: a program from the set without ray tracing has no walks left.
+            let nort = compute && crate::shader_replace::without_ray_tracing(&stage.shader.hash, stage.shader.stage);
             if nort {
                 crate::shader_replace::nort_dispatched(&stage.shader.hash);
             }
             if stage.walks_listed && !nort {
                 crate::rt::walks_bound(&stage.shader.hash);
             }
-            // CGBJ C3NORT: the views of its tables that replacements read as inputs, as this bind
+            // C3NORT: the views of its tables that replacements read as inputs, as this bind
             // has them (`docs/topics/ray-tracing-off.md` "Inputs from other programs"); while the
             // inputs are switched off (`LARP_REPLACE_INPUTS`), only those a consumer the switch
             // does not apply to reads (`LARP_REPLACE_INPUTS_ONLY`).
@@ -3757,9 +4030,9 @@ impl State {
             // its view tables through lists (`t<SLOT_TABLES>`).
             let mut made = std::mem::take(&mut self.scratch.made);
             made.clear();
-            bind_part(k, 1, &mut mark); // the stage's checks
+            bind_part(k, 1, mark); // the stage's checks
             let list_view = if plan.lists {
-                match self.table_lists(list, stage, plan, compute, &mut made) {
+                match self.table_lists(list, stage, plan, compute, &mut made, false) {
                     Some(view) => Some(view),
                     None => {
                         made.clear();
@@ -3785,7 +4058,7 @@ impl State {
                 );
                 return false;
             }
-            bind_part(k, 2, &mut mark); // the tables' lists
+            bind_part(k, 2, mark); // the tables' lists
             // What the shader stores through root views and raw addresses is
             // copied back into title memory afterwards.
             let writes = stores;
@@ -3803,7 +4076,7 @@ impl State {
             } else {
                 None
             };
-            bind_part(k, 3, &mut mark); // title memory by address
+            bind_part(k, 3, mark); // title memory by address
             if let Some((param, dwords)) = stage.user_data {
                 let mut values = std::mem::take(&mut self.scratch.values);
                 values.clear();
@@ -3835,19 +4108,29 @@ impl State {
             }
             self.scratch.made = made;
             // The instance arrays of the top levels bound to the structure views (`crate::rt`).
-            bind_part(k, 4, &mut mark); // user data
+            bind_part(k, 4, mark); // user data
             let mut arrays = [None; larp_shader::emit::sites::RTAS_VIEWS as usize];
+            let native = self.native.went;
             for (views, srv) in [(&stage.root_cbvs, false), (&stage.root_srvs, true)] {
                 for &(slot, param) in views {
+                    if !srv && slot >= larp_shader::emit::ROOTED_CBV {
+                        // C4SECOND: constants of a table.
+                        let at = stage.translated().host.rooted[usize::from(slot - larp_shader::emit::ROOTED_CBV)];
+                        if let Some(gpu) = self.rooted_view(list, compute, at, native) {
+                            // SAFETY: an open list; the address is in live memory.
+                            unsafe { self.sent.set(list, compute, param, Arg::Cbv, gpu) };
+                        }
+                        continue;
+                    }
                     if srv && crate::shader_replace::is_input_slot(slot) {
-                        // CGBJ C3NORT: a replacement's input, a view another program bound.
+                        // C3NORT: a replacement's input, a view another program bound.
                         if !self.replacement_input(list, stage, slot, param, compute) {
                             return false;
                         }
                         continue;
                     }
                     if srv && slot == crate::shader_replace::SLOT_OPENINGS {
-                        // CGBJ C3NORT: the rooms' openings, relative to the camera (`crate::openings`).
+                        // C3NORT: the rooms' openings, relative to the camera (`crate::openings`).
                         // Only b48d's binds number the cells' tail (`crate::openings::NUMBERS_THE_TAIL`).
                         let numbered = stage.shader.hash == crate::openings::NUMBERS_THE_TAIL;
                         let Some(gpu) = crate::openings::address(numbered) else {
@@ -3873,6 +4156,7 @@ impl State {
                         let k = u32::from(slot - larp_shader::emit::sites::SLOT_RTAS);
                         let title = plan.structure_user[k as usize]
                             .and_then(|(slot, dword)| self.structure_view_address(compute, slot, dword));
+                        crate::pt::structure_seen(&stage.shader.hash, k, title); // C3PT
                         let Some((gpu, array)) = crate::rt::structure(list, title, &stage.shader.hash, k) else {
                             return false;
                         };
@@ -3918,8 +4202,13 @@ impl State {
                     else {
                         once!(slot, "root view: a shader reads one the title did not set");
                         // A root view left unset is undefined: zeros.
-                        if srv && !root_srv_at(&mut self.sent, list, None, param, compute) {
-                            return false;
+                        if srv {
+                            if !root_srv_at(&mut self.sent, list, None, param, compute) {
+                                return false;
+                            }
+                        } else if let Some(gpu) = crate::shadow::zeros() {
+                            // SAFETY: an open list; the buffer lives as long as the process.
+                            unsafe { self.sent.set(list, compute, param, Arg::Cbv, gpu) };
                         }
                         continue;
                     };
@@ -3948,7 +4237,7 @@ impl State {
                     unsafe { self.sent.set(list, compute, param, Arg::Cbv, gpu) };
                 }
             }
-            bind_part(k, 5, &mut mark); // root CBVs and SRVs
+            bind_part(k, 5, mark); // root CBVs and SRVs
             for &(slot, param) in &stage.root_uavs {
                 if crate::rt::is_positions_slot(slot) {
                     // Ours: the positions' pool, or the instance array of the top level bound
@@ -3967,7 +4256,7 @@ impl State {
                     continue;
                 }
                 if slot == larp_shader::emit::sites::SLOT_RT_COUNTS {
-                    // Ours: comparison mode's counters (`crate::rt`); CGBJ C3NORT: a counting
+                    // Ours: comparison mode's counters (`crate::rt`); C3NORT: a counting
                     // replacement's, the layer's counters' buffer
                     // (`docs/topics/ray-tracing-off.md` "Counters").
                     let gpu = if stage.counts { crate::shader_replace::counts_address() } else { crate::rt::counters() };
@@ -4004,16 +4293,7 @@ impl State {
                 crate::nullviews::root_made(stage.shader.stage, &stage.shader.hash);
             }
         }
-        bind_part(k, 6, &mut mark); // root UAVs
-        #[cfg(feature = "diagnostics")]
-        if CAST_USE.with_borrow(|c| c.both) {
-            crate::formatviews::both_ways(&p.name);
-        }
-        // CGBJ C3SKIP: what the title sets from here on is since this bind.
-        self.rebind[k].pso = pso;
-        if crate::bindfast::on() {
-            crate::bindcount::tick(); // CGBJ C3DROPIT
-        }
+        bind_part(k, 6, mark); // root UAVs
         true
     }
 
@@ -4098,7 +4378,7 @@ impl State {
         true
     }
 
-    /// CGBJ C3NORT (`docs/topics/ray-tracing-off.md` "Inputs from other programs"): binds input
+    /// C3NORT (`docs/topics/ray-tracing-off.md` "Inputs from other programs"): binds input
     /// `t<slot> space1` of `stage`'s replacement at root parameter `param`, a one-view table. Its
     /// view: a single slot of the list's own, made a shader view of the texture its source's
     /// table held at the source's last bind (`crate::shader_replace::source_seen`; an unordered
@@ -4361,7 +4641,7 @@ impl State {
         if let Some(buffer) = host.strides_buffer() {
             list.keep(buffer);
         }
-        // CGBJ C3DROPIT (`CUT_PASS_AHEAD`): the frame's pass is made ahead, on a thread of its
+        // C3DROPIT (`CUT_PASS_AHEAD`): the frame's pass is made ahead, on a thread of its
         // own, and goes with the first submitted list that awaits it (`crate::passahead`).
         if crate::passahead::serves(object, host) {
             list.await_pass();
@@ -4381,7 +4661,7 @@ impl State {
         Some(gpu)
     }
 
-    /// CGBJ C3DROPIT: what looks after the last pass over `host`'s slots found (copy, from, to),
+    /// C3DROPIT: what looks after the last pass over `host`'s slots found (copy, from, to),
     /// taken to be asked of a list (`crate::passahead`).
     pub(crate) fn heap_caught(
         host: &crate::descriptor::host::HostHeap,
@@ -4396,7 +4676,7 @@ impl State {
     /// the first list of a frame that asks, or with `CUT_PASS_AHEAD` the one
     /// `crate::passahead` gives to the first such list at its submission.
     ///
-    /// CGBJ C3DROPIT: with no `list`, the catch-up after a pass: the slots
+    /// C3DROPIT: with no `list`, the catch-up after a pass: the slots
     /// named since the last look, and only those, are looked at as a pass
     /// does, and what their views read is kept for [`State::heap_caught`]
     /// (nothing before the heap's first pass). The slots looked at.
@@ -4407,7 +4687,7 @@ impl State {
         frame: u64,
     ) -> usize {
         let started = std::time::Instant::now();
-        // CGBJ C3SIXTY round 8: the pass's parts and processor time, while
+        // C3SIXTY round 8: the pass's parts and processor time, while
         // the line is on (`sixty::HeapPass`).
         let timed = list.is_some() && crate::sixty::on() > 0;
         let cycles = if timed { crate::sixty::thread_cycles() } else { 0 };
@@ -4436,7 +4716,7 @@ impl State {
         let ended = crate::descriptor::ended_count();
         let mut changes = crate::descriptor::stage::changes_in(picks.seq, seq);
         let mut entries = crate::descriptor::ended_in(picks.ended, ended);
-        // CGBJ C3DROPIT: more changes or releases than their logs keep: a
+        // C3DROPIT: more changes or releases than their logs keep: a
         // catch-up leaves them to the next pass, which looks at every slot.
         let told = changes.is_some() && entries.is_some();
         if list.is_none() && !told {
@@ -4453,7 +4733,7 @@ impl State {
                 let released = slots.len();
                 if !changes.is_empty() {
                     let changes = joined(changes);
-                    // CGBJ C3SIXTY round 7: the ranges the changes meet,
+                    // C3SIXTY round 7: the ranges the changes meet,
                     // found by their starts (the same ranges as a look at
                     // every one finds; the slots are sorted below).
                     for watch in picks.watches.meeting(&changes) {
@@ -4475,7 +4755,7 @@ impl State {
         };
         slots.sort_unstable();
         slots.dedup();
-        // CGBJ C3OPEN (docs/topics/card-memory.md "Views of released buffers
+        // C3OPEN (docs/topics/card-memory.md "Views of released buffers
         // in the persistent tables"): not the entries of the title's
         // persistent tables, which are bound by address: no index names one,
         // and a draw that binds a table readies what it reads of it itself
@@ -4494,7 +4774,7 @@ impl State {
             why[0] = why[0].saturating_sub((to - from) as u64);
             slots.drain(from..to);
         }
-        // CGBJ C3SIXTY round 7: the pass's naming of the slots to look at
+        // C3SIXTY round 7: the pass's naming of the slots to look at
         // (`sixty`'s `heap_pass`).
         let named_us = started.elapsed().as_micros() as u64;
         if all {
@@ -4549,10 +4829,10 @@ impl State {
         let looked = std::time::Instant::now();
         let made_before = crate::descriptor::host::HostHeap::made_here();
         let (mut mirror_ns, mut find_ns) = (0u64, 0u64);
-        // CGBJ C3SIXTY round 9: the slots the look makes are not named to
+        // C3SIXTY round 9: the slots the look makes are not named to
         // the next pass (`descriptor::host::PassLook`: the echo).
         let look = crate::descriptor::host::PassLook::begin();
-        // CGBJ C3SIXTY round 9, while the line is on: of the look, per 32
+        // C3SIXTY round 9, while the line is on: of the look, per 32
         // slots, the wall less the thread's processor time (`off_us`), the
         // blocks that lost 200 us or more (`slices`) and the moves between
         // processors; the mirrors that made a slot (`mirror_made_us`), the
@@ -4581,7 +4861,7 @@ impl State {
             if n % 32 == 31 {
                 block_end(&mut block);
             }
-            // CGBJ C3OPEN: for the lines of the asks made for it.
+            // C3OPEN: for the lines of the asks made for it.
             crate::regions::pass_looks(Some(index));
             // For a slot of the sweep's share: whether the title wrote it
             // since the pass began, and the counts now. Taken before the
@@ -4641,13 +4921,13 @@ impl State {
                 mirror_ns += (found_at - at).as_nanos() as u64;
                 find_ns += found_at.elapsed().as_nanos() as u64;
             }
-            // CGBJ C3DROPIT: a catch-up's asks, for the list that takes them.
+            // C3DROPIT: a catch-up's asks, for the list that takes them.
             if list.is_none()
                 && let Some(copy) = now.as_ref().and_then(|p| p.copy.as_ref())
             {
                 picks.caught.push(copy.clone());
             }
-            // CGBJ C3SIXTY round 8: a look that found what was kept of the
+            // C3SIXTY round 8: a look that found what was kept of the
             // slot leaves it as it is: taking it and putting the same leaves
             // every map of `picks` as it was ([`Picked::same`]); in a
             // diagnostics build the sweep's check finds nothing there
@@ -4719,7 +4999,7 @@ impl State {
         (hp.mirror_us, hp.find_us) = (mirror_ns / 1000, find_ns / 1000);
         let asking = std::time::Instant::now();
         // Per host copy, the span its picked views cover ([`Picks`]' own).
-        // CGBJ C3SIXTY round 8: asked from `picks` as it stands, with each
+        // C3SIXTY round 8: asked from `picks` as it stands, with each
         // span's ends kept ([`Span::lo`]), in the order the vector of them
         // made anew at every pass had (and [`HEAP_PICKS`] held through: the
         // passes and `crate::passahead`'s catch-ups alone take it).
@@ -4735,7 +5015,7 @@ impl State {
         static WHOLE: std::sync::Mutex<Option<crate::host::FastMap<usize, u64>>> = std::sync::Mutex::new(None);
         let mut whole = WHOLE.lock().unwrap_or_else(|e| e.into_inner());
         let whole = whole.get_or_insert_with(Default::default);
-        // CGBJ C3DROPIT (`CUT_QUICK`): the same asks under one lock, the copies only held as one set.
+        // C3DROPIT (`CUT_QUICK`): the same asks under one lock, the copies only held as one set.
         let quick = heapquick::ask(picks, list, whole, frame);
         if let Some(asked) = quick {
             (copies, bytes, held) = asked;
@@ -4941,8 +5221,8 @@ impl State {
     /// (`DispatchX` with the hardware's `USE_THREAD_DIMENSIONS`), else
     /// thread groups.
     pub(crate) fn dispatch(&mut self, list: &HostList, x: u32, y: u32, z: u32, threads: bool) {
-        if crate::pipeline::is_skipped(self.pipeline as This) {
-            crate::list::note_skipped(self.pipeline as This); // CGBJ C3OPEN: no drop, it was asked for
+        if left_out(self.pipeline as This) {
+            crate::list::note_skipped(self.pipeline as This); // C3OPEN: no drop, it was asked for
             #[cfg(feature = "diagnostics")]
             crate::pipeline::note_drop(self.pipeline as This);
             return;
@@ -4976,13 +5256,16 @@ impl State {
             once!("dispatch: dropped, with a graphics pipeline");
             return;
         }
-        let p = crate::rrraw::in_place(p); // CGBJ C3RAW
+        let p = crate::rrraw::in_place(p); // C3RAW
+        if let Some(part) = p.pt {
+            self.path_part(list, p, part); // C3PT
+        }
         if !self.bind(list, p, true) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             return;
         }
         if crate::gbuffer::watching() {
-            self.reflections_seen(list, p); // CGBJ C3RR
+            self.reflections_seen(list, p); // C3RR
         }
         let asked = [x, y, z];
         let [x, y, z] = if threads { groups_of(p, asked) } else { asked };
@@ -4994,10 +5277,10 @@ impl State {
         #[cfg(feature = "capture")]
         list.note_op(|| self.op_text(format!("dispatch {x}x{y}x{z}"), true));
         #[cfg(not(feature = "diagnostics"))]
-        list.note_program(self.pipeline, || self.program_mark("dispatch")); // CGBJ C3SIXTY
+        list.note_program(self.pipeline, || self.program_mark("dispatch")); // C3SIXTY
         #[cfg(feature = "diagnostics")]
         let recorded = self.record_before(list, true, || format!("dispatch {x}x{y}x{z}"));
-        let t = crate::host::send_tsc(); // CGBJ C3SKIP
+        let t = crate::host::send_tsc(); // C3SKIP
         match group_base(p) {
             Some((param, dword)) if x > crate::indirect::PART => {
                 // More than the host runs in one dimension: in parts.
@@ -5024,10 +5307,12 @@ impl State {
         #[cfg(feature = "diagnostics")]
         self.note_views(list, true, None);
         bind_sum(BindSum::Dispatched, 1);
-        crate::sixty::items::dispatched(); // CGBJ C3LMB
+        crate::sixty::items::dispatched(); // C3LMB
         if let Some(part) = crate::rrraw::ran(p) {
-            self.raw_reflections(list, part, true, Default::default()); // CGBJ C3RAW
+            self.raw_reflections(list, part, true, Default::default()); // C3RAW
         }
+        #[cfg(feature = "capture")]
+        self.save_rays(list, p); // C3NIGHT
     }
 
     /// With the pass recorder on (`crate::passrec`), before an execution of
@@ -5040,8 +5325,8 @@ impl State {
             return None;
         }
         let p = crate::pipeline::host_pipeline(self.pipeline as This)?;
-        let (targets, depth): (&[usize], _) =
-            if compute { (&[], None) } else { (&self.targets, Some((self.depth, self.depth_state != DEPTH_READ))) };
+        let (targets, depth): (&[crate::descriptor::RtvRecord], _) =
+            if compute { (&[], None) } else { (&self.target_views, Some((self.depth, self.depth_state != DEPTH_READ))) };
         crate::passrec::before(list, p, what, || self.record_views(p, compute), targets, depth)
     }
 
@@ -5459,7 +5744,7 @@ impl State {
     /// build without diagnostics (`HostList::note_program`): its kind and
     /// the pipeline, whose name is its programs'.
     ///
-    /// CGBJ C3SIXTY round 6: as a [`crate::host::Mark`] made at the
+    /// C3SIXTY round 6: as a [`crate::host::Mark`] made at the
     /// pipeline's first draw of the kind and kept with it (one per kind
     /// while no host pipeline is ready), so a marker set allocates nothing.
     #[cfg(not(feature = "diagnostics"))]
@@ -5821,7 +6106,7 @@ impl State {
         out
     }
 
-    /// CGBJ C3DROPIT: before a mesh dispatch that is ready to be recorded, in a run that counts them:
+    /// C3DROPIT: before a mesh dispatch that is ready to be recorded, in a run that counts them:
     /// the timer of its pipeline's first one. The pipeline is the one bound: the title pipeline's
     /// own, or its quad mask variant ([`State::quad_pipeline`]), each with a first draw of its own.
     fn first_mesh(&self, kind: crate::texcut::Mesh) -> Option<crate::texcut::First> {
@@ -5852,20 +6137,26 @@ impl State {
             #[cfg(feature = "capture")]
             list.note_op(|| self.op_text(format!("mesh {x}"), false));
             #[cfg(not(feature = "diagnostics"))]
-            list.note_program(self.pipeline, || self.program_mark("mesh")); // CGBJ C3SIXTY
+            list.note_program(self.pipeline, || self.program_mark("mesh")); // C3SIXTY
             #[cfg(feature = "diagnostics")]
             self.draw_bytes(list, None);
             #[cfg(feature = "capture")]
             let cells = self.cells_before(list);
             #[cfg(feature = "diagnostics")]
             let recorded = self.record_before(list, false, || format!("mesh {x}"));
-            // CGBJ C3DROPIT: a mesh pipeline's first draw, where the driver finishes it.
+            // C3DROPIT: a mesh pipeline's first draw, where the driver finishes it.
             let first = self.first_mesh(crate::texcut::Mesh::Direct);
-            // (CGBJ C3DROPIT: the list as cast once at its making, no
+            // (C3DROPIT: the list as cast once at its making, no
             // QueryInterface a call; work, so behind what the list holds:
             // `crate::barriers::chain`.)
-            // SAFETY: an open list with everything set.
-            unsafe { list.list.seven().DispatchMesh(x, 1, 1) };
+            match self.vertices {
+                Some(v) => self.groups(list, v, x),
+                None => {
+                    crate::bindcount::add(crate::bindcount::N::MeshLeft, 1);
+                    // SAFETY: an open list with everything set.
+                    unsafe { list.list.seven().DispatchMesh(x, 1, 1) }
+                }
+            }
             if let Some(first) = first {
                 first.done();
             }
@@ -5876,7 +6167,7 @@ impl State {
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
             bind_sum(BindSum::Drawn, 1);
-            crate::sixty::items::drew(); // CGBJ C3LMB
+            crate::sixty::items::drew(); // C3LMB
         }
         self.queried(list, ran);
         if !ran {
@@ -5969,7 +6260,8 @@ impl State {
     /// dword: its list's byte offset in the chunk times 8. None if the stage
     /// cannot run (no view heap, a table nothing described, no scratch
     /// memory, no single slot); `made` is then as it was. `plan`: the
-    /// stage's tables, as its host pipeline laid them out.
+    /// stage's tables, as its host pipeline laid them out. `tried`: the
+    /// native way has failed for them already ([`steps`]).
     fn table_lists(
         &mut self,
         list: &HostList,
@@ -5977,6 +6269,7 @@ impl State {
         plan: &crate::pipeline::host::Plan,
         compute: bool,
         made: &mut Vec<(u8, u32)>,
+        tried: bool,
     ) -> Option<D3D12_GPU_DESCRIPTOR_HANDLE> {
         #[cfg(feature = "diagnostics")]
         use crate::descriptor::host::drawstat;
@@ -5987,8 +6280,18 @@ impl State {
         let mut selected = std::mem::take(&mut self.scratch.selected);
         words.clear();
         starts.clear();
-        let lists = (&mut words, &mut starts, &mut selected);
-        let handle = self.stage_lists(list, stage, plan, compute, made, lists);
+        // C3CPU: read where the one memory has them, but for what that leaves to the other way.
+        let native = if !tried && native::on() {
+            self.native_lists(list, plan, compute, made, (&mut words, &mut starts, &mut selected))
+        } else {
+            None
+        };
+        self.native.went = native.is_some(); // C4SECOND
+        let handle = native.or_else(|| {
+            words.clear();
+            starts.clear();
+            self.stage_lists(list, stage, plan, compute, made, (&mut words, &mut starts, &mut selected))
+        });
         self.scratch.words = words;
         self.scratch.starts = starts;
         self.scratch.selected = selected;
@@ -6026,7 +6329,7 @@ impl State {
     ) -> Option<D3D12_GPU_DESCRIPTOR_HANDLE> {
         #[cfg(feature = "diagnostics")]
         use crate::descriptor::host::drawstat;
-        // CGBJ C3RECALL: the tables part by place, for the `table lists` line.
+        // C3RECALL: the tables part by place, for the `table lists` line.
         TABLE_K.set(usize::from(compute));
         tables_add(TC_CALLS, 1);
         let mut tm = if METERED.get() == 0 { 0 } else { crate::host::send_tsc() };
@@ -6048,28 +6351,17 @@ impl State {
         // The counts the lists stand under, before any record's slot is
         // loaded: a count that moves after this is found moved at the next
         // bind.
-        let now = {
-            let moved = crate::descriptor::stage::moved();
-            self.seen.refreshes_now(list);
-            self.seen.textures_now(list);
-            self.seen.objects_now();
-            Counts {
-                moved,
-                buffers: self.seen.buffers_emptied,
-                textures: self.seen.textures_emptied,
-                objects: self.seen.objects_emptied,
-            }
-        };
+        let now = self.counts_now(list);
         if stage.near.halves {
             crate::halves::add(crate::halves::N::Binds, 1);
         }
-        tables_part(TP_PRE, &mut tm); // CGBJ C3RECALL
-        // CGBJ C3SIXTY round 7: one vector for every table's `viewed` (it
+        tables_part(TP_PRE, &mut tm); // C3RECALL
+        // C3SIXTY round 7: one vector for every table's `viewed` (it
         // goes back to the scratch at the end; an early return drops it).
         let mut viewed = std::mem::take(&mut self.scratch.viewed);
-        // CGBJ C3BV: whether this bind goes by `plain`, and what it counts.
+        // C3BV: whether this bind goes by `plain`, and what it counts.
         let plain_way = plain::on();
-        let mut sums = plain::Sums::default();
+        let mut sums = plain::Sums::new();
         for table_plan in &plan.tables {
             let slot = table_plan.slot;
             let Some(&Root::Table(table)) = self.roots_ref(compute).get(usize::from(slot)) else {
@@ -6108,32 +6400,12 @@ impl State {
                 Described::Transient(_) => At::Slot(slot),
                 Described::Persistent(i) => At::Persistent(i),
             };
-            // CGBJ C3RECALL: the loop's head is the stage's own part.
+            // C3RECALL: the loop's head is the stage's own part.
             tables_add(TC_TABLES, 1);
             tables_part(TP_OWN, &mut tm);
-            // The entries the stage reads beside those it names: those it
-            // selects by a root constant, those it moves halves through (a
-            // range of several views names only its first).
-            let picks: &[u32] = if table_plan.indexed.is_empty() && table_plan.halves.last().is_none_or(|&k| k < LIST_MOST) {
-                &table_plan.halves
-            } else {
-                selected.clear();
-                selected.extend(table_plan.indexed.iter().map(|index| {
-                    let constant = self.user_value(compute, index.constant_slot, RootType::Constants, index.constant_dword);
-                    // The shader adds i32 byte offsets and shifts by 5.
-                    index.byte_offset.wrapping_add(constant << index.shift) / 32
-                }));
-                selected.extend_from_slice(&table_plan.halves);
-                selected.sort_unstable();
-                selected.dedup();
-                if selected.last().is_some_and(|&k| k >= LIST_MOST) {
-                    once!(slot, "table entry: one selected past the most a list holds is not written");
-                    selected.retain(|&k| k < LIST_MOST);
-                }
-                &selected[..]
-            };
+            let picks = self.picks(table_plan, compute, selected);
             let reads = Reads { named: &table_plan.named, bits: &table_plan.named_bits, picks };
-            // CGBJ C3BV: a list that stands and owes this stage nothing is
+            // C3BV: a list that stands and owes this stage nothing is
             // read where it lies (with the check it is lent out too).
             let idle = if plain_way { self.idle(list, heap_key, (compute, at, described), now, reads) } else { None };
             if let Some(owed) = idle
@@ -6160,7 +6432,7 @@ impl State {
                 }
                 self.lent = Some(std::mem::replace(self.built_mut(compute, at), built));
                 sums.lent += u32::from(!STAND_BUILT.get());
-                tables_part(if STAND_BUILT.get() { TP_BUILD } else { TP_STOOD }, &mut tm); // CGBJ C3RECALL
+                tables_part(if STAND_BUILT.get() { TP_BUILD } else { TP_STOOD }, &mut tm); // C3RECALL
                 stood?;
             }
             let reach = (table_plan.named.len() as u32).max(picks.last().map_or(0, |&k| k + 1));
@@ -6176,7 +6448,7 @@ impl State {
             // The entries named by their bytes' place that the stage reads
             // and whose word its program takes as a slot alone
             // (`slot_views`): each with the class the layout names it as.
-            // CGBJ C3SIXTY round 7: none where the program takes no entry
+            // C3SIXTY round 7: none where the program takes no entry
             // as a slot alone (no `slot_bits`, not `every_slot`), with no
             // look at the entries; c3bench10 `hot_rec`: making this
             // vector 0.1-1.6 ms a frame (`from_iter<..stage_lists..>`).
@@ -6263,9 +6535,9 @@ impl State {
         }
         self.scratch.viewed = viewed;
         if plain_way {
-            plain::add(&sums); // CGBJ C3BV
+            plain::add(&sums); // C3BV
         }
-        tables_part(TP_OWN, &mut tm); // CGBJ C3RECALL
+        tables_part(TP_OWN, &mut tm); // C3RECALL
         // A stage that reads no view table here still reads its view.
         let lone = starts.is_empty();
         if lone {
@@ -6338,9 +6610,51 @@ impl State {
         if !lone {
             made.extend(starts.iter().map(|p| (p.slot, (p.offset * 8) as u32)));
         }
-        tables_part(TP_PLACE, &mut tm); // CGBJ C3RECALL
+        tables_part(TP_PLACE, &mut tm); // C3RECALL
         tables_flush();
         Some(host.gpu_handle(view))
+    }
+
+    /// The counts a bind's lists stand under, read before any record's slot is loaded.
+    fn counts_now(&mut self, list: &HostList) -> Counts {
+        let moved = crate::descriptor::stage::moved();
+        self.seen.refreshes_now(list);
+        self.seen.textures_now(list);
+        self.seen.objects_now();
+        Counts {
+            moved,
+            buffers: self.seen.buffers_emptied,
+            textures: self.seen.textures_emptied,
+            objects: self.seen.objects_emptied,
+        }
+    }
+
+    /// The entries of a table a stage reads beside those it names, in order: those it
+    /// selects by a root constant, those it moves halves through (a
+    /// range of several views names only its first).
+    fn picks<'a>(
+        &self,
+        plan: &'a crate::pipeline::host::TablePlan,
+        compute: bool,
+        selected: &'a mut Vec<u32>,
+    ) -> &'a [u32] {
+        if plan.indexed.is_empty() && plan.halves.last().is_none_or(|&k| k < LIST_MOST) {
+            return &plan.halves;
+        }
+        selected.clear();
+        selected.extend(plan.indexed.iter().map(|index| {
+            let constant = self.user_value(compute, index.constant_slot, RootType::Constants, index.constant_dword);
+            // The shader adds i32 byte offsets and shifts by 5.
+            index.byte_offset.wrapping_add(constant << index.shift) / 32
+        }));
+        selected.extend_from_slice(&plan.halves);
+        selected.sort_unstable();
+        selected.dedup();
+        if selected.last().is_some_and(|&k| k >= LIST_MOST) {
+            once!(slot = plan.slot, "table entry: one selected past the most a list holds is not written");
+            selected.retain(|&k| k < LIST_MOST);
+        }
+        &selected[..]
     }
 
     /// Makes `built` the list of the view table at `table`, descriptor
@@ -6359,7 +6673,7 @@ impl State {
     /// layout, an entry needs a single slot and none is free, or there is no
     /// scratch memory.
     ///
-    /// CGBJ C3BV: with `by_plain` (what it counts) an entry of a transient
+    /// C3BV: with `by_plain` (what it counts) an entry of a transient
     /// table is found by [`plain::named`] where that finds it.
     #[allow(clippy::too_many_arguments)]
     fn stand(
@@ -6386,7 +6700,7 @@ impl State {
             && built.live == self.live.serial()
             && built.heap == heap_key
             && built.writes == writes;
-        // CGBJ C3RECALL: for the `table lists` line.
+        // C3RECALL: for the `table lists` line.
         STAND_BUILT.set(!stands);
         tables_add(if stands { TC_STOOD } else { TC_BUILDS }, 1);
         // The entries with a record: those in the heap ([`entries_in`]).
@@ -6439,11 +6753,11 @@ impl State {
             // draws recorded before read that list where it lies).
             let mut changed = !from_before;
             let (mut carried, mut next_bytes) = (0u64, 0);
-            // CGBJ C3BV: not of a persistent table, which may be written
+            // C3BV: not of a persistent table, which may be written
             // meanwhile; its slots, bytes and constants, and the entries
             // the other way finds.
             let mut by_plain = by_plain.filter(|_| layout != 0);
-            // CGBJ C3V9 (cut `once`): such a table's record, read whole below, answers whoever asks for it.
+            // C3V9 (cut `once`): such a table's record, read whole below, answers whoever asks for it.
             let once = layout != 0 && crate::sixty::cut(crate::sixty::CUT_ONCE);
             let (mut plainly, mut others) = ([0u32; 3], 0u32);
             built.found.clear();
@@ -6451,7 +6765,7 @@ impl State {
                 built.found.resize(built.words.len().div_ceil(64), 0);
             }
             for i in 0..built.entries.len() {
-                // CGBJ C3V9: what the entry three on is looked up by, on its way while the ones before are found.
+                // C3V9: what the entry three on is looked up by, on its way while the ones before are found.
                 if once
                     && staged_here
                     && let Some(&ahead) = built.entries.get(i + STAND_AHEAD)
@@ -6503,13 +6817,13 @@ impl State {
                     built.found[k as usize / 64] |= 1 << (k % 64);
                 }
                 let timed = METERED.get() != 0;
-                let t0 = if timed { crate::host::send_tsc() } else { 0 }; // CGBJ C3RECALL
-                // CGBJ C3BV: an entry the list has only to name.
+                let t0 = if timed { crate::host::send_tsc() } else { 0 }; // C3RECALL
+                // C3BV: an entry the list has only to name.
                 let checked = by_plain.is_some() && plain::checked();
                 let moved = if checked { crate::descriptor::stage::moved() } else { 0 };
                 let here = match (&mut by_plain, &record) {
                     (Some(sums), Some(record)) => {
-                        plain::named(list, host, record, (entry_kind(e), staged_here, &self.live), sums)
+                        plain::named(list, host, record, (entry_kind(e), staged_here, &self.live), (&mut self.seen, reads.has(k)), sums)
                     }
                     _ => None,
                 };
@@ -6546,7 +6860,8 @@ impl State {
                         };
                         match (&mut by_plain, &record) {
                             (Some(sums), Some(record)) if here.is_some() => plain::compare(here, other, moved, sums, |sums| {
-                                plain::named(list, host, record, (entry_kind(e), staged_here, &self.live), sums)
+                                let read = reads.has(k);
+                                plain::named(list, host, record, (entry_kind(e), staged_here, &self.live), (&mut self.seen, read), sums)
                             }),
                             _ => other,
                         }
@@ -6555,7 +6870,7 @@ impl State {
                 if timed {
                     let cycles = crate::host::send_tsc().wrapping_sub(t0);
                     tables_add(T_ENTRY_CYCLES, cycles);
-                    // CGBJ C3PATHS: by the path that found it.
+                    // C3PATHS: by the path that found it.
                     let path = usize::from(ENTRY_PATH.get());
                     tables_add(T_PATHS + 2 * path, 1);
                     tables_add(T_PATHS + 2 * path + 1, cycles);
@@ -6566,7 +6881,7 @@ impl State {
                 built.records[i] = record;
                 built.entries[i] = walked(e, &entry);
             }
-            // CGBJ C3BV: (counted as the other way counts each.)
+            // C3BV: (counted as the other way counts each.)
             if let Some(sums) = by_plain {
                 let [slots, bytes, constants] = plainly;
                 (sums.slots, sums.bytes, sums.constants) = (sums.slots + slots, sums.bytes + bytes, sums.constants + constants);
@@ -6591,7 +6906,7 @@ impl State {
             tablefill::add(if matches!(described, Described::Persistent(_)) { N::BuiltPersistent } else { N::BuiltTransient }, 1);
             tablefill::add(N::Entries, built.entries.len() as u64);
             tablefill::add(N::Bytes, built.bytes.len() as u64);
-            tables_add(TC_ENTRIES, built.entries.len() as u64); // CGBJ C3RECALL
+            tables_add(TC_ENTRIES, built.entries.len() as u64); // C3RECALL
             if !from_before {
                 return Some(());
             }
@@ -6710,7 +7025,7 @@ impl State {
         Some(())
     }
 
-    /// CGBJ C3BV: how many entries the list at `at`, of a table `described`
+    /// C3BV: how many entries the list at `at`, of a table `described`
     /// so, is owed, if [`State::stand`] would find that it stands under the
     /// counts `now` and has nothing to do for a stage that reads `reads`:
     /// what that looks at, in place. None: it is to be asked.
@@ -6883,6 +7198,14 @@ impl State {
         host: &crate::descriptor::host::HostHeap,
         n: usize,
     ) -> Option<(usize, u64, *mut u32)> {
+        // C3CPU: in the one memory, whose one view shows every list.
+        if native::on()
+            && let Some(view) = native::view(host)
+            && let Some((at, to)) = self.native.room.take(n as u32)
+        {
+            self.list_views.insert((heap_key, native::CHUNK), view);
+            return Some((native::CHUNK, u64::from(at) * 4, to));
+        }
         // (The chunk's buffer is lent for this call, not counted: the list
         // holds the chunk until its reset, `HostList::scratch_view`.)
         let Some((buffer, offset, _, to)) = list.scratch_view(n as u64 * 4) else {
@@ -6982,7 +7305,7 @@ impl State {
         };
         if title.is_none() {
             count(null_kind);
-            ENTRY_PATH.set(EP_NULL); // CGBJ C3PATHS
+            ENTRY_PATH.set(EP_NULL); // C3PATHS
             return Some(Entry { word: host.title_null(), owed: false, lasts: Lasts::List, own: Own::None });
         }
         let record = crate::descriptor::staged_known(handle, known);
@@ -7003,7 +7326,7 @@ impl State {
                 count(staged_kind);
                 as_constants();
                 let lasts = ready.unwrap_or(Lasts::Counts);
-                ENTRY_PATH.set(EP_REPEAT); // CGBJ C3PATHS
+                ENTRY_PATH.set(EP_REPEAT); // C3PATHS
                 return Some(Entry { word: q.index, owed: ready.is_none(), lasts, own: Own::None });
             }
         }
@@ -7067,7 +7390,7 @@ impl State {
                     count(staged_kind);
                     as_constants();
                     let lasts = ready.unwrap_or(Lasts::Counts);
-                    ENTRY_PATH.set(if taken.made { EP_MADE } else { EP_FOUND }); // CGBJ C3PATHS
+                    ENTRY_PATH.set(if taken.made { EP_MADE } else { EP_FOUND }); // C3PATHS
                     return Some(Entry { word: index, owed: ready.is_none(), lasts, own: Own::None });
                 }
                 Got::Direct(view) | Got::Other(view) => Some(view),
@@ -7084,7 +7407,7 @@ impl State {
                     let steady = after(&view, None);
                     count(single_kind);
                     as_constants();
-                    ENTRY_PATH.set(EP_REFUSED); // CGBJ C3PATHS
+                    ENTRY_PATH.set(EP_REFUSED); // C3PATHS
                     return Some(Entry { word: index, owed: steady.is_none(), lasts: lasts_of(steady), own: Own::Refused });
                 }
                 Got::Gone => None,
@@ -7098,7 +7421,7 @@ impl State {
             }
         };
         let constants = |word: u32| {
-            ENTRY_PATH.set(EP_CONSTANTS); // CGBJ C3PATHS
+            ENTRY_PATH.set(EP_CONSTANTS); // C3PATHS
             Some(Entry { word, owed: false, lasts: Lasts::List, own: Own::Place })
         };
         // A constant view's place, kept: its bytes were asked for when it was
@@ -7108,6 +7431,13 @@ impl State {
         {
             count(constant_kind);
             return constants(word);
+        }
+        // C4NATIVE (cut `rest`): constants the list has filled a copy of already, and would fill the same again.
+        if let Some(View::Constant(address, size)) = view
+            && let Some(index) = self.native.outside_again((self.part, list.refresh_key(), heap_key), address, size)
+        {
+            count(constant_kind);
+            return constants(index);
         }
         match view {
             // The null constant view (no address, or no bytes): the
@@ -7146,6 +7476,14 @@ impl State {
                     count(constant_made_kind);
                     constants(index)
                 }
+                Some(Constants::Filled(buffer, offset)) => {
+                    let index = self.single(heap_key, host)?;
+                    host.raw_at(index, &buffer, offset, u64::from(size).next_multiple_of(256));
+                    self.native.outside_filled((self.part, list.refresh_key(), heap_key), address, size, index);
+                    count(constant_kind);
+                    count(constant_made_kind);
+                    constants(index)
+                }
                 None => {
                     count(null_kind);
                     Some(Entry { word: host.title_null(), owed: false, lasts: Lasts::List, own: Own::None })
@@ -7166,13 +7504,13 @@ impl State {
                 let steady = after(&view, None);
                 count(single_kind);
                 as_constants();
-                ENTRY_PATH.set(EP_VIEW); // CGBJ C3PATHS
+                ENTRY_PATH.set(EP_VIEW); // C3PATHS
                 Some(Entry { word: index, owed: steady.is_none(), lasts: lasts_of(steady), own: Own::View })
             }
             None => {
                 once!("table entry: one its layout names holds no view, it is given the null slot");
                 count(null_kind);
-                ENTRY_PATH.set(EP_NULL); // CGBJ C3PATHS
+                ENTRY_PATH.set(EP_NULL); // C3PATHS
                 Some(Entry { word: host.title_null(), owed: false, lasts: Lasts::List, own: Own::None })
             }
         }
@@ -7262,7 +7600,14 @@ impl State {
     /// zeros as a raw view: what a table's null constant view is read
     /// through. Made at the list's first such entry, held with its other
     /// dynamic slots; kept in `list_views` under no chunk.
+    ///
+    /// C4NATIVE (cut `rest`): the heap's one such slot, the same in every list.
     fn null_constants(&mut self, heap_key: usize, host: &crate::descriptor::host::HostHeap) -> Option<u32> {
+        if native::rest()
+            && let Some(index) = host.null_constants()
+        {
+            return Some(index);
+        }
         if let Some(&index) = self.list_views.get(&(heap_key, 0)) {
             return Some(index);
         }
@@ -7391,7 +7736,7 @@ impl State {
             #[cfg(feature = "capture")]
             list.note_op(|| self.op_text(format!("draw {count}x{instances}"), false));
             #[cfg(not(feature = "diagnostics"))]
-            list.note_program(self.pipeline, || self.program_mark("draw")); // CGBJ C3SIXTY
+            list.note_program(self.pipeline, || self.program_mark("draw")); // C3SIXTY
             #[cfg(feature = "diagnostics")]
             self.draw_bytes(list, None);
             #[cfg(feature = "capture")]
@@ -7411,8 +7756,8 @@ impl State {
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
             bind_sum(BindSum::Drawn, 1);
-            crate::sixty::items::drew(); // CGBJ C3LMB
-            // CGBJ C3D5: the title's tone mapping (one triangle into one
+            crate::sixty::items::drew(); // C3LMB
+            // C3D5: the title's tone mapping (one triangle into one
             // target): DLSS 5 on the picture it made.
             if count == 3
                 && instances == 1
@@ -7423,7 +7768,7 @@ impl State {
             {
                 crate::dlss5::record(list, self, target);
             }
-            // CGBJ C3RAW: the draw that brings the reflections to the render's size.
+            // C3RAW: the draw that brings the reflections to the render's size.
             if crate::rrraw::on()
                 && let Some(part) = crate::pipeline::host_pipeline(self.pipeline as This).and_then(|p| p.raw)
             {
@@ -7577,7 +7922,7 @@ impl State {
             #[cfg(feature = "capture")]
             list.note_op(|| self.op_text(format!("indexed {indices}x{instances}"), false));
             #[cfg(not(feature = "diagnostics"))]
-            list.note_program(self.pipeline, || self.program_mark("indexed")); // CGBJ C3SIXTY
+            list.note_program(self.pipeline, || self.program_mark("indexed")); // C3SIXTY
             #[cfg(feature = "diagnostics")]
             self.draw_bytes(list, None);
             #[cfg(feature = "capture")]
@@ -7598,7 +7943,7 @@ impl State {
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
             bind_sum(BindSum::Drawn, 1);
-            crate::sixty::items::drew(); // CGBJ C3LMB
+            crate::sixty::items::drew(); // C3LMB
         }
         self.queried(list, ran);
         if !ran {
@@ -7622,7 +7967,7 @@ impl State {
         count: Option<u64>,
     ) -> bool {
         // Skip before the argument clamp can mutate the indirect buffer.
-        if crate::pipeline::is_skipped(self.pipeline as This) {
+        if left_out(self.pipeline as This) {
             #[cfg(feature = "diagnostics")]
             crate::pipeline::note_drop(self.pipeline as This);
             return false;
@@ -7642,7 +7987,7 @@ impl State {
         let noted = |what: &str| crate::pipeline::note_why(format!("indirect kind {kind}: {what}"));
         #[cfg(not(feature = "diagnostics"))]
         let noted = |_: &str| {};
-        // CGBJ C3SHAD: the reason for the once-said warning too (`list::execute_indirect`).
+        // C3SHAD: the reason for the once-said warning too (`list::execute_indirect`).
         let why = |what: &'static str| {
             crate::list::note_indirect_why(what);
             noted(what);
@@ -7652,7 +7997,7 @@ impl State {
             crate::pipeline::note_drop(self.pipeline as This);
             return false;
         };
-        let p = crate::rrraw::in_place(p); // CGBJ C3RAW
+        let p = crate::rrraw::in_place(p); // C3RAW
         // Indirect rectangles (the title's tiled lighting, 256
         // indirect draws a frame, makes their corners from the vertex
         // number) are completed by the pipeline's geometry stage: the
@@ -7706,7 +8051,7 @@ impl State {
             why("no host signature");
             return false;
         };
-        // CGBJ C3V9 (cut `sig`): without it the call counts its holds as it did: the signature's, and below the
+        // C3V9 (cut `sig`): without it the call counts its holds as it did: the signature's, and below the
         // argument buffer's, each a write of a line every recording thread writes.
         let lent = crate::sixty::cut(crate::sixty::CUT_SIG);
         let _counted = (!lent).then(|| signature.clone());
@@ -7788,6 +8133,11 @@ impl State {
             // scratch buffer, or in the host copy itself.
             (bounded, at, split)
         };
+        if kind == DISPATCH
+            && let Some(part) = p.pt
+        {
+            self.path_part(list, p, part); // C3PT
+        }
         let bounded = bounded.as_ref().unwrap_or(&args.buffer);
         let ran = match kind {
             DRAW | INDEXED => self.prepare(list, kind == INDEXED),
@@ -7800,14 +8150,14 @@ impl State {
             return false;
         }
         if kind == DISPATCH && crate::gbuffer::watching() {
-            self.reflections_seen(list, p); // CGBJ C3RR
+            self.reflections_seen(list, p); // C3RR
         }
         #[cfg(feature = "capture")]
         list.note_op(|| {
             self.op_text(format!("indirect kind {kind} max {max} at {arguments:#x}"), kind == DISPATCH)
         });
         #[cfg(not(feature = "diagnostics"))]
-        list.note_program(self.pipeline, || self.program_mark("indirect")); // CGBJ C3SIXTY
+        list.note_program(self.pipeline, || self.program_mark("indirect")); // C3SIXTY
         #[cfg(feature = "diagnostics")]
         self.draw_bytes(
             list,
@@ -7829,26 +8179,35 @@ impl State {
         let recorded = self.record_before(list, kind == DISPATCH, || {
             format!("indirect kind {kind} max {max} stride {stride} at {arguments:#x}{}", if parts.is_some() { " in parts" } else { "" })
         });
-        // CGBJ C3DROPIT: as a direct mesh dispatch's.
+        // C3DROPIT: as a direct mesh dispatch's.
         let first = if kind == MESH { self.first_mesh(crate::texcut::Mesh::Indirect) } else { None };
-        // SAFETY: an open list with everything set; the scratch buffer and
-        // host copies are kept alive by the list, and the signature is cached.
-        unsafe {
-            let l = if kind == DISPATCH { list.list.dispatching(true) } else { &*list.list };
-            if let Some((base, signature)) = &parts {
-                crate::indirect::execute_parts(l, signature, *base, (bounded, at, split));
-                self.sent.forget(true, base.0);
-            } else {
-                l.ExecuteIndirect(
-                    signature,
-                    max,
-                    bounded,
-                    at,
-                    counter.as_ref().map(|(s, _)| &s.buffer),
-                    counter.as_ref().map_or(0, |(s, at)| s.offset(*at)),
-                )
+        if let Some(v) = self.vertices.filter(|_| kind == MESH) {
+            // C4MESH
+            if !self.groups_indirect(list, v, (bounded, at), (stride, max), counter.is_some()) {
+                why("a count of its own, with a mesh program that is a vertex program");
+                return false;
             }
-        };
+        } else {
+            crate::bindcount::add(crate::bindcount::N::MeshLeft, u64::from(kind == MESH));
+            // SAFETY: an open list with everything set; the scratch buffer and
+            // host copies are kept alive by the list, and the signature is cached.
+            unsafe {
+                let l = if kind == DISPATCH { list.list.dispatching(true) } else { &*list.list };
+                if let Some((base, signature)) = &parts {
+                    crate::indirect::execute_parts(l, signature, *base, (bounded, at, split));
+                    self.sent.forget(true, base.0);
+                } else {
+                    l.ExecuteIndirect(
+                        signature,
+                        max,
+                        bounded,
+                        at,
+                        counter.as_ref().map(|(s, _)| &s.buffer),
+                        counter.as_ref().map_or(0, |(s, at)| s.offset(*at)),
+                    )
+                }
+            }
+        }
         if let Some(first) = first {
             first.done();
         }
@@ -7860,12 +8219,12 @@ impl State {
         self.note_views(list, kind == DISPATCH, Some(if parts.is_some() { None } else { Some((arguments, len)) }));
         if kind == DISPATCH {
             bind_sum(BindSum::Dispatched, 1);
-            crate::sixty::items::dispatched(); // CGBJ C3LMB
+            crate::sixty::items::dispatched(); // C3LMB
         } else {
             bind_sum(BindSum::Drawn, 1);
-            crate::sixty::items::drew(); // CGBJ C3LMB
+            crate::sixty::items::drew(); // C3LMB
         }
-        // CGBJ C3RAW: a pass after a dispatch runs where the title's own record has groups.
+        // C3RAW: a pass after a dispatch runs where the title's own record has groups.
         if let Some(part) = crate::rrraw::ran(p) {
             let gate = if kind == DISPATCH {
                 // SAFETY: live buffers the list holds.
@@ -7879,6 +8238,8 @@ impl State {
             };
             self.raw_reflections(list, part, kind == DISPATCH, gate);
         }
+        #[cfg(feature = "capture")]
+        self.save_rays(list, p); // C3NIGHT
         true
     }
 }
@@ -7979,7 +8340,7 @@ fn host_signature(kind: u32, stride: u32) -> Option<&'static ID3D12CommandSignat
     thread_local! {
         static MINE: std::cell::RefCell<Made> = const { std::cell::RefCell::new(Vec::new()) };
     }
-    // CGBJ C3V9: lent, not counted: they are kept for the run.
+    // C3V9: lent, not counted: they are kept for the run.
     let mine = MINE.with_borrow(|m| m.iter().find(|(k, _)| *k == (kind, stride)).map(|&(_, s)| s));
     if mine.is_some() {
         return mine;
@@ -8082,7 +8443,7 @@ fn entry_kind(entry: u32) -> ResourceType {
 /// heap view does not show on 16 bytes (or with no heap view): that entry
 /// is a view like any other.
 ///
-/// CGBJ C3V9: `known`, the slot's 32 bytes where the caller has read them and nothing writes them.
+/// C3V9: `known`, the slot's 32 bytes where the caller has read them and nothing writes them.
 fn bytes_word(
     list: &HostList,
     host: &crate::descriptor::host::HostHeap,
@@ -8127,7 +8488,7 @@ impl Built {
         self.owing.get(k as usize / 64).is_some_and(|w| w & 1 << (k % 64) != 0)
     }
 
-    /// CGBJ C3BV: whether no entry a stage reads (`reads`) is owed.
+    /// C3BV: whether no entry a stage reads (`reads`) is owed.
     fn idle(&self, reads: Reads<'_>) -> bool {
         self.owed == 0
             || self.owing.iter().zip(reads.bits).all(|(owing, bits)| owing & bits == 0)
@@ -8135,7 +8496,7 @@ impl Built {
     }
 }
 
-/// CGBJ C3V9 (cut `depth`; vodka 0.9's `steady_texture_read`): whether a shader's read of a depth texture stands until
+/// C3V9 (cut `depth`; vodka 0.9's `steady_texture_read`): whether a shader's read of a depth texture stands until
 /// the list's next texture write ([`Steady::Texture`]). `HostList::uses` counts each use that writes a texture the list
 /// has read, a depth view's as any other's, and a view that writes no plane is a read as this one is
 /// (`crate::host::use_class`). Not one read in another format beside its write in the same command (`cast`), nor one
@@ -8220,7 +8581,7 @@ fn depth_state(texture: &ID3D12Resource, desc: Option<&D3D12_DEPTH_STENCIL_VIEW_
 /// gets its refresh step, which stands until the list's refreshes are
 /// emptied. Shaders' writes through a copy whose writes do not stay are
 /// declared at every use.
-/// CGBJ C3NORT: `view` as a replacement's input reads it ([`State::replacement_input`]): a shader
+/// C3NORT: `view` as a replacement's input reads it ([`State::replacement_input`]): a shader
 /// view of a texture as it is; an unordered view of a texture as the shader view of the same
 /// texture, format, mip, slices and plane (`crate::descriptor::host::srv_of_unordered`); None for
 /// a view of a buffer or constants.
@@ -8427,7 +8788,7 @@ fn readable(
                 // of the list is written: but a view placed by the title,
                 // an alias's copy, and a depth texture (a draw between may
                 // write it) are asked at every use.
-                // CGBJ C3V9 (cut `depth`): a depth texture too, where every
+                // C3V9 (cut `depth`): a depth texture too, where every
                 // write of it in the list is counted ([`steady_depth`]).
                 const DEPTH_STENCIL: u32 = 0x2;
                 if placed.is_none() && alias.is_none() {
@@ -8600,7 +8961,7 @@ impl CastUse {
     }
 }
 
-/// CGBJ C3DROPIT: the title set vertex buffers or the index buffer (`kind`),
+/// C3DROPIT: the title set vertex buffers or the index buffer (`kind`),
 /// the views it had there if `same`: whether what the host list was recorded
 /// is to be taken for another. Not with the cut `bind` and the same views:
 /// the recording's own key ([`InputKey`]) says what else it rests on.
@@ -8652,7 +9013,7 @@ mod mark_tests {
     use super::{MARK_KINDS, program_text};
     use crate::host::Mark;
 
-    /// CGBJ C3SIXTY round 6: a program marker made once has the text and
+    /// C3SIXTY round 6: a program marker made once has the text and
     /// the UTF-16 the marker made per draw had (`format!("{kind} {name}")`,
     /// or the kind alone; zero-ended), and one slot per kind.
     #[test]
@@ -8680,7 +9041,7 @@ mod mark_tests {
 mod watch_tests {
     use super::{Watches, meets};
 
-    /// CGBJ C3SIXTY round 7: the heap pass's watch index names the same
+    /// C3SIXTY round 7: the heap pass's watch index names the same
     /// watches as the full scan it replaced (`by_watch` tested one by one
     /// with `meets`), with ranges kept and dropped, empty and inverted ones,
     /// and the longest one gone again.
@@ -8762,7 +9123,7 @@ mod pick_tests {
         (slots, by_entry, by_watch, watches, p.watches.longest, spans, p.views, asks)
     }
 
-    /// CGBJ C3SIXTY round 8: a recorded sequence of passes over picked
+    /// C3SIXTY round 8: a recorded sequence of passes over picked
     /// slots, each look finding mostly what was kept: the pass that leaves a
     /// slot whose look found what was kept as it is ends every pass with the
     /// same maps, and asks the same copies over the same spans, as the pass
@@ -8967,7 +9328,7 @@ mod c3dropit_tests {
     }
 }
 
-/// CGBJ C3OPEN (docs/topics/card-memory.md "Views of released buffers in the
+/// C3OPEN (docs/topics/card-memory.md "Views of released buffers in the
 /// persistent tables").
 #[cfg(test)]
 mod c3open_tests {

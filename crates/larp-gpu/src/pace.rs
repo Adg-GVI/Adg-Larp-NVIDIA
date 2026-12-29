@@ -1,4 +1,4 @@
-//! CGBJ C3BEAT: even pacing at the title's flip wait (cut `pace`, `crate::sixty::CUT_PACE`;
+//! C3BEAT: even pacing at the title's flip wait (cut `pace`, `crate::sixty::CUT_PACE`;
 //! docs/topics/display.md "Even pacing", docs/topics/core3-sixty.md "Translation off the title's
 //! threads"). Core 2's flip pacer (`victory-gpu` `pace.rs`, git history), ported.
 //!
@@ -292,7 +292,7 @@ pub(crate) fn sleep_until(due: Instant) {
 mod tests {
     use super::*;
 
-    /// CGBJ C3DROPIT: how late a sleep comes back on this PC: what a wait's tail of yields has to
+    /// C3DROPIT: how late a sleep comes back on this PC: what a wait's tail of yields has to
     /// cover ([`sleep_until`]). By hand, it measures:
     /// `cargo test -p larp-gpu --lib -- --ignored a_sleeps_overshoot --nocapture`.
     #[test]

@@ -1,4 +1,4 @@
-// afeea48bbb9913ad, compute: CS_RTDistantShadowTraceLeakPlugTemporalUpsample4X32_Tiled, without ray tracing (CGBJ C3NORT, lightshadows family).
+// afeea48bbb9913ad, compute: CS_RTDistantShadowTraceLeakPlugTemporalUpsample4X32_Tiled, without ray tracing (C3NORT, lightshadows family).
 //
 // The set without ray tracing (README.md beside this file): shaders/replace/afeea48bbb9913ad.compute.hlsl with its ray
 // queries taken out. Each query is a NortQuery (lightshadows.hlsli): the code around it is the first set's, the
@@ -87,7 +87,7 @@ ByteAddressBuffer view_shifts : register(t253, space1);
 uint shifted(uint slot, uint off) { uint s = view_shifts.Load<uint>(min(slot, 2097151u) * 4); uint b = off + s; return b < s ? off : b; }
 ByteAddressBuffer heap_srv_raw(uint i) { ByteAddressBuffer r = ResourceDescriptorHeap[i]; return r; }
 Texture2D<float4> heap_tex2d(uint i) { Texture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
-// CGBJ C3NORT: the ray queries' stand-in (lightshadows.hlsli).
+// C3NORT: the ray queries' stand-in (lightshadows.hlsli).
 #define NORT_DISTANT_CASCADE
 #define NORT_DISTANT_COUNTS_AT 0x1140u // lamps72: unused (its .inputs counts nothing, so no LARP_COUNTS); the block is the lamps'
 #include "lightshadows.hlsli"

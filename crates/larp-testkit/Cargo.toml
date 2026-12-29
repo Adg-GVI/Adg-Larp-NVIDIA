@@ -1,0 +1,10 @@
+[package]
+name = "larp-testkit"
+description = "For tests only: where the main checkout, the tools and the game are, without a full path in a file"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true

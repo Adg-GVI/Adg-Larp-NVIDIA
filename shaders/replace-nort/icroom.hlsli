@@ -1,4 +1,4 @@
-// icroom.hlsli: the irradiance cache's rooms without ray tracing (CGBJ C3NORT, switch bit 9 `roomb58e`;
+// icroom.hlsli: the irradiance cache's rooms without ray tracing (C3NORT, switch bit 9 `roomb58e`;
 // docs/topics/ray-tracing-off.md "The irradiance cache's rooms"). Included by b58eb3ca6ee46427
 // (IrradianceCache_GatherVBuffer_WithFar) and efc24eb5fd16cf7a (IrradianceCache_InsideGeometryCheck).
 //

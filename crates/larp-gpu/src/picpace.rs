@@ -1,4 +1,4 @@
-//! CGBJ C3PICTURE: the beat held at the picture (cut `picture`, `crate::sixty::CUT_PICTURE`;
+//! C3PICTURE: the beat held at the picture (cut `picture`, `crate::sixty::CUT_PICTURE`;
 //! docs/topics/display.md "Even pacing"). Core 2's pacer at the picture (`victory-gpu`
 //! `core2/present.rs`, git history), for core 3's queues.
 //!
@@ -187,7 +187,7 @@ impl Pictures {
         }
     }
 
-    /// CGBJ C3BV: where the pictures stand, for a wait that does not end (`crate::host` "lost"): the last one given to
+    /// C3BV: where the pictures stand, for a wait that does not end (`crate::host` "lost"): the last one given to
     /// Present and how far each fence is. `shown` behind while `ready` and `beat` are not: a Present stands on its
     /// queue, and with it the graphics queue at the wait of [`Pictures::before_write`].
     fn stands(&self) -> String {

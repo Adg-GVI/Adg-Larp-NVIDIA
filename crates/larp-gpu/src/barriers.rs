@@ -169,7 +169,7 @@ struct Group {
     records: *const u8,
 }
 
-/// CGBJ C3DEFER: a title call's barrier groups copied with their records,
+/// C3DEFER: a title call's barrier groups copied with their records,
 /// for a call translated after it returned (`crate::defer`): the title
 /// builds them in its batch, used again once the call returns. Groups
 /// [`read`] takes as a full barrier (null, no records, too many, a kind it
@@ -323,6 +323,38 @@ fn side(layout: u32, access: u32, sync: u32, depth_unordered: bool) -> (u32, u32
     }
 }
 
+/// What a compute list may name of a barrier's side `(layout, access, sync)`, and whether its layout had to go
+/// (C4ASYNC): the stages and accesses of draws, targets, depth and resolves are not a compute queue's. What is left if it
+/// still names shaders and what they access, else any access in every stage: a barrier orders this queue's work alone,
+/// the graphics queue's goes by the fences. A layout a compute queue may not name becomes the common one.
+pub(crate) fn compute_side((layout, access, sync): (u32, u32, u32)) -> (u32, u32, u32, bool) {
+    // DRAW, INDEX_INPUT, VERTEX_SHADING, PIXEL_SHADING, DEPTH_STENCIL, RENDER_TARGET, RESOLVE.
+    const DRAWS: u32 = 0x2 | 0x4 | 0x8 | 0x10 | SYNC_DEPTH_STENCIL | SYNC_RENDER_TARGET | 0x400;
+    // VERTEX_BUFFER, INDEX_BUFFER, RENDER_TARGET, DEPTH_STENCIL_WRITE and _READ, STREAM_OUTPUT, RESOLVE_DEST and
+    // _SOURCE, SHADING_RATE_SOURCE.
+    const OF_DRAWS: u32 = 0x1 | 0x4 | 0x8 | ACCESS_DEPTH_STENCIL_WRITE | 0x40 | 0x100 | 0x1000 | 0x2000 | 0x1_0000;
+    const OF_SHADERS: u32 = ACCESS_CONSTANT_BUFFER | ACCESS_UNORDERED_ACCESS | ACCESS_SHADER_RESOURCE;
+    let refused = !matches!(
+        layout,
+        LAYOUT_UNDEFINED | LAYOUT_COMMON | LAYOUT_GENERIC_READ | LAYOUT_UNORDERED_ACCESS | LAYOUT_SHADER_RESOURCE | LAYOUT_COPY_SOURCE | LAYOUT_COPY_DEST
+    );
+    let layout = if refused { LAYOUT_COMMON } else { layout };
+    let (access_left, sync_left) = (access & !OF_DRAWS, sync & !DRAWS);
+    if (access_left, sync_left) == (access, sync) {
+        return (layout, access, sync, refused);
+    }
+    if access == ACCESS_NO_ACCESS {
+        return (layout, access, if sync_left == SYNC_NONE { SYNC_ALL } else { sync_left }, refused);
+    }
+    let shaders = sync_left & (SYNC_ALL | SYNC_COMPUTE_SHADING | SYNC_ALL_SHADING) != 0;
+    let copies = if sync_left & SYNC_COPY != 0 { ACCESS_COPY_SOURCE | ACCESS_COPY_DEST } else { 0 };
+    if shaders && access_left & !(OF_SHADERS | copies) == 0 && (access_left != 0 || access == ACCESS_COMMON) {
+        (layout, access_left, sync_left, refused)
+    } else {
+        (layout, ACCESS_COMMON, SYNC_ALL, refused)
+    }
+}
+
 /// The layout a title texture's host texture is made in for the layout the
 /// title creates it with ([`side`]'s; a texture the title creates in no
 /// layout, a member of its alias pool, in the common one: the first
@@ -397,12 +429,14 @@ pub(crate) fn bracket(texture: &crate::resource::HostTexture, access: u32) -> (V
 
 /// The two barriers that take the subresources `sub` of `texture` from
 /// `layout` to the layout of `access` ([`ACCESS_COPY_SOURCE`],
-/// [`ACCESS_COPY_DEST`] or [`ACCESS_SHADER_RESOURCE`]) and back.
+/// [`ACCESS_COPY_DEST`], [`ACCESS_SHADER_RESOURCE`] or, for a compute program
+/// that writes it, [`ACCESS_UNORDERED_ACCESS`]) and back.
 pub(crate) fn around(texture: &ID3D12Resource, sub: [u32; 6], layout: u32, access: u32) -> [Texture; 2] {
     use windows::core::Interface;
     let (to, used) = match access {
         ACCESS_COPY_DEST => (LAYOUT_COPY_DEST, SYNC_COPY),
         ACCESS_SHADER_RESOURCE => (LAYOUT_SHADER_RESOURCE, SYNC_ALL_SHADING),
+        ACCESS_UNORDERED_ACCESS => (LAYOUT_UNORDERED_ACCESS, SYNC_COMPUTE_SHADING), // C3PT
         _ => (LAYOUT_COPY_SOURCE, SYNC_COPY),
     };
     let resource = texture.as_raw();
@@ -415,8 +449,8 @@ pub(crate) fn around(texture: &ID3D12Resource, sub: [u32; 6], layout: u32, acces
 }
 
 /// Diagnostics (the pass recorder's and the capture's copies inside a
-/// title list): the two barriers around a copy out of the first
-/// subresource of title texture `texture` where a command of the title's
+/// title list): the two barriers around a copy out of
+/// subresource `sub` of title texture `texture` where a command of the title's
 /// in the list just used it with legacy state `last`
 /// (`crate::host::HostList::last_use`), by the layout that use needs: a
 /// target's, an unordered access view's, a written depth plane's. None
@@ -427,14 +461,14 @@ pub(crate) fn around(texture: &ID3D12Resource, sub: [u32; 6], layout: u32, acces
 /// layout; a depth view that writes no plane and is not sampled, whose
 /// layout, DEPTH_STENCIL_READ, does not hold the copy's read.)
 #[cfg(feature = "capture")]
-pub(crate) fn read_first(texture: &ID3D12Resource, last: u32, depth: bool) -> Option<[Texture; 2]> {
+pub(crate) fn read_first(texture: &ID3D12Resource, sub: u32, last: u32, depth: bool) -> Option<[Texture; 2]> {
     let layout = match last {
         0x4 => LAYOUT_RENDER_TARGET,
         0x8 if !depth => LAYOUT_UNORDERED_ACCESS,
         0x10 => LAYOUT_DEPTH_STENCIL_WRITE,
         _ => return None,
     };
-    Some(around(texture, [0, 0, 0, 0, 0, 0], layout, ACCESS_COPY_SOURCE))
+    Some(around(texture, [sub, 0, 0, 0, 0, 0], layout, ACCESS_COPY_SOURCE))
 }
 
 /// One `Barrier` call of the texture barriers `barriers` into `list`, a
@@ -449,7 +483,13 @@ pub(crate) fn record_textures(list: &ID3D12GraphicsCommandList, barriers: &[Text
     }
 }
 
-/// CGBJ C3RR: a copy of the layer's own recorded next into `list` waits for the compute work
+/// One global barrier into `list`, for the tests of other modules.
+#[cfg(test)]
+pub(crate) fn record_global(list: &HostList, barrier: Global) {
+    record(list.list.seven(), &[barrier], &[]);
+}
+
+/// C3RR: a copy of the layer's own recorded next into `list` waits for the compute work
 /// before it, and reads what that wrote (a texture's layout stays what it is).
 pub(crate) fn compute_to_copy(list: &HostList) {
     const WAIT: Global =
@@ -457,7 +497,7 @@ pub(crate) fn compute_to_copy(list: &HostList) {
     record(list.list.seven(), &[WAIT], &[]);
 }
 
-/// CGBJ C3RAW: a dispatch of the layer's own recorded next into `list` waits for the shader work
+/// C3RAW: a dispatch of the layer's own recorded next into `list` waits for the shader work
 /// before it, and reads and writes what that wrote through unordered access.
 pub(crate) fn before_compute(list: &HostList) {
     const WAIT: Global = Global {
@@ -831,6 +871,36 @@ impl Read {
         stats::add(stats::ANY_ACCESS, u64::from(self.any_access));
     }
 
+    /// The call for a compute list ([`compute_side`]).
+    fn for_compute(&mut self) {
+        for g in &mut self.kept {
+            for i in 0..2 {
+                (_, g.access[i], g.sync[i], _) = compute_side((LAYOUT_COMMON, g.access[i], g.sync[i]));
+            }
+        }
+        for (t, &(at, _)) in self.textures.iter_mut().zip(&self.says) {
+            let asked = t.layout;
+            let mut refused = false;
+            for i in 0..2 {
+                let side = compute_side((t.layout[i], t.access[i], t.sync[i]));
+                (t.layout[i], t.access[i], t.sync[i]) = (side.0, side.1, side.2);
+                refused |= side.3;
+            }
+            if refused {
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| {
+                    // SAFETY: a plain query of a live texture.
+                    let d = unsafe { self.copies[at].texture.GetDesc() };
+                    tracing::warn!(
+                        "compute queue: a barrier of the title's on a compute list takes a texture ({}x{}x{}, format {}) from \
+                         layout {} to {}, one of which a compute list may not name: the common one stands in its place (said once)",
+                        d.Width, d.Height, d.DepthOrArraySize, d.Format.0, asked[0], asked[1]
+                    );
+                });
+            }
+        }
+    }
+
     /// One texture entry of a group, as a barrier on the texture's host
     /// texture (made now if it is not: the module's notes), with what it
     /// says to the list and to the texture's twin.
@@ -848,7 +918,7 @@ impl Read {
         }
         let depth_unordered = crate::resource::depth_and_unordered(resource);
         let [before, mut after] = [0, 1].map(|i| side(r.layout[i], r.access[i], r.sync[i], depth_unordered));
-        // CGBJ C3RR: the title is done with a target Ray Reconstruction's guides are read from
+        // C3RR: the title is done with a target Ray Reconstruction's guides are read from
         // later in the frame (`crate::gbuffer`): left readable in place of in no layout, which
         // keeps what it holds. The title's next entry leaves UNDEFINED, which any layout may be
         // left as.
@@ -1096,6 +1166,11 @@ pub(crate) fn on_list(list: &chain::List, global: Global) {
     record(list.seven(), &[global], &[]);
 }
 
+/// C4RTJOIN: the global barrier on a list whose [`chain::List`] holds nothing.
+pub(crate) fn raw(list7: &ID3D12GraphicsCommandList7, global: Global) {
+    record(list7, &[global], &[]);
+}
+
 /// [`record`] for what the title's own calls say (`chain`).
 fn title_record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Texture]) {
     #[cfg(feature = "diagnostics")]
@@ -1146,6 +1221,9 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
         self::read(count, groups, read);
         read.widen();
         read.host_access();
+        if list.kind() == crate::allocators::COMPUTE {
+            read.for_compute(); // C4ASYNC
+        }
         if list.list.hands_over(&read.kept, &read.textures) && crate::ported::handover() {
             read.kept.push(chain::HANDOVER);
         }
@@ -1173,7 +1251,7 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
             list.twin_out(&read.copies[*at], twin, *sub);
         }
         if !(read.kept.is_empty() && read.textures.is_empty()) {
-            // CGBJ C3DROPIT: held for the list's next command, narrowed inside a compute chain
+            // C3DROPIT: held for the list's next command, narrowed inside a compute chain
             // (`chain`); not where a twin is copied around the call.
             if !(read.twins.is_empty() && list.list.title(&read.kept, &read.textures)) {
                 title_record(list.list.seven(), &read.kept, &read.textures);
@@ -1294,7 +1372,7 @@ fn stated(list: &HostList, read: &Read) {
 /// read 0x20 and write 0x10, render target 0x4, unordered access 0x8, copy
 /// destination 0x400 and source 0x800, resolve destination 0x1000 and
 /// source 0x2000; as the host has the title's layout ([`side`]). A layout
-/// not in the table holds none. (Every build: CGBJ C3NORT's replacement inputs ask it,
+/// not in the table holds none. (Every build: C3NORT's replacement inputs ask it,
 /// `crate::draw`.)
 pub(crate) fn layout_holds(layout: u32) -> u32 {
     const SHADER: u32 = 0x40 | 0x80;

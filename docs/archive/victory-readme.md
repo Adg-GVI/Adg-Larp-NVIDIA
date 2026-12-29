@@ -39,7 +39,7 @@ inside one run (`VICTORY_AB`), never by two runs side by side.
 
 ## What is different from the base
 
-The base is the first commit of this repository (**CGBJ**, the team tree of
+The base is the first commit of this repository (the team tree of
 2026-11-27),
 with upstream merged in on the same day (upstream won every real conflict).
 
@@ -958,7 +958,7 @@ The launcher's defaults beyond the controls:
 | `VICTORY_WINDOW` | `borderless` | `windowed` for a framed window (Alt+Enter switches) |
 | `VICTORY_WIDE`, `VICTORY_RENDER`, `VICTORY_DLSS` | `native`, `1080p`, `on` | the screen's own size (no bars), rendered at its 1080p and upscaled by DLSS; `VICTORY_WIDE=screen`: the 4K-sized picture scaled down, `off`: 16:9 |
 | `VICTORY_PRESENT_FIT` | on (code default) | `0`: the swap chain at the picture's size, stretched |
-| `VICTORY_STREAMLINE_DIR`, `VICTORY_DLSSG` | the SDK under `E:\CGBJ-deps`, `1` | frame generation |
+| `VICTORY_STREAMLINE_DIR`, `VICTORY_DLSSG` | the SDK under `<deps>`, `1` | frame generation |
 | `VICTORY_DLSSG_HOLD`, `VICTORY_DLSSG_RETAIN` | `8`, on | frame generation stays on through short gaps, keeps its memory |
 | `VICTORY_PIPELINE_STEAL` | `1` | a waiting thread makes its own pipeline |
 | `VICTORY_DYNAMIC_SLOTS` | unset (code: 2^19 on a card of 1,000,000 views, up to 2^20 on bigger ones) | view slots for descriptor tables made per draw; 2^18 ran out at the world's first frames (draws dropped, "no free dynamic descriptor slots"); on a 1,000,000-view card the title keeps at least 400,000 of its own |
@@ -991,7 +991,7 @@ else in a small font of ours. The game's font is not ours to hand out, so the
 pictures are made on your machine and not kept in this repository:
 
 ```
-target\release\victory.exe key-icons E:\VictoryKeyIcons --game "E:\GTA 6"
+target\release\victory.exe key-icons <folder> --game "<game folder>"
 ```
 
 Every one of these keys now has a cap in the game's prompts too. Before, keys
@@ -1124,7 +1124,7 @@ the sizes are, is in [docs/topics/display.md](../topics/display.md) "Output and 
 
 ## Mod menu (Z-ROX)
 
-The **Z-ROX** trainer (GPL-3.0-or-later; its source is in [zrox/](../../mods/zrox/README.md))
+The **Z-ROX** trainer (GPL-3.0-or-later; its source is in [zrox/](../../Addons/zrox/game/README.md))
 is built into victory.exe. When the title loads, its trainer is linked into the
 title's image and runs inside the title's own cheat-input handler; no
 `Z-ROX.exe` injector and no patched copy of the game file are needed. Only the
@@ -1627,7 +1627,7 @@ there is more.
   loss or no gain measured (with the run), not measured, the older behaviour kept for
   comparison, a shortcut or experiment, or harmful.
 - **Launcher**: what `Play-VIctory.cmd` sets when the variable is not set already, so what a
-  game started through it gets. `GTA6_PC_CGBJ.bat` (local, not in the repository) sets the
+  game started through it gets. core 1's launcher (local, not in the repository) sets the
   folders and calls `Play-VIctory.cmd`; its own values are marked. `—`: not set.
 - **Needs, conflicts**: the other switches it needs to do anything, those it turns on or off,
   and those it overrides or that override it. `—`: nothing else.
@@ -1649,13 +1649,13 @@ with a description of what the switch does; `cargo test -p xtask` runs the same 
 
 | Switch | Default | Launcher | What it does | Needs, conflicts | In a run | Builds |
 | --- | --- | --- | --- | --- | --- | --- |
-| `VICTORY_CACHE_DIR` | `%LOCALAPPDATA%\victory\cache` | `%LOCALAPPDATA%\VIctory\cache-pareto`; `E:\CGBJ\Cache` (GTA6_PC_CGBJ.bat) | Where translated shaders and pipelines are kept (also `cache_dir` in the config file) | Overrides `cache_dir` in the config file | fixed | all |
+| `VICTORY_CACHE_DIR` | `%LOCALAPPDATA%\victory\cache` | `%LOCALAPPDATA%\VIctory\cache-pareto`; `Cache` (core 1's launcher) | Where translated shaders and pipelines are kept (also `cache_dir` in the config file) | Overrides `cache_dir` in the config file | fixed | all |
 | `VICTORY_CLOCK` | unset: the save's time | — (`probes\Run-Core2.ps1`, `Run-Locked.ps1`, `Bench-AB.ps1`, `Probe-Save.ps1`: `-Clock 17:30`) | `HH:MM`: a loaded save's world clock is applied at that time (the save clock record's apply hooked, build 1.0.2.1), so every run starts at the same time of day whatever the last run's autosave left; for 30 s after a load the clock's setter and move may not move it 10 game minutes or more (the save's time came back within 5 s without it: clk2), then the title's own time changes stand; their calls are logged for 60 s; logs `clock: VICTORY_CLOCK=...` at start and `clock: the save's world clock HH:MM:SS applied as ...` at each load; a bad value is refused with a warning. See [docs/topics/workflow.md](../topics/workflow.md) "A fixed game clock" | — | fixed | all |
 | `VICTORY_CONFIG` | `victory.toml` in the current folder | — | The config file to read (see `victory.example.toml`) instead of `victory.toml`; an empty value counts as unset | — | fixed | all |
 | `VICTORY_CONSOLE` | `series-x` (victory.exe's `--console`) | `series-x` | Launcher only: the console profile `Play-VIctory.cmd` passes to `victory run --console`; `series-s` runs the Series S profile | — | fixed | the launcher |
-| `VICTORY_DATA_DIR` | `%LOCALAPPDATA%\victory\data` | `E:\CGBJ\Data` (GTA6_PC_CGBJ.bat) | Where the title's saves and its other persistent data are kept (also `data_dir` in the config file) | Overrides `data_dir` in the config file | fixed | all |
+| `VICTORY_DATA_DIR` | `%LOCALAPPDATA%\victory\data` | `Data` (core 1's launcher) | Where the title's saves and its other persistent data are kept (also `data_dir` in the config file) | Overrides `data_dir` in the config file | fixed | all |
 | `VICTORY_EFFICIENCY_MODE` | off: the older behaviour (slow cores when not in front) | — | `1`: Windows may run the process in its efficiency mode (lower clocks, slow cores) when its window is not in front; by default it may not | — | fixed | all |
-| `VICTORY_GAME_DIR` | unset | `..\GTA6.Xbox.v1.0.2.1` beside the launcher; `E:\GTA 6` (GTA6_PC_CGBJ.bat) | The title's dump folder (with `game_scarlett_master.exe`); also `--game` and `game_dir` in the config file | Overrides `game_dir` in the config file; `--game` overrides it | fixed | all |
+| `VICTORY_GAME_DIR` | unset | `..\GTA6.Xbox.v1.0.2.1` beside the launcher | The title's dump folder (with `game_scarlett_master.exe`); also `--game` and `game_dir` in the config file | Overrides `game_dir` in the config file; `--game` overrides it | fixed | all |
 | `VICTORY_HEAP` | mimalloc | — | `system`: our own blocks come from the system's process heap instead of mimalloc (the default, whose threads keep free blocks of their own) | — | fixed | diagnostics |
 | `VICTORY_LOG` | `info` (as `RUST_LOG`) | `warn` (unless `RUST_LOG` is set) | The log filter, as `RUST_LOG` takes it (`warn`, or `warn,victory_hle::modules::kbm=info`); `RUST_LOG` is read when this is unset | — | fixed | all |
 | `VICTORY_LOG_DIR` | unset: the log goes to the console only | `<VICTORY_DATA_DIR>\logs` (else `%LOCALAPPDATA%\VIctory\logs`); `probes\Probe-Save.ps1` sets `0` (its runs keep their own log) | The log also goes to `victory-<unix time>-<process>.log` in this folder (no colours): the unix time and process `crashes.log` names for a crash, so a player's own session keeps what the console showed. The newest 10 are kept, each at most 256 MiB; `0`: none. See [docs/topics/workflow.md](../topics/workflow.md) "Debugging a removed device or a hang" | — | fixed | all |
@@ -1728,7 +1728,7 @@ with a description of what the switch does; `cargo test -p xtask` runs the same 
 | `VICTORY_DLSS_PRESET` | `default` | — | DLSS's network in every mode: `default` (NVIDIA's choice per mode), `j`, `k`, `l` or `m` | `VICTORY_DLSS` | the settings change it (`victory_gpu::dlss::set_preset`, next frame) | all |
 | `VICTORY_DLSS_TAA` | on (the title's TAA runs; the replacement is an experiment, not run yet) | — | `off`: while DLSS upscales, the title's TAA resolve (`CS_TAA2_Resolve`) is replaced by copies of its current colour, and DLSS gets the jittered picture with the jitter read back from the resolve's nine filter weights (the title makes them from its jitter with a tent or Gaussian kernel, image+0x5384270; the log's "TAA resolve weights" lines are what to check first); `off-flip`: the same with the jitter's other sign | `VICTORY_DLSS` on and up | fixed | all |
 | `VICTORY_REFLEX` | `on` (low latency) | — | NVIDIA Reflex's mode while Streamline runs: `on` low latency, `boost` low latency with boost (the card's clocks kept up); frame generation needs Reflex on | `VICTORY_DLSSG`; the settings menu's REFLEX changes it in a run | the settings menu changes it in a run | all |
-| `VICTORY_STREAMLINE_DIR` | unset | `E:\CGBJ-deps\streamline-v2.14.16\bin\x64` if there | The Streamline SDK's `bin\x64` folder (not in the repository) for frame generation and DLSS | — | fixed | all |
+| `VICTORY_STREAMLINE_DIR` | unset | `<deps>\streamline-v2.14.16\bin\x64` if there | The Streamline SDK's `bin\x64` folder (not in the repository) for frame generation and DLSS | — | fixed | all |
 
 ### The picture: textures, light, reflections
 
@@ -1791,9 +1791,9 @@ with a description of what the switch does; `cargo test -p xtask` runs the same 
 | `VICTORY_EARLY_ALL` | off: starts every pipeline, asked for or not (for filling the driver's cache) | — | `1`: every title pipeline is started at creation, asked for before or not, so the driver's cache holds it for later runs | — | fixed | all |
 | `VICTORY_LIBRARY_HANDLE` | on | — | The mapped pipeline library's file handle stays open while mapped; `0`: closed after mapping | — | fixed | all |
 | `VICTORY_LIBRARY_LOCK` | off: the older behaviour | — | `1`: one lock is held by every call into the pipeline library, as before | — | fixed | all |
-| `VICTORY_LIBRARY_MAP` | on | `0` (GTA6_PC_CGBJ.bat) | The pipeline library's file is memory-mapped; `0` read into memory (mapped, the NVIDIA driver drew with corrupted pipelines, 2026-11-26) | — | fixed | all |
+| `VICTORY_LIBRARY_MAP` | on | `0` (core 1's launcher) | The pipeline library's file is memory-mapped; `0` read into memory (mapped, the NVIDIA driver drew with corrupted pipelines, 2026-11-26) | — | fixed | all |
 | `VICTORY_LIBRARY_TRIM` | on | — | The mapped library's pages leave the process's memory once no pipeline loaded for 10 s; `0`: kept | — | fixed | all |
-| `VICTORY_PIPELINE_BOOK` | off in code; on through GTA6_PC_CGBJ.bat (records for `victory warm`) | `1` (GTA6_PC_CGBJ.bat) | `1`: every pipeline the title creates is written down (`Cache\pipelines\known-*.bin`) for `victory warm` | — | fixed | all |
+| `VICTORY_PIPELINE_BOOK` | off in code; on through core 1's launcher (records for `victory warm`) | `1` (core 1's launcher) | `1`: every pipeline the title creates is written down (`Cache\pipelines\known-*.bin`) for `victory warm` | — | fixed | all |
 | `VICTORY_PIPELINE_LOWEST` | on | — | Pipeline workers run below the title's threads; `0`: level with the streaming thread | — | fixed | all |
 | `VICTORY_PIPELINE_SLOW` | a quarter of the workers; under `VICTORY_CORE=2` only while other work waits (run core2j: two of ten workers on 1,228 such pipelines, eight idle) | — | `0`: no cap on workers making pipelines known to take long that no draw asked for | Under core 2 a free worker takes them whatever the cap | fixed | all |
 | `VICTORY_PIPELINE_STEAL` | off in code; on through the launcher | `1` | A thread that waits for a pipeline no worker has started yet makes it itself, instead of waiting behind the low-priority workers. Core 1 only: under `VICTORY_CORE=2` title threads never make a pipeline, whatever it says (a first compile there can take minutes) | Not under `VICTORY_CORE=2` | fixed | all |
@@ -2206,7 +2206,7 @@ with a description of what the switch does; `cargo test -p xtask` runs the same 
 | `VICTORY_WAVE_TWIN` | the named programs (`CS_DefragHeap_*`) | — | Wave64 programs with pair meetings first tried as two console lanes a thread: `1` every one, `0` none. Keys the shader cache | — | fixed | all |
 | `VICTORY_WAVE_TWIN_EXEC` | on | — | Every wave64 program with no other exact form takes the twin form with EXEC per lane; `0`: only the named ones. See [Every console wave64 compute program](../topics/shaders.md) | — | fixed | all |
 | `VICTORY_WAVE_WIDE` | off: lost the card in runs 121-124 (two named programs and the lane-mask retry are on) | — | `1`: any console wave64 program may run as two host waves (group barriers in branches; lost the card in runs 121-124); `0` also stops the retry of programs refused for their lane mask. Keys the shader cache | — | fixed | all |
-| `VICTORY_WAVE_WIDE_ONLY` | unset | — | `<file>` of program digests that take the exact two-wave form (commented out in GTA6_PC_CGBJ.bat: all 35 crashed the game) | — | fixed | all |
+| `VICTORY_WAVE_WIDE_ONLY` | unset | — | `<file>` of program digests that take the exact two-wave form (commented out in core 1's launcher: all 35 crashed the game) | — | fixed | all |
 
 ### Diagnostics and tools
 
@@ -2233,7 +2233,7 @@ with a description of what the switch does; `cargo test -p xtask` runs the same 
 | `VICTORY_CARD_CENSUS_TABLE` | `60` | — | `<seconds>`: how long the card census runs before it writes its table once (`card-census-c<core>-<frame>.tsv` in `VICTORY_DATA_DIR`); a file `card-census-go` there asks for another at the next census | `VICTORY_CARD_CENSUS=1` | fixed | all |
 | `VICTORY_METERS` | on | — | on (since C2METER round 2; `0`: off): the picture meters (C2METER, both cores): once a second the title's picture downscaled on the card (344 wide) and measured on a thread of its own; every 5 s a line "picture meters (C2METER, ...)" with near-black and clipped-white shares, the largest dark and white areas with their boxes, luma p5/p50/p95, local contrast, detail by screen ninth, streak score, NaN/Inf (runlog `mt_*`); a dark or white area that appears or grows asks the pixel watch ([picture-meters](../topics/picture-meters.md)); cost a second: ~0.02 ms of the present's thread, 0.1 ms of card | — | fixed | all |
 | `VICTORY_METERS_SAVE` | unset | — | `<seconds>`: every n seconds the meters' small image (PNG) and its detail map (16-bit PNG) saved, at most 30 MB a run | the meters on | fixed | all |
-| `VICTORY_METERS_DIR` | `E:\VictoryRecord\meters\run-<unix s>` | — | `<folder>` for `VICTORY_METERS_SAVE`'s images | `VICTORY_METERS_SAVE` | fixed | all |
+| `VICTORY_METERS_DIR` | `meters\run-<unix s>` | — | `<folder>` for `VICTORY_METERS_SAVE`'s images | `VICTORY_METERS_SAVE` | fixed | all |
 | `VICTORY_PIXEL_WATCH` | off | — | `1`: the pixel watch (C2METER, core 2) by pass: on a watched frame, up to 16 points of the picture copied (1x1) at each render target bind and each recording's close: the values each pass left in its targets and in the textures its calls wrote (unordered access, clears), one layout change a pass, none per call; read 4 presents later, lines "pixel watch N ..." name each point's changes by pass (recording, pass, calls, first and last pipeline, target, old and new value) and who made it dark or white (runlog `pw_*`); then follow-ups at the next presents (at most two) copy that pass's calls (every `stride`-th, about 256 a frame) and name the call (kind, pipeline, views read with NULL views counted). `all`: every call copied at once (slow). Triggers: a 4x4 grid every `VICTORY_PIXEL_WATCH_EVERY` s, the meters' alarm, Scroll Lock (our window in front) or a file `pixel-watch-go` in `VICTORY_DATA_DIR` (centre and a cross); at most one in 5 s ([picture-meters](../topics/picture-meters.md)) | `VICTORY_CORE=2` | fixed | all |
 | `VICTORY_PIXEL_WATCH_EVERY` | `10` | — | `<seconds>` between the pixel watch's grids; `0` none (the alarm, key and file still trigger) | `VICTORY_PIXEL_WATCH=1` | fixed | all |
 | `VICTORY_CARD_SPANS` | off | — | `1` the card's own timestamps per submission (lines with the card's working ms) | — | fixed | diagnostics |
@@ -2483,7 +2483,7 @@ with a description of what the switch does; `cargo test -p xtask` runs the same 
 | [docs/runs.md](../runs.md) | every game run: build, settings, figures, verdict |
 | [docs/topics/](../topics/) | how each part works now: core 2, core 1's memory and submission, descriptors, shaders, ray tracing, display, controls, replay and captures, the workflow |
 | [docs/history/](../history/) | what was tried, measured and dropped, newest first (the old perf, handoff and design docs are folded in here) |
-| [zrox/README.md](../../mods/zrox/README.md) | the Z-ROX mod menu: what is vendored, how it is built and linked, the shared page, what changed from upstream |
+| [zrox/README.md](../../Addons/zrox/game/README.md) | the Z-ROX mod menu: what is vendored, how it is built and linked, the shared page, what changed from upstream |
 | [docs/topics/hle.md](../topics/hle.md) | how the layer is put together |
 | [docs/topics/upstream.md](../topics/upstream.md) | the upstream line, the forks it carries, and their credits |
 
@@ -2497,14 +2497,14 @@ This is a tree of other people's work with more on top.
 - **[VIctory](https://github.com/Marvisak/VIctory)** by Marvisak and its
   contributors: the loader, the runtime services, the Direct3D 12 back end and
   the shader recompiler.
-- **CGBJ** (VIctory for NVIDIA RTX), the team tree this fork is built on: its
+- **VIctory for NVIDIA RTX**, the team tree this fork is built on: its
   first commit, 2026-11-27, is the base of everything listed above.
 - **codec-d/cool_fox** and the forks it carries (fxceless, DexNom, Belobug,
   myokex, Geckomacabre and others): see
   [docs/topics/upstream.md](../topics/upstream.md#credits).
 - **Z-ROX** (GPL-3.0-or-later): the mod menu, its runtime and the game's
   layout tables (`zrox/`), and the page it shares with the controller code
-  (Zettrox's `cgbj-controller-hold.patch`, ported into `gameinput`).
+  (Zettrox's patch for the controller's hold, ported into `gameinput`).
 - This fork's changes were made with [Claude Code](https://claude.com/claude-code).
 
 ## License

@@ -1,4 +1,4 @@
-// CGBJ C3NORT cascade.hlsli (docs/topics/ray-tracing-off.md "Probe sun visibility from the cascades"): whether
+// C3NORT cascade.hlsli (docs/topics/ray-tracing-off.md "Probe sun visibility from the cascades"): whether
 // the sun reaches a point, from the title's own sun cascade atlas, as CS_ShadowRenderTiledCascades 191ecaed66eea3b1
 // (shaders/replace/191ecaed66eea3b1.compute.hlsl; console addresses below) reads it for a pixel.
 //

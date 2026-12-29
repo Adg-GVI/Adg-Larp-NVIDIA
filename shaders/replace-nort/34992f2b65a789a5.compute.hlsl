@@ -1,4 +1,4 @@
-// 34992f2b65a789a5, compute: CS_TemporalResolve1_Alpha, without ray tracing (CGBJ C3NORT phone63,
+// 34992f2b65a789a5, compute: CS_TemporalResolve1_Alpha, without ray tracing (C3NORT phone63,
 // docs/topics/ray-tracing-off.md "The phone's glass").
 //
 // The title's temporal resolve of the see-through layers' reflections: per full-size pixel with a layer (the layer's
@@ -95,7 +95,7 @@ SamplerState _35 : register(s1, space0);
 
 #include "tr1fill.hlsli"
 
-// CGBJ C3NORT phone63: what a lane saw, for the counters (nort_count).
+// C3NORT phone63: what a lane saw, for the counters (nort_count).
 static bool nort_px = false;
 static bool nort_dim = false;
 static bool nort_speck = false;
@@ -628,7 +628,7 @@ void comp_main()
                     bool _1208 = _160 == (((((_1192 >> 16u) ^ _1192) + asuint(_1138.y)) & 1u) | _1111);
                     uint _1210 = ((4294967295u != asuint(_1118.z)) && _1197) ? asuint(_1165.z) : 0u;
                     uint _1213 = ((4294967295u != asuint(_1118.w)) && _1197) ? asuint(_1165.w) : 0u;
-                    // CGBJ C3NORT glass71: a miss (a distance below 0) reprojects at the pane, not at 10000, where the pane
+                    // C3NORT glass71: a miss (a distance below 0) reprojects at the pane, not at 10000, where the pane
                     // lies 1 m or more off (tr1fill.hlsli nort_miss_t); a sample of no layer or none valid as the title.
                     uint _1217 = _1197 ? ((0.0f <= asfloat(_1199)) ? _1199 : nort_miss_t(asfloat(_1108))) : 1176256512u;
                     uint _1222 = _1197 ? ((0.0f <= asfloat(_1204)) ? _1204 : nort_miss_t(asfloat(_1108))) : 1176256512u;
@@ -2820,7 +2820,7 @@ void comp_main()
                         }
                         bool _6482 = !(0.0f < _1257);
                         bool _6483 = asuint(asfloat(heap_ByteAddressBuffer(_113).Load<uint>((min((_112 + 672u), 2147483584u) >> 2u) * 4u))) == 0u;
-                        // CGBJ C3NORT phone63, glass: a pixel with a layer (not _1019) whose stored light the title would leave black takes
+                        // C3NORT phone63, glass: a pixel with a layer (not _1019) whose stored light the title would leave black takes
                         // this frame's light about it, else the history the title reprojects it to (tr1fill.hlsli); without a layer the
                         // title's 0 stays.
                         bool nort_layer = !_1019;

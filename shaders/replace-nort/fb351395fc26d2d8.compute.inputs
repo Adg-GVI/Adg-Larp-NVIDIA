@@ -1,4 +1,4 @@
-# CS_Primary_InsideGeometryCheck without ray tracing (CGBJ C3NORT r85, switch bit 13 roomprimary, iproom.hlsli;
+# CS_Primary_InsideGeometryCheck without ray tracing (C3NORT r85, switch bit 13 roomprimary, iproom.hlsli;
 # docs/topics/ray-tracing-off.md "The primary probes' rooms"): 3592426e3e9142d8's counters' block, declared alike, so that
 # the build defines LARP_COUNTS and larp binds u252 (the switch's word, the probes' regions 3592 found). This file adds
 # primary_tagged (word 3): entries it gave the room 3592 found for their probe; r90: tag_takes (word 23), with bit 13 every

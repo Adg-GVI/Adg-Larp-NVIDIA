@@ -20,8 +20,8 @@ title's ray tracing runs with it on: [ray-tracing.md](ray-tracing.md) and `crate
   run is off; `LARP_RAY_TRACING=1` still wins, with a WARN. No answer in 20 s: left as it is. c3nort14: 1.2, 525 ms.
 - **Off needs the set** (`nort::choose`): without a file in it the run stays on, with an ERROR and the menu's line; a
   card that cannot trace runs off, with an ERROR. It is looked for in the exe's folder and the two above (`nort_places`).
-- The menu's status line: on the RT cores, or off with N programs from the set (and the card's tier where the card is
-  why); on such a card On is refused (amber, `menu.rs` `card_refuses`, `nort::card_warning`).
+- The row's "This run" in the menu: on the RT cores, or off with N programs from the set (and the card's tier where the card is
+  why); on such a card On is refused (red, `settings/menu/options.rs` `card_refuses`, `nort::card_warning`).
 
 ## The set: `shaders/replace-nort`
 

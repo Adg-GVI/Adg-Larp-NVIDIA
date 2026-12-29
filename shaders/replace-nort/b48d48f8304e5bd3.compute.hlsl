@@ -1,4 +1,4 @@
-// b48d48f8304e5bd3, compute: CS_ScreenProbe_RayMiss, without ray tracing (CGBJ C3NORT, gi family).
+// b48d48f8304e5bd3, compute: CS_ScreenProbe_RayMiss, without ray tracing (C3NORT, gi family).
 //
 // The set without ray tracing (README.md beside this file): the translation of the console program with a
 // screen-space march of each ray before its light is stored (gi.hlsli). The title's miss pass of the screen
@@ -62,7 +62,7 @@ RWBuffer<float4> heap_RWBuffer_float4(uint i) { RWBuffer<float4> r = ResourceDes
 #define GI_ROOMS
 #include "gi.hlsli"
 
-// CGBJ C3NORT: the rooms of an instance, read as the title reads them for the probe's own pixel (its _875 below):
+// C3NORT: the rooms of an instance, read as the title reads them for the probe's own pixel (its _875 below):
 // the instance (48 bytes at table 4 +0x620, its word 12's high half a record of 32 bytes at +0x100, word 8: bits
 // 8-20 a room, 21-31 a portal, 2047 none); the portal (20 bytes at +0x520: a point in the probes' space, the
 // room on its normal's far side, the normal octahedral in two 16-bit halves). Room 0 is the outside.
@@ -135,7 +135,7 @@ bool nort_by_portal(uint table4, uint instance, float3 p, float3 d)
 #ifndef NORT_METER_ONLY
 #include "openings.hlsli"
 #include "roomcells.hlsli"
-// CGBJ C3NORT fill80: the run's switch (flags.hlsli, docs/topics/ray-tracing-off.md "The fixes' switch"), after gi.hlsli
+// C3NORT fill80: the run's switch (flags.hlsli, docs/topics/ray-tracing-off.md "The fixes' switch"), after gi.hlsli
 // (its gi_counts): bit 11 (nodayb48d, with r87's day gate); r88's bit 15 (stilldome) is roomcells.hlsli rc_dome_step's
 // only rule since r90. fill80's bits 7 and 8, removals of the room's fill and the day rays' lookup beyond, are retired
 // (r87: neither is in the base; bit 7 is r94's daycells: a cell of the rooms never lit by day does not answer by day,
@@ -169,7 +169,7 @@ float3 nort_probe_cell(uint table4, float3 p)
 }
 
 // Where the title's second try looks where its first found no probe to weigh (its point 1.73 half cells on along the
-// ray). For a day ray looked up beyond its opening (CGBJ C3NORT ghost51): the pixel plus one half-cell step along the
+// ray). For a day ray looked up beyond its opening (C3NORT ghost51): the pixel plus one half-cell step along the
 // ray, the point the title's first try at the pixel weighs the probes' direction and stored distance from (its cells it
 // takes at the pixel itself; the second try takes both at one point). Beyond an opening the camera does not face the
 // cells may not be asked for, so hold no probe (inferred from CS_Primary_ResetVirtualTable da2f's code), and the try 1.73
@@ -232,7 +232,7 @@ void comp_main()
     uint _198;
     uint _199;
     uint _200;
-    // CGBJ C3NORT round 3: the title's first ray-count test, named, so the pass counts every thread and
+    // C3NORT round 3: the title's first ray-count test, named, so the pass counts every thread and
     // those with a ray before any branch (gi.hlsli gi_count_entry).
     bool gi_with_ray = asuint(heap_Buffer_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_83 + 192u) >> 5u) << 2u), 2147483584u) >> 2u) * 4))), 999999u)).Load(_155).x) > _86;
     gi_count_entry(gi_with_ray);
@@ -532,7 +532,7 @@ void comp_main()
             _914 = _873;
         }
 #ifndef NORT_METER_ONLY
-        // CGBJ C3NORT: a room pixel's ray that goes out through an opening of its room to the outside takes the title's
+        // C3NORT: a room pixel's ray that goes out through an opening of its room to the outside takes the title's
         // light of the outside: region 0, as a pixel outside has it. The ray stands for its cone (a 64th of the sphere):
         // one whose cone the opening covers in part takes that share of the outside's light (ghost59 D1), so an
         // opening's edge does not flip a probe's rays from fill to day as the title turns their directions each frame.
@@ -1515,7 +1515,7 @@ void comp_main()
                     if (0.0f == _2474)
                     {
 #ifndef NORT_METER_ONLY
-                        // CGBJ C3NORT ghost51: a day ray whose probes beyond its opening gave nothing takes its pixel's.
+                        // C3NORT ghost51: a day ray whose probes beyond its opening gave nothing takes its pixel's.
                         float3 nort_next = nort_again(nort_moved, float3(_460, _464, _448), nort_from, float3(_1524, _1528, _1532));
                         nort_back = nort_moved;
                         float _2508 = nort_next.x;
@@ -8703,7 +8703,7 @@ void comp_main()
 #ifdef NORT_METER_ONLY
                             float3 gi_out = float3(_16917_title, _16923_title, _16929_title);
 #else
-                            // CGBJ C3NORT gi: the probe ray marched on the screen (gi.hlsli); on a hit the bounce from the
+                            // C3NORT gi: the probe ray marched on the screen (gi.hlsli); on a hit the bounce from the
                             // cache, decoded as CS_ScreenProbes_EvaluateRayRequests decodes its screen hits (word 0 of the
                             // raw view at table 4 +0x4c0, motion vectors at table 4 +0x820), then scaled by the word the
                             // title scales its miss light by (_16911, word 1 of table 4 +0x2e0).

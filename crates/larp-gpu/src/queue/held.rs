@@ -1,4 +1,4 @@
-//! CGBJ C3BV: the lock over the passes that run what waiting queues hold
+//! C3BV: the lock over the passes that run what waiting queues hold
 //! ([`super::release_held`]), and no thread standing at another's pass that
 //! need not (cut `held`, `crate::sixty::CUT_HELD`). After bandaid's
 //! `LARP_OPT_RELEASE_HELD` (github.com/dasidk/bandaid,
