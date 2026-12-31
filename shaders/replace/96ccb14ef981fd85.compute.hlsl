@@ -24,6 +24,8 @@
 // The walk's scratch registers that reach code after X keep their root-skip values (at the walk).
 // C3LAMP: the atlas's byte is written and read through lamp_atlas.hlsli (the visibility above, the history below and
 // inverted), as every program of the path does; docs/topics/lamp-shadows.md "The atlas's byte".
+// C3HUNT: what a pixel had in the last frame it finds through lamp_history.hlsli too, by the word this program is told in
+// user data 0 (0: the title's own rule, whose code stays); docs/topics/lamp-shadows.md "What a lamp's shadow remembers".
 // C3LIGHT: the lanes meet between what they write to group-shared memory and what they read there of each other
 // (LMB-Smoove 1.0.0, GPL-3.0-or-later). The console's group is one wave, whose lanes run in step;
 // docs/topics/lamp-shadows.md "The lanes of one wave".
@@ -56,6 +58,9 @@ groupshared uint _92[640];
 #include "lamp_atlas.hlsli"
 #include "hair_receiver.hlsli" // C3LIGHT
 #include "trace_shadow_rays.hlsli"
+#define LAMP_HISTORY_LIST _54 // C3HUNT
+#define LAMP_HISTORY_SAMPLER _75
+#include "lamp_history.hlsli"
 
 uint spvPackHalf2x16(float2 value)
 {
@@ -4329,6 +4334,7 @@ void comp_main()
             _15568 = (asuint(table_cbv(asuint(asfloat(_54.Load<uint>((min((((_119 + 5824u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 13u)).y != 0u) ? 4294967295u : 0u;
         }
         uint _15573 = min((((_119 + 3520u) >> 5u) << 2u), 2147483584u);
+        _15568 = lamp_history_moves(asuint(_71_m0[0u].x), _15568); // C3HUNT
         uint4 _15575 = WaveActiveBallot(4294967295u == _15568);
         uint _15579 = uint(countbits(_15575.x) != 0u);
         bool _15581 = _15579 != 0u;
@@ -4807,10 +4813,19 @@ void comp_main()
             precise float _15862 = (-0.0f) - _15853;
             float _15863 = ((1u == (3u & _15774)) || ((2u == (7u & _15774)) || (1u == (1u & (_15774 >> 6u))))) ? _15862 : _15853;
             uint _15864 = uint(_15848);
+            lamp_history_begin(asuint(_71_m0[0u].x), uint2(_119, _118), _15617); // C3HUNT
+            float3 lamp_to = float3(_15811, _15814, _15838);
             uint _16403;
             uint _16404;
             uint _16405;
-            if ((_15787 > _15845) || (_15794 < _15845))
+            if (lamp_history_mode != 0u) // C3HUNT
+            {
+                LampHistory lamp_old = lamp_history_take(float2(_15832, _15848), _15863, float2(_15779, _15744), lamp_to, asfloat(_15428), 0u == _412);
+                _16403 = asuint(lamp_old.visibility);
+                _16404 = (0u == _412) ? 0u : lamp_old.missing;
+                _16405 = asuint(lamp_old.frames);
+            }
+            else if ((_15787 > _15845) || (_15794 < _15845))
             {
                 _16403 = _15428;
                 _16404 = 0u;
@@ -5094,7 +5109,14 @@ void comp_main()
             uint _17145;
             uint _17146;
             uint _17147;
-            if ((_15787 > _16600) || (_15794 < _16600))
+            if (lamp_history_mode != 0u) // C3HUNT
+            {
+                LampHistory lamp_old = lamp_history_take(float2(_16593, _16603), _16616, float2(_16546, _15744), lamp_to, asfloat(_15428), 1u == _412);
+                _17147 = asuint(lamp_old.visibility);
+                _17146 = (1u == _412) ? 0u : lamp_old.missing;
+                _17145 = asuint(lamp_old.frames);
+            }
+            else if ((_15787 > _16600) || (_15794 < _16600))
             {
                 _17145 = 1065353216u;
                 _17146 = 0u;
@@ -5375,7 +5397,14 @@ void comp_main()
             uint _17882;
             uint _17883;
             uint _17884;
-            if ((_15787 > _17337) || (_15794 < _17337))
+            if (lamp_history_mode != 0u) // C3HUNT
+            {
+                LampHistory lamp_old = lamp_history_take(float2(_17331, _17340), _17354, float2(_17285, _15744), lamp_to, asfloat(_15428), 2u == _412);
+                _17882 = asuint(lamp_old.visibility);
+                _17884 = (2u == _412) ? 0u : lamp_old.missing;
+                _17883 = asuint(lamp_old.frames);
+            }
+            else if ((_15787 > _17337) || (_15794 < _17337))
             {
                 _17882 = _15428;
                 _17883 = 1065353216u;
@@ -5658,7 +5687,14 @@ void comp_main()
             uint _18620;
             uint _18621;
             uint _18622;
-            if ((_15787 > _18075) || (_15794 < _18075))
+            if (lamp_history_mode != 0u) // C3HUNT
+            {
+                LampHistory lamp_old = lamp_history_take(float2(_18068, _18081), _18092, float2(_18053, _15744), lamp_to, asfloat(_15428), 3u == _412);
+                _18620 = asuint(lamp_old.visibility);
+                _18622 = (3u == _412) ? 0u : lamp_old.missing;
+                _18621 = asuint(lamp_old.frames);
+            }
+            else if ((_15787 > _18075) || (_15794 < _18075))
             {
                 _18620 = _15428;
                 _18621 = 1065353216u;
@@ -5940,7 +5976,14 @@ void comp_main()
             uint _19357;
             uint _19358;
             uint _19359;
-            if ((_15787 > _18812) || (_15794 < _18812))
+            if (lamp_history_mode != 0u) // C3HUNT
+            {
+                LampHistory lamp_old = lamp_history_take(float2(_18805, _18819), _18829, float2(_15779, _18791), lamp_to, asfloat(_15428), 4u == _412);
+                _19357 = asuint(lamp_old.visibility);
+                _19359 = (4u == _412) ? 0u : lamp_old.missing;
+                _19358 = asuint(lamp_old.frames);
+            }
+            else if ((_15787 > _18812) || (_15794 < _18812))
             {
                 _19357 = _15428;
                 _19358 = 1065353216u;
@@ -6218,7 +6261,14 @@ void comp_main()
             uint _20090;
             uint _20091;
             uint _20092;
-            if ((_15787 > _19544) || (_15794 < _19544))
+            if (lamp_history_mode != 0u) // C3HUNT
+            {
+                LampHistory lamp_old = lamp_history_take(float2(_19538, _19547), _19561, float2(_16546, _18791), lamp_to, asfloat(_15428), 5u == _412);
+                _20090 = asuint(lamp_old.visibility);
+                _20092 = (5u == _412) ? 0u : lamp_old.missing;
+                _20091 = asuint(lamp_old.frames);
+            }
+            else if ((_15787 > _19544) || (_15794 < _19544))
             {
                 _20090 = _15428;
                 _20091 = 1065353216u;
@@ -6497,7 +6547,15 @@ void comp_main()
             uint _20824;
             uint _20825;
             uint _20826;
-            if ((_15787 > _20278) || (_15794 < _20278))
+            if (lamp_history_mode != 0u) // C3HUNT
+            {
+                LampHistory lamp_old = lamp_history_take(float2(_20271, _20284), _20295, float2(_17285, _18791), lamp_to, asfloat(_15428), 6u == _412);
+                _20823 = asuint(lamp_old.visibility);
+                _20826 = (6u == _412) ? 0u : lamp_old.missing;
+                _20824 = asuint(lamp_old.frames);
+                _20825 = _20291;
+            }
+            else if ((_15787 > _20278) || (_15794 < _20278))
             {
                 _20823 = _15428;
                 _20824 = 1065353216u;
@@ -6782,7 +6840,15 @@ void comp_main()
             uint _21559;
             uint _21560;
             uint _21561;
-            if ((_15787 > _21012) || (_15794 < _21012))
+            if (lamp_history_mode != 0u) // C3HUNT
+            {
+                LampHistory lamp_old = lamp_history_take(float2(_21005, _21019), _21028, float2(_18053, _18791), lamp_to, asfloat(_15428), 7u == _412);
+                _21561 = asuint(lamp_old.visibility);
+                _21560 = (7u == _412) ? 0u : lamp_old.missing;
+                _21559 = asuint(lamp_old.frames);
+                _21558 = _18054;
+            }
+            else if ((_15787 > _21012) || (_15794 < _21012))
             {
                 _21558 = _18054;
                 _21559 = 1065353216u;

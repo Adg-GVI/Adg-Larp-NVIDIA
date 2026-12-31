@@ -10,6 +10,7 @@ mod monitors;
 #[allow(dead_code)]
 mod page;
 mod serve;
+mod shared;
 mod tools;
 mod watch;
 

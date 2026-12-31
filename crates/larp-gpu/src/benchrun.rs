@@ -53,6 +53,9 @@ static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0)
 static IN_PLAY: AtomicBool = AtomicBool::new(false);
 /// Presents are timed: from the flight's `start` (or first segment) until the run is written.
 static WATCHING: AtomicBool = AtomicBool::new(false);
+
+#[cfg(feature = "monitors")]
+pub(crate) mod link;
 /// How the process ends after the benchmark (`VICTORY_BENCH_EXIT=1`): the HLE's clean end.
 static QUIT: OnceLock<fn(&'static str)> = OnceLock::new();
 
@@ -251,7 +254,11 @@ pub(crate) fn presented(shown: bool, sample: impl FnOnce() -> Sample) {
     let front = window_in_front();
     let mut run = lock();
     let now = Instant::now();
-    let extra = Extra { picture: 0, step_ms: None, pace: 0, draws, draws_1s, shown: shown_swaps, front, cuts: crate::sixty::cuts_now() };
+    let extra = Extra {
+        picture: 0, step_ms: None, pace: 0, draws, draws_1s, shown: shown_swaps, front, cuts: crate::sixty::cuts_now(),
+        #[cfg(feature = "monitors")]
+        link: link::take(now),
+    };
     run.present_with(now, shown, extra, sample);
 }
 
@@ -332,6 +339,8 @@ pub(crate) struct Extra {
     pub front: Option<bool>,
     /// The recording cuts on at the frame (`crate::sixty`, their bits).
     pub cuts: crate::sixty::Cuts,
+    #[cfg(feature = "monitors")]
+    link: Option<link::Point>,
 }
 
 impl Extra {
@@ -1193,6 +1202,10 @@ impl Run {
             }
         }
         std::fs::write(&frames, f)?;
+        #[cfg(feature = "monitors")]
+        if link::enabled() {
+            std::fs::write(path("-tail.csv"), link::csv(&self.rows))?;
+        }
         Ok((segments, frames))
     }
 }
@@ -1716,7 +1729,7 @@ mod tests {
         run.note(Mark::Segment { seq: 3, pass: 1, slug: "downtown".into(), phase: "look".into(), secs: 8.0 }, at(t + 1.0));
         for k in 0..60 {
             t += if k % 2 == 0 { 50.0 } else { 14.0 };
-            let e = Extra { picture: k + 1, step_ms: Some(if k % 2 == 0 { 50.0 } else { 14.0 }), pace: 0, draws: Some(6000), draws_1s: Some(6000), shown: Some(2), front: Some(k % 4 != 0), cuts: 5 };
+            let e = Extra { picture: k + 1, step_ms: Some(if k % 2 == 0 { 50.0 } else { 14.0 }), pace: 0, draws: Some(6000), draws_1s: Some(6000), shown: Some(2), front: Some(k % 4 != 0), cuts: 5, ..Extra::default() };
             run.present_with(at(t), true, e, Sample::default);
         }
         run.note(Mark::End { seq: 3, verdict: Verdict::AsPlanned }, at(t + 1.0));

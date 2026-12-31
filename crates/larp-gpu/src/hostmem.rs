@@ -196,6 +196,10 @@ pub(crate) fn committed(pool: Pool, heap: &D3D12_HEAP_PROPERTIES, resource: &ID3
         unsafe { host.device.GetResourceAllocationInfo(0, &[desc]).SizeInBytes }
     };
     tag(resource, pool, place_of(heap), bytes);
+    #[cfg(feature = "monitors")]
+    if pool == Pool::Textures && place_of(heap) == Place::Card {
+        crate::poolheld::textures::made(resource, &desc, bytes);
+    }
 }
 
 /// `heap`, made for `pool` and used whole by it, is counted into it until
@@ -232,7 +236,7 @@ pub(crate) fn piece_back(pool: Pool, place: Place, bytes: u64) {
 
 /// Counts `bytes` at `place` into `pool` until the host destroys `object`.
 fn tag(object: &ID3D12Object, pool: Pool, place: Place, bytes: u64) {
-    let tag = Box::into_raw(Box::new(Tag { methods: &METHODS, refs: AtomicU32::new(1), pool, place, bytes }));
+    let tag = Box::into_raw(Box::new(Tag { methods: &METHODS, refs: AtomicU32::new(1), pool, place, bytes, gone: None }));
     // SAFETY: a COM object of ours, its first field its method table; the
     // `IUnknown` made here owns the reference it was made with.
     let unknown = unsafe { IUnknown::from_raw(tag.cast()) };
@@ -248,6 +252,24 @@ fn tag(object: &ID3D12Object, pool: Pool, place: Place, bytes: u64) {
     }
 }
 
+/// C3HUNT: runs `gone` with `n` when the host destroys `object` (at once if it takes no private data),
+/// on the thread that lets its last reference go. `key`: the private data's, one for each use.
+#[cfg(feature = "monitors")]
+pub(crate) fn when_gone(object: &ID3D12Object, key: &GUID, n: u64, gone: fn(u64)) {
+    let tag = Tag {
+        methods: &METHODS,
+        refs: AtomicU32::new(1),
+        pool: Pool::AliasPool,
+        place: Place::Card,
+        bytes: n,
+        gone: Some(gone),
+    };
+    // SAFETY: as in `tag`.
+    let unknown = unsafe { IUnknown::from_raw(Box::into_raw(Box::new(tag)).cast()) };
+    // SAFETY: as in `tag`. (Refused, `unknown` goes here and says so.)
+    let _ = unsafe { object.SetPrivateDataInterface(key, &unknown) };
+}
+
 /// A counted object's pool, place and bytes: private data of the object, a
 /// minimal COM object (its first field the table of `IUnknown`'s three
 /// methods) whose last release takes the bytes out.
@@ -258,6 +280,8 @@ struct Tag {
     pool: Pool,
     place: Place,
     bytes: u64,
+    /// C3HUNT: it counts nothing and tells this of `bytes` instead (`when_gone`).
+    gone: Option<fn(u64)>,
 }
 
 #[repr(C)]
@@ -303,7 +327,10 @@ impl Tag {
         if left == 0 {
             // SAFETY: the last reference: made by `Box::into_raw` in `tag`.
             let tag = unsafe { Box::from_raw(this.cast::<Tag>()) };
-            sub(tag.pool as usize, tag.place as usize, tag.bytes);
+            match tag.gone {
+                Some(gone) => gone(tag.bytes),
+                None => sub(tag.pool as usize, tag.place as usize, tag.bytes),
+            }
         }
         left
     }
@@ -332,6 +359,11 @@ impl Account {
         pools.sort_by_key(|&(_, b)| std::cmp::Reverse(b));
         pools
     }
+}
+
+/// C3HUNT: `pool`'s bytes on the card now.
+pub(crate) fn card_bytes(pool: Pool) -> u64 {
+    BYTES[pool as usize][Place::Card as usize].load(Ordering::Relaxed)
 }
 
 /// Reads the account: atomics, and D3D12 Memory Allocator's own counts
@@ -367,7 +399,7 @@ pub fn title_wc_heap(allocator: usize) {
 /// The title's write-combined heap as its allocator counts it: bytes
 /// handed out, the heap's size, and the largest allocation made so far.
 /// Zeros before the title made the heap.
-fn title_wc_heap_use() -> Option<[u64; 3]> {
+pub(crate) fn title_wc_heap_use() -> Option<[u64; 3]> {
     let allocator = TITLE_WC_HEAP.load(Ordering::Relaxed) as usize;
     if allocator == 0 {
         return None;

@@ -1,0 +1,17 @@
+# C3HUNT (README.md "Counters"; docs/topics/lamp-shadows.md "What a lamp's shadow remembers"): what the lamps' memory does, in a dev
+# build alone and as long as no trial says lampsums=0. Pixels that asked for what they had in the last frame, by the rule in force
+# (r1 the four neighbours, r2 and the surface, r3 that but on what the title marks as something that can move by itself; none by 0
+# and 4): those that kept it, those the surface alone refused it, and those that found nothing. mover: what the title marks, world:
+# all else, far: of that what is 30 m away and more. The five traces add to one place, each declares it alike.
+dev counts byte 0x9b7e0 u64 r1_asked r1_mover_kept r1_mover_refused r1_mover_nothing r1_world_kept r1_world_refused r1_world_nothing r1_far_kept r1_far_refused
+dev more byte 0x9b828 u64 r2_asked r2_mover_kept r2_mover_refused r2_mover_nothing r2_world_kept r2_world_refused r2_world_nothing r2_far_kept r2_far_refused
+dev more byte 0x9b870 u64 r3_asked r3_mover_kept r3_mover_refused r3_mover_nothing r3_world_kept r3_world_refused r3_world_nothing r3_far_kept r3_far_refused
+dev check r1_mover_kept + r1_mover_refused + r1_mover_nothing + r1_world_kept + r1_world_refused + r1_world_nothing <= r1_asked
+dev check r1_far_kept <= r1_world_kept
+dev check r1_far_refused <= r1_world_refused
+dev check r2_mover_kept + r2_mover_refused + r2_mover_nothing + r2_world_kept + r2_world_refused + r2_world_nothing <= r2_asked
+dev check r2_far_kept <= r2_world_kept
+dev check r2_far_refused <= r2_world_refused
+dev check r3_mover_kept + r3_mover_refused + r3_mover_nothing + r3_world_kept + r3_world_refused + r3_world_nothing <= r3_asked
+dev check r3_far_kept <= r3_world_kept
+dev check r3_far_refused <= r3_world_refused

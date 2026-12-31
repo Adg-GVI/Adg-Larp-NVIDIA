@@ -2,6 +2,15 @@
 
 Newest first. One entry per item. Grep before trying something.
 
+## 2026-12-30 C3EHOOK: EngineHook 3.2 read, its parts behind cuts, on by default
+- Taken: indices kept with their structure, prebuilt structures by their header, sixteen guards, four script faults, the save store's rules, the
+  camera's whole turn. Ours, found on the way: `rttops`, `rtsame`, `grouponce`, which has nearly all of the gain (c3ehook2-3).
+- Refused after a second reading: far trees by turns with the title's mode 0 (the next update reads another structure's inputs), the record
+  region sent by its changes (single announcements would be lost), positions left out for the sun's trees (`held_read`).
+- Its 190 GB of converted archives were not taken: calculated 0.1 to 0.3 ms here. See topics/enginehook-ports.md.
+- Three faults of our tools on the way: with `LARP_SIXTY` each line took back the cuts changed live; `runlog.py windows` set two spots' places
+  against each other; the live tool read `dlss rr` as `dlss`, and its undo put that.
+
 ## 2026-12-06 C3BENCH: the bench flight on core 3; real world by default (the user)
 - The Z-ROX trainer is linked by larp (`apps/larp/src/zrox.rs`, only for `VICTORY_ZROX=1` or a
   bench), `larp-gpu/src/benchrun.rs` times the title's frames (plus swap chain presents per frame

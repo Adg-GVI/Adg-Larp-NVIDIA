@@ -151,7 +151,7 @@ fn grown(before: Option<u64>, now: u64) -> u64 {
 }
 
 /// A frame of `us` was presented: its counters.
-pub(super) fn frame(us: u32) {
+pub(super) fn frame(us: u32, _at: std::time::Instant) {
     if !wanted() {
         return;
     }
@@ -230,6 +230,17 @@ pub(super) fn frame(us: u32) {
     }
     s.before.insert(Key::Process, cycles);
     let number = MADE.fetch_add(1, Relaxed);
+    // C3HUNT: the benchmark samples slightly later on this same thread.
+    #[cfg(feature = "monitors")]
+    if crate::benchrun::link::wanted() {
+        let submit = Role::Submit as u8;
+        let value = |key| out.get(&key).copied().unwrap_or_default() as u32;
+        crate::benchrun::link::record(
+            _at, number, us, value(Key::Wait(submit)),
+            value(Key::Zone(submit, crate::submitzones::Place::TextureSend as u8)),
+            value(Key::Note(Note::Requests as u8)), value(Key::Note(Note::RequestKb as u8)),
+        );
+    }
     if s.frames.is_empty() {
         s.first = number;
     }
@@ -307,6 +318,85 @@ fn tail(frames: &[(u32, HashMap<Key, f32>)]) -> Option<Tail> {
     })
 }
 
+/// C3HUNT: the longest frame by the submitting threads' own places, longest first: its places (each without those inside it), the
+/// title's waits and sleeps there, the shorter ones as `other`, and `rest`, the frame less all of them: the parts are the frame.
+fn submit_of(t: &Tail) -> String {
+    const SAID: usize = 9;
+    let own = Role::Submit as u8;
+    let mut parts: Vec<(Key, f64)> = t
+        .keys
+        .iter()
+        .filter(|k| k.3 > 0.0 && matches!(k.0, Key::Zone(r, _) | Key::Wait(r) | Key::Sleep(r) if r == own))
+        .map(|k| (k.0, k.3))
+        .collect();
+    parts.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
+    // (The sum of nothing is -0.0, and was said so.)
+    let sum = |p: &[(Key, f64)]| p.iter().fold(0.0, |all, p| all + p.1);
+    let shown = parts.len().min(SAID);
+    let place = |k: Key| match k {
+        Key::Zone(_, z) => crate::submitzones::NAMES.get(z as usize).copied().unwrap_or("?"),
+        Key::Wait(_) => "title_waits",
+        _ => "title_sleeps",
+    };
+    let mut said: Vec<String> = parts[..shown].iter().map(|p| format!("{}:{:.1}", place(p.0), p.1 / 1e3)).collect();
+    said.push(format!("other:{:.1}", sum(&parts[shown..]) / 1e3));
+    said.push(format!("rest:{:.1}", (t.worst - sum(&parts)) / 1e3));
+    said.join(",")
+}
+
+/// C3HUNT: the secondary hitch after a preset change disappears in a five-second mean.
+/// Use the existing sampler after the window lock is dropped. Samples are CPU cycles,
+/// never added to elapsed waits, which can overlap across threads and frame boundaries.
+#[cfg(feature = "monitors")]
+fn hitch_lines(first: u32, frames: &[(u32, HashMap<Key, f32>)], seen: &[Look], groups: &[String], names: &[String], long: &[bool]) {
+    type Site = (u8, Option<(u16, u32)>);
+    let mut hits = HashMap::<u32, (u128, HashMap<Site, u128>)>::new();
+    for (i, (us, _)) in frames.iter().enumerate() {
+        // C3HUNT. The recurring route hitch in c3hunt105 never reached 100 ms.
+        // Reuse the tail's own window classification for linked benchmarks.
+        if *us >= 100_000 || (long[i] && crate::benchrun::link::enabled()) {
+            hits.insert(first.wrapping_add(i as u32), (0, HashMap::new()));
+        }
+    }
+    if hits.is_empty() {
+        return;
+    }
+    for &(number, slot, function, cycles) in seen {
+        if let Some((total, by_site)) = hits.get_mut(&number) {
+            *total += u128::from(cycles);
+            *by_site.entry((slot, function)).or_default() += u128::from(cycles);
+        }
+    }
+    for (i, (us, counters)) in frames.iter().enumerate() {
+        let number = first.wrapping_add(i as u32);
+        let Some((total, by_site)) = hits.remove(&number) else { continue };
+        let mut sites: Vec<_> = by_site.into_iter().collect();
+        sites.sort_unstable_by_key(|s| std::cmp::Reverse(s.1));
+        let mut ranks = [0; SLOTS];
+        let mut shown = 0;
+        let mut rest = 0;
+        let mut top = Vec::new();
+        for ((slot, site), cycles) in sites {
+            let at = slot as usize;
+            ranks[at] += 1;
+            if ranks[at] > 4 {
+                rest += cycles;
+                continue;
+            }
+            shown += cycles;
+            let place = site.map_or_else(|| "parked".to_owned(), |(m, p)| function_name(names, m, p));
+            top.push(format!("{}/{place}:{cycles}", SLOT_NAMES[at]));
+        }
+        let mut keys: Vec<_> = counters.iter().filter(|(k, _)| matches!(k, Key::Cpu(_) | Key::Wait(_) | Key::Tick | Key::Call(_) | Key::Zone(_, _) | Key::Place(_, _, _))).collect();
+        keys.sort_unstable_by(|a,b| b.1.total_cmp(a.1));
+        let details = keys.into_iter().filter(|(_, v)| **v >= 3000.0).map(|(&k,v)| format!("{}:{v:.0}", name(k, groups))).collect::<Vec<_>>();
+        tracing::info!(
+            "C3HUNT hitch: index={number} us={us} cycles={total} shown={shown} rest={rest} check={} counters_us={} sites={}",
+            total != 0 && total == shown + rest, details.join(","), top.join(",")
+        );
+    }
+}
+
 /// Behind the sixty line: the window's long frames.
 pub(super) fn line() {
     if !wanted() {
@@ -349,13 +439,14 @@ pub(super) fn line() {
             .join(",")
     };
     tracing::info!(
-        "sixty tail: frames={n} long={} median_ms={:.1} long_ms={:.1} worst_ms={:.1} long_by={} worst_by={}",
+        "sixty tail: frames={n} long={} median_ms={:.1} long_ms={:.1} worst_ms={:.1} long_by={} worst_by={} worst_submit={}",
         t.long,
         ms(t.median),
         ms(t.mean),
         ms(t.worst),
         say(|k| k.2, SHOWN[0]),
         say(|k| k.3, SHOWN[1]),
+        submit_of(&t),
     );
     let hz = HZ.load(Relaxed) as f64;
     if seen.is_empty() || hz <= 0.0 {
@@ -363,6 +454,8 @@ pub(super) fn line() {
     }
     let is_long: Vec<bool> = frames.iter().map(|f| f64::from(f.0) > t.median * LONG).collect();
     let names = MODULE_NAMES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    #[cfg(feature = "monitors")]
+    hitch_lines(first, &frames, &seen, &groups, &names, &is_long);
     let said: Vec<String> = functions(&seen, first, &is_long)
         .iter()
         .take(FUNCTIONS)
@@ -403,6 +496,25 @@ mod tests {
         let by = |k: Key| t.keys.iter().find(|x| x.0 == k).map(|x| x.2 - x.1).unwrap();
         assert_eq!(by(Key::Place(0, 4, 0x9898d)), 40_000.0);
         assert_eq!(by(Key::Cpu(5)), 0.0);
+    }
+
+    /// C3HUNT: the submitting threads' places of the longest frame, and what is left of it, are that frame.
+    #[test]
+    fn the_longest_frame_is_told_by_the_submitting_threads_places() {
+        let own = Role::Submit as u8;
+        let place = |name: &str| Key::Zone(own, crate::submitzones::NAMES.iter().position(|n| *n == name).unwrap() as u8);
+        let mut frames: Vec<(u32, HashMap<Key, f32>)> = (0..20).map(|_| (38_000, HashMap::from([(place("textures"), 1_000.0)]))).collect();
+        frames.push((
+            172_000,
+            HashMap::from([
+                (place("passes"), 99_000.0),
+                (place("textures"), 41_000.0),
+                (Key::Wait(own), 12_000.0),
+                (Key::Zone(Role::Relay as u8, 0), 50_000.0),
+                (Key::Cpu(own), 150_000.0),
+            ]),
+        ));
+        assert_eq!(submit_of(&tail(&frames).unwrap()), "passes:99.0,textures:41.0,title_waits:12.0,other:0.0,rest:20.0");
     }
 
     #[test]

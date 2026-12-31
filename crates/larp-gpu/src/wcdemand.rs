@@ -95,6 +95,118 @@ fn live() -> std::sync::MutexGuard<'static, BTreeMap<usize, usize>> {
     LIVE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// C3HUNT: the requested length at an exact live allocation base.
+pub fn live_length(at: usize) -> Option<usize> {
+    live().get(&at).copied()
+}
+
+/// C3HUNT: a point-in-time account of requested bytes. The title's charge can include padding.
+/// Snapshot only the sums and large-size counts under LIVE, never reset the memory log's counters.
+#[cfg(feature = "monitors")]
+pub fn live_heap() -> Result<String, String> {
+    use std::fmt::Write as _;
+    let (base, end) = heap();
+    if base == 0 || end <= base {
+        return Err("WC heap reservation not available".into());
+    }
+    let entries = live();
+    let before = crate::hostmem::title_wc_heap_use().ok_or("WC allocator not available")?;
+    let present = crate::queue::presented();
+    let (totals, large) = sizes(base, end, &entries).ok_or("WC live ranges overlap or leave the reservation")?;
+    let after = crate::hostmem::title_wc_heap_use();
+    let count = entries.len();
+    drop(entries);
+    let [used, capacity, largest] = before;
+    let stable = u8::from(after == Some(before));
+    let [allocated, free, gap, gap256, small_count, small_bytes] = totals;
+    let mut out = format!(
+        "{present} {count} {allocated} {free} {gap} {gap256} {small_count} {small_bytes} {used} {capacity} {largest} {} {stable}",
+        end - base,
+    );
+    for (size, n) in large {
+        let _ = write!(out, "\n{size} {n}");
+    }
+    Ok(out)
+}
+
+/// The request trace uses 256-byte alignment. Include gaps at both ends of the reservation.
+#[cfg(feature = "monitors")]
+fn sizes(base: usize, end: usize, entries: &BTreeMap<usize, usize>) -> Option<([usize; 6], BTreeMap<usize, usize>)> {
+    let mut large = BTreeMap::new();
+    let mut cursor = base;
+    let (mut allocated, mut free, mut gap, mut gap256, mut small_count, mut small_bytes) = (0, 0, 0, 0, 0, 0);
+    for (&start, &len) in entries.iter().chain(std::iter::once((&end, &0usize))) {
+        let hole = start.checked_sub(cursor)?;
+        cursor = start.checked_add(len)?;
+        if cursor > end || (len == 0 && start != end) {
+            return None;
+        }
+        free += hole;
+        gap = gap.max(hole);
+        gap256 = gap256.max(start.saturating_sub((start - hole).checked_next_multiple_of(256).unwrap_or(usize::MAX)));
+        allocated += len;
+        if len >= 250 << 20 {
+            *large.entry(len).or_insert(0) += 1;
+        } else if len != 0 {
+            small_count += 1;
+            small_bytes += len;
+        }
+    }
+    Some(([allocated, free, gap, gap256, small_count, small_bytes], large))
+}
+
+#[cfg(all(test, feature = "monitors"))]
+#[test]
+fn wc_live_heap_counts_large_sizes_and_aligned_holes() {
+    let n = 250 << 20;
+    let end = 4 * n + 2048;
+    let entries = BTreeMap::from([(512, 1), (1024, n), (1024 + n, 2 * n), (1024 + 3 * n, n)]);
+    let (totals, large) = sizes(256, end, &entries).unwrap();
+    assert_eq!(totals, [4 * n + 1, 1791, 1024, 1024, 1, 1]);
+    assert_eq!(large, BTreeMap::from([(n, 2), (2 * n, 1)]));
+    assert_eq!(sizes(256, 1024, &BTreeMap::from([(256, 1)])).unwrap().0, [1, 767, 767, 512, 1, 1]);
+    assert_eq!(sizes(256, 1024, &BTreeMap::new()).unwrap().0, [0, 768, 768, 768, 0, 0]);
+    assert!(sizes(256, 1024, &BTreeMap::from([(256, 256), (508, 4)])).is_none());
+    assert!(sizes(256, 1024, &BTreeMap::from([(1024, 1)])).is_none());
+}
+
+/// C3HUNT: the largest gap a request can fit, before the title rounds its blocks.
+/// The live map still excludes the request, even on success. The title's count
+/// already includes it. A concurrent change can make the observations differ.
+#[cfg(feature = "monitors")]
+pub fn large_request(allocator: usize, len: usize, align: usize, at: usize, before: Option<[u64; 3]>) {
+    if allocator != ALLOCATOR.load(Relaxed) || allocator == 0 {
+        return;
+    }
+    let (base, end) = heap();
+    let entries = live();
+    let Some([used, total, _]) = before else { return };
+    let Some([after, capacity, _]) = crate::hostmem::title_wc_heap_use() else { return };
+    let mut cursor = base;
+    let (mut allocated, mut free, mut gap) = (0usize, 0usize, 0usize);
+    let mut valid = end > base && total == capacity && total == end.saturating_sub(base) as u64;
+    for (&start, &size) in entries.iter().chain(std::iter::once((&end, &0usize))) {
+        valid &= start >= cursor && start <= end;
+        free += start.saturating_sub(cursor);
+        let aligned = cursor.checked_next_multiple_of(align.max(1)).unwrap_or(usize::MAX);
+        gap = gap.max(start.saturating_sub(aligned));
+        allocated += size;
+        cursor = start.saturating_add(size);
+    }
+    drop(entries);
+    valid &= allocated + free == total as usize && used <= total && after <= total;
+    let delta = after as i64 - used as i64;
+    tracing::info!(
+        len, align, at, used, after, total, delta, allocated, free, gap, valid,
+        "C3HUNT WC request"
+    );
+}
+
+#[cfg(feature = "monitors")]
+pub fn before_large_request() -> Option<[u64; 3]> {
+    crate::hostmem::title_wc_heap_use()
+}
+
 /// The allocator object `allocator` handed out `[at, at + len)`: its pages
 /// are committed before the caller has the address.
 pub fn allocated(allocator: usize, at: usize, len: usize) {
@@ -156,6 +268,10 @@ pub fn freeing(allocator: usize, at: usize) {
     let Some(len) = live.remove(&at) else {
         return;
     };
+    #[cfg(feature = "monitors")]
+    if len >= 250 << 20 {
+        tracing::info!(at, len, "C3HUNT WC free");
+    }
     let below = live.range(..at).next_back().map_or(0, |(&a, &n)| a + n);
     let above = live.range(at..).next().map_or(usize::MAX, |(&a, _)| a);
     let from = (at & !(PAGE - 1)).max(below.next_multiple_of(PAGE));

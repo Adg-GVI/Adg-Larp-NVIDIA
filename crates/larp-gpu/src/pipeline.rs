@@ -704,6 +704,13 @@ pub(crate) fn stall_counts() -> (u64, bool) {
     (make::made_here(), make::at_phases())
 }
 
+/// C3HUNT: microseconds the title has been held there so far (a hold that has
+/// ended), and whether it is now: such a frame is no long one of the title's
+/// (`crate::stall`).
+pub(crate) fn held_at_phases() -> (u64, bool) {
+    (make::held_us(), make::at_phases())
+}
+
 /// Draws and dispatches dropped since the last [`take_drops`], by reason
 /// (diagnostics).
 #[cfg(feature = "diagnostics")]
@@ -1168,8 +1175,9 @@ pub(crate) fn removal_note() -> String {
 
 /// `dump` gives every thread's stack, a line each
 /// (`larp_loader::stack_lines`); the stall observer logs them once a run,
-/// at its first report of a stall (`crate::stall`; C3ERRORS).
-pub fn stacks_at_stall(dump: fn() -> Vec<String>) {
+/// at its first report of a stall (`crate::stall`; C3ERRORS), and in some long
+/// frames.
+pub fn stacks_at_stall(dump: crate::stall::StackDump) {
     crate::stall::stacks_with(dump);
 }
 

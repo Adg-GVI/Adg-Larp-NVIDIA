@@ -127,7 +127,7 @@ pub use rect::rect_list_gs;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, LIST_LEAD, MEMORY_FAULTS, MEMORY_PAGES, ROOTED_CBV, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_SHIFTS, SLOT_STRIDES,
     SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK,
-    SHIFT_STRUCTURE, SUN_RR_ON, USER_FAR_CUT, USER_LEAF_CUT, USER_LEAF_SWAY, USER_SUN_RAYS, USER_SUN_RR, USER_SUN_SEED, // C3LIGHT
+    SHIFT_STRUCTURE, SUN_RR_ON, USER_FAR_CUT, USER_LAMP_HISTORY, USER_LEAF_CUT, USER_LEAF_SWAY, USER_LIGHT_LATER, USER_SUN_RAYS, USER_SUN_RR, USER_SUN_SEED, // C3LIGHT
     USER_VIEW_ADDRESS, USER_VIEW_BIAS, WHOLE_LIST, heap_view_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit, view_title_limit,
 };
 pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
@@ -499,6 +499,15 @@ pub fn translate_quad_masked(container: &[u8]) -> Result<HostShader, ShaderError
 /// Reconstruction wants its rays (`lower::rr_raw`), with the bindings its own translation has.
 pub fn translate_rr_raw(container: &[u8]) -> Result<HostShader, ShaderError> {
     lower::rr_raw::with_raw(|| translate(container))
+}
+
+/// C3HUNT: the dev sibling alone takes an extra dword for the material fade.
+#[cfg(feature = "rr-terms")]
+pub const USER_RR_FADE: u32 = 0x119;
+
+#[cfg(feature = "rr-terms")]
+pub fn translate_rr_terms(container: &[u8]) -> Result<HostShader, ShaderError> {
+    lower::rr_raw::with_terms(|| translate_rr_raw(container))
 }
 
 /// The pixel stage of the quad mask variant of a pipeline that has none (depth or

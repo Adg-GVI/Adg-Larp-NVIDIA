@@ -218,6 +218,10 @@ pub const USER_FAR_CUT: u32 = 0x115;
 /// C3LIGHT: the word of the programs of `by_hash/leafcut.rs`: 0, their leaves fade as the title has it; else an f32, how many times
 /// steeper.
 pub const USER_LEAF_CUT: u32 = 0x116;
+/// C3HUNT: the word of the lamps' five shadow traces: by which rule a pixel finds what it had (`shaders/replace/lamp_history.hlsli`).
+pub const USER_LAMP_HISTORY: u32 = 0x117;
+/// C3HUNT: the word of the bounced light's resolve: an f32, how much more a later frame weighs in a memory still growing (larp-gpu's `lightlater`).
+pub const USER_LIGHT_LATER: u32 = 0x118;
 /// The word that says Ray Reconstruction takes the frame.
 pub const SUN_RR_ON: u32 = 0x5252_3173;
 

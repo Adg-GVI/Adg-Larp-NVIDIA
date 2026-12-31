@@ -70,7 +70,8 @@
 //!   new options ([`crate::streamline::dlssg`]); it keeps its resources
 //!   while off;
 //! - from one generator to the other: the one before goes off first, then
-//!   the other comes on as above; the generation starts anew.
+//!   the other comes on as above; the generation starts anew. To XeSS it goes
+//!   on until XeSS can take the swap chain ([`goes_on`]).
 //!
 //! FSR given up after failures ([`give_up`]) goes off at the next
 //! present and stays off: a count asked of it later is not taken, and
@@ -726,6 +727,9 @@ pub(crate) fn copy_inputs(list: &HostList, depth: &ID3D12Resource, vectors: &ID3
 /// dispatch stands, and its camera is read.
 pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
     let camera = CAMERA_SOURCE.get().and_then(|read| read());
+    if let Some(camera) = &camera {
+        crate::farcut::camera(camera); // C3GLIDE
+    }
     if camera.is_some() {
         *held(&SEEN) = camera;
     }
@@ -1374,6 +1378,97 @@ fn switch(
     wanted
 }
 
+/// While XeSS is asked for and cannot take the swap chain yet ([`xess_wanted`]):
+/// the generator that is on goes on, with its count. XeSS's pipelines take ten
+/// seconds and more to compile the first time in a loaded game (C3XEFG, c3xefg1:
+/// 11 s with no frame generated after DLSS; C3HUNT, c3hunt14: 18 s after FSR,
+/// which went off as XeSS was asked for).
+fn goes_on() -> Option<(Generator, u32)> {
+    let dlss = SL_EACH.load(Relaxed);
+    if dlss != 0 && can(Generator::Dlss) {
+        return Some((Generator::Dlss, dlss));
+    }
+    let fsr = generated_each();
+    (fsr != 0
+        && running() == Some(Generator::Fsr)
+        && can(Generator::Fsr)
+        && crate::trial::on(crate::trial::Name::FsrGoesOn, true))
+    .then_some((Generator::Fsr, fsr))
+}
+
+/// C3HUNT (docs/topics/xess-frame-generation.md "Changing in play"): a change to
+/// XeSS, from the first present it is asked for at to the first it showed a
+/// generated frame at.
+struct Taking {
+    asked: Instant,
+    /// The title's presents before XeSS's swap chain: those the generator before
+    /// was still on for (the last of them when, and which), and those with none.
+    went_on: u32,
+    last_on: Option<(Instant, Generator)>,
+    without: u32,
+    /// When its swap chain was there, and the presents on it.
+    chain: Option<Instant>,
+    on_it: u32,
+    said: bool,
+}
+
+static TAKING: Mutex<Option<Taking>> = Mutex::new(None);
+
+/// A present of the title's: whether XeSS is asked for, and what goes on in its
+/// place meanwhile.
+fn xess_taking(asked: bool, on: Option<Generator>) {
+    let mut taking = held(&TAKING);
+    if !asked {
+        *taking = None;
+        return;
+    }
+    let now = Instant::now();
+    let t = taking.get_or_insert(Taking {
+        asked: now,
+        went_on: 0,
+        last_on: None,
+        without: 0,
+        chain: None,
+        on_it: 0,
+        said: false,
+    });
+    if t.said {
+        return;
+    }
+    if crate::xess::live() {
+        t.chain.get_or_insert(now);
+        t.on_it += 1;
+    } else if let Some(on) = on {
+        t.last_on = Some((now, on));
+        t.went_on += 1;
+    } else {
+        t.without += 1;
+    }
+}
+
+/// XeSS showed a generated frame: said once a change, with how long none was
+/// shown before it.
+fn xess_taken() {
+    let mut taking = held(&TAKING);
+    let Some(t) = taking.as_mut().filter(|t| !t.said) else { return };
+    t.said = true;
+    let after = |then: Instant| then.duration_since(t.asked).as_secs_f64();
+    let now = Instant::now();
+    let none_since = t.last_on.map_or(t.asked, |(at, _)| at);
+    tracing::info!(
+        after_s = format_args!("{:.2}", after(now)),
+        swap_chain_after_s = format_args!("{:.2}", after(t.chain.unwrap_or(now))),
+        none_generated_s = format_args!("{:.2}", now.duration_since(none_since).as_secs_f64()),
+        presents = t.went_on + t.without + t.on_it,
+        went_on = t.went_on,
+        by = t.last_on.map_or("none", |(_, generator)| generator.name()),
+        without = t.without,
+        on_its_swap_chain = t.on_it,
+        "XeSS frame generation: took over; since it was asked for: when its first generated frame and its swap chain came, how \
+         long before that no frame was generated, and the title's presents by what generated"
+    );
+}
+
 /// The title presents `shown` (a title texture's host copy of `size`)
 /// with the planes `over` it, in a window of `window`; `format` is the
 /// swap chain's, which fits `shown`. True: its picture is shown by us,
@@ -1391,11 +1486,11 @@ pub(crate) fn present(
     plain: bool,
 ) -> bool {
     let mut target = wanted();
-    // C3XEFG: DLSS goes on until XeSS can take the swap chain
-    // ([`xess_wanted`]): its pipelines take ten seconds to compile the first
-    // time in a loaded game (c3xefg1: 11 s with no frame generated).
-    if target.0 == Generator::Xess && target.1 != 0 && !crate::xess::live() && SL_EACH.load(Relaxed) != 0 {
-        target = (Generator::Dlss, SL_EACH.load(Relaxed));
+    let to_xess = target.0 == Generator::Xess && target.1 != 0;
+    let on = if to_xess && !crate::xess::live() { goes_on() } else { None };
+    xess_taking(to_xess, on.map(|(generator, _)| generator));
+    if let Some(on) = on {
+        target = on;
     }
     // C3DLSS5: every present counts toward steady frames.
     crate::fgsettle::presented(!plain && held(&SUBMITTED).is_some());
@@ -1478,6 +1573,10 @@ pub(crate) fn present(
         p.earlier = None;
         false
     };
+    // C3HUNT (docs/topics/live.md "The dev build"): a still of the finished screen is of a frame the caller presents: here the
+    // frame's own picture would be shown by us, behind a generated one. DLSS and XeSS leave every present to the caller.
+    #[cfg(feature = "monitors")]
+    let plain = plain || crate::livefeed::screen_wanted();
     if plain {
         return aside(p, &STEPPED_ASIDE);
     }
@@ -2384,7 +2483,9 @@ pub(crate) fn xess_wanted(host: &Host, format: DXGI_FORMAT) -> Option<u32> {
 /// C3OPEN: not held until the frames are steady, which only the generating
 /// waits for ([`xess_frame`]): made then, the change of swap chain held the
 /// picture 2 to 3.5 s into the shown world at every start (c3xell2, c3xell3,
-/// c3playcheck2, c3front4: long frames of 752, 773, 674 and 742 ms).
+/// c3playcheck2, c3front4), for some 0.3 to 0.45 s as the changes of c3hunt14
+/// and c3xefg2 have it. (C3HUNT: the 674 to 773 ms said of those four frames
+/// had the stall watch's own taking of every thread's stack in them.)
 pub(crate) fn xess_flags(device: &ID3D12Device) -> Result<Option<u32>, String> {
     let named = Some(XE_NAMED.load(Relaxed)).filter(|&flags| flags != XE_UNNAMED);
     let flags = held(&SUBMITTED)
@@ -2405,13 +2506,17 @@ pub(crate) fn xess_failed(why: &str) {
 
 /// The host is about to let its swap chain go for another kind: nothing here
 /// names it or its buffers after, and no list of ours runs.
-pub(crate) fn let_go_of_swap_chain() {
+///
+/// C3HUNT: FSR may be on right up to it ([`goes_on`]): it goes as where it is
+/// switched off, the title's own picture that still waits shown and not let go.
+/// Its pacer has nothing to show from here on; a present of its own may still
+/// stand on the present queue, which the caller waits for after this.
+pub(crate) fn let_go_of_swap_chain(host: &Host) {
     if SL_EACH.load(Relaxed) != 0 {
         streamline_off();
     }
     if let Some(mut p) = held(&PRESENTING).take() {
-        DROPPED.fetch_add(p.waiting.len() as u64, Relaxed);
-        p.waiting.clear();
+        p.catch_up(host);
         p.wait();
     }
     for side in [&SL_SIDE, &XE_SIDE] {
@@ -2453,6 +2558,9 @@ fn xess_last_present() {
     GENERATED[Generator::Xess.index()].fetch_add(more, Relaxed);
     // The stats' shown rate (F3).
     crate::overlay::stats::presented_more(more);
+    if more != 0 {
+        xess_taken(); // C3HUNT
+    }
     if told == XE_ON && status.presented < 2 {
         static SAID: Mutex<Vec<i32>> = Mutex::new(Vec::new());
         let mut said = held(&SAID);
@@ -2745,6 +2853,10 @@ pub(crate) fn report(frames: f64) {
         COPIES_MADE.load(Relaxed),
     );
 }
+
+#[cfg(test)]
+#[path = "dlssfg_change_tests.rs"]
+mod change_tests; // C3HUNT
 
 #[cfg(test)]
 mod tests {

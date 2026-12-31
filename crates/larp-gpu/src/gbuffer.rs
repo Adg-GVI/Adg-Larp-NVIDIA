@@ -153,11 +153,14 @@ pub(crate) fn targets_bound(formats: &[u32; 9], slots: &[usize; 8], depth: usize
         (seen.size[0] < kept.size[0] || seen.size[1] < kept.size[1])
             && seen.frame.saturating_sub(kept.frame) < REPLACED_AFTER
     });
+    let larger_current = larger_current || protect_own(&seen, &all);
     if !larger_current {
         for (target, &resource) in GUIDE_TARGETS.iter().zip(&seen.slots) {
             target.store(resource, Relaxed);
         }
     }
+    #[cfg(feature = "monitors")]
+    crate::rr::layoutwatch::bound(seen.frame, seen.size, seen.slots, seen.vectors, seen.depth, larger_current);
     keep(&mut all, seen);
 }
 
@@ -188,6 +191,7 @@ fn keep(all: &mut Vec<Seen>, seen: Seen) {
 /// targets are made again (a stale one kept ray reconstruction off).
 pub(crate) fn clear() {
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    OWN_AT.store(0, Relaxed);
     for target in &GUIDE_TARGETS {
         target.store(0, Relaxed);
     }
@@ -255,6 +259,42 @@ fn late(seen: &[Sighting], now: u64, render: [u32; 2], reset: bool) -> Option<us
 
 static GUIDE_TARGETS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 
+// C3HUNT. A larger auxiliary view can bind before the scene's final barrier.
+// Only trust the actual vectors/depth match from the most recent lookup.
+// All changes to the stamp and target triple are under SEEN.
+static OWN_AT: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "monitors")]
+pub(crate) static OWN_RETAINED: AtomicU64 = AtomicU64::new(0);
+
+fn other_view(incoming: &Seen, own: &Seen, at: u64) -> bool {
+    at != 0 && incoming.frame.saturating_sub(at) <= OWN_FRAMES
+        && incoming.frame.saturating_sub(own.frame) <= OWN_FRAMES
+        && incoming.slots != own.slots
+        && (incoming.vectors, incoming.depth) != (own.vectors, own.depth)
+}
+
+fn protect_own(incoming: &Seen, all: &[Seen]) -> bool {
+    let at = OWN_AT.load(Relaxed);
+    if at == 0 { return false; }
+    let current = protected();
+    if incoming.slots == current { return false; }
+    #[cfg(feature = "monitors")]
+    let enabled = crate::trial::on(crate::trial::Name::RrOwn, true);
+    #[cfg(not(feature = "monitors"))]
+    let enabled = true;
+    if enabled && all.iter().any(|s| s.slots == current && other_view(incoming, s, at)) {
+        #[cfg(feature = "monitors")]
+        OWN_RETAINED.fetch_add(1, Relaxed);
+        return true;
+    }
+    OWN_AT.store(0, Relaxed);
+    false
+}
+
+pub(crate) fn protected() -> [usize; 3] {
+    GUIDE_TARGETS.each_ref().map(|t| t.load(Relaxed))
+}
+
 /// Whether the guides are read from title texture `resource` (one bound in a guide slot of the
 /// G-buffer kept, while binds are watched): its contents are kept past the title's own last use
 /// (`crate::barriers`).
@@ -276,6 +316,10 @@ pub(crate) struct Guides {
     pub own: bool,
     /// C3LIGHT: too old by the count of frames, and its own all the same ([`late`]).
     pub late: bool,
+    #[cfg(feature = "monitors")]
+    pub before_pick: [usize; 3],
+    #[cfg(feature = "monitors")]
+    pub bound: (u64, [u32; 2], usize, usize),
 }
 
 /// The guides for a `render`-sized scene; why not if there are none.
@@ -307,11 +351,18 @@ pub(crate) fn guides(render: [u32; 2], vectors: usize, depth: usize, reset: bool
     if targets.iter().any(|&t| !crate::resource::is_resource(t)) {
         return Err("a G-buffer target of a guide is gone");
     }
+    #[cfg(feature = "monitors")]
+    let before_pick = protected();
+    OWN_AT.store(if sightings[at].own { now } else { 0 }, Relaxed);
     for (target, &resource) in GUIDE_TARGETS.iter().zip(&seen.slots) {
         target.store(resource, Relaxed);
     }
     Ok(Guides {
         targets,
+        #[cfg(feature = "monitors")]
+        before_pick,
+        #[cfg(feature = "monitors")]
+        bound: (seen.frame, seen.size, seen.vectors, seen.depth),
         albedo_srgb: seen.albedo_srgb,
         own: sightings[at].own,
         late,
@@ -332,6 +383,21 @@ fn missed(seen: &[Sighting], now: u64, reset: bool, why: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_larger_view_cannot_replace_recent_dispatch_guides() {
+        let own = pass(4201, [2864, 1200], 10);
+        let mut other = pass(4201, [2880, 1216], 20);
+        assert!(other_view(&other, &own, 4200));
+        assert!(!other_view(&other, &own, 0));
+        assert!(!other_view(&other, &own, 4198));
+        other.frame += 3;
+        assert!(!other_view(&other, &own, 4204));
+        other.frame = 4201;
+        other.vectors = own.vectors;
+        other.depth = own.depth;
+        assert!(!other_view(&other, &own, 4201));
+    }
 
     #[test]
     fn every_guide_must_cover_both_render_dimensions() {

@@ -1159,6 +1159,8 @@ extern "system" fn present(
     plane_parameters: *const Plane,
     _parameters: *const u8,
 ) -> HRESULT {
+    // C3HUNT: a present already waiting on a submission when a reset begins belongs to the old frame.
+    let reset_frame = crate::host::resethold::candidate();
     let _api = api!("queue::present"); // C3MAP
     larp_tracy::title_thread_name("title: presents");
     let _zones = crate::submitzones::enter(crate::submitzones::Place::Present);
@@ -1227,8 +1229,6 @@ extern "system" fn present(
     crate::capture::frame_drew(frame, crate::draw::drawn());
     // C3NORT round 3: the replacement inputs' windows (LARP_REPLACE_INPUTS=alternate).
     crate::shader_replace::frame_presented(frame, crate::draw::drawn());
-    // C3ERRORS round 9: the frame's draws, for the long-frame watch.
-    crate::stall::presented(crate::draw::drawn());
     #[cfg(feature = "capture")]
     if crate::capture::listed(frame) {
         crate::capture::dump_targets(frame);
@@ -1277,7 +1277,7 @@ extern "system" fn present(
             })
             .collect();
         let reflex = crate::reflex::present_begin();
-        let shown = host.present(&texture, &over, frame, plane.colour_space);
+        let shown = host.present(&texture, &over, frame, plane.colour_space, reset_frame);
         crate::reflex::present_end(reflex);
         // (ours, C3BENCH) The benchmark times the title's frames here (`crate::benchrun`).
         crate::benchrun::presented(shown.is_some(), || crate::benchrun::sample(host));

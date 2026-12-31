@@ -42,6 +42,12 @@ impl<T> Default for Spans<T> {
 }
 
 impl<T> Spans<T> {
+    /// C3HUNT: the answers kept.
+    #[cfg(feature = "monitors")]
+    pub(super) fn answers(&self) -> impl Iterator<Item = &T> {
+        self.0.iter().map(|s| &s.1)
+    }
+
     /// The answer kept for `[address, end)`.
     pub(super) fn find(&mut self, address: u64, end: u64) -> Option<&T> {
         let i = self.0.iter().position(|(s, _)| s.from <= address && address < s.until && end <= s.end)?;

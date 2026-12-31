@@ -8,6 +8,7 @@
   one line of that table, so its lines add up to the tick;
 - the same by the wait of the update thread it lies in (--place 0x509898d,...: only those, as `probes/items.py` names them).
 --chain <function>: of the ticks' chains, what comes before and after that job.
+--submit [--top n]: instead trace long waits at the submit semaphore and the longest wait per present back to its start.
 """
 
 from __future__ import annotations
@@ -181,6 +182,18 @@ class Run:
 
 def main() -> None:
     args = sys.argv[1:]
+    if "--submit" in args:
+        from jobsubmit import report
+
+        args.remove("--submit")
+        try:
+            top = int(taken(args, "--top", "8"))
+            if len(args) != 1:
+                raise SystemExit(__doc__)
+            print(report(args[0], top))
+        except (OSError, ValueError, IndexError, OverflowError) as error:
+            raise SystemExit(f"jobs: submit trace unavailable: {error}") from None
+        return
     top = int(taken(args, "--top", "40"))
     want = [int(x, 16) for x in taken(args, "--place", "").split(",") if x]
     chain = taken(args, "--chain", "")

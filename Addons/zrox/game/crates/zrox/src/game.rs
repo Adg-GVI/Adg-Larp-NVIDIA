@@ -108,6 +108,8 @@ pub(crate) struct Follow {
 struct World {
     clock_frozen: bool,
     weather: Option<u32>,
+    /// C3HUNT: the rain held: how many drops, how heavy.
+    rain: Option<[f32; 2]>,
     time_scale: Option<f32>,
     checked: u64,
 }
@@ -578,7 +580,7 @@ impl State {
     /// Re-applies the held world settings about once a second.
     fn keep_world(&mut self, now: u64) {
         let w = &mut self.world;
-        if (!w.clock_frozen && w.weather.is_none() && w.time_scale.is_none()) || now.saturating_sub(w.checked) < INVINCIBLE_CHECK_MS {
+        if (!w.clock_frozen && w.weather.is_none() && w.rain.is_none() && w.time_scale.is_none()) || now.saturating_sub(w.checked) < INVINCIBLE_CHECK_MS {
             return;
         }
         w.checked = now;
@@ -590,6 +592,10 @@ impl State {
             if engine::weather_index(h).is_some_and(|i| engine::persisting_weather_index() != Some(i)) {
                 engine::set_weather(h);
             }
+        }
+        // A new session puts the game's own back.
+        if w.rain.is_some() {
+            engine::hold_rain(w.rain);
         }
         if let Some(s) = w.time_scale {
             engine::set_time_scale(s);
@@ -940,6 +946,28 @@ impl<'r> Game<'r> {
     pub fn clear_weather(&self) {
         engine::clear_weather();
         self.state.borrow_mut().world.weather = None;
+    }
+
+    /// C3HUNT: holds the rain that falls, whatever the weather and the clouds above: how many drops and how heavy, 0 to 1
+    /// each (0 drops: none falls). `None`: the weather's own again, which falls only under its rain clouds. The ground gets
+    /// wet and dries by it as by the game's own rain; under a roof it stays dry.
+    pub fn hold_rain(&self, rain: Option<(f32, f32)>) -> Result<()> {
+        let rain = rain.map(|(drops, heavy)| [drops, heavy]);
+        if rain.is_some_and(|r| r.iter().any(|v| !(0.0..=1.0).contains(v))) {
+            return Err(Error::InvalidArgument("the rain is 0 to 1"));
+        }
+        let mut s = self.state.borrow_mut();
+        // Let go only of what we hold: the game may hold rain of its own.
+        if rain.is_some() || s.world.rain.is_some() {
+            engine::hold_rain(rain);
+        }
+        s.world.rain = rain;
+        Ok(())
+    }
+
+    /// The rain held with [`Game::hold_rain`], if any.
+    pub fn held_rain(&self) -> Option<(f32, f32)> {
+        self.state.borrow().world.rain.map(|[drops, heavy]| (drops, heavy))
     }
 
     /// Slow motion: `Some(scale)` sets the game's speed (1.0 normal, 0.3 a common slow motion; any

@@ -136,6 +136,25 @@ struct List {
     deferral: crate::defer::Deferral,
 }
 
+/// C3HUNT: the title's lists alive, by address (one leaves before it is freed).
+#[cfg(feature = "monitors")]
+static LISTS_ALIVE: std::sync::Mutex<std::collections::BTreeSet<usize>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// C3HUNT: what the draw states of the title's lists hold, for `crate::poolheld` (their host lists:
+/// `crate::host::pool_holds`).
+#[cfg(feature = "monitors")]
+pub(crate) fn pool_holds(finder: &mut crate::poolheld::Finder) {
+    let Some(lists) = finder.lock("the title's lists", &LISTS_ALIVE) else { return };
+    for &at in lists.iter() {
+        // SAFETY: a list leaves the table, locked here, before it is freed; its state alone is
+        // looked at, under its lock.
+        let state = unsafe { &(*(at as *const List)).state };
+        if let Some(state) = finder.lock("a title list's draw state", state) {
+            state.pool_holds(finder, at);
+        }
+    }
+}
+
 /// One part of a title list cut at its waits: the waits the queue stands
 /// at, then the host list that runs once they are met.
 struct Part {
@@ -952,6 +971,10 @@ fn new_list(
         syncs: std::sync::atomic::AtomicU32::new(0),
         deferral: Default::default(),
     });
+    #[cfg(feature = "monitors")] // C3HUNT (one not handed out is freed at once.)
+    if object::is(iid, &LIST_IIDS) && !out.is_null() {
+        LISTS_ALIVE.lock().unwrap_or_else(|e| e.into_inner()).insert(std::ptr::from_ref(&*list) as usize);
+    }
     object::hand_out(LIST, list, iid, &LIST_IIDS, out)
 }
 
@@ -977,6 +1000,11 @@ extern "system" fn list_query(this: This, iid: *const Iid, out: *mut This) -> HR
 extern "system" fn list_release(this: This) -> u32 {
     let _api = api!("list::list_release"); // C3MAP
     drain(this, "release");
+    #[cfg(feature = "monitors")] // C3HUNT
+    return object::release_boxed_held::<List, _>(this, || {
+        LISTS_ALIVE.lock().unwrap_or_else(|e| e.into_inner()).remove(&(this as usize));
+    });
+    #[cfg(not(feature = "monitors"))]
     object::release_boxed::<List>(this)
 }
 extern "system" fn list_type(this: This) -> u32 {

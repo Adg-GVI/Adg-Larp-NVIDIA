@@ -406,7 +406,9 @@ class Tools(livefilm.Films):
                 undo.append(lambda stage=stage, program=program: self._dev(f"put {stage} {program} off"))
             elif what == "set":
                 key, _, value = rest.partition("=")
-                was = self.settings().get(key.strip(), {}).get("value")
+                was = self.settings().get(key.strip(), {})
+                # C3HUNT: "title" says that nothing is named; the word that names nothing again is "default".
+                was = "default" if was.get("value") == "title" and "title" not in was["choices"].split("|") else was.get("value")
                 self.setting(key.strip(), value.strip())
                 undo.append(lambda key=key.strip(), was=was: self.setting(key, was))
             elif what == "cuts":
@@ -430,10 +432,10 @@ class Tools(livefilm.Films):
         """larp's options now: {key: {value, choices, when}}; `when` "start": it needs LARP_SET=key=value at a start."""
         out = {}
         for line in self._dev("setting")[0].splitlines():
-            first, when, *choices = line.split(" ", 2)
-            key, _, value = first.partition("=")
-            if like in key:
-                out[key] = {"value": value, "when": when, "choices": choices[0] if choices else ""}
+            # C3EHOOK: a value may have a space ("dlss rr"); what it stands for comes behind it in brackets ("title (3440x1440)").
+            m = re.match(r"([^=]+)=(.*?)(?: \([^|]*\))? (now|start)(?: (.*))?$", line)
+            if m and like in m[1]:
+                out[m[1]] = {"value": m[2], "when": m[3], "choices": m[4] or ""}
         return out
 
     def setting(self, key, value):
@@ -469,7 +471,8 @@ class Tools(livefilm.Films):
     def shader(self, program, file=None, stage=None):
         """Compiles an HLSL file (default: shaders\\replace\\<hash>.<stage>.hlsl beside this script) and puts it in the program's
         place at once: seconds from an edit to the picture. `file="off"`: the build's own again. The bindings have to stay the
-        ones of the program the build has (a changed .views or .interface file needs a build)."""
+        ones of the program the build has (a changed .views or .interface file needs a build). Comes back once it is made and drawn: the
+        driver takes up to some seconds for it, in which the frame goes on with the program's own."""
         stage = stage or self.programs().get(program, {}).get("stage")
         if not stage:
             raise RuntimeError(f"no program {program} has been met in this run")
@@ -479,15 +482,47 @@ class Tools(livefilm.Films):
         file = Path(file) if file else HERE.parent / "shaders" / "replace" / f"{program}.{stage}.hlsl"
         out = ROOT / "Work" / "live" / f"{program}.{stage}.dxil"
         if file.suffix != ".dxil":
+            # As a dev build compiles it: a line `dev counts ...` counts too, there alone (apps/larp/build.rs).
             given = file.with_suffix(".inputs")
-            counts = given.exists() and any(line.split("#")[0].split()[:1] == ["counts"] for line in given.read_text().splitlines())
-            file = liveshader.build(file, stage, out, ["-D", "LARP_COUNTS"] if counts else [])
+            words = [line.split("#")[0].split() for line in given.read_text().splitlines()] if given.exists() else []
+            dev = any(w[:1] == ["dev"] for w in words)
+            counts = any(w[w[:1] == ["dev"]:][:1] == ["counts"] for w in words)
+            defines = ["LARP_COUNTS"] * counts + ["LARP_DEV_COUNTS"] * dev
+            file = liveshader.build(file, stage, out, [flag for name in defines for flag in ("-D", name)])
         self._dev(f"put {stage} {program} {file}")
+        return self._in_place(program)
+
+    def _in_place(self, program, longest=60.0):
+        """C3HUNT: waits until other code is made and drawn, and says how often it is set then, or why it is not. (Half a second after `put`
+        said nothing: the frame stood until the driver had made it, 2.8 s for one, and nothing was drawn at all: c3hunt30.)"""
+        def counts():
+            first, *each = self._dev("put counts")[0].splitlines()
+            line = next((line for line in each if line.startswith(program + " ")), first)
+            at = {k: int(v) for k, v in re.findall(r"([a-z]+) (\d+)", line)}
+            if at["refused"]:
+                raise RuntimeError(f"{at['refused']} pipelines with it could not be made: the run's log says why (g.errors())")
+            return at
+
+        def presents():
+            s = self.state()
+            return s.number if s else 0
+
+        began = since = time.perf_counter()
+        first = presents()
+        while not (at := counts())["set"]:
+            now = time.perf_counter()
+            if at.get("making"):
+                since, first = now, presents()
+            elif now - since > 0.5 and presents() - first >= 12:
+                why = (f"it was bound {at['variant']} times in a variant of its pipeline, for a quad's sample mask or in a second form, which keeps its own code"
+                       if at.get("variant") else "no draw or dispatch of it in this view")
+                return f"in its place: set 0 times in half a second ({why})"
+            if now - began > longest:
+                raise RuntimeError(f"{program}: its pipeline is " + (f"still being made after {longest:.0f} s" if at.get("making") else f"not drawn yet: {presents() - first} presents in {longest:.0f} s"))
+            time.sleep(0.05)
+        took = time.perf_counter() - began
         time.sleep(0.5)
-        set_, refused = re.findall(r"\d+", self._dev("put")[0])
-        if int(refused):
-            raise RuntimeError(f"{refused} pipelines with it could not be made: the run's log says why (g.errors())")
-        return f"in its place: set {set_} times in half a second" + ("" if int(set_) else " (no draw or dispatch of it in this view)")
+        return f"in its place: set {counts()['set'] - at['set']} times in half a second" + (f" (after {took:.1f} s)" if took > 1 else "")
 
     # ---- Comparing ----
 
@@ -970,12 +1005,94 @@ class Tools(livefilm.Films):
         return {"frame_ms": round(frame, 2), "p95": round(float(np.percentile(ms, 95)), 2), "worst": round(float(ms.max()), 1), "card_ms": round(q["ms"], 2), "card_empty_ms": round(q["empty"], 2),
                 "held_up_by": bound, "cpu_ms_by_thread": {k: round(v, 1) for v, k in took[:8]}, "dearest_on_card": [(round(w["ms"], 2), w["name"]) for w in card["work"][:5]]}
 
+    def heap(self):
+        """C3HUNT: the title's write-combined heap, in bytes. Returns a dict. Check valid before using it.
+        used, capacity, title_free and largest (ever) are the title's. allocated and count are live requests,
+        delta the extra bytes charged. free and gap count raw holes, gap256 the largest after 256-byte alignment.
+        large maps each exact live size of at least 250 MiB to its count. A change during the read invalidates it."""
+        header, *groups = self._dev("heap")[0].splitlines()
+        names = "present count allocated free gap gap256 small_count small_bytes used capacity largest reserved stable".split()
+        h = dict(zip(names, map(int, header.split()), strict=True))
+        large = dict(tuple(map(int, row.split())) for row in groups)
+        n, total = sum(large.values()), sum(size * count for size, count in large.items())
+        h.update(large=large, large_count=n, large_bytes=total, title_free=h["capacity"] - h["used"],
+                 delta=h["used"] - h["allocated"])
+        h["valid"] = (h["stable"] == 1 and h["reserved"] == h["capacity"] > 0
+                      and h["allocated"] + h["free"] == h["capacity"] and 0 <= h["allocated"] <= h["used"] <= h["capacity"]
+                      and 0 <= h["gap256"] <= h["gap"] <= h["free"] and 0 <= h["largest"] <= h["capacity"]
+                      and n + h["small_count"] == h["count"] and total + h["small_bytes"] == h["allocated"]
+                      and len(large) == len(groups) and all(size >= 250 << 20 and count > 0 for size, count in large.items()))
+        return h
+
+    def texture_holds(self):
+        """C3HUNT: live texture charges by creation id. Needs LARP_TEXTURE_HOLDS=1.
+        Compare objects across samples from the same run only. A busy read may have incomplete owner information."""
+        header, *rows = self._dev("textures")[0].splitlines()
+        info = {k: int(v) for k, v in (word.split("=", 1) for word in header.split())}
+        objects = {}
+        for row in rows:
+            key, frame, size, shape, holders, name, notes = row.split("\t", 6)
+            key = int(key)
+            if key in objects:
+                raise ValueError(f"duplicate live texture id {key}")
+            objects[key] = dict(frame=int(frame), bytes=int(size), shape=shape, holders=holders, name=name, notes=notes)
+        info["valid"] = (info["valid"] == 1 and len(rows) == info["count"]
+                         and sum(o["bytes"] for o in objects.values()) == info["bytes"] == info["account"])
+        info["objects"] = objects
+        return info
+
+    def memory_bytes(self):
+        """C3HUNT: the counters behind memory(), as exact bytes. Leaves its previous sample alone.
+        layer.card and layer.pc include free space. Reject duplicate counters and impossible totals."""
+        now = {}
+        for line in self._dev("memory")[0].splitlines():
+            key, raw = line.split()
+            if key in now or not raw.isdecimal():
+                raise ValueError(f"invalid memory counter: {line}")
+            now[key] = int(raw)
+        for total in ("layer.card", "layer.pc"):
+            pools = sum(value for key, value in now.items() if key.startswith(total + "."))
+            if total not in now or pools > now[total]:
+                raise ValueError(f"invalid {total} total: {now.get(total)}, pools: {pools}")
+        return now
+
     def memory(self):
         """Memory in MB: the process, the PC, the card, larp's pools; and how each moved since the last call."""
         now = {k: int(v) / 1048576 for k, v in (line.split(" ") for line in self._dev("memory")[0].splitlines())}
         was, Tools._memory = getattr(Tools, "_memory", (None, {}, 0)), (self.tag, now, time.perf_counter())
         old = was[1] if was[0] == self.tag else {}
         print(table([[k, round(v), f"{v - old[k]:+.0f}" if k in old else ""] for k, v in now.items() if v > 1], ["MB", "now", f"in {time.perf_counter() - was[2]:.0f} s" if old else ""]))
+
+    def lights(self, x, y, metres=60.0, seconds=2.0, quiet=False):
+        """The things within `metres` of x, y that carry a light state (lit rooms behind glass, lit panels) and what it is: each
+        one's place in the world, name, effect (0: none was made, so nothing says how bright it is), strength, colour, how often it was
+        renewed while the game went on for `seconds`, and what its place in the power grids says. It lists what is loaded, drawn
+        or not. A list of dicts."""
+        self._dev(f"lights watch {x} {y} {metres}")
+        try:
+            for _ in self.each(seconds):
+                pass
+            head, *lines = self._dev("lights")[0].splitlines()
+        finally:
+            self._dev("lights off")
+        names = ("x", "y", "z", "name", "kind", "bits", "place", "effect", "index", "flags", "strength", "colour", "renewed", "power")
+        texts = ("name", "bits", "flags", "colour")
+        things = [{k: v if k in texts else float(v) if k in ("x", "y", "z", "strength", "power") else int(v) for k, v in zip(names, line.split(" ")[1:])} for line in lines]
+        if not quiet:
+            made = head.split(" ")
+            print(f"{len(things)} within {metres:g} m of {x:g}, {y:g}; in all {made[1]} made with a state, {made[2]} without, {made[3]} not kept")
+            print(table([[t[k] for k in names] for t in things], names))
+        return things
+
+    def power(self, *names):
+        """What the power grids say now of places by name (hex), as a window group's is: {name: {place, class, variant, set, slot
+        (of the day), bits (1: has power), strength, colour}}, or None where there is none of that name."""
+        out = {}
+        for line in self._dev("lights power " + " ".join(names))[0].splitlines():
+            _, name, *rest = line.split(" ")
+            keys = ("place", "class", "variant", "set", "slot", "bits", "strength", "colour")
+            out[name] = None if rest == ["none"] else {k: v if k in ("bits", "colour") else float(v) if k == "strength" else int(v) for k, v in zip(keys, rest)}
+        return out
 
     def hitches(self, seconds=20.0, floor=45.0, each=None):
         """Watches for long frames while the game goes on (`each(state)` drives): every one with what went with it: pipelines being

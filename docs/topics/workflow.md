@@ -164,8 +164,8 @@ The input goes by the same mark: [controls.md](controls.md) "The game's window".
   (c3loose6 has a WARN, 1.5 s: the thread waited in FUN_140cd7320 for the present, which the diagnostics build's own report held
   up for 1.4 s.)
 - The WARN ends in `during the title's frame reset, asked for by a changed setting` while such a reset is on (its frame
-  and the next, `reset_on`): it runs on the title's Render thread, which owns the window. It stays a WARN: how the reset's
-  1.5-3.2 s (the user's play) divide between the title's work, larp and D3D12 is not measured.
+  and the next, `reset_on`): it runs on the title's Render thread, which owns the window. It stays a WARN. Where the time
+  goes: [hle.md](hle.md) "What a frame reset costs".
 - A stack in `LoadLibraryExW` below `KiUserCallbackDispatcher` (most runs' WARN 1-14 s after the window came, C4MESH) is Windows loading
   the library of another program's window hook on the window's thread, which waits for that file or for other libraries being loaded.
 - Every 30 s: `window watch since the start` (asks, unanswered, answered in waits, episodes with their seconds).
@@ -215,7 +215,7 @@ Windows counts a classic console's window (`ConsoleWindowClass`) as a window of 
 - `LARP_D3D12_DEBUG=1`: the debug layer for tests and runs. (code emit/host.rs)
 - From the root: `cargo test -p <crate> --release <filter> -- --test-threads 4`, with
   `--target-dir <main checkout>\Work\target-<line>`: cargo takes a relative folder from where you stand, not as `Build.ps1` does.
-  `cargo test -p xtask` checks the asset policy.
+  `cargo test -p xtask` checks the asset policy. The mod menu's crates are a workspace of their own: `Build.ps1 -Dev -Test zrox-trainer` (`zrox`, `zrox-rt`, `zrox-layout`).
 
 ## Reading code: the MCP servers and their CLI forms
 
@@ -228,8 +228,8 @@ before calling. (code .mcp.json)
   a structure field's users, `call` calls through a table slot, `imm` an immediate), `find_strings`.
   - CLI: `python <deps>\ghidra-mcp\gq.py decompile|disasm|xrefs|function|search|bytes|symbol|strings <arg>`
     and `gq.py scan disp|call|imm <value> [limit]`; `gq.py stop` ends the service.
-  - The service (pyghidra, a private read-only copy of the project) answers on 127.0.0.1:9095,
-    starts hidden on first use (~10 s), ~1 s an answer; no lock, writes nothing. Leave it running.
+  - Codex here has a read-only batch client. Send the parent the queries to serialize in `Work/tmp/ghidra-read.json`,
+    e.g. `[["decompile","14247fd30"]]`. Run `python -I -B Work/ghidra-read.py` from main. Leave the local service running.
   - Addresses as `0x1423cf683`, `1423cf683` or `title+<offset>`.
 - **runlog** (game-run logs, [runs.md](../runs.md)): `run_summary`, `run_series`, `run_compare`,
   `run_grep`, `run_list`, `run_bench`, `run_bench_compare`, `run_sixty`, `run_sixty_passes`,
@@ -243,8 +243,7 @@ before calling. (code .mcp.json)
   (`table_slot`, `function_table`), samples, texture layouts (`xg`), BVH tools (`bvh`), PIX
   captures (`pixtool`); runtime binaries for REA via `list_tools('gameKit/symbols',
   exe_only=False)`. GDK text never goes into the repository (NDA).
-- **x64dbg** (with a plugin; a bridge starts headless x64dbg on 127.0.0.1:9094): live
-  questions about processes you started yourself.
+- **x64dbg** (with a plugin; a bridge starts headless x64dbg on 127.0.0.1:9094): live questions about processes you started yourself.
 - **vicerpf**: the game's RPF9 archives (list, find, read, extract, convert).
 
 ## The title's scripts: `Work\title-scripts`
@@ -283,18 +282,19 @@ variables ([core3.md](core3.md) "What larp does differently"); ours on core 3 ke
 
 - **A run that removes the host device stops every launch after it.** A removed device can leave
   the card unrecoverable (all4, 2026-12-04: the driver reset the card every ~7 s for 23 minutes,
-  black screens until a restart). `Run.ps1` writes `Work\device-lost.txt` when the run's log
-  reports a removed device, and `Run.ps1`, `Play.ps1` and `GTA6_Larp.bat` refuse to launch while
+  black screens until a restart). `Run.ps1` checks during play and after merging the final streams,
+  even on exit between polls. It writes `Work\device-lost.txt` on removal. `Run.ps1`, `Play.ps1` and `GTA6_Larp.bat` refuse to start while
   it exists. It goes only in the commit that fixes the cause, found from the code and the log,
   never by launching again to look. (code Run.ps1)
-- larp's removal report: the submissions in flight and their lists' pipelines; with
-  `LARP_D3D12_DRED=1` the device-removed data (the command and program that faulted, what the
-  address lies in). It is off unless asked for (`-Extra 'LARP_D3D12_DRED=1'`): it puts a marker and
-  the runtime's own breadcrumbs into every list. After a removed device, the run that confirms the
-  fix has it on. Every run
-  appends crashes and host GPU failures to `crashes.log` in its data folder.
+- DRED and the Sixty sampler are opt-in through `-Extra` on probe runs, including live sessions and benchmarks. For crash diagnosis use
+  `-Extra 'LARP_D3D12_DRED=1;LARP_DRED_REQUIRED=1'`. Check `C3HUNT DRED` for forced and ready.
+  Required monitoring refuses startup if either probe fails. Markers and breadcrumbs cost time per list.
+- `python probes/runlog.py gpu-loss <tag>` shows pending work and the first incomplete command when retained.
+  The marker locates nearby work. Establish causality separately. Run and Play keep new `crashes.log` bytes,
+  binary digest and any interlock under `Logs/crash-<tag>`. Monitor the run confirming a removal fix.
 - The title's watchdog (title+0x2215a60) ends a run whose frame heartbeat stood 30 s: its
   handler writes 0x4d8bd421 to address 0 (title+0x23cf683, "GPU Loc Sig"). An access violation
   writing 0x0 there is a hang of 30 s, not a title bug. (title code)
-- Long frames and stalls: `stall.rs` appends what the title's threads waited on to
-  `stalls.log` in the data folder ([core3-additions.md](core3-additions.md) "Errors (C3ERRORS)").
+- Which driver holds a processor (interrupts and put-off work; what stops the sound or lengthens frames with the threads idle): `probes\drivertrace.ps1 -Start`, `-Stop` (Windows asks for an administrator's consent), then `python probes\drivertrace.py <tag>` for the stops of a run's log, or `--windows 17:43:20-17:43:29=pictures ...` (UTC) for each window's calls by driver, how many over 1 and 5 ms and the longest. Tests: `probes\test_drivertrace.py`.
+- Long frames ([core3-sixty-line.md](core3-sixty-line.md) "Long frames") and stalls: `stall.rs` appends what the title's
+  threads waited on to `stalls.log` in the data folder ([core3-additions.md](core3-additions.md) "Errors (C3ERRORS)").

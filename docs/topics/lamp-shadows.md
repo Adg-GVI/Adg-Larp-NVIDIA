@@ -47,9 +47,25 @@ Low drew them in squares of 8 render pixels and the option was held at Low; all 
 - **eb9a decides for its tile by the whole console wave** (64 lanes): `Rule::WaveWide` in `whole.rs`, else the lower four rows are not seen.
 
 Left as it is: a tile's lamps past the sixteenth are in no list of 26206188. Common on the highway at night, seen in no picture:
-[fidelity-ports.md](fidelity-ports.md) "tried, not visible".
+[fidelity-ports.md](fidelity-ports.md) "tried, not visible". Pinned as a set, not one by one.
 
-Pinned as a set, not one by one: which of them made how much of the squares was not measured.
+## What a lamp's shadow remembers
+While the camera moves, a lamp's slanted shadow edge gets steps and lit patches stay beside what casts it (C3HUNT). Both come of how a pixel finds what it had.
+
+- **The title's rule** (Eighth traces one pixel in 8 a frame, Quarter 4, Half 2; a traced one mixes its ray in by 1 / min(3, frames + 1), the others keep what they had; in Half compared with the console's program: the same): back along the motion vector, then ONE of the four pixels there, by a lot weighted as a bilinear
+  read is, kept if the way from there to here passes within 36 pixels' width of the line to the lamp (6 on what the title marks as able to move by itself: the stencil's bit 6, which its code sets for people (with 1), vehicles (with 2) and objects such as furniture; the map's leaves are 3 without it).
+  - **Steps:** each frame shifts each row of a slanted edge by a lot of its own, from the slowest movement on. On a level edge a sideways camera's lots move along it.
+  - **Lit patches:** a chair's leg stands between the floor behind it and the lamp, so floor that comes out from behind it passes and takes its light.
+- **Ours, `shaders/replace/lamp_history.hlsli`:** all four by their weights, each held to the title's test; and where the pixel stands still in the world (its motion vector is what the
+  camera's own way gives) none more than 2 to 3 pixels' width off its plane. A pixel that finds nothing is filled from its neighbours' rays, as with the title.
+  - **Who walks straight at a held camera** stands still by that test and forgets on the card's test (3 cm a frame at 8 m), but **not in the game** (c3hunt24: held 6 to 13 m from him, DLSS Performance, 22:30, 12 walks to and fro under two tubes): 1.5 to 2.2 % of what is marked refused, the same grain and flicker by 1, 2 and 3. From 30 m on 8 to 10 % is refused with the camera still, and nothing there flickers more than by 1. So it stays 2; 3 leaves the marked out.
+- **A whole tile forgets** at a cut, and where what a ray struck, or the lamp, moves by more than so many pixels' width a frame; the camera's own movement is no part of it. No other limit was found.
+- **Told by user data 0** (`lamphistory.rs`): 0 the title's rule, 1 the four, 2 that and the surface, which it is, 3 that but on the marked, 4 as 2 and no tile forgets for movement, to look with.
+  `LARP_LAMP_HISTORY=0..4`, a trial's `lamphistory=`; the line `lamps' shadow memory:` says the rule in force and counts the dispatches by rule every 10 s. Dev builds sum the pixels that kept
+  their memory, were refused by the surface or found nothing, by rule (`r1_` to `r3_`) and mark (`mover`, `world`, from 30 m on `far`), with ray tracing on: `run_counters <tag> 0x9b828` for rule 2, about 0.02 ms of the card a million pixels asked, none by `lampsums=0`.
+- **On the card** (`lamp_tests.rs`: an edge 4 pixels soft, a ray in eight, steps from row to row): standing 0.29 by every rule; at 0.4 and 2.4 pixels a frame 0.85 and 1.07 by the title's, 0.27 and 0.29 by ours. An edge in motion is up to about 2 pixels softer than one that stands; leaves whose normals turn from pixel to pixel lose their memory sooner.
+- **In the game** (c3hunt16, a table's shadow, the camera arriving at 4 m/s against the same place at rest; the title's rule, then ours): pixels over 12 of 255 off 4.5 and 3.8 % (lower in each of 8
+  pairs), the front edge's wobble 0.19 and 0.13 pixels, the five traces 0.50 and 0.62 ms of the card. Leaves under lamps flicker no more than before.
 
 ## Measured
 
@@ -99,7 +115,29 @@ point of the sun's disc, keeps the mean of the last four answers and blurs it. I
 - **All tiles at the full rate:** the title gives a tile one ray for 2, 4 or 8 pixels where little changes, and the pixels between keep old
   answers, which stand still while leaves move. The two programs that sort the tiles always say all rays (`by_hash.rs` `SUN_TILES`).
   `LARP_SUN_FULL_RATE=0`: the title's rates.
-- **Leaves and fences by their texture** (`sun_leaf_alpha.hlsli`): the title's sun rays take a leaf card's whole triangles for solid.
+- **Leaves and fences by their texture** (`sun_leaf_alpha.hlsli`): the title's sun rays take a leaf card's whole triangles for solid. Ours read the
+  card's alpha against the record's threshold (0.1 for trees and fences), at the level the title's own rays choose: the one whose texel is as wide
+  as the light's face seen from the leaf, with 32 texels of the texture kept for leaves and 64 for all else, as its rays do (C3HUNT). At level 0 every gap between two
+  leaves stays open and a crown's edge lets too much sun through (c3hunt3: a shop wall behind a tree at 102 to 104, the drawn maps 76, whole
+  cards 48). The drawn maps and the picture read an averaged level against a low threshold (a tree casts from 0.176 up), which closes those gaps.
+  - Worked out from seven of the title's tree models with their own textures, sun 14 degrees high, 25 m behind: of the light that level 0 lets through
+    a crown, level 3 leaves 0.64, 64 texels kept 0.48, 32 kept 0.30, the drawn maps' rule 0.51 to 0.59.
+  - By turns in c3hunt10, each the mean of 57 readings over 25 s (in brackets the 10th to the 90th hundredth), brightness of 255 behind a palm's
+    crown at 16:30: under the poster 53 (48 to 63) at level 0, 27 and 26 (23 to 30) now; the pavement 51 (49 to 54), 40 and 40 (37 to 42) now; the
+    wall beside it 93 (89 to 96), 82 and 78 (67 to 93) now. The palm moves in the wind: one reading of that wall is anything from 63 to 96.
+  - Single readings from c3hunt7, too unsteady behind the crown to tell 64 texels from 32; the road in a chain-link fence's shadow stands still
+    (open road: 77):
+
+    | Level | Wall | Under it | Pavement | Fence |
+    |---|---|---|---|---|
+    | 0, before | 88 to 95 | 51 to 56 | 46 to 50 | 60, 61 |
+    | 64 texels for all | 91 | 32 | 40 | 60 |
+    | 32 for all | 76 to 79 | 25 to 27 | 39, 40 | 52, 53 |
+    | now | 79 | 26 | 39 | 60 |
+    | the drawn maps | 60 | 28 | 38 | 74 |
+
+    The program of the sun's rays (ffd9788ba9fec033) takes less of the card: 1.23 to 1.36 ms for 1.62 to 1.75 at the wall (32 for all), 2.00 and
+    2.05 for 2.12 and 2.13 under the trees of suburbs-north (as now).
 - **Hair is in it** (`apps/larp/src/hair.rs`): the title leaves people's hair out of the scene the sun's rays walk, and out of the lamps' above
   Low. `LARP_HAIR_SUN_SHADOWS=off`, `LARP_HAIR_LAMP_SHADOWS=off`. Hits nearer than 1 cm to the hair itself are not taken (`sun_hair.hlsli`).
 

@@ -22,11 +22,11 @@ const LIGHTNING: usize = 3;
 /// The rows' texts, by row number.
 pub(crate) const LABELS: [&str; 4] = ["Heavy rain", "Hail (white ground)", "Fast clock", "Lightning flash"];
 
-/// Rain level held by "Heavy rain" (0..1): wet surfaces at once. The rain itself comes from the weather.
-const RAIN_LEVEL: f32 = 1.0;
-/// "Heavy rain": the game's heavy-rain weather, joaat("AM_HeavyRain") (its precipitation modifier makes
-/// the rain that is drawn), with the plain rain type as the fallback.
-const HEAVY_RAIN: u32 = 0xC989_B7CA;
+/// How wet "Heavy rain" holds the ground (0..1): wet surfaces at once.
+const GROUND_WET: f32 = 1.0;
+/// The rain "Heavy rain" holds, how many drops and how heavy: what the game's heavy-rain weather asks for. Held, for that
+/// weather rains only under its clouds (C3HUNT: none at Jason's house, `docs/topics/rain.md`).
+const HEAVY: (f32, f32) = (1.0, 1.0);
 /// "Hail (white ground)": the only weather of this game with a white cover; the game has no snow weather.
 const WHITE: u32 = weather::HAIL;
 
@@ -93,13 +93,32 @@ pub(crate) fn fast_clock_changed(g: &Game<'_>) {
     }
 }
 
+/// C3HUNT: whether rain belongs to a weather of the Weather page, and what that page says of it.
+pub(crate) fn rains(hash: u32) -> bool {
+    use weather::*;
+    [DRIZZLE, SHOWER, RAIN, THUNDER, THUNDERSTORM, HURRICANE, HEAVY_RAIN, TROPICAL_STORM].contains(&hash)
+}
+pub(crate) const RAINS: &str = "It rains under its clouds only: where the sky is open it stays dry. Weather effects > Heavy rain falls everywhere.";
+
+/// C3HUNT: the rain to hold: by the number of Rain & wind levels while that is on, else what Heavy rain holds, else none
+/// (the weather's own).
+fn rain_wanted(level: Option<f32>, heavy: bool) -> Option<(f32, f32)> {
+    level.map(|v| v.clamp(0.0, 1.0)).map(|v| (v, v)).or(heavy.then_some(HEAVY))
+}
+
+/// C3HUNT: holds what the two rows together ask for, or lets go; whether that was done.
+pub(crate) fn hold_rain(g: &Game<'_>) -> bool {
+    let level = crate::small::is_on(crate::small::Opt::Levels).then(|| crate::numbers::get(crate::numbers::Num::RainLevel));
+    g.hold_rain(rain_wanted(level, RAINING.load(Relaxed))).is_ok()
+}
+
 static RAINING: AtomicBool = AtomicBool::new(false);
 static SNOWING: AtomicBool = AtomicBool::new(false);
 static FAST: AtomicBool = AtomicBool::new(false);
 
 fn rows(_: &Game<'_>) -> Vec<Row> {
     alloc::vec![
-        Row::toggle(LABELS[RAIN], RAINING.load(Relaxed)).description("The game's heavy rain weather, held. Off: the weather from before."),
+        Row::toggle(LABELS[RAIN], RAINING.load(Relaxed)).description("The game's heavy rain weather, held, and its rain wherever you are. Off: the weather from before."),
         Row::toggle(LABELS[SNOW], SNOWING.load(Relaxed))
             .description("The game's hail weather: the only one with a white cover (the game has no snow). Off: the weather from before."),
         Row::toggle(LABELS[FAST_CLOCK], FAST.load(Relaxed)).description(alloc::format!(
@@ -122,19 +141,21 @@ fn toggled(g: &Game<'_>, row: usize, on: bool) -> Result<()> {
         RAIN => {
             if on {
                 SNOWING.store(false, Relaxed);
-                hold(g, HEAVY_RAIN, weather::RAIN)?;
-                g.set_rain_level(Some(RAIN_LEVEL))?;
+                hold(g, weather::HEAVY_RAIN, weather::RAIN)?;
+                g.set_rain_level(Some(GROUND_WET))?;
             } else {
                 let _ = g.set_rain_level(None);
                 release(g);
             }
             RAINING.store(on, Relaxed);
-            zrox::log!("world: heavy rain {}; weather held now {:?}", if on { "on" } else { "off" }, g.held_weather());
+            hold_rain(g);
+            zrox::log!("world: heavy rain {}; weather held now {:?}, rain {:?}", if on { "on" } else { "off" }, g.held_weather(), g.held_rain());
             say(g, if on { "Heavy rain: on" } else { "Heavy rain: off" });
         }
         SNOW => {
             if on {
                 if RAINING.swap(false, Relaxed) {
+                    hold_rain(g);
                     let _ = g.set_rain_level(None);
                 }
                 hold(g, WHITE, WHITE)?;
@@ -163,6 +184,7 @@ fn reset(g: &Game<'_>) {
     let rain = RAINING.swap(false, Relaxed);
     let white = SNOWING.swap(false, Relaxed);
     if rain {
+        hold_rain(g);
         let _ = g.set_rain_level(None);
     }
     if rain || white {
@@ -196,6 +218,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// C3HUNT: the two heaviest are the game's own types by name; every name of the Weather page with rain in it says so.
+    #[test]
+    fn the_heavy_ones_are_there_by_the_games_names() {
+        use zrox::weather::*;
+        use zrox::hash::joaat;
+        assert_eq!((HEAVY_RAIN, TROPICAL_STORM), (joaat("AM_HeavyRain"), joaat("AM_Tropical_Storm")));
+        for (name, hash) in [("heavy_rain", HEAVY_RAIN), ("tropical_storm", TROPICAL_STORM), ("rain", RAIN)] {
+            assert_eq!(crate::probe::parse_weather(name), Some(hash));
+            assert!(super::rains(hash), "{name}");
+        }
+        assert!(!super::rains(SUNNY) && !super::rains(HAIL) && !super::rains(SANDSTORM));
+    }
+
+    /// C3HUNT: the typed level first, and never one the game's 0 to 1 does not know; then Heavy rain's; else none is held.
+    #[test]
+    fn the_rows_agree_on_the_rain() {
+        assert_eq!(super::rain_wanted(None, false), None);
+        assert_eq!(super::rain_wanted(None, true), Some(super::HEAVY));
+        assert_eq!(super::rain_wanted(Some(0.25), true), Some((0.25, 0.25)));
+        assert_eq!(super::rain_wanted(Some(0.0), true), Some((0.0, 0.0)), "0 is dry, not the weather's own");
+        assert_eq!(super::rain_wanted(Some(7.0), false), Some((1.0, 1.0)));
     }
 
     #[test]

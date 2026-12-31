@@ -289,6 +289,12 @@ pub(crate) fn persistent_slots(heap: &crate::descriptor::Heap) -> Option<Range<u
     Some(heap.index(p.low)?..heap.index(p.high.checked_sub(32)?)? + 1)
 }
 
+/// C3HUNT: where the persistent tables lie, from the first one's first slot to the last one's end; none
+/// before the title has made them.
+pub(crate) fn persistent_handles() -> Option<(u64, u64)> {
+    persistent().map(|p| (p.low, p.high))
+}
+
 /// C3OPEN: entries of the persistent tables that `crate::draw`'s heap
 /// pass had named to it and left out, since the start.
 pub(crate) static LEFT_OUT: AtomicU64 = AtomicU64::new(0);

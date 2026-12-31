@@ -1148,6 +1148,10 @@ pub struct Hooks {
     /// range it handed out there, 0 for an address it did not hand out, and entry +0xC0 (this,
     /// address) whether the address lies in its block (`larp_gpu::bvh`).
     pub bvh_arena: Option<usize>,
+    /// C3HUNT: backing block pointer read before the arena is torn down in FUN_145b1a6e0.
+    pub bvh_backing: Option<usize>,
+    /// C3HUNT: the old backing block's free on an arena resize, and the title's WC free helper.
+    pub bvh_resize_free: Option<(CallSite, Function)>,
     /// Offset in the image of `g_mem_bvh_alloc_fail_count_q`: two qwords counting the title's
     /// failed allocations of structure memory (read by diagnostics builds).
     pub bvh_alloc_fail: Option<usize>,
@@ -1594,6 +1598,15 @@ const HOOKS: &[Hooks] = &[Hooks {
     // A push and the frame's allocation.
     bvh_free: Some(Function { rva: 0xBF_AFB0, entry: &[0x56, 0x48, 0x83, 0xEC, 0x20], rip_relative: &[] }),
     bvh_arena: Some(0x842_0808),
+    bvh_backing: Some(0x75A_47E8),
+    bvh_resize_free: Some((
+        CallSite { rva: 0x5B1_A79D, bytes: [0xE8, 0xFE, 0x07, 0x0E, 0xFB] },
+        Function {
+            rva: 0x247_2EF0,
+            entry: &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0x31, 0xC9, 0xB2, 0x02],
+            rip_relative: &[],
+        },
+    )),
     bvh_alloc_fail: Some(0x840_DB20),
     // C3ERRORS: 0x1475df188, 0x1475df190, 0x1475df168.
     view_heap_split: Some([0x75D_F188, 0x75D_F190, 0x75D_F168]),

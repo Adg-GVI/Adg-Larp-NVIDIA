@@ -284,3 +284,17 @@ moves. With `LARP_STREAMLINE_DIR` too it runs as the game does, Streamline up fi
 - **Why** (larpplay3, measured): on 1 s into the run, in the pipeline load (an 8,740 ms present).
 - **One frame a present** (errors76/77): never switched off (off/on showed one frame again in 12 of 19). sl.dlss_g's `shouldInterpolate` shows no generated frame without Streamline's `hasFocus` (foreground process ours or our parent; "DLSS-G disabled: window not focused"; retail has no switch): c3nort76play's 19 each had another program in front, ended with ours. At the 90th present ("... kept on ...") an INFO where every present of it was without the focus (`windowwatch::focused`, `unfocused=` = `presents=`), else a WARN (one begun in front began for another cause); an INFO at its end.
 - **"FC feedback: 1"** is the driver's `NO_IFLIP`: c3nort76play's 45 each had a window shown over ours (33 ShareX captures, 1 its notice, 11 the Start menu, in front: the walk now counts it): named, an INFO; else a WARN (a window of our own process over ours is named, never counted as another program's). Lines name the window in front, those over ours, the monitor's Hz. Streamline's `rsync.cpp`/`dlfgPresent.cpp`/`flipMetering.cpp` information is logged, 32 a line; focus and interpolation changes all; a timer reset or a skipped sync present adds our last presents and the focus.
+
+## The glow under an upscaler (C3HUNT, `shaders/replace/bloom_level.hlsli`)
+
+- **What the title does.** The bloom's first level is half the size of the picture the upscaler hands on: CS_BloomDownsampleKaris 93cbd0fbe56c13e3 makes it for
+  the glare and the metering, CS_BloomDownsampleKarisWithOpticalMask 84cab312955c0693 for the bloom. A texel is 13 taps of 2 x 2 pixels in five boxes of four, each
+  tap weighed in its box by 1 / (1 + k x exposure x light): a glint that fills one tap of a box is held down by the other three. The stars, the lens ghosts and the
+  masked glare blur come from that level; the log's "scene light" does not follow the switch.
+- **Why an upscaler makes it glow.** The weights go by the picture's pixel: a rendered pixel with the title's own upscaler. DLSS, Ray Reconstruction and FSR hand on the screen's
+  size, a rendered pixel 1.5 pixels across (Quality), 1.72 (Balanced), 2 (Performance) or 2.98 (Ultra Performance): a glint fills whole boxes and nothing holds it.
+- **What runs.** Both programs are ours, one text. Where the picture is over 1.6 times as wide as the scene's depth (the input at t240, for its size alone) a tap is 4 x 4
+  pixels, the 13 lie twice as far apart, and all are weighed in one. Elsewhere they are the title's own sum: held against its code on one group each, 1e-6 apart at most. **Switch:** a trial's `glow=0`: the title's weights at every size. **Counters:** `bloom_held` (93cb) and `bloom_held_mask` (84ca), the texels each held down; still with the title's own, DLAA, Quality and `glow=0`.
+- **In the game** (c3hunt18, the bloom's share of 255 beside a tube lamp at night, own upscaler 2.2 to 2.5; without, then with): Performance 6.1-6.8, 1.8-2.3; Balanced 4.8, 1.4; Ultra 6.0,
+  0.9; Ray Reconstruction 6.5, 2.1; ghosts 5.6 6.7 1.9, 0. Quality alike, no card time. In motion the glow is as unsteady as with the title's own (3 to 10 %, own 3 to 7), before 1 %.
+  At Ultra two glints side by side still get through in part (in the model 58 of 2,400, one alone 6).

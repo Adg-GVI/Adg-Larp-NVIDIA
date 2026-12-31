@@ -2837,7 +2837,7 @@ void comp_main(inout SunBlock metadata)
                                     }
                                     rq_count = rq_count + 1u;
                                     // a non-opaque candidate: the body decides; its commit ends the walk (accept-first)
-                                    if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(rq.CandidateTriangleFrontFace()) && site0_commits(rq.CandidateTriangleRayT(),
+                                    if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_candidate(rq.CandidateTriangleFrontFace(), rq.CandidateTriangleRayT()) && site0_commits(rq.CandidateTriangleRayT(),
                                         rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), rq.CandidatePrimitiveIndex(), rq.CandidateTriangleBarycentrics(), _204, _1735, _3392, _1746, _3394, _1739, _3393, _64))
                                     {
                                         rq.CommitNonOpaqueTriangleHit();
@@ -2894,7 +2894,7 @@ void comp_main(inout SunBlock metadata)
                                                 break;
                                             }
                                             ss_count = ss_count + 1u;
-                                            if ((ss_far.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(ss_far.CandidateTriangleFrontFace()) && site0_commits(ss_far.CandidateTriangleRayT(),
+                                            if ((ss_far.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_candidate(ss_far.CandidateTriangleFrontFace(), ss_far.CandidateTriangleRayT()) && site0_commits(ss_far.CandidateTriangleRayT(),
                                                 ss_far.CandidateInstanceID(), ss_far.CandidateInstanceContributionToHitGroupIndex(), ss_far.CandidateGeometryIndex(), ss_far.CandidatePrimitiveIndex(), ss_far.CandidateTriangleBarycentrics(), _204, ss_d.x, asuint(rq_origin.x), ss_d.z, asuint(rq_origin.z), ss_d.y, asuint(rq_origin.y), _64))
                                             {
                                                 ss_far.CommitNonOpaqueTriangleHit();
@@ -5429,7 +5429,7 @@ void comp_main(inout SunBlock metadata)
                                             }
                                             rq_count = rq_count + 1u;
                                             // a non-opaque candidate: the body decides; its commit ends the walk (accept-first)
-                                            if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(rq.CandidateTriangleFrontFace()) && site1_commits(rq.CandidateTriangleRayT(),
+                                            if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_candidate(rq.CandidateTriangleFrontFace(), rq.CandidateTriangleRayT()) && site1_commits(rq.CandidateTriangleRayT(),
                                                 rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), rq.CandidatePrimitiveIndex(), rq.CandidateTriangleBarycentrics(), _204, _8881, _10706, _8890, _10708, _8884, _10707, _64))
                                             {
                                                 rq.CommitNonOpaqueTriangleHit();
@@ -8095,7 +8095,7 @@ void comp_main(inout SunBlock metadata)
                                     }
                                     rq_count = rq_count + 1u;
                                     // a non-opaque candidate: the body decides; its commit ends the walk (accept-first)
-                                    if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(rq.CandidateTriangleFrontFace()) && site2_commits(rq.CandidateTriangleRayT(),
+                                    if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_candidate(rq.CandidateTriangleFrontFace(), rq.CandidateTriangleRayT()) && site2_commits(rq.CandidateTriangleRayT(),
                                         rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), rq.CandidatePrimitiveIndex(), rq.CandidateTriangleBarycentrics(), _204, _16514, _18092, _16521, _18093, _16510, _18091, _64))
                                     {
                                         rq.CommitNonOpaqueTriangleHit();
@@ -8151,7 +8151,7 @@ void comp_main(inout SunBlock metadata)
                                                 break;
                                             }
                                             ss_count = ss_count + 1u;
-                                            if ((ss_far.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(ss_far.CandidateTriangleFrontFace()) && site2_commits(ss_far.CandidateTriangleRayT(),
+                                            if ((ss_far.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_candidate(ss_far.CandidateTriangleFrontFace(), ss_far.CandidateTriangleRayT()) && site2_commits(ss_far.CandidateTriangleRayT(),
                                                 ss_far.CandidateInstanceID(), ss_far.CandidateInstanceContributionToHitGroupIndex(), ss_far.CandidateGeometryIndex(), ss_far.CandidatePrimitiveIndex(), ss_far.CandidateTriangleBarycentrics(), _204, ss_d.y, asuint(rq_origin.y), ss_d.z, asuint(rq_origin.z), ss_d.x, asuint(rq_origin.x), _64))
                                             {
                                                 ss_far.CommitNonOpaqueTriangleHit();
@@ -10671,7 +10671,7 @@ void comp_main(inout SunBlock metadata)
                                             }
                                             rq_count = rq_count + 1u;
                                             // a non-opaque candidate: the body decides; its commit ends the walk (accept-first)
-                                            if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_front(rq.CandidateTriangleFrontFace()) && site3_commits(rq.CandidateTriangleRayT(),
+                                            if ((rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) && sun_note_candidate(rq.CandidateTriangleFrontFace(), rq.CandidateTriangleRayT()) && site3_commits(rq.CandidateTriangleRayT(),
                                                 rq.CandidateInstanceID(), rq.CandidateInstanceContributionToHitGroupIndex(), rq.CandidateGeometryIndex(), rq.CandidatePrimitiveIndex(), rq.CandidateTriangleBarycentrics(), _204, _23515, _25332, _23521, _25333, _23512, _25331, _64))
                                             {
                                                 rq.CommitNonOpaqueTriangleHit();

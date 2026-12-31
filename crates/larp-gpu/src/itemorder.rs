@@ -16,7 +16,7 @@
 //! The counter an item's first word names is signalled by a job of the
 //! title's (`FUN_1425d8000`, through `FUN_1400317f0`), not by another item,
 //! and for all that wait at once ([`SIGNALLED`]): the draw lists of one
-//! object share it, some 18 of them (`FUN_140137470`).
+//! object share it, up to 20 of them (`FUN_140137420`, `FUN_140137470`).
 //!
 //! An item's first word does not say all it waits for: [`WAITER`] waits
 //! inside its own body for such jobs, and at the front it would hold a
@@ -38,7 +38,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering:
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
-use crate::sixty::{CUT_ORDER, CUT_READY};
+use crate::sixty::{CUT_GROUPALL, CUT_GROUPONCE, CUT_ORDER, CUT_READY};
 use crate::threadset::Held;
 
 /// How many items go to the front, of [`LEAST_US`] or more: four of the
@@ -99,8 +99,8 @@ thread_local! {
 }
 
 /// Since the last line: what items waited for the command memory they share
-/// (us; the waits of [`LOOKED_US`] or more), and the items begun of those
-/// [`pop`] gave.
+/// (us; the waits of [`LOOKED_US`] or more; [`memory_said`]), and the items
+/// begun of those [`pop`] gave.
 static MEMORY: AtomicU64 = AtomicU64::new(0);
 static BEGAN: AtomicU64 = AtomicU64::new(0);
 /// A wait this long (us) is worth a look at who made it.
@@ -125,11 +125,12 @@ pub(crate) fn inside<R>(wait: impl FnOnce() -> R) -> R {
     result
 }
 
-/// An item under way on this thread: its processor time and its body's waits.
+/// An item under way on this thread: its processor time, its body's waits and when it began.
 /// (The wait for the counter its first word names is over before it begins.)
 pub(crate) struct Watch {
     cycles: u64,
     outer: Option<u64>,
+    began: u64,
 }
 
 impl Watch {
@@ -143,15 +144,55 @@ impl Watch {
 
     fn start() -> Watch {
         let outer = INSIDE.replace(Some(0));
-        Watch { cycles: crate::sixty::thread_cycles(), outer }
+        Watch { cycles: crate::sixty::thread_cycles(), outer, began: tsc() }
     }
 
     /// The item of the draw list `key` is done.
     pub(crate) fn end(self, key: u64) {
         let cycles = crate::sixty::thread_cycles().saturating_sub(self.cycles);
         let waited = INSIDE.replace(self.outer).unwrap_or(0);
-        ran(key, us_of(cycles), waited);
+        if let Some(place) = ran(key, us_of(cycles), waited) {
+            when(place, self.began, tsc(), SORTED.load(Relaxed));
+        }
     }
+}
+
+/// C3HUNT: when the last batch was sorted ([`tsc`]; 0: it was left as it was). What ends within this many us after it is of that batch.
+static SORTED: AtomicU64 = AtomicU64::new(0);
+const OF_THE_BATCH_US: u64 = 200_000;
+/// By draw list, at [`KEY`]'s places, since the last line: its runs, and the sums of when they began and ended after the batch was sorted (us).
+static RAN: [[AtomicU64; 3]; KEYS] = [const { [const { AtomicU64::new(0) }; 3] }; KEYS];
+
+/// The list at `place` ran from `began` to `ended`, of the batch sorted at `sorted` (all [`tsc`]).
+fn when(place: usize, began: u64, ended: u64, sorted: u64) {
+    if sorted == 0 || began < sorted {
+        return;
+    }
+    let [from, to] = [began, ended].map(|t| us_of(t - sorted));
+    if to < OF_THE_BATCH_US {
+        for (sum, n) in RAN[place].iter().zip([1, from, to]) {
+            sum.fetch_add(n, Relaxed);
+        }
+    }
+}
+
+/// The `n` heaviest lists that ran since the last line: `<list>:<its processor time>ms@<begun>-<ended>`, the ms after the batch was sorted.
+fn heaviest_ran(n: usize) -> String {
+    let mut lists: Vec<(u32, String)> = (0..KEYS)
+        .filter_map(|i| {
+            let [runs, from, to] = [0, 1, 2].map(|k| RAN[i][k].swap(0, Relaxed));
+            let w = US[i].load(Relaxed);
+            let ms = |sum: u64| sum as f64 / runs as f64 / 1e3;
+            (runs > 0).then(|| {
+                let name = crate::sixty::word_name(KEY[i].load(Relaxed));
+                (w, format!("{name}:{:.1}ms@{:.1}-{:.1}", f64::from(w) / 1e3, ms(from), ms(to)))
+            })
+        })
+        .collect();
+    lists.sort_by_key(|l| std::cmp::Reverse(l.0));
+    lists.truncate(n);
+    let lists: Vec<String> = lists.into_iter().map(|l| l.1).collect();
+    if lists.is_empty() { "-".to_owned() } else { lists.join(",") }
 }
 
 /// The draw lists' keys (`crate::sixty::item_word`, 0 free), their processor
@@ -175,10 +216,10 @@ fn mean(old: u32, us: u32) -> u32 {
 }
 
 /// The draw list `key` took `us` of its recording thread's processor, and its
-/// body waited `waited`.
-fn ran(key: u64, us: u64, waited: u64) {
+/// body waited `waited`. Returns its place in [`KEY`].
+fn ran(key: u64, us: u64, waited: u64) -> Option<usize> {
     if key == 0 {
-        return;
+        return None;
     }
     let us = us.min(1_000_000) as u32;
     for i in places(key) {
@@ -190,9 +231,10 @@ fn ran(key: u64, us: u64, waited: u64) {
             US[i].store(mean(US[i].load(Relaxed), us), Relaxed);
             let stay = if waited >= WAITED_US { STAYS } else { STAY[i].load(Relaxed).saturating_sub(1) };
             STAY[i].store(stay, Relaxed);
-            return;
+            return Some(i);
         }
     }
+    None
 }
 
 /// The processor time (us) the draw list `key` usually takes; 0 not known.
@@ -238,6 +280,19 @@ pub struct Item {
 
 impl Item {
     pub const NONE: Item = Item { at: 0, waits: Waits::Blocked, counter: 0, key: 0, lighting: false };
+
+    /// Whether it is of the group of `counter`; `once` (the cut `grouponce`): also where its body once waited.
+    fn waits_on(&self, counter: usize, once: bool) -> bool {
+        self.counter == counter
+            && (matches!(self.waits, Waits::Blocked | Waits::Signalled) || once && self.waits == Waits::Inside)
+    }
+
+    /// Whether it would run at once; `once`: also where its body once waited, but its counter is signalled ([`Item::read`] says
+    /// `Inside` only then) and it is not the one that waits for others' jobs.
+    fn can_run(&self, once: bool) -> bool {
+        matches!(self.waits, Waits::Nothing | Waits::Signalled)
+            || once && self.waits == Waits::Inside && self.counter != 0 && self.key as u32 != WAITER
+    }
 
     /// The ring's item at `at`; `lighting` is the offset of lighting's
     /// function in the title's image.
@@ -293,26 +348,24 @@ fn heaviest_first(items: &mut [Item], weight: impl Fn(u64) -> u32) -> usize {
 /// counter the heaviest, of [`HEAVY_US`] or more, takes the place of the first of
 /// them, and those between move one of their own places back; the others
 /// stay. All of them may run once a job of the title's has signalled the
-/// counter ([`SIGNALLED`]), and the main view's 17 (`FUN_140137470`) are begun
-/// in the ring's order: the one the frame waits for longest, of 31 ms, was the
-/// twelfth of them and began 4 ms after the first. What it overtakes waits on
+/// counter ([`SIGNALLED`]), and the main view's (`FUN_140137420`, up to 20) are
+/// begun in the ring's order: the one the frame waits for longest, of 31 ms, was
+/// the twelfth of them and began 4 ms after the first. What it overtakes waits on
 /// the same counter and has begun by the time it could be waited for, so a wait
 /// in its body costs what it did before; [`waits_inside`] is not asked (one wait
 /// of [`WAITED_US`] for a lock would keep it back for half a minute, and did in
 /// 95 of 100 frames of run c3lmb19), only [`WAITER`] stays.
-/// Returns how many went first.
-fn heaviest_of_each_group(items: &mut [Item], weight: impl Fn(u64) -> u32) -> usize {
-    let of = |item: &Item, counter: usize| {
-        item.counter == counter && matches!(item.waits, Waits::Blocked | Waits::Signalled)
-    };
-    let mut moved = 0;
+///
+/// C3EHOOK, `once` (the cut `grouponce`): that holds where the counter is signalled already too. Such an item reads as
+/// [`Waits::Inside`], and was left out of its group for its next [`STAYS`] runs: in run c3fpsturn1 the scene's item
+/// then began 6.8 ms into the recording, and at once in the windows without it.
+/// Returns how many went first, and how many of them read so.
+fn heaviest_of_each_group(items: &mut [Item], once: bool, weight: impl Fn(u64) -> u32) -> (usize, usize) {
+    let (mut moved, mut held) = (0, 0);
     for i in 0..items.len() {
-        let counter = items[i].counter;
-        if counter == 0 || !of(&items[i], counter) || items[..i].iter().any(|x| of(x, counter)) {
-            continue;
-        }
+        let Some(counter) = begins_a_group(items, i, once) else { continue };
         let mut best = (i, weight(items[i].key));
-        for (j, item) in items.iter().enumerate().skip(i + 1).filter(|(_, x)| of(x, counter)) {
+        for (j, item) in items.iter().enumerate().skip(i + 1).filter(|(_, x)| x.waits_on(counter, once)) {
             let w = weight(item.key);
             if w >= HEAVY_US && w > best.1 && item.key as u32 != WAITER {
                 best = (j, w);
@@ -322,18 +375,66 @@ fn heaviest_of_each_group(items: &mut [Item], weight: impl Fn(u64) -> u32) -> us
         if j == i {
             continue;
         }
-        let first = items[j];
-        let mut free = j;
-        for k in (i..j).rev() {
-            if of(&items[k], counter) {
-                items[free] = items[k];
-                free = k;
-            }
-        }
-        items[free] = first;
+        held += usize::from(items[j].waits == Waits::Inside);
+        sent_ahead(items, i, j, counter, once);
         moved += 1;
     }
-    moved
+    (moved, held)
+}
+
+/// The counter of the group whose first item is at `i`; none where that is in no group, or not the first.
+fn begins_a_group(items: &[Item], i: usize, once: bool) -> Option<usize> {
+    let counter = items[i].counter;
+    let of = |x: &Item| x.waits_on(counter, once);
+    (counter != 0 && of(&items[i]) && !items[..i].iter().any(of)).then_some(counter)
+}
+
+/// The item at `from` takes the place `to` of its group, and those of the group between move one of its places back.
+fn sent_ahead(items: &mut [Item], to: usize, from: usize, counter: usize, once: bool) {
+    let item = items[from];
+    let mut free = from;
+    for k in (to..from).rev() {
+        if items[k].waits_on(counter, once) {
+            items[free] = items[k];
+            free = k;
+        }
+    }
+    items[free] = item;
+}
+
+/// C3HUNT (the cut `groupall`), after [`heaviest_of_each_group`]: behind the first of a group follow its others of [`HEAVY_US`] or more,
+/// heaviest first, then the light ones in their order, all in the group's own places. All run once the same counter is signalled, so what
+/// holds for the one holds for each; the last thread free takes the earliest item left whatever the order ([`must_begin`]).
+///
+/// The heaviest alone is enough while that is the scene of the rays (title+0x93cd10), the fifteenth of the picture's own group. In a dev
+/// build with objects at twice the console's distance (run c3hunt25) two geometry lists weigh more (33 and 30 ms for 27): one of them went
+/// first, and the scene's kept its place, began some 20 ms into the recording (5 at most at the console's distance) and ended it alone for
+/// 5.6 ms of 47.8. With the sun's rays at their lowest it took 8.7 ms less, and the frame was 5.0 ms shorter. In the release runs on record
+/// (c3ehook2, c3hunt28) the scene's is the heaviest at that distance too: what this gains there is not known.
+///
+/// Returns how many were sent ahead of one of their group.
+fn heavy_ones_of_each_group(items: &mut [Item], once: bool, weight: impl Fn(u64) -> u32) -> usize {
+    let mut sent = 0;
+    for i in 0..items.len() {
+        let Some(counter) = begins_a_group(items, i, once) else { continue };
+        let mut from = i + 1;
+        while let Some(place) = (from..items.len()).find(|&j| items[j].waits_on(counter, once)) {
+            let mut best: Option<(usize, u32)> = None;
+            for (j, item) in items.iter().enumerate().skip(place).filter(|(_, x)| x.waits_on(counter, once)) {
+                let w = weight(item.key);
+                if w >= HEAVY_US && best.is_none_or(|b| w > b.1) && item.key as u32 != WAITER {
+                    best = Some((j, w));
+                }
+            }
+            let Some((j, _)) = best else { break };
+            if j > place {
+                sent_ahead(items, place, j, counter, once);
+                sent += 1;
+            }
+            from = place + 1;
+        }
+    }
+    sent
 }
 
 /// Groups whose heaviest went first since the last line of `lmb`.
@@ -353,8 +454,12 @@ struct Batches {
     left: u64,
     /// The items sent first, by draw list.
     first: BTreeMap<u64, u64>,
-    /// Those left in their place because their body waits, by draw list.
+    /// Those whose body waits or waited, by draw list: left in their place, but for `group_once`.
     inside: BTreeMap<u64, u64>,
+    /// Of those, the ones that went first in their group (the cut `grouponce`).
+    group_once: u64,
+    /// The heavy ones behind the first of their group that went ahead of others of it (the cut `groupall`).
+    group_all: u64,
     /// Wakes handed on, and of them after the whole call.
     handed: u64,
     late: u64,
@@ -371,6 +476,8 @@ impl Batches {
             left: 0,
             first: BTreeMap::new(),
             inside: BTreeMap::new(),
+            group_once: 0,
+            group_all: 0,
             handed: 0,
             late: 0,
         }
@@ -381,12 +488,21 @@ static BATCHES: Mutex<Batches> = Mutex::new(Batches::new());
 /// Wakes held back since the start.
 static HELD_WAKES: AtomicU64 = AtomicU64::new(0);
 
-/// A batch of `items`, in the ring's order, put in the order to take them.
+/// A batch of `items`, in the ring's order, put in the order to take them. (The groups only while the part `group` of the cut `lmb` is
+/// on: `grouponce` and `groupall` do nothing without it.)
 pub fn order(items: &mut [Item]) {
     let chosen = heaviest_first(items, weight);
+    let (mut group_once, mut group_all) = (0, 0);
     if crate::lmbparts::on(crate::lmbparts::GROUP) {
-        GROUPED.fetch_add(heaviest_of_each_group(&mut items[chosen..], weight) as u64, Relaxed);
+        let once = crate::sixty::cut(CUT_GROUPONCE);
+        let (moved, held) = heaviest_of_each_group(&mut items[chosen..], once, weight);
+        GROUPED.fetch_add(moved as u64, Relaxed);
+        group_once = held as u64;
+        if crate::sixty::cut(CUT_GROUPALL) {
+            group_all = heavy_ones_of_each_group(&mut items[chosen..], once, weight) as u64;
+        }
     }
+    SORTED.store(tsc(), Relaxed);
     // C3READY: these run out of the ring's order too.
     for (i, first) in FIRST.iter().enumerate() {
         first.store(if i < chosen { items[i].at } else { 0 }, Relaxed);
@@ -395,6 +511,8 @@ pub fn order(items: &mut [Item]) {
     b.batches += 1;
     b.items += items.len() as u64;
     b.chosen += chosen as u64;
+    b.group_once += group_once;
+    b.group_all += group_all;
     for item in items.iter() {
         b.waits[item.waits as usize] += 1;
         if item.lighting {
@@ -411,6 +529,7 @@ pub fn order(items: &mut [Item]) {
 
 /// A batch left in the title's order, its ring too full or not as expected.
 pub fn left() {
+    SORTED.store(0, Relaxed);
     BATCHES.lock().unwrap_or_else(|e| e.into_inner()).left += 1;
 }
 
@@ -464,7 +583,7 @@ fn line() {
         target: "larp_gpu::dropit",
         "c3dropit order: on={on} batches={} items={} free={} signalled={} blocked={} inside={} first={} \
          lighting_free={} lighting_signalled={} lighting_blocked={} lighting_inside={} wakes={} late={} asleep={asleep} \
-         left={} front={} waits_inside={} check={}",
+         left={} group_once={} group_all={} {} front={} waits_inside={} heaviest={} check={}",
         b.batches,
         b.items,
         b.waits[0],
@@ -479,10 +598,22 @@ fn line() {
         all - before,
         b.late,
         b.left,
+        b.group_once,
+        b.group_all,
+        memory_said(),
         names(&b.first),
         names(&b.inside),
+        heaviest_ran(10),
         if ok { "ok" } else { "off" },
     );
+}
+
+/// C3HUNT: the command memory all items share, since the last line, with the cut `ready` or without it: the least left as a thread came
+/// for an item (-1: none came), and what items waited for it, all threads together. (`groupall` lets several heavy lists begin at once.)
+fn memory_said() -> String {
+    let spare = SPARE.swap(u64::MAX, Relaxed);
+    let spare = if spare == u64::MAX { -1 } else { spare as i64 };
+    format!("least_spare={spare} memory_ms={:.1}", MEMORY.swap(0, Relaxed) as f64 / 1e3)
 }
 
 // C3READY: the choice made again each time a thread comes for an item.
@@ -519,7 +650,7 @@ thread_local! {
     static THIS_OUT: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The least command memory left at a look since the last line.
+/// The least command memory left as a thread came for an item, since the last line ([`takes`]).
 static SPARE: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// Since the last line: items taken; one that waits passed over; a heavier
@@ -540,9 +671,9 @@ const SHORT: usize = 8;
 /// Items taken out of order by draw list, at [`KEY`]'s places.
 static PICKED: [AtomicU32; KEYS] = [const { AtomicU32::new(0) }; KEYS];
 
-/// The item to take next: 0 the ring's own. Out of its order only with `room`.
-fn choose(items: &[Item], room: bool, weight: impl Fn(u64) -> u32) -> usize {
-    let can_run = |item: &Item| matches!(item.waits, Waits::Nothing | Waits::Signalled);
+/// The item to take next: 0 the ring's own. Out of its order only with `room`. `once`: [`Item::can_run`].
+fn choose(items: &[Item], room: bool, once: bool, weight: impl Fn(u64) -> u32) -> usize {
+    let can_run = |item: &Item| item.can_run(once);
     let Some(next) = items.first().filter(|_| room) else { return 0 };
     let mut best: Option<(usize, u32)> = None;
     for (j, item) in items.iter().enumerate().skip(1).filter(|(_, i)| can_run(i)) {
@@ -579,10 +710,10 @@ pub fn pop(items: &mut [Item], threads: usize, spare: usize, began: u64) -> usiz
     // (Those sent to the front count until they are taken: at most `most` with them.)
     let to_come = FIRST.iter().filter(|f| f.load(Relaxed) != 0).count();
     MOST.store(most, Relaxed);
-    SPARE.fetch_min(spare as u64, Relaxed);
     let room = OUT.load(Relaxed) + to_come < most && spare >= SPARE_LEAST;
-    let j = choose(items, room, weight);
-    let waited = !matches!(items[0].waits, Waits::Nothing | Waits::Signalled);
+    let once = crate::sixty::cut(CUT_GROUPONCE);
+    let j = choose(items, room, once, weight);
+    let waited = !items[0].can_run(once);
     items[..=j].rotate_right(1);
     let item = items[0];
     let fronted = first(item.at);
@@ -679,8 +810,9 @@ pub fn earliest_first(ring: &mut [usize], threads: usize) -> (bool, usize) {
 }
 
 /// The calling thread takes the first of `ring` (as [`earliest_first`] and
-/// [`pop`] left it), or nothing; under the ring's lock.
-pub fn takes(ring: &[usize], threads: usize) {
+/// [`pop`] left it), or nothing; under the ring's lock. `spare`: as [`pop`]'s.
+pub fn takes(ring: &[usize], threads: usize, spare: usize) {
+    SPARE.fetch_min(spare as u64, Relaxed);
     if let Some(at) = IN.get(SEAT.with(|&s| s)) {
         at.store(ring.first().copied().unwrap_or(0), Relaxed);
     }
@@ -725,6 +857,11 @@ fn pop_line() {
     static HELD: Held = Held::new();
     static BEGUN: AtomicU64 = AtomicU64::new(0);
     let on = HELD.over(CUT_READY);
+    // (A live run may put the cut on without having asked for it at its start, `g.cuts("+ready")`: a line then, and none before.)
+    if on == "0" && !crate::sixty::cut_asked(CUT_READY) && POPS[TAKEN].load(Relaxed) == 0 {
+        BEGUN.store(crate::sixty::items_begun(), Relaxed);
+        return;
+    }
     let n: [u64; 9] = std::array::from_fn(|i| POPS[i].swap(0, Relaxed));
     let begun = crate::sixty::items_begun();
     let items = begun - BEGUN.swap(begun, Relaxed);
@@ -746,8 +883,6 @@ fn pop_line() {
         && out <= named + n[LIGHT] + THREADS
         && (on != "1" || n[TAKEN] * 4 + 500 >= items * 3 && (out > 0 || n[TAKEN] < 500))
         && (on != "0" || n[TAKEN] * 4 <= items + 500);
-    let memory = MEMORY.swap(0, Relaxed) as f64 / 1e3;
-    let spare = SPARE.swap(u64::MAX, Relaxed);
     let names: Vec<String> = lists
         .iter()
         .take(10)
@@ -756,7 +891,7 @@ fn pop_line() {
     tracing::info!(
         target: "larp_gpu::dropit",
         "c3dropit ready: on={on} taken={} items={items} passed_over={} heavier={} nothing_ready={} in_order_waits={} \
-         unweighed={} most_out={} least_spare={} short={} memory_ms={memory:.1} began={began} look_us={:.2} picked={} check={}",
+         unweighed={} most_out={} short={} began={began} look_us={:.2} picked={} check={}",
         n[TAKEN],
         n[PASSED],
         n[HEAVIER],
@@ -764,7 +899,6 @@ fn pop_line() {
         n[KEPT],
         n[LIGHT],
         n[MOST_OUT],
-        if spare == u64::MAX { -1 } else { spare as i64 },
         n[SHORT],
         us_of(n[TICKS]) as f64 / n[TAKEN].max(1) as f64,
         if names.is_empty() { "-".to_owned() } else { names.join(",") },
@@ -784,7 +918,7 @@ mod tests {
     fn lmb_the_heaviest_of_a_group_goes_first_and_the_rest_stay() {
         use Waits::*;
         let one = |key, waits, counter| Item { counter, ..item(key, waits) };
-        let of = |items: &mut [Item]| (heaviest_of_each_group(items, |k| (k % 100) as u32 * 1000), keys(items));
+        let of = |items: &mut [Item]| (heaviest_of_each_group(items, false, |k| (k % 100) as u32 * 1000).0, keys(items));
         // The group of 0x40: 2, 5, 31, 7. The others keep their places, the group its order.
         let mut items = [
             one(1, Nothing, 0),
@@ -806,14 +940,181 @@ mod tests {
         ran(once, 9_000, WAITED_US);
         for (key, first) in [(waiter, 0), (once, 1)] {
             let mut items = [one(3, Blocked, 8), one(key, Blocked, 8)];
-            assert_eq!(heaviest_of_each_group(&mut items, |k| if k == key { 99_000 } else { 3_000 }), first);
+            assert_eq!(heaviest_of_each_group(&mut items, false, |k| if k == key { 99_000 } else { 3_000 }).0, first);
         }
+        // C3EHOOK: so too with the counter signalled already, by `grouponce` alone; what waits in its body on no
+        // counter is in no group.
+        for (once, sent, order) in [(false, (0, 0), vec![3, 99, 2, 98]), (true, (1, 1), vec![99, 3, 2, 98])] {
+            let mut items = [one(3, Signalled, 8), one(99, Inside, 8), one(2, Signalled, 8), one(98, Inside, 0)];
+            assert_eq!(heaviest_of_each_group(&mut items, once, |k| k as u32 * 1000), sent);
+            assert_eq!(keys(&items), order);
+        }
+        // A lighter one that waited moves back with its group.
+        let mut items = [one(4, Inside, 8), one(1, Nothing, 0), one(31, Signalled, 8)];
+        assert_eq!(heaviest_of_each_group(&mut items, true, |k| k as u32 * 1000), (1, 0));
+        assert_eq!(keys(&items), [31, 1, 4]);
         assert_eq!(of(&mut []), (0, vec![]));
+    }
+
+    /// C3HUNT: the picture's own group as the title queues it where each kind of object is there (`FUN_140137420` the first, then
+    /// `FUN_140137470` nineteen, the scene of the rays the fifteenth of all), its times those of run c3hunt25, a dev build, with objects at
+    /// twice the distance (us; 1,000 where the log names none). The scene's list stays the fifteenth with the heaviest alone, and is the
+    /// third with all heavy ones.
+    #[test]
+    fn c3hunt_the_scene_goes_ahead_though_another_list_is_heavier() {
+        use Waits::*;
+        const OPENS: u64 = 0xce_f7e0;
+        const GEOMETRY: u64 = 0xfd_2d80;
+        const SCENE: u64 = 0x93_cd10;
+        let times: [(u64, u32); 20] = [
+            (OPENS, 500),
+            (GEOMETRY, 33_300),
+            (0xd8_5520, 1_000),
+            (0xf0_8d20, 19_300),
+            (0x96_a610, 1_000),
+            (0xec_9f30, 1_000),
+            (0xdc_0120, 30_400),
+            (0xdc_05c0, 15_000),
+            (0xd6_06a0, 9_200),
+            (0xd8_b440, 1_000),
+            (0xe5_0c80, 1_000),
+            (0xfc_5720, 1_000),
+            (0xc4_b6c0, 1_000),
+            (0x7e_8bf0, 1_000),
+            (SCENE, 27_200),
+            (0x7e_5be0, 1_000),
+            (0x11c_e190, 1_000),
+            (0x119_1bf0, 500),
+            (0xd0_1b10, 1_000),
+            (0xc4_ce50, 1_000),
+        ];
+        let weight = |k: u64| times.iter().find(|t| t.0 == k).map_or(0, |t| t.1);
+        // Between them one of another object, and one that waits on nothing.
+        let mut items: Vec<Item> = times.iter().map(|t| Item { counter: 0x40, ..item(t.0, Blocked) }).collect();
+        items.insert(3, Item { counter: 0x80, ..item(7, Blocked) });
+        items.insert(9, item(8, Nothing));
+        let place = |items: &[Item], key: u64| items.iter().filter(|i| i.counter == 0x40).position(|i| i.key == key).unwrap() + 1;
+        assert_eq!((place(&items, OPENS), place(&items, GEOMETRY), place(&items, SCENE)), (1, 2, 15));
+        assert_eq!(heaviest_of_each_group(&mut items, true, weight), (1, 0));
+        assert_eq!((place(&items, GEOMETRY), place(&items, OPENS), place(&items, SCENE)), (1, 2, 15));
+        assert_eq!(heavy_ones_of_each_group(&mut items, true, weight), 5);
+        let order: Vec<u64> = items.iter().filter(|i| i.counter == 0x40).map(|i| i.key).collect();
+        assert_eq!(order[..7], [GEOMETRY, 0xdc_0120, SCENE, 0xf0_8d20, 0xdc_05c0, 0xd6_06a0, OPENS]);
+        // The light ones keep their order, and what is in no group or another its place.
+        let light: Vec<u64> = times.iter().filter(|t| t.1 < HEAVY_US).map(|t| t.0).collect();
+        assert_eq!(order[6..], light);
+        assert_eq!((items[3].key, items[9].key), (7, 8));
+        // Again: nothing to do.
+        assert_eq!(heavy_ones_of_each_group(&mut items, true, weight), 0);
+        // At the console's distance (and in a release build at twice that) the scene's is the heaviest and goes first by the old rule; the
+        // others follow it now.
+        let near = |k: u64| match k {
+            GEOMETRY => 19_700,
+            0xdc_0120 => 20_700,
+            SCENE => 25_600,
+            k => weight(k),
+        };
+        let mut items: Vec<Item> = times.iter().map(|t| Item { counter: 0x40, ..item(t.0, Signalled) }).collect();
+        assert_eq!(heaviest_of_each_group(&mut items, true, near), (1, 0));
+        assert_eq!((place(&items, SCENE), place(&items, OPENS), place(&items, GEOMETRY)), (1, 2, 3));
+        assert_eq!(heavy_ones_of_each_group(&mut items, true, near), 5);
+        assert_eq!(keys(&items)[..4], [SCENE, 0xdc_0120, GEOMETRY, 0xf0_8d20]);
+    }
+
+    /// The order line says what is left of the command memory and what items waited for it whether `ready` gives the items or not, and
+    /// begins anew after each line. (The only test that takes items so: the counts are the process's.)
+    #[test]
+    fn c3hunt_the_waits_for_command_memory_are_said_without_ready() {
+        assert_eq!(memory_said(), "least_spare=-1 memory_ms=0.0");
+        [11, 7, 9].into_iter().for_each(|spare| takes(&[], 8, spare));
+        MEMORY.fetch_add(1_500, Relaxed);
+        assert_eq!(memory_said(), "least_spare=7 memory_ms=1.5");
+        assert_eq!(memory_said(), "least_spare=-1 memory_ms=0.0");
+    }
+
+    /// The one whose body waits for others' jobs is never sent ahead, one whose body once waited is with `once`; equal ones keep their order.
+    #[test]
+    fn c3hunt_who_goes_ahead_in_a_group() {
+        use Waits::*;
+        let of = |key, waits| Item { counter: 8, ..item(key, waits) };
+        let waiter = 1u64 << 63 | 90 << 47 | u64::from(WAITER);
+        let weight = |k: u64| if k == waiter { 99_000 } else { (k % 100) as u32 * 1000 };
+        let mut items = [of(1, Blocked), of(waiter, Blocked), of(5, Inside), of(105, Blocked), of(9, Inside), item(50, Inside)];
+        assert_eq!(heavy_ones_of_each_group(&mut items.clone(), false, weight), 1);
+        assert_eq!(heavy_ones_of_each_group(&mut items, true, weight), 3);
+        assert_eq!(keys(&items), [1, 9, 5, 105, waiter, 50]);
+        assert_eq!(heavy_ones_of_each_group(&mut [], true, weight), 0);
+        // And as a thread chooses for itself: one that once waited can run once its counter is signalled, the other never.
+        assert!(of(5, Inside).can_run(true) && !of(5, Inside).can_run(false) && !of(5, Blocked).can_run(true));
+        assert!(!item(5, Inside).can_run(true) && !of(waiter, Inside).can_run(true));
+        assert_eq!(choose(&[of(1, Blocked), of(5, Inside), of(3, Signalled)], true, true, weight), 1);
+        assert_eq!(choose(&[of(1, Blocked), of(5, Inside), of(3, Signalled)], true, false, weight), 2);
+    }
+
+    /// Any batch keeps its items, each of another group or of none its place, and the light ones of a group their order.
+    #[test]
+    fn c3hunt_a_sorted_batch_is_the_same_batch() {
+        use Waits::*;
+        let mut seed = 3u64;
+        let mut rnd = |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        let mut sent = 0;
+        for _ in 0..2_000 {
+            let n = rnd(60);
+            let weights: Vec<u32> = (0..=n).map(|_| rnd(12_000) as u32).collect();
+            let weight = |k: u64| weights[k as usize];
+            let before: Vec<Item> = (0..n)
+                .map(|i| Item { counter: 8 * rnd(4), ..item(i as u64 + 1, [Nothing, Signalled, Blocked, Inside][rnd(4)]) })
+                .collect();
+            let mut after = before.clone();
+            heaviest_of_each_group(&mut after, true, weight);
+            sent += heavy_ones_of_each_group(&mut after, true, weight);
+            let mut sorted = keys(&after);
+            sorted.sort_unstable();
+            assert_eq!(sorted, keys(&before));
+            assert!(before.iter().zip(&after).all(|(b, a)| b.counter == a.counter));
+            for counter in [8, 16, 24] {
+                let group: Vec<u32> = after.iter().filter(|i| i.waits_on(counter, true)).map(|i| weight(i.key)).collect();
+                let heavy = group.iter().filter(|w| **w >= HEAVY_US).count();
+                assert!(group[..heavy].is_sorted_by(|a, b| a >= b), "{group:?}");
+                let light = |items: &[Item]| -> Vec<u64> {
+                    items.iter().filter(|i| i.waits_on(counter, true) && weight(i.key) < HEAVY_US).map(|i| i.key).collect()
+                };
+                assert_eq!(light(&before), light(&after));
+            }
+        }
+        assert!(sent > 10_000, "{sent}");
+    }
+
+    /// A list's runs are told by when they began and ended after the batch was sorted; one of a batch left as it was is not.
+    #[test]
+    fn c3hunt_when_a_heavy_list_ran() {
+        START.get_or_init(|| (Instant::now(), tsc()));
+        let sorted = tsc();
+        let began = Instant::now();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let (now, slept) = (tsc(), began.elapsed().as_micros() as u64);
+        let place = ran(0x8000_0005_0055_5555, 9_000, 0).expect("a place");
+        let half = sorted + (now - sorted) / 2;
+        when(place, half, now, 0);
+        when(place, half, now, half + 1);
+        assert_eq!(RAN[place][0].load(Relaxed), 0);
+        when(place, half, now, sorted);
+        when(place, half, now, sorted);
+        let [runs, from, to] = [0, 1, 2].map(|k| RAN[place][k].load(Relaxed));
+        assert_eq!(runs, 2);
+        assert!(to.abs_diff(2 * slept) < slept / 2 && from.abs_diff(slept) < slept / 2, "{from} {to} of {slept}");
+        // Too long after a batch to be of it.
+        when(place, half, sorted + (now - sorted) * 400, sorted);
+        assert_eq!(RAN[place][0].load(Relaxed), 2);
+        assert_eq!(ran(0, 9_000, 0), None);
     }
 
     /// The one to take of `items` whose weight is their key in ms.
     fn next(items: &[Item], room: bool) -> u64 {
-        items[choose(items, room, |k| k as u32 * 1000)].key
+        items[choose(items, room, false, |k| k as u32 * 1000)].key
     }
 
     #[test]
@@ -825,7 +1126,7 @@ mod tests {
         assert_eq!(next(&items, false), 9);
         assert_eq!(next(&[item(9, Inside), item(1, Nothing)], true), 1);
         // Never run yet (no weight): the first that can run.
-        assert_eq!(choose(&items, true, |_| 0), 1);
+        assert_eq!(choose(&items, true, false, |_| 0), 1);
         // Nothing that can run: the ring's own next.
         assert_eq!(next(&[item(5, Blocked), item(6, Inside), item(7, Blocked)], true), 5);
     }
@@ -836,8 +1137,8 @@ mod tests {
         assert_eq!(next(&[item(1, Nothing), item(2, Nothing)], true), 1);
         assert_eq!(next(&[item(1, Nothing), item(3, Nothing), item(6, Signalled)], true), 6);
         assert_eq!(next(&[item(6, Nothing), item(6, Nothing), item(5, Nothing)], true), 6);
-        assert_eq!(choose(&[item(6, Nothing), item(6, Nothing)], true, |_| 6_000), 0);
-        assert_eq!(choose(&[], true, |_| 0), 0);
+        assert_eq!(choose(&[item(6, Nothing), item(6, Nothing)], true, false, |_| 6_000), 0);
+        assert_eq!(choose(&[], true, false, |_| 0), 0);
     }
 
     /// Worse than the title is known to be: random batches where an item
@@ -895,7 +1196,7 @@ mod tests {
                             })
                             .collect();
                         let room = at.iter().flatten().filter(|a| a.1).count() < threads - IN_ORDER;
-                        let j = choose(&items, room, |k| weights[k as usize]);
+                        let j = choose(&items, room, false, |k| weights[k as usize]);
                         out_of_order += usize::from(j > 0);
                         at[t] = Some((ring.remove(j), j > 0));
                         moved = true;
@@ -914,7 +1215,9 @@ mod tests {
     fn what_a_thread_takes_out_of_order_counts_until_it_is_back() {
         use Waits::*;
         let heavy = |i: u64| 1 << 63 | 0x7700 + i;
-        (0..8).for_each(|i| ran(heavy(i), 9_000 + i, 0));
+        (0..8).for_each(|i| {
+            ran(heavy(i), 9_000 + i, 0);
+        });
         let batch = || -> Vec<Item> {
             std::iter::once(item(3, Blocked)).chain((0..8).map(|i| item(heavy(i), Nothing))).collect()
         };
@@ -1109,7 +1412,9 @@ mod tests {
         assert_eq!(weight(key), 0);
         ran(key, 8_000, 0);
         assert_eq!(weight(key), 8_000);
-        (0..60).for_each(|_| ran(key, 2_000, 0));
+        (0..60).for_each(|_| {
+            ran(key, 2_000, 0);
+        });
         assert!((2_000..2_100).contains(&weight(key)), "{}", weight(key));
         // Another list of the same function keeps its own.
         ran(key + (1 << 47), 500, 0);
@@ -1158,7 +1463,9 @@ mod tests {
         assert!(!waits_inside(other));
         ran(other, 9_000, WAITED_US);
         assert!(waits_inside(other));
-        (1..STAYS).for_each(|_| ran(other, 9_000, 0));
+        (1..STAYS).for_each(|_| {
+            ran(other, 9_000, 0);
+        });
         assert!(waits_inside(other));
         ran(other, 9_000, 0);
         assert!(!waits_inside(other));

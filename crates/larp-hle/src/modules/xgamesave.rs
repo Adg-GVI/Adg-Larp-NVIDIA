@@ -10,6 +10,16 @@
 //! A crash leaves the old version or the new one, never a mix; leftovers
 //! are removed on sight. Deleting a container renames it away first.
 //!
+//! C3EHOOK, the rules of EngineHook 3.2's save store (GPL-3.0-or-later): a
+//! version counts once it is whole ([`whole`]: its manifest reads, every
+//! blob is there and no shorter than it was written), and only once each of
+//! its blobs has been read do the older ones go ([`reads`]). One that is not
+//! is renamed to `v<N>.damaged` and stays until the title deletes the
+//! container; the next older whole one is the container then, and with none
+//! a new save begins. Before, a damaged newest version had the older ones
+//! deleted and then refused every save to its slot. (Who puts a shorter
+//! blob in a version by hand removes its `lengths` too.)
+//!
 //! Names are exact: a version's `manifest` holds the container's name, its
 //! display name and the blob names (blob `i` is the file `i`), so case,
 //! characters the host forbids, reserved device names and length never
@@ -65,6 +75,9 @@ const QUOTA: u64 = 256 << 20;
 /// What one update may write in all, as documented.
 const MAX_UPDATE: usize = 16 << 20;
 const MANIFEST: &str = "manifest";
+/// C3EHOOK: how long each blob was as it was written (u64 LE, in the blobs' order). A version of an older build has none and
+/// is as good; an older build does not look at it.
+const LENGTHS: &str = "lengths";
 /// Readable part of a container's folder name, at most.
 const READABLE: usize = 100;
 
@@ -177,38 +190,104 @@ fn parse_manifest(bytes: &[u8]) -> Option<Vec<String>> {
     (out.len() >= 2).then_some(out)
 }
 
-/// The container's newest committed version, if any. Removes what a crash
-/// left: unfinished versions and older ones.
+/// What `read` gives, or none where the file is gone or the disk cannot give it back: no later try would. Any other error stands: a
+/// program that has the file open for a moment damages nothing.
+fn unless_lost<T>(read: std::io::Result<T>) -> std::io::Result<Option<T>> {
+    const ERROR_CRC: i32 = 23;
+    const ERROR_FILE_CORRUPT: i32 = 1392;
+    match read {
+        Ok(got) => Ok(Some(got)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(ERROR_CRC | ERROR_FILE_CORRUPT)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Version `number` of the container in `dir`, if it is whole: its manifest reads and names a container, and every blob is there
+/// and no shorter than it was written.
+fn whole(dir: &Path, number: u64) -> std::io::Result<Option<Version>> {
+    let dir = dir.join(format!("v{number}"));
+    let names = unless_lost(std::fs::read(dir.join(MANIFEST)))?.and_then(|bytes| parse_manifest(&bytes));
+    let Some(mut names) = names else { return Ok(None) };
+    let blobs = names.split_off(2);
+    let Ok([name, display]) = <[String; 2]>::try_from(names) else { return Ok(None) };
+    // (No container is without a name: a manifest of zeroes reads as one.)
+    if name.is_empty() {
+        return Ok(None);
+    }
+    let version = Version { dir, number, name, display, blobs };
+    let lengths = unless_lost(std::fs::read(version.dir.join(LENGTHS)))?;
+    // A manifest that ends behind a name reads as one of fewer blobs.
+    if lengths.as_ref().is_some_and(|l| l.len() > version.blobs.len() * 8) {
+        return Ok(None);
+    }
+    let lengths = lengths.filter(|l| l.len() == version.blobs.len() * 8);
+    for i in 0..version.blobs.len() {
+        let Some(file) = unless_lost(std::fs::metadata(version.blob(i)))? else { return Ok(None) };
+        let written = lengths.as_ref().map(|l| u64::from_le_bytes(l[i * 8..][..8].try_into().expect("eight bytes")));
+        if written.is_some_and(|n| file.len() < n) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(version))
+}
+
+/// Whether the disk gives back every blob of `version`.
+fn reads(version: &Version) -> std::io::Result<bool> {
+    for i in 0..version.blobs.len() {
+        if unless_lost(std::fs::read(version.blob(i)))?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Takes the damaged version `number` out of the way under a name that is free, and keeps it.
+fn set_aside(dir: &Path, number: u64) -> std::io::Result<()> {
+    let from = dir.join(format!("v{number}"));
+    let to = (1..)
+        .map(|n| dir.join(if n == 1 { format!("v{number}.damaged") } else { format!("v{number}.damaged-{n}") }))
+        .find(|to| !to.exists())
+        .expect("a name that is free");
+    rename_held(&from, &to)?;
+    tracing::warn!(kept = %to.display(), "game save: a damaged version is set aside");
+    Ok(())
+}
+
+/// The container's newest whole version, if any. Removes what a crash left
+/// (unfinished versions) and the versions older than it; damaged ones newer
+/// than it are set aside.
 fn current(dir: &Path) -> std::io::Result<Option<Version>> {
     let mut committed = Vec::new();
     for entry in std::fs::read_dir(dir)?.flatten() {
         let file = entry.file_name();
         let file = file.to_string_lossy();
         if file.ends_with(".new") {
-            std::fs::remove_dir_all(entry.path())?;
+            // (One that cannot go now is no reason to do without the save: the next write to it takes it away, or says why not.)
+            let _ = std::fs::remove_dir_all(entry.path());
         } else if let Some(n) = file.strip_prefix('v').and_then(|n| n.parse::<u64>().ok()) {
             committed.push(n);
         }
     }
     committed.sort_unstable();
-    let Some(&number) = committed.last() else {
-        return Ok(None);
-    };
-    for old in &committed[..committed.len() - 1] {
-        std::fs::remove_dir_all(dir.join(format!("v{old}")))?;
+    let mut refused = None;
+    while let Some(number) = committed.pop() {
+        if let Some(version) = whole(dir, number)? {
+            // (Where another program holds one open, the older ones go the next time.)
+            let read = if committed.is_empty() { Ok(true) } else { reads(&version) };
+            if !matches!(read, Ok(false)) {
+                for old in committed.into_iter().filter(|_| read.is_ok()) {
+                    let _ = std::fs::remove_dir_all(dir.join(format!("v{old}")));
+                }
+                return Ok(Some(version));
+            }
+        }
+        // (Where a program holds the damaged one open, the whole one before it is the save all the same.)
+        if let Err(e) = set_aside(dir, number) {
+            refused = refused.or(Some(e));
+        }
     }
-    let version = dir.join(format!("v{number}"));
-    let bad = || std::io::Error::new(std::io::ErrorKind::InvalidData, "bad save manifest");
-    let mut names = parse_manifest(&std::fs::read(version.join(MANIFEST))?).ok_or_else(bad)?;
-    let blobs = names.split_off(2);
-    let [name, display] = <[String; 2]>::try_from(names).map_err(|_| bad())?;
-    Ok(Some(Version {
-        dir: version,
-        number,
-        name,
-        display,
-        blobs,
-    }))
+    refused.map_or(Ok(None), Err)
 }
 
 /// The version of container `name` in `dir`; none for a missing container
@@ -294,6 +373,15 @@ fn commit(
                 .or_else(|_| std::fs::copy(from, &path).map(drop))?,
         }
     }
+    let mut lengths = Vec::with_capacity(blobs.len() * 8);
+    for (i, (_, source)) in blobs.iter().enumerate() {
+        let len = match source {
+            Source::Data(data) => data.len() as u64,
+            Source::Kept(_) => std::fs::metadata(staged.join(i.to_string()))?.len(),
+        };
+        lengths.extend_from_slice(&len.to_le_bytes());
+    }
+    write(staged.join(LENGTHS), &lengths)?;
     let names: Vec<&str> = blobs.iter().map(|(n, _)| *n).collect();
     write(staged.join(MANIFEST), &manifest(name, display, &names))?;
     rename_held(&staged, &dir.join(format!("v{number}")))
@@ -532,11 +620,17 @@ impl Update {
         if let Err(e) = commit(&self.dir, number, &self.name, display.unwrap_or(""), &blobs) {
             return io_error(&self.dir, &e);
         }
-        // The old version is garbage now; a crash here leaves it for later.
-        if let Some(old) = &current {
-            let _ = std::fs::remove_dir_all(&old.dir);
+        // The new version is read back, and with it whole the old one goes; a crash here leaves that for later.
+        let whole = match self::current(&self.dir) {
+            Ok(v) => v.is_some_and(|v| v.number == number),
+            // (Not looked at, for another program had it open: it is written all the same.)
+            Err(_) => !matches!(whole(&self.dir, number), Ok(None)),
+        };
+        if whole {
+            return S_OK;
         }
-        S_OK
+        tracing::warn!(dir = %self.dir.display(), number, "game save: the version just written is not whole");
+        NO_ACCESS
     }
 }
 
@@ -1024,6 +1118,126 @@ fn test_root(tag: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("larp-{tag}-{}-{unique}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
     root
+}
+
+/// C3EHOOK: a container of two versions, `2` the newest, each with the blobs `a` and `b`; the root and the container's folder.
+#[cfg(test)]
+fn two_versions(tag: &str) -> (PathBuf, PathBuf) {
+    let root = test_root(tag);
+    let dir = container_dir(&root, "SARC0015");
+    for (number, data) in [(1, &b"older"[..]), (2, b"newer")] {
+        commit(&dir, number, "SARC0015", "a save", &[("a", Source::Data(data)), ("b", Source::Data(b"both"))]).unwrap();
+    }
+    (root, dir)
+}
+
+/// The names in a folder, sorted.
+#[cfg(test)]
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> =
+        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+#[cfg(test)]
+fn saved(dir: &Path, data: &[u8]) -> HRESULT {
+    let changes = vec![("a".to_owned(), Some(data.to_vec()))];
+    Update { name: "SARC0015".to_owned(), dir: dir.to_owned(), display: None, changes }.submit()
+}
+
+#[cfg(test)]
+#[test]
+fn a_damaged_save_gives_way_to_the_whole_one_before_it() {
+    type Damage = fn(&Path);
+    let ways: [(&str, Damage); 8] = [
+        ("the manifest empty", |v| std::fs::write(v.join(MANIFEST), b"").unwrap()),
+        ("the manifest zeroed", |v| {
+            let len = std::fs::metadata(v.join(MANIFEST)).unwrap().len() as usize;
+            std::fs::write(v.join(MANIFEST), vec![0; len]).unwrap();
+        }),
+        ("the manifest cut", |v| {
+            let all = std::fs::read(v.join(MANIFEST)).unwrap();
+            std::fs::write(v.join(MANIFEST), &all[..all.len() - 1]).unwrap();
+        }),
+        ("the manifest cut behind the first blob's name", |v| {
+            let all = std::fs::read(v.join(MANIFEST)).unwrap();
+            std::fs::write(v.join(MANIFEST), &all[..all.len() - 5]).unwrap();
+        }),
+        ("the manifest gone", |v| std::fs::remove_file(v.join(MANIFEST)).unwrap()),
+        ("a blob gone", |v| std::fs::remove_file(v.join("1")).unwrap()),
+        ("a blob cut", |v| std::fs::write(v.join("0"), b"new").unwrap()),
+        ("a blob empty", |v| std::fs::write(v.join("1"), b"").unwrap()),
+    ];
+    for (way, damage) in ways {
+        let (root, dir) = two_versions("damaged");
+        damage(&dir.join("v2"));
+        let found = current(&dir).unwrap().unwrap_or_else(|| panic!("{way}: no save"));
+        assert_eq!((found.number, std::fs::read(found.blob(0)).unwrap().as_slice()), (1, &b"older"[..]), "{way}");
+        assert_eq!(names_in(&dir), ["v1", "v2.damaged"], "{way}: nothing is deleted");
+        // The next save goes through, under the number that is free again.
+        assert_eq!(saved(&dir, b"next"), S_OK, "{way}");
+        let found = current(&dir).unwrap().unwrap();
+        assert_eq!((found.number, std::fs::read(found.blob(0)).unwrap().as_slice()), (2, &b"next"[..]), "{way}");
+        assert_eq!((found.display.as_str(), std::fs::read(found.blob(1)).unwrap().as_slice()), ("a save", &b"both"[..]), "{way}");
+        assert_eq!(names_in(&dir), ["v2", "v2.damaged"], "{way}");
+        // A second one damaged under the same number is kept beside the first.
+        damage(&dir.join("v2"));
+        assert!(current(&dir).unwrap().is_none(), "{way}: the only version is damaged");
+        assert_eq!(names_in(&dir), ["v2.damaged", "v2.damaged-2"], "{way}");
+        assert_eq!(saved(&dir, b"again"), S_OK, "{way}: a new save begins");
+        assert_eq!(names_in(&dir), ["v1", "v2.damaged", "v2.damaged-2"], "{way}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_whole_save_has_the_older_ones_go_and_one_without_lengths_is_whole() {
+    let (root, dir) = two_versions("whole");
+    // As an older build wrote it.
+    std::fs::remove_file(dir.join("v2").join(LENGTHS)).unwrap();
+    assert_eq!(current(&dir).unwrap().unwrap().number, 2);
+    assert_eq!(names_in(&dir), ["v2"]);
+    assert_eq!(saved(&dir, b"next"), S_OK);
+    assert_eq!(names_in(&dir), ["v3"]);
+    assert_eq!(names_in(&dir.join("v3")), ["0", "1", LENGTHS, MANIFEST]);
+    assert_eq!(std::fs::read(dir.join("v3").join(LENGTHS)).unwrap(), [4u64.to_le_bytes(), 4u64.to_le_bytes()].concat());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn a_save_that_another_program_holds_open_is_not_damaged() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let (root, dir) = two_versions("open");
+    let open = std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join("v2").join(MANIFEST)).unwrap();
+    assert!(current(&dir).is_err(), "nothing is known of it");
+    assert_eq!(names_in(&dir), ["v1", "v2"], "and nothing is deleted or moved");
+    drop(open);
+    // Its blob held: it is the save, and the older one stays until each of its blobs has been read.
+    let open = std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join("v2").join("1")).unwrap();
+    assert_eq!(current(&dir).unwrap().unwrap().number, 2);
+    assert_eq!(names_in(&dir), ["v1", "v2"]);
+    drop(open);
+    assert_eq!(current(&dir).unwrap().unwrap().number, 2);
+    assert_eq!(names_in(&dir), ["v2"]);
+    // A damaged one that is held and cannot go aside, and a half written one that cannot go: the save before them is found.
+    let (other, held) = two_versions("held");
+    std::fs::write(held.join("v2").join("1"), b"").unwrap();
+    std::fs::create_dir(held.join("v3.new")).unwrap();
+    std::fs::write(held.join("v3.new").join("0"), b"half").unwrap();
+    let open = ["v2", "v3.new"].map(|v| std::fs::OpenOptions::new().read(true).share_mode(1).open(held.join(v).join("0")).unwrap());
+    assert_eq!(current(&held).unwrap().unwrap().number, 1);
+    assert_eq!(names_in(&held), ["v1", "v2", "v3.new"]);
+    drop(open);
+    assert_eq!(current(&held).unwrap().unwrap().number, 1);
+    assert_eq!(names_in(&held), ["v1", "v2.damaged"]);
+    std::fs::remove_dir_all(other).unwrap();
+    // One that grew is not damaged.
+    std::fs::write(dir.join("v2").join("1"), b"both and more").unwrap();
+    assert_eq!(current(&dir).unwrap().unwrap().number, 2);
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[cfg(all(test, windows))]

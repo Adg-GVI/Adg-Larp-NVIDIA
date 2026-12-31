@@ -12,6 +12,11 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "monitors")]
+pub(crate) mod mip_tail;
+#[cfg(feature = "monitors")]
+pub(crate) mod event_tail;
+
 /// Whether the cut is on now.
 #[inline]
 pub(crate) fn on() -> bool {
@@ -47,6 +52,9 @@ pub(crate) enum N {
     Given,
     Made,
     MadeNs,
+    /// C3HUNT: of them, those made while as many waited as did at most before
+    /// (`crate::texearly`), which left one that came then to its drain.
+    MadePast,
     NotMade,
     Already,
     Unheld,
@@ -108,6 +116,25 @@ pub(crate) enum N {
 const COUNT: usize = N::Count as usize;
 static COUNTS: [AtomicU64; COUNT] = [const { AtomicU64::new(0) }; COUNT];
 
+// C3HUNT: independent wall time between the first and last texture stage
+// clocks, for the benchmark's sum check. Reuse those two clock samples.
+#[cfg(feature = "monitors")]
+static STAGE_NS: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "monitors")]
+static FINISHED: AtomicU64 = AtomicU64::new(0);
+
+/// C3HUNT: cumulative process counters, in benchrun::link CSV order.
+/// The last counter checks that the interval holds complete stages.
+#[cfg(feature = "monitors")]
+pub(crate) fn tail() -> Option<[u64; 10]> {
+    let c = |n: N| COUNTS[n as usize].load(Relaxed);
+    watched().then(|| [
+        c(N::Submissions), STAGE_NS.load(Relaxed),
+        c(N::PartMips), c(N::PartRemakes), c(N::PartEvents), c(N::PartFlips), c(N::PartLingers),
+        c(N::AtDrainNs), c(N::WaitNs), FINISHED.load(Relaxed),
+    ])
+}
+
 /// The longest of a kind since the line before, ns.
 #[derive(Clone, Copy)]
 #[repr(usize)]
@@ -140,7 +167,7 @@ pub(crate) fn nanos(d: Duration) -> u64 {
 
 /// The parts of the submit thread's texture stage: each [`Stage::end`] counts the time since the
 /// one before under `part`. No clock is read unless [`watched`].
-pub(crate) struct Stage(Option<Instant>);
+pub(crate) struct Stage(Option<Instant>, #[cfg(feature = "monitors")] Option<Instant>);
 
 impl Stage {
     /// The stage of one submission begins.
@@ -150,12 +177,17 @@ impl Stage {
 
     /// A part of the stage begins (`counted`: one more of it).
     pub(crate) fn part(counted: Option<N>) -> Stage {
-        Stage(watched().then(|| {
+        let since = watched().then(|| {
             if let Some(n) = counted {
                 add(n, 1);
             }
             Instant::now()
-        }))
+        });
+        Stage(
+            since,
+            #[cfg(feature = "monitors")]
+            since.filter(|_| crate::benchrun::link::wanted()),
+        )
     }
 
     pub(crate) fn end(&mut self, part: N) {
@@ -163,6 +195,11 @@ impl Stage {
             let now = Instant::now();
             add(part, nanos(now - *since));
             *since = now;
+            #[cfg(feature = "monitors")]
+            if matches!(part, N::PartLingers) && let Some(start) = self.1 {
+                STAGE_NS.fetch_add(nanos(now - start), Relaxed);
+                FINISHED.fetch_add(1, Relaxed);
+            }
         }
     }
 }
@@ -287,7 +324,7 @@ fn line() -> String {
     let (waiting, waiting_bytes) = crate::texearly::waiting();
     let subs = d(N::Submissions).max(1) as f64;
     format!(
-        "c3dropit tex: on={} world={} given={} early={} early_ms={:.1} early_top_ms={:.2} left_no_memory={} \
+        "c3dropit tex: on={} world={} given={} early={} early_past={} early_ms={:.1} early_top_ms={:.2} left_no_memory={} \
          left_already={} left_unheld={} left_count={} left_mb={} left_full={} left_no_thread={} panics={} queued={} \
          waiting={waiting} waiting_mb={:.1} dropped={} at_drain={} at_drain_ms={:.1} at_drain_top_ms={:.2} at_slot={} \
          at_slot_ms={:.1} at_thread={} at_thread_ms={:.1} drain_waits={} drain_wait_ms={:.2} drain_wait_top_ms={:.2} \
@@ -300,6 +337,7 @@ fn line() -> String {
         u8::from(in_world()),
         d(N::Given),
         d(N::Made),
+        d(N::MadePast),
         ms(N::MadeNs),
         top(Longest::Early),
         d(N::NotMade),

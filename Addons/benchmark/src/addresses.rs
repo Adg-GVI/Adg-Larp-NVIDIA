@@ -75,6 +75,10 @@ pub const CAM_SCRIPT_DIRECTOR: u32 = 0x04EE_7630;
 /// `i32 CreateCamera(director, u32 metadata)`, entered past its refusal outside a script's update.
 pub const CAM_SCRIPT_CREATE_BODY: u32 = 0x05A7_34C0 + 0x0F;
 pub const CAM_SCRIPT_DESTROY: u32 = 0x057F_3240;
+/// `Camera* (i32 handle)`: 0 for a handle of none.
+pub const CAM_OF_HANDLE: u32 = 0x01B3_A9E0;
+/// The camera that had the most weight in the last frame's blend (a pointer).
+pub const CAM_LEADING: u32 = 0x098C_1580;
 pub const CAM_START_RENDERING: u32 = 0x05B7_EDC0;
 pub const CAM_STOP_RENDERING: u32 = 0x018E_DFA0;
 pub const ARRAY_I32_U16_REALLOCATE: u32 = 0x01D9_1900;

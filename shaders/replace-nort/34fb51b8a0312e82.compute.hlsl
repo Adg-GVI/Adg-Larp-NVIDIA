@@ -461,6 +461,12 @@ void nort_count()
 }
 #endif
 
+#if defined(LARP_DEV_COUNTS) && !defined(NORT_RESOLVE_TITLE)
+#include "resolve_pin.hlsli"
+#define C3HUNT_RESOLVE_PIN
+static bool pin_hold = true;
+#endif
+
 static uint3 gl_WorkGroupID;
 static uint3 gl_LocalInvocationID;
 struct SPIRV_Cross_Input
@@ -684,6 +690,14 @@ void comp_main()
                 uint nort_first_b = _701;
 #ifndef NORT_RESOLVE_TITLE
                 bool nort_none = (asuint(_769.x) == 0u) || !((abs(mad(_799, -2.0f, 1.0f)) < 1.0f) && (abs(mad(_797, 2.0f, -1.0f)) < 1.0f));
+#ifdef C3HUNT_RESOLVE_PIN
+                uint pin_mode = nort_flags() >> 20u;
+                bool pin_meter = (pin_mode & 1u) != 0u;
+                uint pin_roi = pin_meter ? pin_band(float2(_292, _298)) : 0u;
+                bool pin_accept = false;
+                if (pin_roi != 0u)
+                    pin_add(pin_roi, 0u, uint4(1u, uint(nort_none), uint(!nort_none), uint(nort_room && nort_linear)));
+#endif
                 if (nort_none && nort_linear && nort_room && nort_room_at(float2(_292, _298), _676))
                 {
                     // fx78 seed34fb (flag bit 2; docs/topics/ray-tracing-off.md "The fixes' switch"): the pixel of no history
@@ -1478,6 +1492,24 @@ void comp_main()
                             }
                         }
 #endif
+#ifdef C3HUNT_RESOLVE_PIN
+                        precise float pin_original = _2488;
+                        if (pin_meter)
+                        {
+                            bool valid = _2294 && _2082 && (_2488 > 0.0f) && (_2488 < 1.0f);
+                            bool capped = int(_2454) >= int(_2460);
+                            if (pin_roi != 0u)
+                                pin_add(pin_roi, 32u, uint4(uint(!valid), uint(valid && capped),
+                                    uint(valid && !capped && nort_grows), uint(valid && !capped && !nort_grows)));
+                            float2 motion = (float2(_797, _799) - float2(_292, _298)) * float2(_105, _106);
+                            // C3HUNT: _1942 is depth/normal reprojection confidence.
+                            // _2454 also accounts for the title's age and material limits.
+                            pin_accept = valid && !pin_hold && !nort_roots && nort_day >= NORT_SEED_LEAST_DAY
+                                && _1942 >= 0.999f && _2454 >= 4u && all(abs(motion) <= 0.125f);
+                            _2488 = pin_weight(pin_roi, 64u, pin_accept, (pin_mode & 2u) != 0u,
+                                pin_original, nort_new, float3(_2219, _2224, _2229));
+                        }
+#endif
                         uint nort_new_r = asuint(nort_new.x);
                         uint nort_new_g = asuint(nort_new.y);
                         uint nort_new_b = asuint(nort_new.z);
@@ -1501,7 +1533,11 @@ void comp_main()
                         _4360 = asuint(_1918);
                         _4361 = asuint(_1925);
                         _4362 = asuint(_1934);
+#ifdef C3HUNT_RESOLVE_PIN
+                        _4363 = asuint(pin_original);
+#else
                         _4363 = asuint(_2488);
+#endif
                         _4364 = asuint((_2419 || _2420) ? 0.0f : _2418);
                         _4365 = _2454;
                         _4366 = asuint(_2518);
@@ -1665,6 +1701,10 @@ void comp_main()
                     uint _3187;
                     uint _3188;
                     uint _3189;
+#ifdef C3HUNT_RESOLVE_PIN
+                    float3 pin_old = 0.0f.xxx;
+                    bool pin_gloss_ok = false;
+#endif
                     if (0.0f < _3013)
                     {
                         float _3015 = asfloat(_2538);
@@ -1709,6 +1749,15 @@ void comp_main()
                         precise float _3175 = (-0.0f) - _3006;
                         precise float _3177 = (-0.0f) - _3001;
                         precise float _3179 = (-0.0f) - _3011;
+#ifdef C3HUNT_RESOLVE_PIN
+                        // Decoded with the title's previous exposure, before compression.
+                        pin_old = float3(_3161, _3157, _3167);
+                        // C3HUNT: the wide lobe only. _395's low nibble is rough4,
+                        // 12/15 at the other resolve's HOLD_ROUGH threshold (0.8).
+                        // Keep the title's full response on the smoother surfaces.
+                        pin_gloss_ok = pin_accept && (_395 & 15u) >= 12u
+                            && _2865 >= 0.999f && _3150 > 0.0f && _3150 < 1.0f;
+#endif
                         _3187 = asuint(mad(mad(_3167, _3174, _3179), _3150, _3011));
                         _3188 = asuint(mad(mad(_3157, _3174, _3177), _3150, _3001));
                         _3189 = asuint(mad(mad(_3161, _3174, _3175), _3150, _3006));
@@ -1733,6 +1782,16 @@ void comp_main()
                     float _3216 = (_3210 || _3192) ? 0.0f : _3214;
                     precise float _3217 = _3207 * _3203;
                     float _3220 = (_3210 || (_3203 == 0.0f)) ? 0.0f : _3217;
+#ifdef C3HUNT_RESOLVE_PIN
+                    if (pin_meter)
+                    {
+                        float3 result = pin_gloss(pin_roi, pin_gloss_ok, (pin_mode & 4u) != 0u,
+                            float3(_3213, _3216, _3220), pin_old);
+                        _3213 = result.x;
+                        _3216 = result.y;
+                        _3220 = result.z;
+                    }
+#endif
                     precise float _3221 = _433 * _3213;
                     float _3224 = (_2551 || (_3213 == 0.0f)) ? 0.0f : _3221;
                     precise float _3226 = _433 * _3216;
@@ -2136,6 +2195,10 @@ void main(SPIRV_Cross_Input stage_input)
     bool nort_b = (nort_sky_b > 0.0f) && (nort_sky_b < 1.0e8f);
     float nort_outside = (nort_a && nort_b) ? (0.5f * (nort_sky_a + nort_sky_b)) : (nort_a ? nort_sky_a : (nort_b ? nort_sky_b : 0.0f));
     nort_day = ((nort_sky.z & 2u) != 0u) ? 0.0f : nort_day_share(nort_outside);
+#ifdef C3HUNT_RESOLVE_PIN
+    // Both the quick-turn/light-change bit and the far-jump bit veto a weight trial.
+    pin_hold = (nort_sky.z & 3u) != 0u;
+#endif
 #endif
 #endif
     comp_main();

@@ -1,5 +1,22 @@
 # HDR output (C3HDR)
 
+## The vertical grade before output
+
+The composite `7c649c422f6208e4` joins two linear colour ramps. In the unshifted case the shader
+spreads the slope difference over 1/16 of picture height on each side of the join. The adjustment
+and its slope both vanish at the edges. Shifted grades, edge joins and the horizontal grade keep
+the title's calculation. No additional texture reads. Define `C3HUNT_STOCK_GRADIENT` for a live
+comparison. This concerns the shared composite. HDR output was not measured in these comparisons.
+
+At pitch 88° in heavy rain in c3hunt68, the rebuilt shader, stock override and rebuilt shader
+gave broad peak slope changes 0.89/2.22/0.89% at 14:05 and 0.75/1.19/0.76% at noon. For each
+take average four 1100-wide pictures. Across columns 38–97% take the median second difference
+four rows apart, then the absolute peak within 48.8–53.2% height. This narrow measure was
+0.33/1.17/0.33 and 0.33/0.50/0.33 levels respectively. The draw averaged 0.1056–0.1087 ms
+against 0.1051–0.1053 ms for the original over 71–75 frames per take.
+
+## Output settings
+
 How larp presents the title in HDR10, and how the title asks for HDR. Off by default. Addresses
 are the image's (base 0x140000000). Code: `larp-gpu` `hdr.rs`, `larp-hle` `modules/display.rs`
 and `settings.rs`, `larp-game` `settings.rs`.

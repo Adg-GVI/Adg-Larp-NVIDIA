@@ -90,6 +90,8 @@ struct Member {
 struct Place {
     heap: usize,
     offset: u64,
+    /// Its place among the members by address.
+    rank: usize,
     desc: D3D12_RESOURCE_DESC,
 }
 
@@ -189,16 +191,65 @@ pub(crate) fn refused() {
     COUNT[REFUSED].fetch_add(1, Relaxed);
 }
 
-/// `resource`, placed in `heap`, holds it until the host destroys it.
+/// The private data by which a copy holds its heap ([`hold`]): {8E0B2F64-6C1D-4E57-9A33-51D0C7A4E2B9}.
+const KEY: windows::core::GUID = windows::core::GUID::from_u128(0x8e0b2f64_6c1d_4e57_9a33_51d0c7a4e2b9);
+
+/// C3HUNT: the heaps of the live layouts, by address, at one moment ([`live_heaps`]).
+pub(crate) struct LiveHeaps(Vec<usize>);
+
+/// C3HUNT: [`LiveHeaps`] now.
+pub(crate) fn live_heaps() -> LiveHeaps {
+    let g = state();
+    LiveHeaps(g.as_ref().map_or_else(Vec::new, |s| {
+        live_layouts(s).flat_map(|l| &l.heaps).map(|h| windows::core::Interface::as_raw(h) as usize).collect()
+    }))
+}
+
+impl LiveHeaps {
+    /// Whether `resource` is a copy placed in a heap of a pool the title gave back.
+    pub(crate) fn left_behind(&self, resource: &ID3D12Resource) -> bool {
+        use windows::core::Interface;
+        let mut heap: *mut std::ffi::c_void = std::ptr::null_mut();
+        let mut size = size_of_val(&heap) as u32;
+        // SAFETY: room for the pointer that is under this key, if anything is ([`hold`]).
+        let found = unsafe { resource.GetPrivateData(&KEY, &mut size, Some((&raw mut heap).cast())) };
+        if found.is_err() || heap.is_null() {
+            return false;
+        }
+        // SAFETY: the host gave a reference with the pointer: let go here.
+        drop(unsafe { ID3D12Heap::from_raw(heap) });
+        !self.0.contains(&(heap as usize))
+    }
+}
+
+/// The layouts of the pool the title has now.
+fn live_layouts(s: &State) -> impl Iterator<Item = &Layout> {
+    let (live, placement) = (crate::regions::pool_ranges(), crate::regions::pool_placements());
+    s.layouts.iter().filter(move |l| l.placement == placement && live.contains(&l.range))
+}
+
+/// C3HUNT: the bytes of the heaps of pools the title gave back, which something placed in them still
+/// holds (docs/topics/hle.md "What a frame reset costs").
+pub(crate) fn left_over() -> u64 {
+    let held = state().as_ref().map_or(0, |s| live_layouts(s).map(|l| l.held).sum::<u64>());
+    crate::hostmem::card_bytes(crate::hostmem::Pool::AliasPool).saturating_sub(held)
+}
+
+/// `resource`, the host copy of the title object at `address` placed in
+/// `heap`, holds it until the host destroys it.
 /// `false` where it cannot be made to (said once): the caller lets the
 /// resource go and makes the copy on its own.
-pub(crate) fn hold(resource: &ID3D12Resource, heap: &ID3D12Heap) -> bool {
-    // {8E0B2F64-6C1D-4E57-9A33-51D0C7A4E2B9}
-    const KEY: windows::core::GUID = windows::core::GUID::from_u128(0x8e0b2f64_6c1d_4e57_9a33_51d0c7a4e2b9);
+pub(crate) fn hold(address: usize, resource: &ID3D12Resource, heap: &ID3D12Heap) -> bool {
     // SAFETY: a plain call on a live object; the host takes a reference of
     // its own to the heap and releases it when it destroys the resource.
     match unsafe { resource.SetPrivateDataInterface(&KEY, heap) } {
-        Ok(()) => true,
+        Ok(()) => {
+            #[cfg(feature = "monitors")] // C3HUNT
+            crate::poolheld::placed(address, resource, heap);
+            #[cfg(not(feature = "monitors"))]
+            let _ = address;
+            true
+        }
         Err(e) => {
             static SAID: std::sync::Once = std::sync::Once::new();
             SAID.call_once(|| tracing::warn!(error = %e, "alias pool: a resource placed in its heap could not be made to hold the heap: made on its own (said once)"));
@@ -290,7 +341,17 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)
         COUNT[UNLIKE].fetch_add(1, Relaxed);
         return None;
     }
+    if own_by_trial(place.rank) {
+        return None;
+    }
     Some((layout.heaps[place.heap].clone(), place.offset))
+}
+
+/// C3HUNT: whether a trial gives the member of this rank memory of its own (`poolown=<from>+poolownto=<to>`).
+fn own_by_trial(rank: usize) -> bool {
+    use crate::trial::{Name, value};
+    let Some(from) = value(Name::PoolOwn) else { return false };
+    rank as f32 >= from && value(Name::PoolOwnTo).is_none_or(|to| (rank as f32) < to)
 }
 
 enum Why {
@@ -374,18 +435,38 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
         };
         ones.push(One { address, desc: m.desc, size, alignment, heap: if one_heap { 0 } else { kind(&m.desc) } });
     }
-    let mut shares: Vec<Vec<bool>> = vec![vec![false; ones.len()]; ones.len()];
+    // The pages each two have in common (with itself: a member's own).
+    let mut common: Vec<BTreeMap<usize, u32>> = vec![BTreeMap::new(); ones.len()];
     for there in by_page.values() {
         for &i in there {
             for &j in there {
-                shares[i][j] = i != j;
+                *common[i].entry(j).or_default() += 1;
             }
+        }
+    }
+    let mut shares: Vec<Vec<bool>> = vec![vec![false; ones.len()]; ones.len()];
+    for i in 0..ones.len() {
+        for &j in common[i].keys() {
+            shares[i][j] = i != j;
         }
     }
     let heaps_n = if one_heap { 1 } else { 3 };
     let items: Vec<Item> =
         ones.iter().map(|o| Item { size: o.size, alignment: o.alignment, heap: o.heap, address: o.address }).collect();
     let (offsets, placed) = pack(&items, &shares, heaps_n);
+    #[cfg(feature = "monitors")] // C3HUNT
+    if crate::trial::value(crate::trial::Name::PoolOwn).is_some() {
+        for (i, o) in ones.iter().enumerate() {
+            let object = members.get(&o.address).map_or(0, |m| m.object);
+            let name = crate::object::title_name(object as crate::object::This).unwrap_or_default();
+            let with = common[i].iter().filter(|c| *c.0 != i).map(|(j, n)| format!("{j}:{n}")).collect::<Vec<_>>().join(",");
+            tracing::info!(
+                "pool member (C3HUNT): rank={i} dim={} w={} h={} d={} mips={} fmt={} flags={:#x} heap={} from={:#x} size={:#x} title={:#x} object={object:#x} address={:#x} pages={} name=\"{name}\" with={with}",
+                o.desc.Dimension.0, o.desc.Width, o.desc.Height, o.desc.DepthOrArraySize, o.desc.MipLevels, o.desc.Format.0, o.desc.Flags.0,
+                o.heap, offsets[i], o.size, o.address - range.0, o.address, common[i].get(&i).copied().unwrap_or(0),
+            );
+        }
+    }
     let flags: [D3D12_HEAP_FLAGS; 3] = if one_heap {
         [D3D12_HEAP_FLAG_NONE; 3]
     } else {
@@ -414,6 +495,8 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
             return Err(Why::NoHeap);
         };
         crate::hostmem::heap(crate::hostmem::Pool::AliasPool, &heap);
+        #[cfg(feature = "monitors")] // C3HUNT
+        crate::poolheld::heap(&heap, placement, range, desc.SizeInBytes);
         crate::host::name(&heap, || format!("the alias pool {:#x}+{:#x}, heap {n}", range.0, range.1 - range.0));
         held += desc.SizeInBytes;
         heaps.push(heap);
@@ -437,7 +520,7 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
     let places = ones
         .iter()
         .enumerate()
-        .map(|(i, o)| (o.address, Place { heap: o.heap, offset: offsets[i], desc: o.desc }))
+        .map(|(i, o)| (o.address, Place { heap: o.heap, offset: offsets[i], rank: i, desc: o.desc }))
         .collect();
     Ok(Layout { range, placement, heaps, places, own, held })
 }
@@ -523,16 +606,17 @@ pub(crate) fn share_line() {
     let (members, layouts, own, held) = {
         let g = state();
         let Some(s) = g.as_ref() else { return };
-        let live = crate::regions::pool_ranges();
-        let placement = crate::regions::pool_placements();
-        let laid: Vec<&Layout> = s.layouts.iter().filter(|l| l.placement == placement && live.contains(&l.range)).collect();
+        let laid: Vec<&Layout> = live_layouts(s).collect();
         (s.members.len(), laid.len(), laid.iter().map(|l| l.own).sum::<u64>(), laid.iter().map(|l| l.held).sum::<u64>())
     };
+    let old = left_over(); // C3HUNT
+    #[cfg(feature = "monitors")]
+    crate::poolheld::report(old);
     let c: [u64; COUNTS] = std::array::from_fn(|i| COUNT[i].load(Relaxed));
     let on = crate::cardmem::share_pool();
     let mb = |b: u64| b >> 20;
     tracing::info!(
-        "alias pool (C3VRAM): host copies share memory {} (LARP_ALIAS_SHARE=0 gives each its own); {members} title          objects in it; {layouts} live layout(s): {} MB with memory of its own each, {} MB in their heaps, {} MB saved;          host copies placed since the start {} textures, {} buffers; made with memory of their own after all: {} made          after the layout, {} of another description, {} refused by the host, {} heaps refused (each expected 0)          share_on={} share_layouts={layouts} share_own_mb={} share_heaps_mb={} share_saved_mb={} share_placed={}          share_own_after_all={}",
+        "alias pool (C3VRAM): host copies share memory {} (LARP_ALIAS_SHARE=0 gives each its own); {members} title          objects in it; {layouts} live layout(s): {} MB with memory of its own each, {} MB in their heaps, {} MB saved;          host copies placed since the start {} textures, {} buffers; made with memory of their own after all: {} made          after the layout, {} of another description, {} refused by the host, {} heaps refused (each expected 0); heaps of pools given back still there {} MB          share_on={} share_layouts={layouts} share_own_mb={} share_heaps_mb={} share_saved_mb={} share_old_mb={} share_placed={}          share_own_after_all={}",
         if on { "on" } else { "off" },
         mb(own),
         mb(held),
@@ -543,13 +627,21 @@ pub(crate) fn share_line() {
         c[UNLIKE],
         c[REFUSED],
         c[NO_HEAP],
+        mb(old),
         u8::from(on),
         mb(own),
         mb(held),
         mb(own.saturating_sub(held)),
+        mb(old),
         c[PLACED_TEXTURES] + c[PLACED_BUFFERS],
         c[LATE] + c[UNLIKE] + c[REFUSED],
     );
+}
+
+/// C3HUNT: whether the layout of `range`, the pool's `placement`th, is kept (it holds its heaps itself).
+#[cfg(feature = "monitors")]
+pub(crate) fn laid_out(range: (usize, usize), placement: u64) -> bool {
+    state().as_ref().is_some_and(|s| s.layouts.iter().any(|l| l.range == range && l.placement == placement))
 }
 
 /// The diagnostics report's line.

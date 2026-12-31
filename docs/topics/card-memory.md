@@ -30,6 +30,15 @@ build:
   "alias pool (C3VRAM)" says the live layouts' bytes with memory of their own each, their heaps'
   and the difference (`share_saved_mb=`), with the copies placed and those made with memory of
   their own after all (`share_own_after_all=`, expected 0).
+  - **A pixel no pass wrote this frame holds another picture's or buffer's bytes here**, not last frame's: a program that reads such pixels shows them
+    (C3HUNT: [grain.md](grain.md) "Coloured rain drops, violet blotches"). How the members lie changes at a frame reset, so such a fault can be gone at
+    a fresh start and there after a changed setting.
+  - **To find one** (dev builds, trials, each acts from the next frame reset on): `poolshare=0` gives every member its own memory; if the fault goes,
+    `poolown=<from>+poolownto=<to>` does so for the members of these ranks alone, so halves lead to the one. While `poolown` has a value the log lists the
+    members (`pool member (C3HUNT)`: rank, size, place, the title's object and address, the pages in common with each other). A frame written down
+    (`g.dump()`) then names the programs that write and read it.
+  - Asking for more than one page in common before two overlap is no fix: at 90 % the drops' colours were gone, at 75 % 1,121 and 1,519 pixels were left,
+    and the heaps grew from 1,290 to about 2,000 MB (c3hunt36).
 - **Retired objects** (`host.rs` `retire`/`bury`): host objects the title lets go of while a
   submission may still read them wait for it and are dropped by the thread that sees it finish:
   `larp-relay` (submissions sent ahead; kept at normal priority, `keep_normal_priority`) or the
@@ -177,6 +186,7 @@ suburbs-north, suburbs-south, 4 passes, `passes:768,none,none,768`):
   the view heap (c3d5a: the heap at 0xc940000, the tables at 0xd340000..0xd3ae2e0). A pass fills its
   table (`CopyDescriptorsSimple`) and binds it by address (0x140102830, 0x1404D5880). No index names an
   entry (inferred): the title's index is the number of a view's own pool slot (0x144DA1480).
+  After a frame reset they let go of what they show of the old targets ([hle.md](hle.md) "What a frame reset costs").
 - **The fault (C3OPEN).** At a buffer's release the title clears the buffer's own pool slot
   (0x144FAFE10), not the tables' copies of its view: they stay until the pass fills the table again, on
   the console without harm. The heap pass (`State::heap_pass`) took these entries for views that shaders
@@ -215,3 +225,41 @@ suburbs-north, suburbs-south, 4 passes, `passes:768,none,none,768`):
   not a thread of their own; `larp-relay` sets itself back to normal if anything left it under
   (`keep_normal_priority`, never above). The "retired host objects (C3VRAM)" line names the
   dropping threads' priorities (above).
+
+## Two bounds that made frames long at jumps (C3HUNT)
+
+### Copies past the heaps' bound (C3HUNT)
+
+- **Fault:** the card's heaps for host copies (`slabs`) stopped at 512 MB, half the reference's. At the doubled object distance play reaches that in seconds
+  (`card_mb=511` from 17:19:02 on in c3hunt24, from 17:42:49 in c3hunt25), and from then on what the stock has not is a buffer of its own: `over_bound` in 48 of 210
+  and 45 of 400 windows of five seconds, 566 at most, at jumps and in plain driving. One out of a heap takes 8 us (22,280 in 170 ms), one of its own 1.4
+  and 0.9 ms on average, 19 at most (4,425 in 6.0 s, 4,302 in 3.9 s). Of these 4,302 and 3,081 met the bound. The others had no
+  class (from 1 MB on), may not have a piece or found their class's lock held (`stock_busy=`, 22 and 5): nearly all in c3hunt25, some 34 at each frame reset.
+- **Inferred, until a run's `picks_wait_by=` names the holder:** the heap pass makes some of them with the passes' lock held, and that made a submission wait 93
+  and 99 ms at two jumps of c3hunt24. Against it: beside the most of them (566 and 395 there, 357, 336 and 309 in c3hunt25) no wait was longer than some 20 ms, and the
+  windows of the two long ones had 265 and 233.
+- **Now** 1 GB, as the reference has it, still only while the card's use stays under the layer's target. A copy in use takes what it took as a buffer of its own; what
+  comes on top is what lies idle after the most there ever were at once, as the heaps stay for the run.
+- **Switch:** a trial's `slabroom=0`: no heap past 512 MB is made, and a piece of one made before is not handed out. Seen in no run yet.
+- **Pass marks, line `copies`, off to on at jumps:** `past_was=` above 0: pieces of heaps past the old bound, which go out only where no other is free, so each is
+  a copy that bound had refused. `over_bound=` some 200 to 560 a window to about 0, `made_longest_ms=` from 6 to 19 to about 1. `object_committed=` and
+  `owned_committed=` fall to what they have beyond `over_bound=`, not to 0. `slab_heaps=`, `slab_heaps_ms=`, `slab_heaps_top_ms=` are the heaps made, each with
+  its 256 buffers or fewer: made at jumps now, they must bring no long frame of their own.
+
+### Textures made ahead at a jump (C3HUNT)
+
+- **Fault:** the thread that makes the streamed textures ahead (`tex`) left all to the submission past 256 that waited for theirs. In the windows with 10,000
+  given and more (23 of c3hunt24, 8 of c3hunt25) the submitting thread made 31 and 41 % of the textures itself (`at_drain` of `at_drain` and `early`), 4,500 and
+  9,200 in the middle one, in 116 and 153 ms (`at_drain_ms`), 250 at most: a quarter of its texture stage, the dearest thing it does at a jump (470 and 575 ms
+  in the middle window, 800 at most, against 38 to 150 in calm ones). `left_count` (40 and 51 % of `given`) counts refusals, not textures: one refused as its
+  read lands is given again, and refused again, as its change is complete.
+- **Now** 4,096 wait. The bound in bytes stays, 64 MB, and holds as many of the usual 15 KB; no more of the card is taken than was allowed.
+- **Switch:** a trial's `texroom=0`: 256 may wait again, and no more than that in the maker's queue. Seen in no run yet.
+- **Pass marks, line `tex`, off to on at jumps:** `early_past=` (made ahead while 256 or more waited) above 0; `at_drain=` from those shares to about 0 and
+  `at_drain_ms=` under 20, `left_count=` with them, unless `left_mb=` rises: then the bytes bind. `drain_waits=` and `drain_wait_ms=` may rise, as the
+  submission meets the maker at work more often (46 and 54 waits, 3 ms in the middle window, 8 at most), but by far less than `at_drain_ms=` falls.
+- **The mark for both is the worst frame,** as those are sums over a window's hundred frames and more: `worst_submit=` of the tail line, its `textures` and `passes`
+  smaller with both on than with both off at the same jumps ([core3-sixty-line.md](core3-sixty-line.md) "The tail line").
+- **Left of the stage:** 20 to 25 us a texture for its barriers, copies and slots; `mips_send` looks each texture up among all of the submission's one after
+  another (up to 13 ms in a window). And a look at some thousands of slots takes 9 us each on one thread, 7 of them outside what the lock is for (`mirror`
+  and the look-up of the copy): some threads together could do those.

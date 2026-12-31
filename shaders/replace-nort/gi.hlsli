@@ -9,9 +9,10 @@
 //         lit picture at half the render size, R11G11B10_FLOAT 1072x448 for 2144x896 (run c3nort4). Both passes
 //         run before it in a frame (c3nort4 frame 4605: 06bb, then 130d, b48d, e6d8), so they read the last
 //         frame's cache.
-//   t241, t242: the scene's device depth, the view CS_InitDepthPyramid3x4 (57e22fc89b753d80) and
-//         CS_InitDepthPyramid2x2 (3102e95d21de2555) read at their user-data dword 5 table, byte 0x20
-//         (c3nort4: R32G8X24_TYPELESS 2144x896, .x the float depth). The first with a view is read.
+//   t241: the scene's device depth, the view CS_InitDepthPyramid reads at its user-data dword 5 table, byte 0x20
+//         (R32G8X24_TYPELESS at the render size, .x the float depth). The title has nine of that program, 2x2 to
+//         4x4, and runs one by the picture's size; the `.inputs` line names all nine (C3HUNT: with two of them
+//         named the depth was the null view at every size but the 3x4's, and no ray was marched).
 //   t243: the pixels' bounce light of an earlier frame, the history CS_ScreenProbes_TemporalResolve reads
 //         (34fb51b8a0312e82, user-data dword 5 table, byte 0x120): the light CS_FinalGather gathers from the
 //         probes, divided by pi there, so a mean radiance; the resolve scales it by word 0 of table 4 +0x4c0
@@ -82,8 +83,7 @@
 #include "roommap.hlsli"
 
 Texture2D<float4> gi_radiance : register(t240, space1);
-Texture2D<float4> gi_depth_a : register(t241, space1);
-Texture2D<float4> gi_depth_b : register(t242, space1);
+Texture2D<float4> gi_depth : register(t241, space1);
 #ifdef GI_INSTANCES
 // 06bb (refl72): t243 is the title's picture of its instances (gi_in_room_px), not the bounce light two frames old.
 Texture2D<float4> gi_instances : register(t243, space1);
@@ -135,7 +135,6 @@ struct GiCtx
     float3 r2;
     float c8;
     float c12p1;
-    uint depth;         // 1: gi_depth_a, 2: gi_depth_b
     float2 dims;        // the render size in pixels (the depth's rendered part)
     uint2 dtex;         // the depth texture's own size
     uint2 rtex;         // the cache's own size
@@ -227,13 +226,7 @@ GiCtx gi_ctx_make(uint cam_slot, uint cam_shift, uint table4, uint mv_entry, flo
     c.c12p1 = gi_raw(cam_slot, cam_shift, 12u) + 1.0f;
     uint w;
     uint h;
-    gi_depth_a.GetDimensions(w, h);
-    c.depth = 1u;
-    if ((w == 0u) || (h == 0u))
-    {
-        gi_depth_b.GetDimensions(w, h);
-        c.depth = 2u;
-    }
+    gi_depth.GetDimensions(w, h);
     c.dtex = uint2(w, h);
     uint rw;
     uint rh;
@@ -257,7 +250,7 @@ GiCtx gi_ctx_make(uint cam_slot, uint cam_shift, uint table4, uint mv_entry, flo
 
 float gi_depth_at(GiCtx c, uint2 px)
 {
-    return (c.depth == 1u) ? gi_depth_a.Load(int3(px, 0)).x : gi_depth_b.Load(int3(px, 0)).x;
+    return gi_depth.Load(int3(px, 0)).x;
 }
 
 float gi_linear(GiCtx c, float d)

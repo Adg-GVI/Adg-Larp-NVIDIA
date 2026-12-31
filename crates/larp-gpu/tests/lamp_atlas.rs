@@ -53,3 +53,21 @@ fn the_denoisers_store_a_mean() {
         assert_eq!(text.contains("* (1.0f / 9.0f);"), denoiser, "{}", path.display());
     }
 }
+
+/// C3HUNT: every pixel of the five traces asks `lamp_history.hlsli` for what it had, ahead of the title's own code for it, in both sets
+/// by the same lines.
+#[test]
+fn every_pixel_of_a_lamps_trace_asks_the_one_memory() {
+    let texts = files();
+    for (hash, pixels) in [("002e93a6cc2aa355", 2), ("96ccb14ef981fd85", 8), ("0e64f14fae060d04", 4), ("dbdbf36298727135", 2), ("07c93bfb77fecebb", 1)] {
+        let sets: Vec<Vec<&str>> = texts
+            .iter()
+            .filter(|(path, _)| path.to_string_lossy().contains(hash))
+            .map(|(_, text)| text.lines().map(str::trim).filter(|l| l.contains("lamp_history_") || l.contains("lamp_to") || l.contains("lamp_old")).collect())
+            .collect();
+        assert_eq!(sets.len(), 2, "{hash}");
+        assert_eq!(sets[0], sets[1], "{hash}: the set without ray tracing has other lines");
+        let count = |what: &str| sets[0].iter().filter(|l| l.contains(what)).count();
+        assert_eq!([count("lamp_history_take("), count("if (lamp_history_mode != 0u)"), count("lamp_history_begin("), count("lamp_history_moves(")], [pixels, pixels, 1, 1], "{hash}");
+    }
+}

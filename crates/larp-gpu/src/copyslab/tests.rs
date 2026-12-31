@@ -118,6 +118,68 @@ fn copy_heaps_stop_at_their_bounds() {
     slabs.turn(&card.device, |_| true);
     let books = slabs.books();
     assert_eq!((books.kinds[1].made, books.kinds[1].bytes), (256, CARD_MOST));
+    let (made, top) = (books.totals(), slabs.making_top.load(Relaxed));
+    assert!(made.heaps == 1 && made.heap_ns > 0 && made.heap_ns == top, "one heap: {} ns, {top}", made.heap_ns);
+    adds_up(slabs);
+}
+
+/// C3HUNT: with `slabroom=0` the card's heaps stop where they did, and what lies in heaps past that is not handed out: the two
+/// states compare in one run whichever came first. Pieces of such heaps are counted as they are handed out.
+#[test]
+fn pieces_past_the_old_bound_go_out_only_where_there_may_be_such() {
+    let card = Card::new();
+    let slabs = stock_of_its_own();
+    let on_card = &slabs.bytes[Place::Card as usize];
+    let n = per_heap(Place::Card, 0) as usize;
+    let all = |roomy: bool| std::iter::from_fn(|| slabs.take_of(Place::Card, SMALL, roomy)).take(4 * n).collect::<Vec<_>>();
+    on_card.store(CARD_MOST_WAS - (16 << 20), Relaxed);
+    assert!(slabs.room(Place::Card, 0, false), "room for the last heap there was");
+    assert!(slabs.heap(&card.device, Place::Card, 0));
+    assert!(!slabs.room(Place::Card, 0, false) && slabs.room(Place::Card, 0, true));
+    assert!(slabs.heap(&card.device, Place::Card, 0));
+    let within = all(false);
+    assert_eq!((within.len(), slabs.books().past), (n, 0));
+    assert!(within.iter().all(|s| !s.piece().past));
+    assert_eq!(slabs.books().over_bound, 1, "the ask past them met the old bound");
+    let past = all(true);
+    assert_eq!((past.len(), slabs.books().past), (n, n as u64));
+    assert!(past.iter().all(|s| s.piece().past));
+    assert_eq!(slabs.books().over_bound, 1, "the stock is out, the bound is not met");
+    adds_up(slabs);
+    // Given back, each is what it was.
+    drop((within, past));
+    slabs.turn(&card.device, |_| false);
+    assert_eq!((all(false).len(), slabs.books().kinds[1].made), (n, 2 * n as u64));
+}
+
+/// C3HUNT: a heap past the old bound is made while pieces of the older ones are still free: what those can serve goes out of them and is
+/// not counted, as the old bound refused none of it; the ask that finds none of them is, and with `slabroom=0` gets no piece.
+#[test]
+fn only_what_the_old_bound_refused_is_counted_past_it() {
+    use crate::trial::{Name, tests::HERE};
+    let card = Card::new();
+    let slabs = stock_of_its_own();
+    let n = per_heap(Place::Card, 0) as usize;
+    slabs.bytes[Place::Card as usize].store(CARD_MOST_WAS - (16 << 20), Relaxed);
+    assert!(slabs.heap(&card.device, Place::Card, 0) && slabs.heap(&card.device, Place::Card, 0));
+    let ask = || slabs.take(Place::Card, SMALL);
+    // Calm play: a few copies at a time, given back.
+    for _ in 0..4 {
+        let few: Vec<Slab> = (0..20).map(|_| ask().expect("a piece")).collect();
+        assert!(few.iter().all(|s| !s.piece().past));
+        drop(few);
+        slabs.turn(&card.device, |_| false);
+    }
+    // A jump: as many as the older heap holds, then one more.
+    let held: Vec<Slab> = (0..n).map(|_| ask().expect("a piece")).collect();
+    assert!(held.iter().all(|s| !s.piece().past));
+    assert_eq!(slabs.books().past, 0, "the old bound served all of these");
+    HERE.set(Some((Name::SlabRoom, 0.0)));
+    assert!(ask().is_none());
+    HERE.set(None);
+    assert_eq!((slabs.books().past, slabs.books().over_bound), (0, 1), "it refused the next");
+    assert!(ask().is_some_and(|s| s.piece().past));
+    assert_eq!((slabs.books().past, slabs.books().over_bound), (1, 1));
     adds_up(slabs);
 }
 

@@ -47,7 +47,8 @@ functions (`--exe` names `larp+0x..` from the build's PDB).
   larp's by name, D3D12's background threads (`d3dbg`), the rest host. `*_max`: the busiest one.
 - **Waits:** `throttle` = FUN_142474740's calls; `tick` the hooked game tick; `reflex_sleep`;
   `execute`/`present_call` the title's calls into larp; `sleep_*` the title's `Sleep` loops (call
-  plus gaps under 100 µs), `top_sleep` their three heaviest places (Ghidra addresses).
+  plus gaps under 100 µs), `top_sleep` their three heaviest places (Ghidra addresses); the sound's two threads are
+  not among them ([chapter3-play.md](chapter3-play.md) "What stops the mixer").
   `wait_*`: the title's blocking waits (`WaitForSingleObject(Ex)`, `WaitForMultipleObjects`,
   served by `waits.rs` only while `LARP_SIXTY` is set) by role, `wait_rec` and `wait_jobs` summed
   over their threads; `top_render`/`top_update`/`top_submit`/`top_rec`: each role's three
@@ -78,7 +79,8 @@ functions (`--exe` names `larp+0x..` from the build's PDB).
   joined by `+`; `mixed` if a pass began inside); `jobs_low`/`jobs_again` workers lowered/re-lowered; `marks` / `marks_skipped` program markers set and passed over a frame;
   `feed_n` the fed heap's lock sections a frame, `feed_held` ms they held it, `feed_mb` MB copied.
 - **Submission** (`submitzones`' places, exclusive): `sub` the submit thread's places over 0.05
-  ms; `sub_sum` all; `sub_queue` inside the title's `ExecuteCommandLists`; `sub_host` larp's own
+  ms (`passes` since C3HUNT: the heap pass made ahead, waited for and brought up to date by a submission, in `queue` and
+  `release` before); `sub_sum` all; `sub_queue` inside the title's `ExecuteCommandLists`; `sub_host` larp's own
   D3D12 calls in them; `sub_other` places on other threads (relay, land).
 - **larp and card:** `prep`/`card_waits` the frame line's preparing and waits for the card;
   `card_idle` nothing of ours queued (the card clock), `card_busy = frame_ms × (1 − idle / span)`,
@@ -131,11 +133,32 @@ functions (`--exe` names `larp+0x..` from the build's PDB).
 
 ## The tail line
 
+In dev builds `LARP_BENCH_TAIL=1` with `LARP_SIXTY=1` or `2` adds `-tail.csv` at benchmark end.
+Join it to `-frames.csv` by `seq,frame`. The tail index counts host intervals. The benchmark reads its
+clock slightly later. For two consecutive indices, `host_us` plus the change in `lag_us` must reproduce
+the benchmark interval within 3 µs. Use rows marked `ok` only. A missing sample starts a new sequence.
+The same row carries submit wait and texture send times in µs, and completed storage requests and KB.
+Those are individual counters. A wait can span more than one present. Recording these rows needs no
+extra clock query or file write during the flight.
+Use texture deltas only when `tex_check=ok`. Completed stages must equal submissions and their time
+must equal mips, remakes, events, flips and lingers together. The drain and early wait are separate
+process counters which can overlap. Storage KB count requested destinations rounded down per request.
+With `LARP_BENCH_MIPS=1`, use the rows with both `mip_check` and `event_check` equal to `ok`.
+The nine mip stages add up to the mip time. Event take and drain add up to the event time.
+Metadata-only drains and drains issuing lists partition the total. `C3HUNT hitch` lines use the
+same host index. Worker cycle samples and accumulated waits overlap across threads.
+Mip lists of 512 through 16,384 operations use a texture identity index by default. Allocation failure
+keeps linear lookup. With monitors, `LARP_MIP_BATCH=0` disables the index and `passes:0,1,1,0`
+selects the middle two passes. Check the index against the owning list before using the saved step count.
+
 `sixty tail:` (`crates/larp-gpu/src/sixty/tail.rs`, with `LARP_SIXTY` 1 or 2; `LARP_SIXTY_TAIL=0` leaves it out) says every
 five seconds what the longest frames have that the others have not; the line above has only medians and sums. At each present
 every counter is read, and its growth since the present before is that frame's. A frame over 1.45 times the window's median is
 long. `long_by=<counter>:+<more>/<median>` are the counters whose mean over the long frames is most above their median over all
 the window's frames (ms; `io.requests`, `io.kb`, `rec.items` and `faults` are counts), `worst_by` the same for the longest frame.
+`worst_submit` (C3HUNT) is the longest frame whole, by the submitting threads: their places without those inside them, the title's own waits and
+sleeps there, `other` the shorter ones, and `rest`, what no place has. The parts are the frame: a `rest` below 0 is a fault of the figures. (A place counts in the frame in
+which it is left, or another begins in it.)
 
 - `cpu.<role>` a role's threads together, `cpu1.<role>` its busiest thread, `cpu.<name>` the layer's, the host's and the
   title's other threads by name or function, `cpu.all` the process;
@@ -154,6 +177,29 @@ thread's registers are read by the thread itself, in the kernel, once it has a p
 cycles by thread, the hooked waits (`top_*`) and `apitime` hold. Now the sampler stands over all threads and lifts the one it stops
 for the length of the stop (`Raised`); every slot has a `parked` class; `looks=` in `sixty threads:` says how often it looked.
 
+## Long frames
+
+`crates/larp-gpu/src/stall.rs`, in every build and without `LARP_SIXTY`. A world frame of 150 ms or more (`LARP_LONG_FRAME_MS`, 0: none are
+said) is one that long from one present to the next, after a frame of 1,000 draws or more. All that is counted is read once at
+each present: the end of one frame is the start of the next, so nothing counts in two frames or in none.
+
+- **WARN `long frame: ...`**, from 300 ms on, four at most in a window: `times` its number among all of the run, `ms` its length, the same figure as
+  in "times between presents" (the host's meter gives both), and what was done in it: `pipelines_*`, `mapping_*`, `given_back*`
+  ([hle.md](hle.md) "What a frame reset costs"). `stacks=1`: the watch took every thread's stack in it, which is in its `ms`.
+- **WARN `long frames: ...`**, beside each "times between presents" line (every 5 s) with some left over: the shorter ones and those past the fourth, their
+  number, `ms` together, `longest_ms`, and what was done in them. `gaps` is what the meter counted over the bound: the world frames, those
+  after a loading screen's (`loading`) and those we held at the render phases (`held`), or `check=failed`, which is said also with nothing left over.
+- **`long frame <n>: no present for ...`** (INFO): the watch thread, which looks ten times a second, found one that has not ended: who waits for
+  what, and with no pipeline being made every thread's stack, for the first four and each 16th to the 64th.
+- **The stacks hold nobody up.** Each thread stands only while its own is read, and it and the one that reads stand over all
+  threads for that time (`larp-loader` `stacks.rs` `Raised`): put off its processor in between, the reader leaves it standing, be it the
+  sound's or one that holds what the sound waits for. With every processor at work (test) one stood 2.3 to 2.4 s so, 0.03 ms
+  raised. Leaving the sound's threads out would not help in the second case. "the longest any
+  one stood" in the line says how long that was; a trial's `dumpraised=0` takes them without raising.
+- **Logs before 2026-12-30** have lengths that are too long: the watch thread measured them to its own first look after the frame, and took the
+  stacks in between. c3hunt12 said 1,136 ms of 369, c3hunt16 1,244 of 250 and 1,064 of 287; the counts beside them had the next
+  frames' in them, a frame between two looks (254 and 250 ms in c3hunt12) was not said at all, and after 64 none was.
+
 ## Jobs
 
 `sixty/jobs.rs`, with `LARP_SIXTY`: the title's job workers run every job through one indirect call (title+0x221c297 in
@@ -163,7 +209,7 @@ FUN_14221c1f0), so each is timed there by the job's own function: its wall by th
   it lies outside jobs: looking for work), `missed` (jobs past the table's 4,096 places), `check`, and `by_cpu`, for each
   function `cpu/wall/runs/longest`.
 - `sixty tasks:` beside it: the same time by what a job was run for. Five of the title's functions only call another (a share of a
-  parallel loop title+0x2570310, a task of the graph +0x256fa70, +0x4eaa040, the storage and sound queues +0x48b4600 and +0x48b4670);
+  parallel loop title+0x2570310, a task of the graph +0x256fa70, +0x4eaa040, the queues' runners +0x48b4600 and +0x48b4670);
   their time goes to the function they call, read from the job before it runs (`WRAPPERS`, `inside`). `check` holds it against `cpu`.
 - `sixty threads:`: the whole process by kind of thread (`<ms>x<threads>`), `left` = the process less the kinds' sum.
 - `LARP_JOBS=<file>` writes every job, queueing, wait, wake, tick and present of pass `LARP_JOBS_PASS` (1) of a bench.

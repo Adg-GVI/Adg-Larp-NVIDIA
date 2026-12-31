@@ -66,6 +66,30 @@ const FRAMES: u64 = 3;
 /// some 2,800 a frame.
 const LIMIT: usize = 65_536;
 
+/// C3HUNT: this module's wait for lists of a moment (module comment), for others
+/// (`crate::staleslots`): over when [`FRAMES`] frames have begun since `frame` and every submission
+/// started by then has finished.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Wait {
+    pub(crate) frame: u64,
+    /// As [`Waiting::stamp`].
+    stamp: u64,
+}
+
+impl Wait {
+    pub(crate) const fn from(frame: u64) -> Wait {
+        Wait { frame, stamp: 0 }
+    }
+
+    /// Whether it is over, asked at frame `frame` with the last submissions `started` and `finished`.
+    pub(crate) fn over(&mut self, frame: u64, started: u64, finished: u64) -> bool {
+        if self.stamp == 0 && frame >= self.frame + FRAMES {
+            self.stamp = started.max(1);
+        }
+        self.stamp != 0 && finished >= self.stamp
+    }
+}
+
 struct Waiting {
     slot: u64,
     /// The frame of the free.
@@ -135,14 +159,14 @@ pub fn defer(slot: u64) {
         q.push_back(Waiting { slot, frame, stamp: 0 });
         MOST.fetch_max(q.len() as u64, Relaxed);
     }
-    send();
+    send(false);
 }
 
 /// Pushes the slots whose wait is over (module comment), each after the
 /// layer's hold on its host slot is ended; from [`defer`] and once a
 /// submission (`Host::submit`). The holds are ended outside the queue's
 /// lock: ending one takes the registry's lock and makes the host slot.
-pub(crate) fn send() {
+pub(crate) fn send(submitting: bool) {
     let push = PUSH.load(Relaxed);
     if push == 0 {
         return;
@@ -151,11 +175,15 @@ pub(crate) fn send() {
     let (started, finished) = (crate::host::started(), crate::host::finished());
     let mut ready = Vec::new();
     let mut early = 0u64;
+    #[cfg(feature = "monitors")]
+    let (queued, left);
     {
         let mut q = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
         if q.is_empty() {
             return;
         }
+        #[cfg(feature = "monitors")]
+        { queued = q.len(); }
         // Oldest first, so the frames and the stamps rise along the queue.
         for w in q.iter_mut() {
             if w.stamp != 0 {
@@ -176,6 +204,8 @@ pub(crate) fn send() {
             ready.push(w.slot);
             q.pop_front();
         }
+        #[cfg(feature = "monitors")]
+        { left = q.len(); }
     }
     if early > 0 {
         FRAME[EARLY].fetch_add(early, Relaxed);
@@ -186,9 +216,13 @@ pub(crate) fn send() {
             );
         }
     }
+    #[cfg(feature = "monitors")]
+    let measured = crate::host::resetbegin::slots(queued, left, ready.len());
     if ready.is_empty() {
         return;
     }
+    // C3HUNT: only the submission lock's pass. Never intercept a LIMIT evacuation.
+    let batch = submitting && early == 0 && crate::host::resetdrop::begin(frame, ready.len());
     FRAME[PUSHED].fetch_add(ready.len() as u64, Relaxed);
     // SAFETY: `desc_view_pool_free(slot)` as it was, for a slot the title
     // freed and nothing has taken since; a compare-and-exchange loop on the
@@ -202,8 +236,21 @@ pub(crate) fn send() {
         // Before the push: once the pool has the slot, a view written there
         // on another thread is made at once and must find no hold.
         crate::texevents::slot_returning(slot);
+        #[cfg(feature = "monitors")]
+        if measured { crate::host::resetbegin::slot_end(slot, 0); }
         crate::descriptor::view_slot_returning(slot);
+        #[cfg(feature = "monitors")]
+        if measured { crate::host::resetbegin::slot_end(slot, 1); }
         push(slot);
+        #[cfg(feature = "monitors")]
+        if measured { crate::host::resetbegin::slot_end(slot, 2); }
+    }
+    #[cfg(feature = "monitors")]
+    let start = (batch && measured).then(std::time::Instant::now);
+    let _moved = if batch { crate::host::resetdrop::finish() } else { 0 };
+    #[cfg(feature = "monitors")]
+    if measured {
+        crate::host::resetbegin::done_slots(_moved, start.map_or(0, |t| t.elapsed().as_nanos() as u64));
     }
 }
 
@@ -241,6 +288,9 @@ pub(crate) fn nulled(handle: u64, buffer: bool, what: impl FnOnce() -> String, h
 /// builds say the next [`SAID`] nulls of [`nulled`] again, those of what the
 /// reset releases.
 pub(crate) fn frame_reset() {
+    crate::host::resetdrop::arm(); // C3HUNT
+    #[cfg(feature = "monitors")]
+    crate::host::resetbegin::arm();
     #[cfg(feature = "diagnostics")]
     {
         NULLED_SAID.store(0, Relaxed);

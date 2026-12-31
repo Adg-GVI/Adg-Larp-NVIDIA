@@ -358,6 +358,16 @@ pub(crate) fn depth_and_unordered(this: This) -> bool {
     !this.is_null() && resource(this).desc.flags & 6 == 6
 }
 
+/// C3HUNT: the R16 depth arrays with colour twins that outlive a settings reset
+/// through single view slots (c3hunt52). Called only at creation of a view of a live object.
+pub(crate) fn depth_array_with_twin(this: This) -> bool {
+    if !depth_and_unordered(this) {
+        return false;
+    }
+    let d = &resource(this).desc;
+    d.dimension == 3 && d.format == 53 && d.depth_or_array_size > 1 && d.mip_levels == 1 && d.sample_count == 1
+}
+
 /// The colour twin of a depth texture the title also writes as unordered
 /// access. The console allows both on one texture; the host gives a depth
 /// texture no unordered access, so shaders write a colour texture of the
@@ -494,6 +504,8 @@ fn twin_texture(
         ..Default::default()
     };
     let mut texture: Option<ID3D12Resource> = None;
+    #[cfg(feature = "monitors")]
+    let twin_watch = crate::resetspan::texture(); // C3HUNT
     // SAFETY: the description has the host layout, as in `host_texture`;
     // the out pointer is ours.
     let made = unsafe {
@@ -506,6 +518,8 @@ fn twin_texture(
             &mut texture,
         )
     };
+    #[cfg(feature = "monitors")]
+    if let Some(s) = twin_watch { s.twin(false, texture.as_ref()); }
     if let Err(e) = made {
         tracing::warn!(error = %e, desc = ?d, "no colour twin for a depth texture");
     }
@@ -543,6 +557,8 @@ fn twin_texture(
             TWINS[1].fetch_add(1, Relaxed);
             return None;
         };
+        #[cfg(feature = "monitors")]
+        crate::poolheld::textures::named(&buffer, "stencil copy buffer");
         Some(buffer)
     } else {
         None
@@ -557,6 +573,8 @@ fn twin_texture(
             39
         };
         let mut texture: Option<ID3D12Resource> = None;
+        #[cfg(feature = "monitors")]
+        let plane_watch = crate::resetspan::texture(); // C3HUNT
         // SAFETY: as for the first twin.
         let made = unsafe {
             host.device.CreateCommittedResource(
@@ -568,6 +586,8 @@ fn twin_texture(
                 &mut texture,
             )
         };
+        #[cfg(feature = "monitors")]
+        if let Some(s) = plane_watch { s.twin(true, texture.as_ref()); }
         if let Err(e) = made {
             tracing::warn!(error = %e, desc = ?d, "no twin for a depth plane");
         }
@@ -1353,6 +1373,33 @@ fn textures() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<usize
     TEXTURES.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// C3HUNT: the title's textures with their host copies, for `crate::poolheld`; `objects` gets every
+/// one alive.
+#[cfg(feature = "monitors")]
+pub(crate) fn pool_holds(finder: &mut crate::poolheld::Finder, objects: &mut std::collections::HashSet<usize>) {
+    let Some(all) = finder.lock("the title's textures", &TEXTURES) else { return };
+    for &at in all.iter() {
+        objects.insert(at);
+        // SAFETY: a texture leaves the table, locked here, before it is freed.
+        let r = unsafe { &*(at as *const Resource) };
+        if let Some(made) = finder.lock("a title texture", &r.host.made)
+            && let Some((copy, twin)) = made.as_ref()
+        {
+            finder.texture(crate::poolheld::By::TitleTexture, copy, || format!("object {at:#x}"));
+            if let Some(twin) = twin {
+                finder.texture(crate::poolheld::By::TitleTexture, &twin.colour, || format!("the twin of object {at:#x}"));
+                if let Some(plane) = &twin.plane {
+                    finder.texture(crate::poolheld::By::TitleTexture, plane, || format!("depth plane of object {at:#x}"));
+                }
+                if let Some(through) = &twin.through {
+                    use windows::core::Interface;
+                    finder.resource(crate::poolheld::By::TitleTexture, through.as_raw(), || format!("stencil buffer of object {at:#x}"));
+                }
+            }
+        }
+    }
+}
+
 /// The title textures the host renders to or writes (targets, depth,
 /// unordered access), by the address of their memory: what a view the
 /// title places in that memory in another format shows ([`alias_of`]). A
@@ -1482,6 +1529,42 @@ pub(crate) fn cast_at(
     }
 }
 
+/// C3HUNT: the existing cast target of a placed shader view, if the slot
+/// still keeps a different texture of exactly the same host description.
+/// A look by the sweeper is not a use: never make a texture (as cast_at
+/// may), wait for a maker, or keep the title pointer after the lookup.
+pub(crate) fn replaced_cast(
+    address: u64,
+    desc: &[u32; 14],
+    format: u32,
+    old: &windows::Win32::Graphics::Direct3D12::ID3D12Resource,
+) -> Option<std::sync::Weak<HostTexture>> {
+    use windows::core::Interface;
+    if address == 0 || crate::mips::is_handle(address) {
+        return None;
+    }
+    // SAFETY: the title's 56-byte description, as in cast_at.
+    let read = unsafe { desc.as_ptr().cast::<ResourceDesc>().read_unaligned() };
+    if !fills(&read) || !one_texture(&read) {
+        return None;
+    }
+    // A target leaves this table before it is freed. Take neither a
+    // blocking lock nor a reference past the guard.
+    let targets = TARGETS_AT.try_lock().ok()?;
+    let r = resource(*targets.get(&address)? as This);
+    if !crate::formatviews::pair(r.desc.format, format) || !same_shape(&r.desc, &read) {
+        return None;
+    }
+    let made = r.host.made.try_lock().ok()?;
+    let (copy, _) = made.as_ref()?;
+    if copy.texture.as_raw() == old.as_raw() || !copy.casts().contains(&format) {
+        return None;
+    }
+    // SAFETY: both resources are held for the comparison.
+    let same = unsafe { copy.texture.GetDesc() == old.GetDesc() };
+    same.then(|| std::sync::Arc::downgrade(copy))
+}
+
 /// Whether `this` is a texture [`texture_at`] made for views placed in
 /// memory (not a title object).
 pub(crate) fn made_for_views(this: This) -> bool {
@@ -1590,16 +1673,26 @@ fn hosted(this: This, make: bool) -> Option<Made> {
         // Over the name `host_texture` gave it: the title's object, and the
         // name the title gave that, for a report of a fault on the card.
         crate::host::name(&texture, || {
-            format!(
+            let name = format!(
                 "title texture {this:p} {}x{} f{} flags {:#x}{}",
                 r.desc.width,
                 r.desc.height,
                 r.desc.format,
                 r.desc.flags,
                 crate::object::title_name(this).map(|n| format!(" \"{n}\"")).unwrap_or_default()
-            )
+            );
+            #[cfg(feature = "monitors")]
+            crate::poolheld::textures::named(&texture, &name);
+            name
         });
         let twin = twin_texture(&r.desc, &texture);
+        #[cfg(feature = "monitors")]
+        if let Some(twin) = &twin {
+            crate::poolheld::textures::named(&twin.colour.texture, "depth twin");
+            if let Some(plane) = &twin.plane {
+                crate::poolheld::textures::named(&plane.texture, "depth plane twin");
+            }
+        }
         // One line per depth texture with unordered access: its address is
         // the one target dumps and the captured frame's list of commands
         // name.
@@ -1622,6 +1715,8 @@ fn hosted(this: This, make: bool) -> Option<Made> {
         }
         COPIES_MADE.fetch_add(1, Relaxed);
         let host = std::sync::Arc::new(host);
+        #[cfg(feature = "monitors")] // C3HUNT
+        crate::poolheld::texture(&host);
         // A texture of the title's events: filled whole from title memory
         // now (what its last event left there), ahead of the next
         // submission, and fed from then on. Under the lock: a thread that
@@ -1916,6 +2011,13 @@ impl HostTexture {
             cast_viewed: std::sync::atomic::AtomicBool::new(false),
             rest: None,
         }
+    }
+
+    /// C3HUNT, for a test: `texture`, made in the common layout, as a title
+    /// texture's host copy it has handed to the display (`Host::present`).
+    #[cfg(test)]
+    pub(crate) fn at_display(texture: windows::Win32::Graphics::Direct3D12::ID3D12Resource) -> HostTexture {
+        HostTexture::new(texture, crate::barriers::LAYOUT_COMMON)
     }
 
     /// A texture of the layer's own that rests in legacy state `rest`
@@ -2229,6 +2331,10 @@ fn host_texture(
         return None;
     }
     let host = crate::host::host()?;
+    #[cfg(feature = "monitors")]
+    use crate::resetspan::Phase;
+    #[cfg(feature = "monitors")]
+    let span = crate::resetspan::texture(); // C3HUNT
     let d = host_desc(desc);
     const TARGET: u32 = 1;
     const DEPTH: u32 = 2;
@@ -2272,7 +2378,13 @@ fn host_texture(
     let Some(title) = title else {
         let _zone = larp_tracy::zone!("host texture: placed in a heap");
         let state = D3D12_RESOURCE_STATES(crate::host::legal_for(d.flags, crate::host::texture_state(state)) as i32);
-        let texture = crate::texheap::texture(host, (&raw const d).cast(), state)?;
+        let texture = {
+            #[cfg(feature = "monitors")]
+            let _time = span.as_ref().map(|s| s.phase(Phase::Stream));
+            crate::texheap::texture(host, (&raw const d).cast(), state)?
+        };
+        #[cfg(feature = "monitors")]
+        if let Some(s) = &span { s.made(&texture, None); }
         name(&texture, false);
         crate::host::note_texture(what, &texture);
         return Some((texture, Box::default()));
@@ -2300,13 +2412,23 @@ fn host_texture(
         SamplerFeedbackMipRegion: D3D12_MIP_REGION::default(),
     };
     let pooled = std::cell::Cell::new(false);
-    let in_pool = if at != 0 { crate::poolheap::texture(at, &plain) } else { None };
+    let in_pool = if at != 0 {
+        #[cfg(feature = "monitors")]
+        let _time = span.as_ref().map(|s| s.phase(Phase::Pool));
+        crate::poolheap::texture(at, &plain)
+    } else { None };
+    #[cfg(feature = "monitors")]
+    let warm = if at != 0 && in_pool.is_none() && casts.is_empty() {
+        span.as_ref().and_then(|s| crate::resetwarm::request(s.epoch, device, &desc1, state, clear_value))
+    } else { None };
     let make = |casts: &[u32]| {
         let formats: Vec<windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT> =
             casts.iter().map(|&f| windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(f as i32)).collect();
         let mut texture: Option<ID3D12Resource> = None;
         if let Some((pool_heap, offset)) = &in_pool {
             let _zone = larp_tracy::zone!("host texture: CreatePlacedResource2");
+            #[cfg(feature = "monitors")]
+            let time = span.as_ref().map(|s| s.phase(Phase::Placed));
             // SAFETY: as the committed creation below, in a live heap at
             // an offset of its layout's.
             let made = unsafe {
@@ -2320,8 +2442,10 @@ fn host_texture(
                     &mut texture,
                 )
             };
+            #[cfg(feature = "monitors")]
+            drop(time);
             match (made, texture.take()) {
-                (Ok(()), Some(t)) if crate::poolheap::hold(&t, pool_heap) => {
+                (Ok(()), Some(t)) if crate::poolheap::hold(at, &t, pool_heap) => {
                     pooled.set(true);
                     return Ok(Some(t));
                 }
@@ -2340,7 +2464,13 @@ fn host_texture(
                 }
             }
         }
+        #[cfg(feature = "monitors")]
+        if let Some(texture) = warm.as_ref().and_then(|r| r.take()) {
+            return Ok(Some(texture));
+        }
         let _zone = larp_tracy::zone!("host texture: CreateCommittedResource3");
+        #[cfg(feature = "monitors")]
+        let time = span.as_ref().map(|s| s.phase(Phase::Committed));
         // SAFETY: a description of the host's layout, a clear value of the
         // same (format, then color or depth and stencil), the formats as
         // many as given; the out pointer is ours.
@@ -2356,6 +2486,8 @@ fn host_texture(
                 &mut texture,
             )
         };
+        #[cfg(feature = "monitors")]
+        drop(time);
         made.map(|()| texture)
     };
     let mut made = make(&casts);
@@ -2377,6 +2509,11 @@ fn host_texture(
     match made {
         Ok(Some(t)) => {
             // (One placed in the alias pool's heap is counted with the heap.)
+            #[cfg(feature = "monitors")]
+            if let Some(s) = &span {
+                let bytes = s.made(&t, (!pooled.get()).then_some((state, !casts.is_empty(), clear_value.is_some(), at != 0)));
+                if let Some(r) = &warm { r.observed(bytes); }
+            }
             if !pooled.get() {
                 crate::hostmem::committed(crate::hostmem::Pool::Textures, &heap, &t);
             }

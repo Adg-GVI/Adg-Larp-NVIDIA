@@ -32,6 +32,115 @@ def log(lines: list[str]) -> str:
     return path
 
 
+class DeviceRemoval(unittest.TestCase):
+    def evidence(self, lines, limit=4):
+        path = log([f"{stamp(2)} INFO start: loading", *lines])
+        self.addCleanup(os.remove, path)
+        return runlog.gpu_loss(path, limit)
+
+    def test_gpu_loss_preserves_driver_reason_distinct_from_dred_failure(self):
+        report = ("host GPU device removed after 11 submissions sent ahead of 124 lists; tile mappings: "
+                  + " [maps geometry ranges 1 tiles 64]" * 64 + "; no breadcrumbs (unsupported (0x887A0004))")
+        end = report + "; device removed: GPU unresponsive (0x887A0006); no debug layer messages (unavailable)"
+        text = self.evidence([
+            f"{stamp(66)} WARN larp_gpu::host::lost: card wait: the relay has waited 4 s; graphics: sent 16505, "
+            "done 16490: stands in or before 16491, copy: sent 655, done 654: stands in or before 655",
+            f"{stamp(75)} ERROR larp_gpu::host: the run ends: {report}",
+            f"{stamp(75)} ERROR larp_gpu::host: device removal: the submitting thread was between submissions, "
+            "of 0 lists, for 13172.8 ms; pipelines: no creation running; objects let go at once 1",
+            f"{stamp(75)} ERROR larp_gpu::host: {end}", "larp: host GPU failure: " + end])
+        self.assertIn("GPU failure at 73 s", text)
+        self.assertIn("Reason: GPU unresponsive (0x887A0006)", text)
+        self.assertIn("DRED: no breadcrumbs (unsupported (0x887A0004))", text)
+        self.assertIn("stands in or before 16491", text)
+        self.assertIn("13172.8 ms", text)
+        self.assertNotIn("maps geometry", text)
+        self.assertEqual(text.count("0x887A0006"), 1)
+
+    def test_gpu_loss_checked_execution_order_and_closest_marker(self):
+        head = f"{stamp(8)} ERROR larp_gpu::host: "
+        phase = head + "landing at the removal"
+        lines = [
+            phase + ": 2 flights, oldest first (the order they land in): submissions [72, 73]",
+            phase + ", submission 72 (graphics queue, fence 301), list 7 (1 of 2 as they run): pipelines {}",
+            phase + ", submission 72 (graphics queue, fence 301), list 3 (2 of 2 as they run): pipelines {}",
+            phase + ", submission 73 (copy queue, fence 99), list 0 (1 of 1 as they run): 2 commands noted, pipelines {}",
+            head + 'host GPU device removed after 2 submissions sent ahead of 3 lists; page fault at 0x1234; '
+            'inside freed ["lost target (type 9)"]; breadcrumbs (done/count, list) ["2/2 Some(0)", '
+            '"0/4 None", "8/18 Some(1)"]; a list stopped at command 0 of 4 (op 4), its pipelines {"idle"}; '
+            'a list stopped at command 8 of 18 (op 5), commands 5..10 between its barriers:; '
+            'command 6 (op 7): draw; command 8 (op 5): dispatch cs 0xabcdef; device removed: 0x887A0005; '
+            'debug layer: invalid descriptor']
+        text = self.evidence(lines, limit=1)
+        self.assertIn("order checked", text)
+        self.assertIn("GPU page fault at 0x1234", text)
+        self.assertIn('inside freed ["lost target (type 9)"]', text)
+        self.assertIn("list 1 (submission 72 graphics fence 301 list 3) 8/18 op 5", text)
+        self.assertIn("command 8 op 5: dispatch cs 0xabcdef", text)
+        self.assertIn("Debug layer: invalid descriptor", text)
+        self.assertNotIn("idle", text)
+        for incomplete in [lines[:1]+lines[2:], lines[:-1]+[lines[-1].replace("0 of 4", "1 of 4")],
+                           lines[:-1]+[lines[-1].replace("ahead of 3", "ahead of 4")]]:
+            text = self.evidence(incomplete)
+            self.assertNotIn("(submission 72", text)
+
+    def test_gpu_loss_dred_probe_and_refusal_are_not_removals(self):
+        h = f"{stamp(5)} INFO larp_gpu::host::dred: C3HUNT DRED: "
+        text = self.evidence([h + "settings before device required=true forced=true hr=0x00000000",
+                              h + "device probe required=true ready=false data1=true hr=0x00000000 "
+                                  "breadcrumbs=0x887a0004 page_fault=0x887a0004",
+                              h + "startup refused (LARP_DRED_REQUIRED=1): DRED settings forced=true"])
+        self.assertIn("No GPU device removal", text)
+        self.assertIn("ready=false", text)
+        self.assertIn("startup refused", text)
+        self.assertNotIn("GPU failure at", text)
+
+    def test_gpu_loss_dred_wrap_marker_and_missing_counter(self):
+        report = ('host GPU device removed after 1 submissions sent ahead of 2 lists; DRED device state 3; '
+                  'DRED page fault data unavailable (unsupported (0x887A0004)); '
+                  'breadcrumbs (done/count, list) ["?/2 Some(0)", "65539/65542 Some(1)"]; '
+                  'DRED list missing completion counter; DRED submission 72 fence 301 list 3 recording 18: '
+                  'first unfinished command 65539 of 65542 (op 5), commands 65537..65540 between its barriers: '
+                  'last marker at 65537: compute abc; command 65538 (op 5): compute abc; '
+                  'command 65539 (op 5): no marker; device removed: 0x887A0006')
+        head = f"{stamp(8)} ERROR larp_gpu::host: "
+        phase = head + "landing at the removal"
+        lines = [phase + ": 1 flights, oldest first (the order they land in): submissions [72]",
+                 phase + ", submission 72 (graphics queue, fence 301), list 7 (1 of 2 as they run): pipelines {}",
+                 phase + ", submission 72 (graphics queue, fence 301), list 3 (2 of 2 as they run): pipelines {}"]
+        text = self.evidence(lines + [head + report])
+        for fragment in ("DRED device state 3", "page fault data unavailable", "progress list 0 ?/2",
+                         "list 1 (submission 72 fence 301 list 3 recording 18) 65539/65542 op 5",
+                         "last marker at 65537: compute abc", "command 65539 op 5: no marker"):
+            self.assertIn(fragment, text)
+        self.assertNotIn("locations disagree", text)
+        conflict = self.evidence(lines + [head + report.replace("list 3 recording", "list 4 recording")])
+        self.assertIn("locations disagree", conflict)
+        self.assertNotIn("list 1 (submission", conflict)
+
+    def test_gpu_loss_dred_missing_history_and_unmatched_recording(self):
+        text = self.evidence(['larp: host GPU failure: host GPU device removed after a submission of 2 lists; '
+                              'breadcrumbs (done/count, list) ["0/70000 Some(0)", "2/7 None", "8/9 Some(1)"]; '
+                              'DRED list 0 recording 24: first unfinished command 0 of 70000 (overwritten in breadcrumb ring); '
+                              'DRED unmatched list Some(0xab): first unfinished command 2 of 7 (no command history); '
+                              'DRED list 1 recording 25: first unfinished command 8 of 9 (op 12) '
+                              '(DRED markers 6, notes 1, association unavailable)'])
+        self.assertIn("list 0 recording 24) 0/70000 overwritten in breadcrumb ring", text)
+        self.assertIn("unmatched list Some(0xab)) 2/7 no command history", text)
+        self.assertIn("8/9 op 12 (DRED markers 6, notes 1, association unavailable)", text)
+
+    def test_gpu_loss_distinguishes_empty_missing_wait_and_no_removal(self):
+        self.assertIn("No GPU device removal", self.evidence(["nothing unusual"]))
+        wait = f"{stamp(5)} WARN larp_gpu::host::lost: card wait: graphics: stands in or before 77"
+        self.assertIn("No GPU device removal recorded. Last wait", self.evidence([wait]))
+        raw = "larp: host GPU failure: host GPU device removed after a submission of 3 lists"
+        self.assertIn("Reason: not reported", self.evidence([raw]))
+        self.assertIn("DRED: empty breadcrumb list", self.evidence([raw + "; breadcrumbs (done/count, list) []"]))
+        text = self.evidence([raw + "; no device-removed data from this D3D12; list 2 of 3, of its 1: sample program"])
+        self.assertIn("no device-removed data", text)
+        self.assertIn("recorded only: list 2", text)
+
+
 class LarpLog(unittest.TestCase):
     def setUp(self):
         lines = ["build          unknown (b99f)", "mod menu       Z-ROX trainer linked (100 KiB at +0x1000, hook at +0x2000): F4"]
@@ -384,6 +493,36 @@ class Windows(unittest.TestCase):
         # State 3 against 1 and 2.
         self.assertAlmostEqual(float(three[9]), 0.0, delta=0.25)
         self.assertAlmostEqual(float(three[12]), 3.0, delta=0.25)
+
+    def test_two_spots_are_two_places(self):
+        """(C3EHOOK) The same second of the same leg at another spot is another place: there a frame costs 20 ms more, and state 2 gains
+        nothing. The states do not fall alike on both."""
+        import csv
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            old, runlog.LOGS = runlog.LOGS, folder
+            try:
+                with open(os.path.join(folder, "bench-w-frames.csv"), "w", newline="") as f:
+                    w = csv.writer(f)
+                    w.writerow("seq pass spot phase ms interval_ms front cuts".split())
+                    for p in range(1, 8):
+                        for spot, more, gain in (("near", 0, 6), ("far", 20, 0)):
+                            at = 0.0
+                            while at < 25_000:
+                                bits = 1 + (int(at // 5000) + p + (more > 0)) % 2
+                                ms = 30 + more + at / 2000 - (gain if bits == 2 else 0)
+                                w.writerow([p, p, spot, "route", f"{at:.3f}", f"{ms:.3f}", 1, bits])
+                                at += ms
+                with open(os.path.join(folder, "probe-w.log"), "w") as f:
+                    f.write(f"{stamp(1)}  INFO larp_gpu::sixty: sixty: cuts for bench pass 2: none (job workers lowered 13 to -1)\n")
+                s = runlog.windows("w").splitlines()
+            finally:
+                runlog.LOGS = old
+        whole = next(line.split() for line in s if line.strip().startswith("0x2"))
+        self.assertTrue(-6.0 < float(whole[9]) < 0.0, whole)
+        for spot, gain in (("near", -6.0), ("far", 0.0)):
+            i = next(i for i, line in enumerate(s) if line.strip() == f"at {spot} alone:")
+            self.assertAlmostEqual(float(s[i + 1].split()[2]), gain, delta=0.25)
 
 
 class Dropit(unittest.TestCase):

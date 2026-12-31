@@ -337,10 +337,11 @@ pub extern "system" fn AcpHalReleaseShapeContexts() -> HRESULT {
 //
 // Locks. The title sends its commands from its time-critical mixer thread,
 // and on the console none of them waits for the decoder, which is
-// hardware. Here the decoder is a thread of ordinary priority, and a lock
-// it holds while it is preempted holds the mixer for as long (a waiter's
-// priority is not passed on to the holder). So a context has two locks,
-// each held over no more than it guards:
+// hardware. Here the decoder is a thread, and a lock it holds while it is
+// put aside holds the mixer for as long (a waiter's priority is not passed
+// on to the holder). It is time-critical too (`decode_first`), so little
+// puts it aside; with `LARP_XMA_FIRST=0` it has ordinary priority. So a
+// context has two locks, each held over no more than it guards:
 // - `ring`, over the ring's words that both sides write: the read block
 //   and "writable" (set) by the read command, the write block and
 //   "writable" (cleared) by the decoder. The decoder takes it once a
@@ -404,6 +405,8 @@ struct Taken {
     blocks: usize,
     takes: u32,
     partial_takes: u32,
+    /// C3HUNT: since when the ring has been empty, the title having taken its last block.
+    empty: Option<Instant>,
 }
 
 /// A context's state on our side, under its two locks (the text above).
@@ -476,12 +479,32 @@ pub(crate) struct Counts {
     pub(crate) wait_us: u64,
     pub(crate) pass_us: u64,
     pub(crate) rest_us: u64,
+    /// C3HUNT: the times the title had taken all of a ring and the next
+    /// block came later than a mix lasts ([`DRY`]), and the longest.
+    pub(crate) dry: u64,
+    pub(crate) dry_us: u64,
 }
 
 pub(crate) fn counts() -> Counts {
-    let [reads, wait_us, pass_us, rest_us] = [&count::READS, &count::WAIT_US, &count::PASS_US, &count::REST_US]
-        .map(|n| n.swap(0, Ordering::Relaxed));
-    Counts { reads, wait_us, pass_us, rest_us }
+    let [reads, wait_us, pass_us, rest_us, dry, dry_us] =
+        [&count::READS, &count::WAIT_US, &count::PASS_US, &count::REST_US, &count::DRY, &count::DRY_US]
+            .map(|n| n.swap(0, Ordering::Relaxed));
+    Counts { reads, wait_us, pass_us, rest_us, dry, dry_us }
+}
+
+/// C3HUNT: the title's mixer comes for samples each 5.3 ms: a ring empty for longer was empty when it
+/// came, and that voice may have a gap while the sound's own ring is full: for want of the decoder or of
+/// input. (A voice whose input has ended gets no further block and does not count.)
+const DRY: std::time::Duration = std::time::Duration::from_micros(5_333);
+
+/// A block goes into a ring the title had emptied at `empty`.
+fn was_dry(empty: Option<Instant>) {
+    if let Some(dry) = empty.map(|since| since.elapsed()) {
+        count::DRY_US.fetch_max(dry.as_micros() as u64, Ordering::Relaxed);
+        if dry > DRY {
+            count::DRY.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 }
 
 mod count {
@@ -494,6 +517,9 @@ mod count {
     /// after one that found contexts enabled.
     pub(super) static PASS_US: AtomicU64 = AtomicU64::new(0);
     pub(super) static REST_US: AtomicU64 = AtomicU64::new(0);
+    /// C3HUNT: [`super::was_dry`].
+    pub(super) static DRY: AtomicU64 = AtomicU64::new(0);
+    pub(super) static DRY_US: AtomicU64 = AtomicU64::new(0);
 }
 
 /// Written only when the context arrays are allocated or released.
@@ -645,6 +671,10 @@ impl Xma {
         taken.blocks += blocks as usize;
         taken.takes += 1;
         taken.partial_takes += u32::from(blocks < size);
+        // C3HUNT: all of it taken; the decoder's next block says for how long it was empty.
+        if blocks > 0 && taken.empty.is_none() && read == context.field(0, 27, 5) {
+            taken.empty = Some(Instant::now());
+        }
         count::READS.fetch_add(1, Ordering::Relaxed);
         drop(taken);
         wake_decoder();
@@ -759,7 +789,8 @@ fn step(index: u32, context: Context, voice: &mut Voice, ring: &Mutex<Taken>) ->
     voice.trace.peak = voice.trace.peak.max(loudest);
     voice.trace.produced += SAMPLES_PER_BLOCK / context.channels();
     let write = (write + 1) % size;
-    let _ring = lock(ring);
+    let mut ring = lock(ring);
+    was_dry(ring.empty.take());
     context.set_field(0, 27, 5, write);
     if write == context.field(9, 0, 5) {
         // Full: nothing more until the title advances its read block.
@@ -1231,6 +1262,18 @@ pub(crate) fn module() -> HleModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// C3HUNT: a ring the title had emptied counts as dry once a mix has gone by without a block.
+    #[test]
+    fn a_ring_empty_for_longer_than_a_mix_is_dry() {
+        counts();
+        was_dry(None);
+        was_dry(Some(Instant::now()));
+        assert_eq!(counts().dry, 0);
+        was_dry(Some(Instant::now() - std::time::Duration::from_millis(20)));
+        let c = counts();
+        assert!(c.dry == 1 && c.dry_us >= 20_000, "{} {}", c.dry, c.dry_us);
+    }
 
     /// C3SIXTY round 10: a decoder pass visits the enabled contexts only,
     /// across the bitset's words, and a disabled one leaves the set.

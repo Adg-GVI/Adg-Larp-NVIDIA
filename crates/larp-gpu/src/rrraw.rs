@@ -363,7 +363,7 @@ pub(crate) fn in_place(p: &HostPipeline) -> &HostPipeline {
 fn swapped(p: &HostPipeline, part: Part) -> &HostPipeline {
     // C3LIGHT: with the title's own filters its fade stays its own too, rays left out by a dither that they even out: dimmed after the
     // resolve it would be in their history, and dim that again in every frame.
-    if part.place >= SIBLINGS || (part.role == Role::Material && titles_filters()) {
+    if part.place >= SIBLINGS || (part.role == Role::Material && title_mask()) {
         return p;
     }
     match sibling(part.place) {
@@ -507,7 +507,53 @@ fn title_from() -> f32 {
 /// though they are raw: rough ground shows its resolve ([`title_from`]). The samples that one reads (1, 48) are the bare rays all the
 /// same: 0x1404d6570 binds the rays' own target there whatever the blur's number is; the blur reads and writes the resolve's outputs.
 pub fn titles_filters() -> bool {
+    #[cfg(feature = "monitors")]
+    if let Some(bits) = raw_parts() {
+        return bits & 2 != 0;
+    }
     title_from() > 0.0
+}
+
+// C3HUNT: keep the material choice separate from the blur in the live comparison.
+fn title_mask() -> bool {
+    #[cfg(feature = "monitors")]
+    if let Some(bits) = raw_parts() {
+        return bits & 1 != 0;
+    }
+    title_from() > 0.0
+}
+
+/// C3HUNT: title material, blur and history in isolation, only during a live trial.
+#[cfg(feature = "monitors")]
+pub fn raw_parts() -> Option<u8> {
+    crate::trial::value(crate::trial::Name::RawParts).map(|v| fade_trial(v).0)
+}
+
+/// C3HUNT: the title uses a byte. A larger trial number must never saturate that byte
+/// to 255 and turn on all the other switches. The two coverage trials are exclusive.
+#[cfg(feature = "monitors")]
+fn fade_trial(value: f32) -> (u8, u32) {
+    if value == 256.0 {
+        (0, shaders::FLAG_COVER_RAMP)
+    } else if value == 512.0 {
+        (0, shaders::FLAG_COVER_NORMALIZE)
+    } else if value == 1024.0 {
+        (0, 1 << shaders::TERM_SHIFT)
+    } else if value == 2048.0 {
+        (0, 2 << shaders::TERM_SHIFT)
+    } else if let Some(i) = [4096.0, 8192.0, 16384.0, 32768.0, 65536.0].iter().position(|&mode| value == mode) {
+        (0, (i as u32 + 1) << shaders::VEHICLE_SHIFT)
+    } else if value <= 255.0 {
+        (value as u8, 0)
+    } else {
+        (0, 0)
+    }
+}
+
+/// C3HUNT: only the dev raw material sibling asks for this word.
+#[cfg(feature = "monitors")]
+pub(crate) fn term_word() -> u32 {
+    crate::trial::value(crate::trial::Name::RawParts).map_or(0, |v| (fade_trial(v).1 >> shaders::TERM_SHIFT) & 3)
 }
 
 /// The water's resolves since the last line ([`water_line`]): left as the bare rays, and as the title's.
@@ -591,7 +637,50 @@ impl Passes<'_> {
         if scene {
             layer_seen(0, self.write(LAYER).ok().as_ref());
         }
+        // C3HUNT. Withhold the weight alone. The class byte is still restored on every view.
+        #[cfg(feature = "monitors")]
+        let scene = scene && !raw_parts().is_some_and(|bits| bits & 8 != 0);
         let flags = if scene { shaders::FLAG_FULL } else { 0 };
+        // C3HUNT: MATERIAL reads the stencil at frame table +1728 bytes
+        // and writes its layer choice through local table +192 bytes.
+        // Supply the exact views to the existing fade pass only on request.
+        #[cfg(feature = "monitors")]
+        if scene && crate::trial::value(crate::trial::Name::RawParts)
+            .is_some_and(|v| ((fade_trial(v).1 >> shaders::VEHICLE_SHIFT) & 7) != 0)
+        {
+            let covers = |[w, h]: [u32; 2]| w >= self.render[0] && h >= self.render[1];
+            let stencil = self.read((0, 432)).ok().filter(|v| {
+                facts(v).is_some_and(|(dims, f)| covers(dims) && matches!(f, 22 | 47))
+            });
+            let layer = self.write((1, 48)).ok().filter(|v| {
+                let Some((dims, f)) = facts(v) else { return false };
+                if !covers(dims) || !matches!(f, 22 | 47) {
+                    return covers(dims) && matches!(f, 42 | 57 | 62);
+                }
+                // C3HUNT: descriptor::host converts the title's stencil
+                // UAV to R8_UINT only on its R8_TYPELESS colour twin.
+                let View::Unordered(resource, _, _) = v else { return false };
+                crate::resource::twin_resource(*resource as This).is_some_and(|twin| {
+                    // SAFETY: the title's dispatch still owns the live texture.
+                    let desc = unsafe { twin.GetDesc() };
+                    desc.Format.0 == 60 && desc.Width >= u64::from(self.render[0]) && desc.Height >= self.render[1]
+                })
+            });
+            if let Some(stencil) = stencil.as_ref() {
+                let mut call = Call::new(Kind::Fade, Set {
+                    render: self.render, grid: size, flags: flags | shaders::VEHICLE_STENCIL, ..Set::default()
+                });
+                call.uavs[0] = Source::Title(&numbers);
+                call.srvs[0] = Source::Title(stencil);
+                if let Some(mask) = layer.as_ref() {
+                    call.set.flags |= shaders::VEHICLE_MASK;
+                    call.uavs[1] = Source::Title(mask);
+                }
+                // A failed descriptor preparation precedes Dispatch. Restore
+                // the class byte with the original pass even in that case.
+                if self.record(call, Self::eights(size)).is_ok() { return Ok(()); }
+            }
+        }
         let mut call = Call::new(Kind::Fade, Set { render: self.render, grid: size, flags, ..Set::default() });
         call.uavs[0] = Source::Title(&numbers);
         self.record(call, Self::eights(size))
@@ -666,6 +755,21 @@ impl Passes<'_> {
         LAYERS[kind].fetch_add(1, Relaxed);
         if kind == TAKEN {
             flags |= shaders::FLAG_LAYER;
+        }
+        #[cfg(feature = "monitors")]
+        if let Some(value) = crate::trial::value(crate::trial::Name::RawParts) {
+            let (bits, trial) = fade_trial(value);
+            flags |= shaders::FLAG_FADE_WATCH | trial;
+            if bits & 16 != 0 { flags |= shaders::FLAG_FADE_EARLY; }
+            if bits & 32 != 0 { flags |= shaders::FLAG_FADE_WEIGHTED; }
+            if bits & 64 != 0 { flags |= shaders::FLAG_FADE_LOCAL; }
+            if bits & 128 != 0 { flags |= shaders::FLAG_FADE_SMOOTH; }
+        }
+        #[cfg(feature = "monitors")]
+        if let Some(roi) = crate::trial::value(crate::trial::Name::RrRoi) {
+            if (1.0..=3.0).contains(&roi) && roi.fract() == 0.0 {
+                flags |= (roi as u32) << shaders::ROI_SHIFT;
+            }
         }
         let own = [ceiling().to_bits(), title_from().to_bits()]; // C3LIGHT
         let mut call = Call::new(Kind::Energy, Set { own, spare_too: stray(), ..self.set(grid_of(RAYS), flags) });
@@ -1237,6 +1341,99 @@ fn surface_line() {
     let n = |name: &str| shaders::COUNTS.iter().position(|c| *c == name).map_or(0, |i| counts[i].wrapping_sub(was[i]));
     let part = |name: &str, whole: &str| 100.0 * f64::from(n(name)) / f64::from(n(whole).max(1));
     let gap = |name: &str| f64::from(n(name)) / 255.0 / f64::from(n("S_PIXELS").max(1));
+    #[cfg(feature = "monitors")]
+    if n("F_RUN") != 0 {
+        let [runs, asked_early, asked_weighted, fading, missing, lit, filled, other, owner, unowned, early_skip, weighted_skip] =
+            ["F_RUN", "F_ASK_EARLY", "F_ASK_WEIGHTED", "F_TOTAL", "F_MISSING", "F_MISSING_LIT", "F_FILLED", "F_OTHER",
+             "F_OWNER", "F_UNOWNED", "F_SKIP_EARLY", "F_SKIP_WEIGHTED"].map(n);
+        let early = missing + filled + other;
+        let weighted = owner + unowned;
+        let matches = |asked: u32, skipped: u32, total: u32| {
+            asked <= runs && skipped <= total && (asked != 0 || skipped == 0) && (asked != runs || skipped == total)
+        };
+        let checked = runs <= n("N_ENERGY") && fading == early + weighted && lit <= missing
+            && matches(asked_early, early_skip, early) && matches(asked_weighted, weighted_skip, weighted);
+        tracing::info!(
+            "C3HUNT RR fade runs={runs} asked16={asked_early} asked32={asked_weighted} fading={fading} early={early} missing={missing} \
+             missing_lit={lit} filled={filled} other={other} weighted={weighted} owner={owner} unowned={unowned} \
+             bypass16={early_skip} bypass32={weighted_skip} checked={checked}"
+        );
+    }
+    // C3HUNT: the live camera regions. Rows are the actual ray surface's
+    // roughness [0,.125,.25,.5], columns are original fade bytes [0,1,64,128,192].
+    #[cfg(feature = "monitors")]
+    if n("D_COVER") != 0 {
+        let runs = ["D_TRUCK", "D_FLOOR", "D_TILES"].map(n);
+        let stable = runs.iter().filter(|&&v| v != 0).count() == 1;
+        let at = shaders::COUNTS.iter().position(|&s| s == "D_JOINT0").expect("joint counts");
+        let joint: [[u32; 5]; 4] = std::array::from_fn(|r| {
+            std::array::from_fn(|c| n(shaders::COUNTS[at + r * 5 + c]))
+        });
+        let [covered, invalid, valid, faded, rough, fade, light, passed, changed, ripple, jump] =
+            ["D_COVER", "D_INVALID", "D_VALID", "D_FADED", "D_ROUGH", "D_FADE",
+             "D_LIGHT", "D_PASSED", "D_CHANGED", "D_RIPPLE", "D_JUMP"].map(n);
+        let all: u64 = joint.iter().flatten().map(|&v| u64::from(v)).sum();
+        let kept: u64 = joint.iter().map(|row| u64::from(row[0])).sum();
+        let checked = runs.iter().sum::<u32>() <= n("N_ENERGY") && valid <= u32::MAX / 255
+            && u64::from(covered) == u64::from(invalid) + all && all == u64::from(valid)
+            && all == u64::from(faded) + kept && passed <= light && changed <= valid && jump <= valid
+            && [rough, fade, light, ripple].iter().all(|&v| v <= valid * 255);
+        let mean = |v| f64::from(v) / f64::from(valid.max(1));
+        tracing::info!(
+            "C3HUNT RR ROI truck/floor/tiles={runs:?} stable={stable} covered={covered} invalid={invalid} valid={valid} faded={faded} \
+             original_rough8={:.3} original_fade8={:.3} abs_delta8={:.3} jump32={jump} changed={changed} \
+             soft_light={light} passed={passed} joint={joint:?} checked={checked}",
+            mean(rough), mean(fade), mean(ripple)
+        );
+        let [ramp, normalize, tried, border, surface, dense, sparse, support] =
+            ["Q_RAMP", "Q_NORMALIZE", "Q_TRIED", "Q_BORDER", "Q_SURFACE", "Q_DENSE", "Q_SPARSE", "Q_SUPPORT"].map(n);
+        let [rough_only, angle_only, reduced, same] =
+            ["T_ROUGH", "T_ANGLE", "T_CHANGED", "T_SAME"].map(n);
+        let trials = u64::from(rough_only) + u64::from(angle_only);
+        let total = runs.iter().map(|&v| u64::from(v)).sum::<u64>();
+        let modes = ["V_CONTROL", "V_QUARTER", "V_ZERO", "V_WET_Q", "V_WET_Z"].map(n);
+        let vm = modes.iter().map(|&v| u64::from(v)).sum::<u64>();
+        if vm != 0 {
+            let [missing, rest, vehicles, unknown, alt, matched, acted, masked, outside, eligible, zeros] =
+                ["V_MISSING", "V_REST", "V_VEHICLE", "V_UNKNOWN", "V_ALT", "V_MATCH", "V_CHANGED",
+                 "V_MASK", "V_OUTSIDE", "V_FADED", "V_ZERO_STENCIL"].map(n);
+            let layers = ["V_L0", "V_L1", "V_L2", "V_L3"].map(n);
+            let pure = stable && vm == total && modes.iter().filter(|&&v| v != 0).count() == 1;
+            let layered = modes[3] != 0 || modes[4] != 0;
+            let counted = u64::from(missing) + u64::from(rest) + u64::from(vehicles);
+            let known = layers.iter().map(|&v| u64::from(v)).sum::<u64>();
+            let ok = checked && vm <= total && counted <= all && known + u64::from(unknown) == u64::from(vehicles)
+                && u64::from(alt) <= known && masked <= vehicles + rest && zeros <= rest && outside == 0
+                && acted <= eligible && eligible <= matched && matched <= vehicles
+                && (!pure || (counted == all && missing == 0 && matched == if layered { layers[3] } else { vehicles }
+                    && (!layered || (masked == valid && unknown == 0))
+                    && acted == changed && acted == if modes[0] == 0 { eligible } else { 0 }));
+            tracing::info!(
+                "C3HUNT RR vehicle modes={modes:?} valid={valid} missing={missing} zero_stencil={zeros} other={rest} \
+                 vehicles={vehicles} masked={masked} layers={layers:?} unknown={unknown} alternate={alt} matched={matched} \
+                 eligible={eligible} changed={acted} outside={outside} pure={pure} checked={ok}"
+            );
+        }
+        let pure = stable && trials == total && (rough_only == 0 || angle_only == 0);
+        let balanced = checked && trials <= total && u64::from(reduced) + u64::from(same) == all;
+        tracing::info!(
+            "C3HUNT RR terms rough_only={rough_only} angle_only={angle_only} reduced={reduced} same={same} \
+             valid={valid} pure={pure} checked={balanced}"
+        );
+        if ramp != 0 || normalize != 0 {
+            let trials = u64::from(ramp) + u64::from(normalize);
+            let total = runs.iter().map(|&v| u64::from(v)).sum::<u64>();
+            let pure = stable && trials == total && (ramp == 0 || normalize == 0);
+            let balanced = checked && trials <= total && tried <= faded
+                && u64::from(tried) == [border, surface, dense, sparse].into_iter().map(u64::from).sum::<u64>()
+                && (3 * u64::from(sparse)..=24 * u64::from(sparse)).contains(&u64::from(support))
+                && (!pure || changed <= sparse);
+            tracing::info!(
+                "C3HUNT RR coverage ramp={ramp} normalize={normalize} tried={tried} border={border} surface={surface} \
+                 dense={dense} sparse={sparse} support={support} changed={changed} pure={pure} checked={balanced}"
+            );
+        }
+    }
     // Where the layer came from, or why it did not: this side's resolves by what their material was, the card's own count of the
     // resolves that ran, and the two textures (one, or the resolve reads another than the material program writes).
     let [taken, no_copy, format, size] = LAYERS.each_ref().map(|n| n.swap(0, Relaxed));

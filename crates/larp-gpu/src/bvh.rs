@@ -167,6 +167,106 @@ pub fn structure_freed(at: u64) -> bool {
     crate::rt::freed(at)
 }
 
+/// C3HUNT: FUN_145b1a6e0 gives the old block back before destroying its inner allocator.
+/// The inner allocator still owns the address but has no allocation there (c3hunt44).
+/// Only that one call, with host tracing off, can return the block directly to the WC heap.
+pub mod backing {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static GLOBAL: AtomicUsize = AtomicUsize::new(0);
+
+    pub fn start(global: usize) {
+        GLOBAL.store(global, Ordering::Release);
+    }
+
+    pub(super) fn current() -> Option<u64> {
+        super::read::<u64>(GLOBAL.load(Ordering::Acquire) as u64)
+    }
+
+    fn eligible(off: bool, at: u64, base: Option<u64>, wc: Option<usize>, owns: bool, handed: Option<u64>) -> Option<usize> {
+        if off && at != 0 && base == Some(at) && owns && handed == Some(0) {
+            wc.filter(|&len| len > 0)
+        } else {
+            None
+        }
+    }
+
+    /// Only at the arena resize site. The WC lookup drops its lock before the title's arena queries.
+    pub fn resize_length(at: u64) -> Option<usize> {
+        let off = crate::nort::off();
+        let base = current();
+        if !super::hooked() || !off || at == 0 || base != Some(at) {
+            return None;
+        }
+        let wc = crate::wcdemand::live_length(at as usize)?;
+        let owns = super::in_arena(at);
+        let handed = if owns { super::range_size(at) } else { None };
+        eligible(off, at, base, Some(wc), owns, handed)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::eligible;
+
+        #[test]
+        fn only_an_empty_arena_at_the_live_wc_base() {
+            let at = 6_093_292_544u64;
+            let wc = Some(524_288_000);
+            assert_eq!(eligible(true, at, Some(at), wc, true, Some(0)), wc);
+            for handed in [Some(256), Some(4096), None] {
+                assert_eq!(eligible(true, at, Some(at), wc, true, handed), None);
+            }
+            assert_eq!(eligible(false, at, Some(at), wc, true, Some(0)), None);
+            assert_eq!(eligible(true, at, Some(at), wc, false, Some(0)), None);
+            assert_eq!(eligible(true, 0, Some(0), wc, true, Some(0)), None);
+            for base in [None, Some(at + 256)] {
+                assert_eq!(eligible(true, at, base, wc, true, Some(0)), None);
+            }
+            for missing in [None, Some(0)] {
+                assert_eq!(eligible(true, at, Some(at), missing, true, Some(0)), None);
+            }
+        }
+    }
+}
+
+/// C3HUNT: does the title return the whole backing block to the write-combined heap on a quality change?
+/// Its first suballocation can have the same address. Record both and their callers before deciding what happened.
+#[cfg(feature = "monitors")]
+pub mod watch {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::{descriptor::host::title_frames, wcdemand::live_length};
+
+    static LAST: AtomicUsize = AtomicUsize::new(0);
+
+    pub fn block(at: u64, size: u64) {
+        // The smallest arena requested by FUN_14325e740 is 250 MiB.
+        if at != 0 && size >= 250 << 20 {
+            LAST.store(at as usize, Ordering::Release);
+            let wc = live_length(at as usize);
+            tracing::info!(at, size, ?wc, chain = %title_frames(), "C3HUNT BVH block");
+        }
+    }
+
+    /// Called without a lock of ours, before the original free. Its arena entries take title locks.
+    pub fn free(at: u64, title: bool) -> bool {
+        if at == 0 || at as usize != LAST.load(Ordering::Acquire) {
+            return false;
+        }
+        let backing = super::backing::current();
+        let wc = live_length(at as usize);
+        let owns = super::in_arena(at);
+        let handed = if owns { super::range_size(at) } else { None };
+        tracing::info!(at, ?backing, ?wc, owns, ?handed, title, chain = %title_frames(), "C3HUNT BVH free");
+        true
+    }
+
+    pub fn after(at: u64) {
+        let wc = live_length(at as usize);
+        tracing::info!(at, ?wc, "C3HUNT BVH after title free");
+    }
+}
+
 /// The hooks are in place (`apps/larp` detoured the two memory functions, then wrote the
 /// title's imports); `console_prebuild` is what the prebuild's import was bound to, called when
 /// the host has no ray tracing. Before this, the detoured memory functions run as they were.
@@ -207,10 +307,15 @@ fn arena_entry(slot: u64) -> Option<(u64, u64)> {
 /// (its vtable's +0x48, (this, address)), which takes a lock of the title's: call it with no
 /// lock of the layer held.
 pub(crate) fn handed_out(at: u64) -> u64 {
-    let Some((arena, entry)) = arena_entry(0x48) else { return 0 };
+    range_size(at).unwrap_or(0)
+}
+
+/// C3HUNT: distinguish an unavailable size query from a confirmed empty range.
+fn range_size(at: u64) -> Option<u64> {
+    let (arena, entry) = arena_entry(0x48)?;
     // SAFETY: the title's allocator's size entry, called as the title calls it.
     let size: extern "system" fn(u64, u64) -> u64 = unsafe { std::mem::transmute(entry as usize) };
-    size(arena, at)
+    Some(size(arena, at))
 }
 
 /// Whether `at` lies in the title's structure arena's block (its vtable's +0xC0, (this,

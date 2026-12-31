@@ -73,12 +73,13 @@ pub const LEVELS: &[(&str, [&str; 4])] = &[
     ("weapon_max_texture_quality", ["low", "low", "medium", "medium"]),
 ];
 
-/// The value of the option of `row` in `preset`. Without the title's ray tracing the PS5 Pro's shadows are the Series X's:
-/// its drawn ones are low because the rays make them, and there are none.
+/// The value of the option of `row` in `preset`. Without ray tracing the PS5 Pro uses the Series X's shadows and BVH pool.
+/// C3HUNT: the extra 200 MiB buys no traced detail with rays off. Replacing that pool on the way back to Default
+/// can exhaust the title's heap (docs/topics/visual-debugging.md "Native presets with ray tracing off").
 pub fn level(row: &(&'static str, [&'static str; 4]), preset: usize, ray_tracing: bool) -> &'static str {
     let by_rays = matches!(
         row.0,
-        "directional_shadow_quality" | "local_shadow_quality" | "rt_directional_shadows" | "rt_local_shadows" | "rt_lod_light_shadows"
+        "bvh_quality" | "directional_shadow_quality" | "local_shadow_quality" | "rt_directional_shadows" | "rt_local_shadows" | "rt_lod_light_shadows"
     );
     row.1[if preset == PRO && by_rays && !ray_tracing { PRO - 1 } else { preset }]
 }
@@ -118,6 +119,7 @@ mod tests {
             ]
         );
         let of = |key: &str, rays| level(LEVELS.iter().find(|r| r.0 == key).unwrap(), PRO, rays);
+        assert_eq!((of("bvh_quality", true), of("bvh_quality", false)), ("ultra", "high"));
         assert_eq!((of("directional_shadow_quality", true), of("directional_shadow_quality", false)), ("low", "high"));
         assert_eq!((of("local_shadow_quality", true), of("local_shadow_quality", false)), ("low", "high"));
         assert_eq!((of("rt_directional_shadows", true), of("rt_directional_shadows", false)), ("high", "low"));

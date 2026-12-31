@@ -342,6 +342,8 @@ static LIVE: AtomicBool = AtomicBool::new(false);
 /// Held from where a submission takes the pass until it is sent, so that no other with a marked
 /// list overtakes it on another queue.
 static SENDING: Mutex<()> = Mutex::new(());
+/// C3HUNT: the longest catch-up at a submission since the line (us).
+static SEND_TOP: AtomicU64 = AtomicU64::new(0);
 /// The longest wait of a submission for a pass since the last line (us).
 static STOOD_MAX: AtomicU64 = AtomicU64::new(0);
 
@@ -424,7 +426,7 @@ pub(crate) fn sending<'a>(mut runs: impl Iterator<Item = &'a HostList>) -> Optio
         return None;
     }
     let list = runs.find(|l| l.awaits_pass())?;
-    let _zone = larp_tracy::zone!("the heap pass made ahead taken by a submission");
+    let _place = crate::submitzones::enter(crate::submitzones::Place::Passes); // C3HUNT
     let turn = SENDING.lock().unwrap_or_else(|e| e.into_inner());
     let (mut s, taken, stood) = take_waiting(&STATE, &DONE, STAND_MOST);
     s.totals[MARKED] += 1;
@@ -463,6 +465,7 @@ pub(crate) fn sending<'a>(mut runs: impl Iterator<Item = &'a HostList>) -> Optio
     }
     let us = started.elapsed().as_micros() as u64;
     let mut s = state();
+    SEND_TOP.fetch_max(us, Relaxed);
     s.totals[CAUGHT_SEND] += slots as u64;
     s.totals[CAUGHT_SEND_US] += us;
     drop(s);
@@ -496,11 +499,13 @@ pub(crate) fn kick() {
     }
 }
 
-/// The number of a pass made ahead (its "frame" in `State::heap_pass`): none is a frame's.
+/// The number of a pass made ahead (its "frame" in `State::heap_pass`): none is a frame's, all are
+/// [`NUMBERS`] and up.
 fn number() -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(1 << 63);
+    static NEXT: AtomicU64 = AtomicU64::new(NUMBERS);
     NEXT.fetch_add(1, Relaxed)
 }
+pub(crate) const NUMBERS: u64 = 1 << 63;
 
 /// Whether the thread here runs, started at the first call.
 fn thread_up() -> bool {
@@ -514,7 +519,7 @@ fn thread_up() -> bool {
     })
 }
 
-const THREAD: &str = "larp-heap-pass";
+pub(crate) const THREAD: &str = "larp-heap-pass";
 
 /// The thread: passes, and between them the slots written since. It never ends; the process ends it.
 fn run() {
@@ -614,10 +619,15 @@ fn lines(s: &Ahead<HeapRef, Bag>) -> Option<[String; 2]> {
     let frames = n[FRAMES].max(1) as f64;
     let each = |n: u64| n as f64 / frames;
     let ms = |us: u64| us as f64 / 1e3 / frames;
+    // C3HUNT: in a dev build, why passes looked at every slot.
+    #[cfg(feature = "monitors")]
+    let (why, adds_up) = crate::draw::passwhy::line();
+    #[cfg(not(feature = "monitors"))]
+    let (why, adds_up) = ("", true);
     let pass = format!(
         "c3dropit pass: frames={} on={:.2} own_ms={:.2} rec_ms={:.2} title_ms={:.2} made={} sent={} dropped={} again={} at_send={} late={} \
          inside={} served={:.1} marked={:.1} stood={} stood_ms={:.3} stood_max={:.1} caught={:.1} caught_ms={:.2} \
-         caught_send={:.1} send_ms={:.2} check={}",
+         caught_send={:.1} send_ms={:.2} send_top_ms={:.2}{why} check={}",
         n[FRAMES],
         each(n[COVERED]),
         ms(r[1]),
@@ -639,7 +649,8 @@ fn lines(s: &Ahead<HeapRef, Bag>) -> Option<[String; 2]> {
         ms(n[CAUGHT_US]),
         each(n[CAUGHT_SEND]),
         ms(n[CAUGHT_SEND_US]),
-        if s.adds_up(ran[0]) { "ok" } else { "off" },
+        SEND_TOP.swap(0, Relaxed) as f64 / 1e3,
+        if s.adds_up(ran[0]) && adds_up { "ok" } else { "off" },
     );
     Some([pass, crate::draw::heapquick::line(frames)])
 }

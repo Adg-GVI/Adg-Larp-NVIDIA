@@ -1642,6 +1642,12 @@ fn read_translations() {
 /// Whether the title stands in [`wait_until_all_made`] (its watchdog is
 /// fed meanwhile, [`feeder`]).
 static AT_PHASES: AtomicBool = AtomicBool::new(false);
+/// C3HUNT: microseconds it has stood there, each time added as it ends.
+static HELD_US: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn held_us() -> u64 {
+    HELD_US.load(Ordering::Relaxed)
+}
 
 /// Returns when no pipeline is queued or being made: called on the
 /// title's thread where the title itself waits for all its pipeline jobs,
@@ -1664,6 +1670,7 @@ pub fn wait_until_all_made() {
     while WAITING.load(Ordering::Relaxed) > 0 {
         std::thread::sleep(Duration::from_millis(50));
     }
+    HELD_US.fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
     AT_PHASES.store(false, Ordering::Relaxed);
     tracing::info!(
         queued_at_its_start = waiting,

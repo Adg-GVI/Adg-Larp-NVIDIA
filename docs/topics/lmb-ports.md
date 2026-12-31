@@ -20,7 +20,7 @@ stages, heap pass ahead, fed heap, table fills, streamed finals) are in our tree
 
 ## The cut `lmb`
 
-Bit 31 of the cuts (`LARP_SIXTY_CUTS`), its parts by `LARP_LMB=keep+mips+...` or `none`; every five seconds the line
+Bit 31 of the cuts (`LARP_SIXTY_CUTS`), its parts by `LARP_LMB=keep+mips+...`, `all` or `none`; every five seconds the line
 `c3lmb:` (`larp_hle::lmb`) says what each did. All are on where neither names any.
 
 - **`keep`** (ours): decompressed blocks that cost only zlib are kept in memory, up to 2 GB with 47 GB of RAM or more, 512 MB with
@@ -216,9 +216,38 @@ Read with `pops.py` and `steps.py` ([picture-meters.md](picture-meters.md) "Qual
 
 ## Object distance
 
-`lod_scale` is 2 by default (the user, 2026-12-21). The world's own scale (title+0xA15E200) is written again by a session's
-start and end, so `larp_hle::lmb` puts the option's value back every frame (`lod_again`). Measured in the city (c3lmb8, by
-turns): 41.3 ms with 1, 47.4 with 2.
+`lod_scale` is 2 by default (the user, 2026-12-21). A session's start and end write the world's own scale (title+0xA15E200) again, so `larp_hle::lmb` puts the
+option's value back every frame (`lod_again`). By turns, 1 against 2: in the city 41.3 and 47.4 ms (c3lmb8, `LARP_LMB=none`), at suburbs-south by day in a dev
+build 42.7 and 58.3 (c3hunt25), some 5 of it there by [the order of recording](enginehook-ports.md), which also says where the rest goes. Compare them with every
+part held, `LARP_LMB_HELD=all` beside `LARP_SET_TURNS=lod_scale=1` and the cuts `now,now+-lmb`, or by `g.setting("lod_scale", 1)` in a live run. `LARP_SET_TURNS`
+alone takes the cut `lmb` out of the arm at 2: c3hunt28's 39.0 and 56.3 ms (release) are the distance and the cut together.
+
+## Far windows at night
+
+The near and first far models use `standard_2lyr_interior`. None of downtown south's 14 second far models has rooms.
+In c3hunt9, the bank's glass used plain `standard` (`43e24028d4a1faef`) at scale 1 and rooms (`7bdefdfde461f6e3`) at 2.
+`FUN_144fc23a0` updates 24 bytes of power state. Both models' places stay on (`d67c630d`, white, 1.0).
+The separate `VS_DistantWindowEmissives` quads fade in over the last 100 m of the first far model and follow the clock.
+`FUN_144dd7720` advances `powergrids.zmt` (92,262 places, 3,597 sets, 2,295 day plans). At 23:50, strength times count gives
+154 of 2,111 bank windows (none at full), 936 of 4,442 on the stepped tower and 1,303 of 7,173 on the green tower.
+
+Below scale factor s = 1, `FUN_144f2e350` returns R + (L − R) × s metres. On Series X, s is `lod_scale` × 0.5 × `lod_mult`.
+At the 660 m camera, two `general_optimizations/stream_focus_*.zmt` areas lower the multiplier (`AIWE_Global_LOD_.8`).
+c3hunt70 measured R 337.86, L 1098, 0.5 × 0.8 and 641.92 m. Without the area limit the estimate is 718 m.
+At `lod_scale` 2 it is 946 m there. See “Object distance” for cost. [Live](live.md) `g.lights(x,y,metres)` reports loaded
+states. The first far models may still receive updates when the second model is on screen.
+
+### Checking lit rooms in a dev build
+
+Set `LARP_LOD_WATCH`, `LARP_LOD_SCRATCH`, `LARP_LOD_MATERIAL` and `LARP_LOD_CENSUS` to 1. Every 150 frames the census
+groups children by input table and parent instance, checks resident materials and counts powered rooms lost on the parent.
+In c3hunt84 the south view at 23:50 had 9, 6, 9 eligible dictionaries at scales 1, 0.75, 1. The three returning items changed.
+For one comparison add `LARP_LOD_PLAN=1`, wait for a checked survey at 1, then `g.trial("lodrooms=8393530")` for the bank.
+Check `C3HUNT LOD plan` for complete groups and private night radius edits. Restore with `g.trial("none")`. In 80, bank pixels above 90 rose from 3.14% to 16.13% at scale 1.
+Run 87 verified groups of 6, 14 and 9. With `LARP_LOD_AUTO=1`, opt in via `g.trial("lodrooms=1")`. Check complete groups in each window. Run 102 retained only the tower after full detail.
+`LARP_LOD_AUDIT=1` also compares live slots with registration in bounded batches. Check wraps, drops and stage sums.
+The automatic trial reconciles moved slots with live owners. In c3hunt111 after returning to 0.75 the tower,
+cluster and bank kept all 6, 14 and 9 members. A first approach at 0.75 still lacks the child models.
 
 ## Local shadows above Low
 
@@ -245,10 +274,10 @@ by default. Off gives no shorter frame here ([core3-sixty.md](core3-sixty.md), l
 
 ## Comparing the parts
 
-`LARP_LMB=<parts>` are the parts the cut `lmb` turns on (`Run-Bench -Windows -Cuts "a,a+lmb"`), `LARP_LMB_HELD=<parts>` those on
-in both arms, `LARP_LMB_EVERY=<s>` turns by time for a still view, `LARP_SET_TURNS=<option>=<value>,...` settings that go with
-the cut or those turns (each turn is a log line). Two launches compare only in processes of their own: `Run.ps1` sets a run's variables in the shell it runs in, and
-the next run from the same shell has them too (c3lmb15 did).
+`LARP_LMB=<parts>` are the parts the cut `lmb` turns on (`Run-Bench -Windows -Cuts "a,a+lmb"`), `LARP_LMB_HELD=<parts>` those on in both arms (`all` for
+every one; the line's `held=`, while its `on=` stays the cut's), `LARP_LMB_EVERY=<s>` turns by time for a still view, `LARP_SET_TURNS=<option>=<value>,...`
+settings that go with the cut or those turns (each turn is a log line). Two launches compare only in processes of their own: `Run.ps1` sets a run's
+variables in the shell it runs in, and the next run from the same shell has them too (c3lmb15 did).
 
 ## What is left out
 

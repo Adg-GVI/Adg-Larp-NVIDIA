@@ -137,6 +137,21 @@ Left out: its token mode (raw in single dispatches of a frame), hot-swapping pro
 - The title lets its G-buffer go before it upscales: a barrier to the undefined layout keeps the guides'
   contents while Ray Reconstruction is on (`barriers.rs` `texture`), and targets of their kind get memory of
   their own instead of a place in the pool's shared heap (`poolheap.rs` `guide`).
+- C3HUNT. A larger view can bind before the scene's final barrier. For up to two frames after a match by
+  motion vectors and depth, the recently bound scene retains its three guide targets across unrelated views.
+  A reset clears the match. The existing discard and undefined-layout checks still apply. In dev builds
+  `rrown=0` restores the size-only choice and `LARP_RR_LAYOUT=1` tracks the pass, release and guide slots.
+  In the bathroom in c3hunt83, at 120/150/180/200 s the four ten-second windows missed 296/0/299/0 guides.
+  With the guard on by default in c3hunt85 all 8,135 dispatches in the 29 complete intervals at 172–452 s
+  ran with fresh inputs across three indoor views and a wet street. The interval at 162 s failed to balance.
+  The counter closes an interval after recording the last result. All 37 intervals balanced in c3hunt88,
+  with 11,069 RR dispatches run, none held and 122 SR dispatches during the transition.
+- Dev `rawparts` bits 16 and 32 bypass the fade at early exits and on weighted samples independently.
+  They keep class restoration and the ray mask. The `C3HUNT RR fade` counts split the faded samples by
+  exit and ownership. Only bit 32 removes the truck spots in c3hunt88, but also makes tile noise worse.
+  Bit 64 tests a local average and bit 128 tests a bypass below roughness 0.25. For the material histogram,
+  add `+rrroi=1` for the truck, `2` for the floor or `3` for the bathroom tiles at the fixed views.
+  Discard mixed periods. Let exposure settle with the world advancing after a filter change.
 - The render targets are watched only while a Ray Reconstruction context exists (`gbuffer::watching`): with
   any other upscaler the cost is one relaxed load a bind.
 
@@ -182,6 +197,16 @@ picture here: 2880 x 1620 ends at 14.0 million.
   against 26 to 31 at night (c3rr4); with the camera nearly still 51 to 53 against 54 to 55. At full size: fences cleaner, the grain
   of paint and small lettering smoother. Not known: how much of that is the model's own way and how much comes of what it is handed.
 - So DLSS stays the default. Not seen: wet roads (c3rr4 asked for rain, its roads looked dry; c3rawplay the same).
+
+### Wet metal and the bathroom tiles
+
+Dev trial `rrroi=1` measures the Phantom tank, `2` the wood and `3` the bathroom tiles.
+Read `C3HUNT RR ROI` in settled windows with `stable=true`, checking that the roughness and fade
+bins account for every valid sample. The fixed area is meaningful only with the corresponding camera.
+In c3hunt104 at 336 s the smooth-surface fade bypass (`rawparts=128`) changed 1048620/1089972
+valid tile samples. The count of dark deviations over 14 rose from 162 to 627 and returned to 162.
+On the wet tank the same bypass reduced the count from 311 to 10. Filtered mode gave zero.
+The three-by-three mean (`rawparts=64`) left 278. Neither trial is a default.
 
 ### Raw reflections (Jason's house at 17:30, four fixed views, raw, filtered and DLSS in turn every 8 s; c3raw14)
 

@@ -39,6 +39,14 @@ thread_local! {
 /// (the A/B).
 pub(crate) struct PassLook(bool);
 
+/// C3HUNT: observed only in a persistent table. For a cast, also remember
+/// the complete record and replacement identity across the slot-free wait.
+pub(crate) enum Stale {
+    Ended(usize),
+    Pool(usize),
+    Cast(usize, [u32; 8], std::sync::Weak<crate::resource::HostTexture>),
+}
+
 impl PassLook {
     pub(crate) fn begin() -> Self {
         static ECHO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1388,6 +1396,93 @@ impl HostHeap {
         self.kept.get(index as usize).is_some_and(|k| k.lock().unwrap_or_else(|e| e.into_inner()).is_some())
     }
 
+    /// C3HUNT: after the slot-free wait, only an original, unchanged depth-array
+    /// record and its very same host making. The title still owns its slot.
+    pub(super) fn let_go_depth(&self, index: u32, slot: super::depthslots::Ended) -> bool {
+        use std::sync::atomic::{Ordering, fence};
+        if index >= self.count {
+            return false;
+        }
+        let Some(made) = self.made.try_hold(index) else { return false };
+        // One attempt at read_record: pass over a concurrent write without waiting.
+        let stripe = super::stripe(slot.handle);
+        let before = stripe.load(Ordering::Acquire);
+        if !before.is_multiple_of(super::STRIPE_DONE) {
+            return false;
+        }
+        let words = super::read_words::<8>(slot.handle);
+        fence(Ordering::Acquire);
+        if stripe.load(Ordering::Relaxed) != before || !slot.matches(made.get(), words) || !self.keeps(index) {
+            return false;
+        }
+        made.set(0);
+        self.make_null(index);
+        self.note_buffer(index, None);
+        crate::texevents::not_shown(slot.handle);
+        true
+    }
+
+    /// C3HUNT: a persistent table mirror of an ended object, an old pool,
+    /// or a cast at an address whose target was replaced. `made` is the
+    /// current host key when rechecking with the slot already locked.
+    pub(super) fn stale(&self, index: u32, handle: u64, live: &crate::poolheap::LiveHeaps, made: Option<u64>) -> Option<Stale> {
+        use windows::core::Interface;
+        let slot = self.kept.get(index as usize)?;
+        let kept = || slot.lock().unwrap_or_else(|e| e.into_inner());
+        let raw = kept().as_ref()?.as_raw();
+        let words = super::read_record::<8>(handle);
+        let [tag, i, generation, ..] = words;
+        match (tag == VIEW_TAG).then(|| view_at(i, generation)).flatten() {
+            None => Some(Stale::Ended(raw as usize)),
+            Some(view @ (View::Placed(..) | View::Constant(..))) => {
+                let guard = kept();
+                let old = guard.as_ref().filter(|k| k.as_raw() == raw)?;
+                if live.left_behind(old) {
+                    return Some(Stale::Pool(raw as usize));
+                }
+                // A placed key carries the address and shape, not the
+                // generation of the target the title created there.
+                let View::Placed(false, resource, desc) = view else { return None };
+                let format = if desc[0] != 0 { desc[0] } else { resource[8] };
+                if resource[0] == 1 || !crate::formatviews::pair(42, format) {
+                    return None;
+                }
+                let address = u64::from(desc[10]) | u64::from(desc[11]) << 32;
+                let current = crate::resource::replaced_cast(address, &resource, format, old)?;
+                drop(guard);
+                let key = made.or_else(|| self.made.try_hold(index).map(|m| m.get()))?;
+                if key != (u64::from(generation) << 32 | u64::from(i)) {
+                    return None;
+                }
+                Some(Stale::Cast(raw as usize, words, current))
+            }
+            Some(_) => None,
+        }
+    }
+
+    /// C3HUNT: lets go of what title slot `index` holds, if that is still `was` and still
+    /// [`HostHeap::stale`]: the slot reads null, as a making of a record of no view leaves it, and the
+    /// next making of its record makes it as from nothing. For slots no list in flight reads
+    /// (`crate::staleslots`). What `stale` said of the record.
+    pub(super) fn let_go(&self, index: u32, handle: u64, was: &Stale, live: &crate::poolheap::LiveHeaps) -> Option<usize> {
+        let made = if matches!(was, Stale::Cast(..)) { self.made.try_hold(index)? } else { self.made.hold(index) };
+        let kind = match (was, self.stale(index, handle, live, Some(made.get()))?) {
+            (Stale::Ended(a), Stale::Ended(b)) if *a == b => 0,
+            (Stale::Pool(a), Stale::Pool(b)) if *a == b => 1,
+            (Stale::Cast(a, before, target), Stale::Cast(b, now, current))
+                if *a == b && *before == now && target.ptr_eq(&current) => 2,
+            _ => return None,
+        };
+        made.set(0);
+        self.make_null(index);
+        if kind != 0 && let Some(view) = super::view(handle) {
+            null_for(&view, self.cpu(index));
+        }
+        self.note_buffer(index, None);
+        crate::texevents::not_shown(handle);
+        Some(kind)
+    }
+
     /// Runs `f`, a write of a slot's record, under the lock every making
     /// holds over its read of the record and its judgement
     /// (`super::event_record`).
@@ -1632,6 +1727,18 @@ impl HostHeap {
         self.set_shift(index, 0);
     }
 
+    /// C3HUNT: what its slots keep, for `crate::poolheld`; `of`: what slot `index` is, asked where one is looked for.
+    #[cfg(feature = "monitors")]
+    pub(super) fn pool_holds(&self, finder: &mut crate::poolheld::Finder, of: impl Fn(u32) -> (crate::poolheld::By, String)) {
+        use windows::core::Interface;
+        for (index, slot) in self.kept.iter().enumerate() {
+            let Some(kept) = finder.lock("a view slot", slot) else { continue };
+            let Some(raw) = kept.as_ref().map(Interface::as_raw).filter(|&r| finder.wants(r)) else { continue };
+            let (by, note) = of(index as u32);
+            finder.resource(by, raw, || note);
+        }
+    }
+
     /// Slot `index` now views `resource` (or nothing of the host's).
     fn keep(&self, index: u32, resource: Option<ID3D12Resource>) {
         #[cfg(feature = "diagnostics")]
@@ -1643,7 +1750,7 @@ impl HostHeap {
             // A running submission may still read the old resource through
             // this slot.
             if let Some(old) = old {
-                crate::host::retire(old);
+                crate::host::resetdrop::retire_slot(old); // C3HUNT
             }
         }
     }

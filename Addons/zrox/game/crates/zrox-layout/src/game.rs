@@ -1051,10 +1051,43 @@ site!(
     WEATHER_CLEAR_PERSIST, 0x0237_0E70, [0x48 0x83 0xec 0x28 0xc5 0xf0 0x57 0xc9 0xb9 0xff 0xff 0xff 0xff 0x41 0xb0 0x01 0xc7 0x05 0x42 0x53 0x7d 0x08 0xff 0xff]);
 /// `i32` index of the persisting weather type, -1 when the weather cycles.
 pub const WEATHER_PERSIST: u32 = 0x0AB4_61CC;
+site!(
+    /// C3HUNT: in the step of the falling rain (`FUN_140e5f880`): `vmovaps xmm9, [rip+X]; test bl, bl`, X = [`RAIN_HELD`].
+    RAIN_HELD_READ, 0x00E5_F923, [0xc5 0x78 0x28 0x0d 0xa5 0x06 0x01 0x09 0x84 0xdb 0x0f 0x85 0xb8 0x01 0x00 0x00]);
+/// `f32` how many drops fall and `f32` how heavy they are (0 to 1 each), held; below 0, as the game starts it: the
+/// weather's own, and only under its rain clouds. The third of the four, below 0 too, is the same for hail.
+pub const RAIN_HELD: u32 = 0x09E6_FFD0;
+/// The same two put by while a scope of the game's own (`FUN_142361930` to `FUN_142361f20`) shows other rain.
+pub const RAIN_HELD_KEPT: u32 = 0x09E6_FFE0;
+site!(
+    /// C3HUNT: the step of the rain's level (`FUN_142371230`): `vmovss xmm0, [rip+X]; vxorps; vucomiss`, X = [`RAIN_FALLING`].
+    RAIN_LEVEL_STEP, 0x0237_1230, [0xc5 0xfa 0x10 0x05 0x14 0xea 0xaf 0x07 0xc5 0xf0 0x57 0xc9 0xc5 0xf8 0x2e 0xc8]);
+site!(
+    /// C3HUNT: in the same function, for no drops: `vmovss [rip+X], xmm1; ret`, X = [`RAIN_LEVEL`].
+    RAIN_LEVEL_SET, 0x0237_1242, [0xc5 0xfa 0x11 0x0d 0xba 0x4f 0x7d 0x08 0xc3]);
+/// `f32` how many drops fall where the player is and `f32` how heavy they are, as shown now.
+pub const RAIN_FALLING: u32 = 0x09E6_FC4C;
+/// `f32` the middle of the two: what wets the ground, and what sound and people go by.
+pub const RAIN_LEVEL: u32 = 0x0AB4_6204;
+site!(
+    /// C3HUNT: in the reader of the ground's wetness: `mov eax, 0x3a8; lea rcx, [rip+X]`, [`GROUND_WET`] = X + 0x3a8.
+    GROUND_WET_READ, 0x050C_D32D, [0xb8 0xa8 0x03 0x00 0x00 0x48 0x8d 0x0d 0x47 0x8b 0xa7 0x05 0xc5 0xfa 0x10 0x04 0x08]);
+/// `f32` how wet the ground is (0 to 1): up 0.05 a second while it rains here, down 0.01 and slower.
+pub const GROUND_WET: u32 = 0x0AB4_6228;
+site!(
+    /// C3HUNT: the reader of the ground's soaking, whole: `vmovss xmm0, [rip+X]; ret`, X = [`GROUND_SOAKED`].
+    GROUND_SOAKED_READ, 0x0521_55B0, [0xc5 0xfa 0x10 0x05 0x78 0x0c 0x93 0x05 0xc3 0xcc 0xcc 0xcc 0xcc 0xcc 0xcc 0xcc]);
+/// `f32` how soaked the ground is (0 to 1), which fills the puddles: follows the wetness at 0.01 a second.
+pub const GROUND_SOAKED: u32 = 0x0AB4_6230;
+site!(
+    /// C3HUNT: a reader of the lightning: `mov eax, [rip+X]; dec eax; cmp eax, 2`, X = [`LIGHTNING_NOW`].
+    LIGHTNING_READ, 0x00A6_4CF0, [0x41 0x57 0x41 0x56 0x56 0x57 0x53 0x48 0x83 0xec 0x40 0x8b 0x05 0xbf 0x7d 0x04 0x09 0xff 0xc8 0x83 0xf8 0x02 0x76 0x0c]);
+/// `i32` the lightning now: 0 none, 1 to 3 its kinds.
+pub const LIGHTNING_NOW: u32 = 0x09AA_CAC0;
 /// Weather type names, by their joaat hash: the names the game's code and weather data use (each
 /// matched to a type in the table or its name map; the game maps several to its own variants, so
 /// [`WEATHER_INDEX`] may land on another type).
-pub const WEATHER_NAMES: [(u32, &str); 15] = [
+pub const WEATHER_NAMES: [(u32, &str); 17] = [
     (0x614A_1F91, "Sunny"),
     (0x36A8_3D84, "Clear"),
     (0x5974_E8E5, "Misty"),
@@ -1070,6 +1103,10 @@ pub const WEATHER_NAMES: [(u32, &str); 15] = [
     (0x320D_0951, "Hurricane"),
     (0x75A9_E268, "Hail"),
     (0xB17F_6111, "Sandstorm"),
+    // C3HUNT: two of the game's own types by their own names ("AM_HeavyRain", "AM_Tropical_Storm"): its name map leads
+    // nothing to them, and they are its heaviest rain.
+    (0xC989_B7CA, "Heavy rain"),
+    (0x0669_5AA4, "Tropical storm"),
 ];
 
 site!(
@@ -3730,6 +3767,12 @@ pub const SUPPORTED: Build = Build {
         WEATHER_RESET_FORCED,
         WEATHER_SET_NOW_PERSIST,
         WEATHER_CLEAR_PERSIST,
+        RAIN_HELD_READ,
+        RAIN_LEVEL_STEP,
+        RAIN_LEVEL_SET,
+        GROUND_WET_READ,
+        GROUND_SOAKED_READ,
+        LIGHTNING_READ,
         TIME_SCALE_SET,
         WAYPOINT_MGR_READ,
         GROUND_Z,

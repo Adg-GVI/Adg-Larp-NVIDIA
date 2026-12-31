@@ -82,6 +82,30 @@ pub fn title_memory_view(at: usize, len: usize, section: usize, offset: u64) {
     crate::watch::views_mapped(at, len);
 }
 
+/// C3HUNT: the view of `len` bytes at `at` shows `more` bytes behind them too, the section's next: the
+/// title mapped pages there that the runtime's view reached already. [`crate::title_memory_remapped`] of
+/// those bytes is part of it, and it is counted as a change of the mapping.
+pub fn title_memory_view_longer(at: usize, len: usize, more: usize) {
+    let since = std::time::Instant::now();
+    crate::title_memory_remapped(at + len, more);
+    let told = {
+        let mut v = views();
+        let view = v.views.get_mut(&at).filter(|view| view.0 == len).map(|view| {
+            view.0 += more;
+            *view
+        });
+        if let Some((_, section, offset)) = view {
+            v.index(at + len, (more, section, offset + len as u64), true);
+        }
+        view.is_some()
+    };
+    if told {
+        // As in [`title_memory_view`].
+        crate::watch::views_mapped(at + len, more);
+    }
+    crate::watch::went_on(since);
+}
+
 /// What `[at, at + len)` showed is gone ([`crate::title_memory_remapped`]):
 /// the views that touch it are forgotten (the runtime tells again those it
 /// maps anew).

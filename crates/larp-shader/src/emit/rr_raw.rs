@@ -73,6 +73,18 @@ fn rays(hash: u64) -> Option<Rays> {
 
 thread_local! {
     static RAW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    #[cfg(feature = "rr-terms")]
+    static TERMS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(feature = "rr-terms")]
+pub(in crate::emit) fn with_terms<R>(f: impl FnOnce() -> R) -> R {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) { TERMS.set(self.0); }
+    }
+    let _back = Back(TERMS.replace(true));
+    f()
 }
 
 /// Runs `f` with [`PROGRAMS`] lowered with their edits. (Taken back on a panic too: the pipeline
@@ -316,6 +328,29 @@ impl Lower<'_> {
         let Some(site) = FADES.iter().position(|f| f.0 + 4 == inst.machine.offset) else { return Ok(r) };
         let (compare, register) = FADES[site];
         let fade = self.raw_read(compare, Reg::V(register))?;
+        // C3HUNT: the title tests the maximum for eligibility in every mode.
+        // Its eight v_max_f32 immediately before the compares read (v11,v12)
+        // or (v4,v6). Only the stored attenuation changes. Carry a changed
+        // marker in bit 31 of v55, whose only other uses test for -1.
+        #[cfg(feature = "rr-terms")]
+        let fade = if TERMS.get() {
+            let at = compare - 4;
+            if !self.x.p.blocks.iter().flat_map(|b| &b.insts).any(|i| i.machine.offset == at && i.name() == "v_max_f32") {
+                return Err("a raw reflection fade maximum");
+            }
+            let rough = self.raw_read(at, Reg::V(register))?;
+            let angular = self.raw_read(at, Reg::V(if register == 11 { 12 } else { 6 }))?;
+            let mode = self.host_word(RootType::Other(crate::emit::USER_RR_FADE), 0, 0);
+            let (m, c) = (&mut self.s.m, self.cur);
+            let (one, two, sign, zero) = (m.i32(1), m.i32(2), m.i32(1 << 31), m.i32(0));
+            let a = m.cmp(c, pred::EQ, mode, one);
+            let b = m.cmp(c, pred::EQ, mode, two);
+            let f = m.select(c, a, rough, fade);
+            let f = m.select(c, b, angular, f);
+            let differs = m.cmp(c, pred::NE, f, fade);
+            let mark = m.select(c, differs, sign, zero);
+            m.bin(c, Bin::Or, f, mark)
+        } else { fade };
         self.raw.met |= 1 << (FADES.len() + site);
         Ok(self.s.m.select(self.cur, dropped, r, fade))
     }
@@ -344,6 +379,16 @@ impl Lower<'_> {
         let (dropped, byte, eight) = (m.i32(u32::MAX), m.i32(255), m.i32(8));
         let (zero, most, half) = (m.f32(0), m.f32(255f32.to_bits()), m.f32(0.5f32.to_bits()));
         let dropped = m.cmp(c, pred::EQ, faded, dropped);
+        // Class = (G-buffer alpha & 31) + {0,30,60,90} at 0x28c..0x5d0.
+        // The extra bit is removed alongside the fade before the title reads it.
+        #[cfg(feature = "rr-terms")]
+        let (number, faded) = if TERMS.get() {
+            let (shift, high, mask, zero) = (m.i32(24), m.i32(128), m.i32(0x7fff_ffff), m.i32(0));
+            let mark = m.bin(c, Bin::LShr, faded, shift);
+            let mark = m.bin(c, Bin::And, mark, high);
+            let mark = m.select(c, dropped, zero, mark);
+            (m.bin(c, Bin::Or, number, mark), m.bin(c, Bin::And, faded, mask))
+        } else { (number, faded) };
         let fade = m.cast(c, Cast::Bitcast, faded, f32t);
         let fade = m.select(c, dropped, zero, fade);
         let fade = m.bin(c, Bin::Mul, fade, most);

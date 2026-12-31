@@ -32,9 +32,20 @@
   while it is off is not taken (the first present then says -14, the next generates nothing; card test); depth, vectors and the HUD-less picture
   copied on a list of ours; camera, jitter, vector scale; the present's number. A present without
   inputs has it off, as a menu.
-- **Changing in play** takes about 0.4 s (c3xefg2: off to the new swap chain), during which the picture stands. DLSS
-  goes on until XeSS is ready. Coming back, Streamline is told of the present's start again, which XeLL had been
-  told (`reflex::take_back`; c3xefg2 said "Invalid backbuffer resource extent", c3xefg3 did not).
+- **Changing in play** takes about 0.4 s (c3xefg2: off to the new swap chain), during which the picture stands; the times between presents
+  have it, as the host's meter goes on over the change (C3HUNT; it began anew with each swap chain). Coming back, Streamline is
+  told of the present's start again, which XeLL had been told (`reflex::take_back`; c3xefg2 said "Invalid backbuffer resource extent", c3xefg3 did not).
+  - **DLSS and FSR go on until XeSS is ready** (`dlssfg::goes_on`). FSR went off as XeSS was asked for, and c3hunt14 had 18 s
+    without a generated frame, which is what XeSS's pipelines took to compile in the loaded game. A trial's `fsrgoeson=0` has that again.
+    In c3hunt24 the first change took 1.6 s: `went_on=24 by="FSR" without=0`, 0.5 s without a generated frame while the swap chain is made anew; the second 0.5 s.
+    FSR then goes in the present that changes the swap chain: its picture that still waits is shown, its thread has nothing left, and the present
+    queue is waited for once more after it (`let_go_of_swap_chain`), as that picture went there last.
+  - **Taken back while they compile** (`xess::cool`), the pipelines are compiled to the end beside the frames and let go then, or used if it is asked for
+    again: Intel's library waits for the compile as a context goes, which held one present for 1.4 s in the card test (`fsrgoeson=0`: so again), 4 to 6 ms now.
+    INFO `XeSS frame generation: taken back before it had the swap chain; ...` with `compiled_on_ms` and `held_ms`, what the letting go took of a present.
+  - INFO `XeSS frame generation: took over; ...`, once a change: `after_s` from being asked to its first generated frame, `swap_chain_after_s`,
+    `none_generated_s` how long before that frame none was generated, and `presents` = `went_on` (the generator before was on, `by=`) + `without` +
+    `on_its_swap_chain`. `without` is 0 where one was on before.
 - **Switching on**, in two steps (C3OPEN):
   - The swap chain, behind the loading picture: the title names its frames' inputs when it makes its FidelityFX
     context (`dlssfg::inputs_named`; at every context, as it makes one anew at each change of its settings), about 40 s
@@ -44,9 +55,10 @@
   - The generating, once the frames are steady ([core3-additions.md](core3-additions.md) "Frame generation waits for
     steady frames"): until then it is off for every present (`held`), and one of a tick still carries its number.
     XeLL sleeps before the ticks from the swap chain on.
-  - Made at the gate's opening instead, the swap chain came 2 to 3.5 s into the shown world at every start: a long
-    frame of 674 to 773 ms (c3xell2, c3xell3, c3playcheck2, c3front4). Made early it came 43 s before the world, and the
-    world's start had no long frame (c3open3).
+  - Made at the gate's opening instead, the swap chain came 2 to 3.5 s into the shown world at every start (c3xell2, c3xell3,
+    c3playcheck2, c3front4), a stand of some 0.3 to 0.45 s by the changes of c3xefg2 and c3hunt14. (The 674 to 773 ms said here before
+    had the stall watch's taking of the stacks in them: [core3-sixty-line.md](core3-sixty-line.md) "Long frames".) Made early it
+    came 43 s before the world, and the world's start had no long frame (c3open3).
   - FSR and XeSS need the inputs' copies made *before* they are on, or the gate never sees any
     (`dispatched` returned early while nothing was generated: FSR's gate could not open; from the code).
 - **Lines**: "XeSS frame generation: running" every 10 s: `presents` = `generated` + `reset` + `off` +
@@ -56,6 +68,8 @@
   A failure 8 frames in a row gives it up: the plain swap chain comes back.
 - **Debugging**: `LARP_FRAME_GENERATOR_TURNS=15:1,3` changes generators every 15 s (1 DLSS, 2 FSR, 3 XeSS, 0 none);
   `LARP_ONLY_GENERATED=1` shows only the generated frames of any of the three; `LARP_XESS_DEBUG=1` those of XeSS, `2` marks them.
+- **Card tests** of the changes (`dlssfg_change_tests.rs`: `Host::present`, real swap chains, with and without Streamline, no game): FSR to XeSS and
+  back three times, each present's generated frames counted. The driver's cache is off in them: a change stands 1.7 s there.
 - **Card tests** (`xess_tests.rs`, a window of their own): every steady present shows two; the window goes to a
   plain swap chain and back, twice; XeLL takes every tick's call whatever is presented between them (it fails with the
   counter's own numbers); the swap chain is there before the first inputs, shows one each while it is off and two after,

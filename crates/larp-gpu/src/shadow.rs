@@ -1908,7 +1908,7 @@ impl Shadow {
     fn owned_copy(start: u64, len: u64, window: bool) -> Option<Shadow> {
         let size = len.next_multiple_of(1 << 16);
         let pooled = if window { None } else { crate::poolheap::buffer(start as usize, size) }.and_then(|(heap, offset)| {
-            let buffer = host()?.uav_buffer_from(&heap, offset, size).filter(|buffer| crate::poolheap::hold(buffer, &heap));
+            let buffer = host()?.uav_buffer_from(&heap, offset, size).filter(|buffer| crate::poolheap::hold(start as usize, buffer, &heap));
             if buffer.is_none() {
                 crate::poolheap::refused();
             }
@@ -3365,6 +3365,26 @@ impl Entry {
 /// go.
 static BUFFERS: RwLock<BTreeMap<(u64, usize), Entry>> = RwLock::new(BTreeMap::new());
 
+/// C3HUNT: the title's buffers and the windows outside buffers with their copies, for
+/// `crate::poolheld`; `objects` gets every buffer object.
+#[cfg(feature = "monitors")]
+pub(crate) fn pool_holds(finder: &mut crate::poolheld::Finder, objects: &mut std::collections::HashSet<usize>) {
+    use crate::poolheld::By;
+    if let Some(all) = finder.read("the title's buffers", &BUFFERS) {
+        for (&(start, object), entry) in all.iter() {
+            objects.insert(object);
+            if let Some(copy) = &entry.shadow {
+                finder.buffer(By::TitleBuffer, copy, || format!("object {object:#x} at {start:#x}"));
+            }
+        }
+    }
+    if let Some(all) = finder.lock("windows outside buffers", &LOOSE) {
+        for ((start, _), copy) in all.iter() {
+            finder.buffer(By::Other, copy, || format!("a window at {start:#x}"));
+        }
+    }
+}
+
 type Buffers = BTreeMap<(u64, usize), Entry>;
 
 fn buffers() -> std::sync::RwLockReadGuard<'static, Buffers> {
@@ -4591,6 +4611,8 @@ fn lookup(address: u64, len: u64, end: u64) -> Option<Arc<Shadow>> {
             },
             Plan::Mirrored => Arc::new(mirrored(key.0, bytes)?),
         };
+        #[cfg(feature = "monitors")] // C3HUNT
+        crate::poolheld::buffer(&copy);
         // Whether no upload memory could be made for its first upload: it
         // is stored without one.
         let mut no_memory = false;

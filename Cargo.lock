@@ -367,6 +367,7 @@ dependencies = [
  "larp-gpu",
  "larp-hle",
  "tracing",
+ "windows-sys",
 ]
 
 [[package]]

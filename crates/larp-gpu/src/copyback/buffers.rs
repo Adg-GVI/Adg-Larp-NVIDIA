@@ -224,6 +224,13 @@ struct Kepts {
 
 static KEPT: LazyLock<RwLock<Kepts>> = LazyLock::new(RwLock::default);
 
+/// C3HUNT: the textures that wait for their first copy, for `crate::poolheld`.
+#[cfg(feature = "monitors")]
+pub(crate) fn pool_holds(finder: &mut crate::poolheld::Finder) {
+    let Some(kept) = finder.read("the textures read back", &KEPT) else { return };
+    kept.first.iter().for_each(|f| finder.texture(crate::poolheld::By::Other, &f.1, || "waits for its first copy back".to_owned()));
+}
+
 fn kept() -> std::sync::RwLockReadGuard<'static, Kepts> {
     KEPT.read().unwrap_or_else(|e| e.into_inner())
 }
@@ -295,6 +302,10 @@ pub fn texture_buffer(resource: usize, case: Case) -> Result<usize, &'static str
     add(ASKED + case as usize, 1);
     if let Some(k) = kept().by_resource.get(&resource) {
         add(AGAIN, 1);
+        #[cfg(feature = "monitors")]
+        if case == Case::ReadMap {
+            trace_map(resource, k, false);
+        }
         return Ok(k.data);
     }
     let made = make_kept(resource, case);
@@ -302,6 +313,24 @@ pub fn texture_buffer(resource: usize, case: Case) -> Result<usize, &'static str
         add(REFUSED, 1);
     }
     made
+}
+
+/// C3HUNT: the title reads the EV at byte four. Track small read maps across a reset.
+/// A pending copy has no stable sample. Never infer zero from an unavailable sample.
+#[cfg(feature = "monitors")]
+fn trace_map(resource: usize, k: &Kept, fresh: bool) {
+    if !crate::trial::on(crate::trial::Name::ExposureTrace, false) || !(8..=4096).contains(&k.size) {
+        return;
+    }
+    let f = k.footprint.Footprint;
+    let pending = k.in_air.lock().unwrap_or_else(|e| e.into_inner()).len();
+    let mut bytes = [0; 4];
+    let at_four = (pending == 0 && crate::host::read_title((k.data + 4) as *const u8, &mut bytes))
+        .then(|| f32::from_le_bytes(bytes));
+    tracing::info!(
+        "exposure map: frame={} resource={resource:#x} {}x{} format={} fresh={fresh} ran_plus_one={} pending={pending} at_four={at_four:?} present={}",
+        crate::frame::current(), f.Width, f.Height, f.Format.0, k.ran_sent.load(Relaxed), crate::queue::presented()
+    );
 }
 
 fn make_kept(resource: usize, case: Case) -> Result<usize, &'static str> {
@@ -400,6 +429,10 @@ fn make_kept(resource: usize, case: Case) -> Result<usize, &'static str> {
             drop(kepts);
             release(Block { buffer: k.buffer.clone(), data: k.data, size: k.size });
             return Ok(data);
+        }
+        #[cfg(feature = "monitors")]
+        if case == Case::ReadMap {
+            trace_map(resource, &k, true);
         }
         kepts.by_resource.insert(resource, k.clone());
         #[cfg(feature = "diagnostics")]

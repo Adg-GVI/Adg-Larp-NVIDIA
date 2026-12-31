@@ -689,6 +689,8 @@ fn layout_name(layout: u32) -> String {
 /// What a title call states, read.
 #[derive(Default)]
 pub(crate) struct Read {
+    #[cfg(feature = "monitors")]
+    layout_list: usize,
     /// Entries kept, as global barriers, in the title's order.
     pub(crate) kept: Vec<Global>,
     /// Entries dropped: SyncBefore NONE; SyncAfter NONE (SyncBefore not).
@@ -924,6 +926,10 @@ impl Read {
         // left as.
         if after.0 == LAYOUT_UNDEFINED && before.0 != LAYOUT_UNDEFINED && r.flags & FLAG_DISCARD == 0 && crate::gbuffer::guides_read(r.resource) {
             after = side(LAYOUT_SHADER_RESOURCE, ACCESS_SHADER_RESOURCE, SYNC_ALL_SHADING, false);
+        }
+        #[cfg(feature = "monitors")]
+        if r.layout[1] == LAYOUT_UNDEFINED && self.layout_list != 0 && crate::rr::layoutwatch::enabled() {
+            crate::rr::layoutwatch::release(self.layout_list, r.resource, &copy, [before.0, after.0], r.sub, r.flags & FLAG_DISCARD != 0);
         }
         let at = match self.copies.iter().position(|c| std::sync::Arc::ptr_eq(c, &copy)) {
             Some(at) => at,
@@ -1218,6 +1224,10 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
         static READ: std::cell::RefCell<Read> = Default::default();
     }
     READ.with_borrow_mut(|read| {
+        #[cfg(feature = "monitors")]
+        {
+            read.layout_list = std::ptr::from_ref(list) as usize;
+        }
         self::read(count, groups, read);
         read.widen();
         read.host_access();

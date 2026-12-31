@@ -74,7 +74,7 @@ pub(super) const SCALES: usize = 7;
 pub(super) const TOLD: usize = 5;
 
 /// The ledger's counts, from dword [`COUNTS_AT`]: only ever added to.
-pub(super) const COUNTS: [&str; 66] = [
+pub(super) const COUNTS: [&str; if cfg!(feature = "monitors") { 144 } else { 66 }] = [
     "N_EVALUATED",
     // The passes at the title's dispatches: run, with no fresh ray words, with no output.
     "N_ENERGY",
@@ -159,14 +159,174 @@ pub(super) const COUNTS: [&str; 66] = [
     "W_SMOOTH",
     "W_FAR",
     "W_HELD",
+    // C3HUNT: dispatches and a disjoint census of faded pixels, one in 64.
+    #[cfg(feature = "monitors")]
+    "F_RUN",
+    #[cfg(feature = "monitors")]
+    "F_ASK_EARLY",
+    #[cfg(feature = "monitors")]
+    "F_ASK_WEIGHTED",
+    #[cfg(feature = "monitors")]
+    "F_TOTAL",
+    #[cfg(feature = "monitors")]
+    "F_MISSING",
+    #[cfg(feature = "monitors")]
+    "F_MISSING_LIT",
+    #[cfg(feature = "monitors")]
+    "F_FILLED",
+    #[cfg(feature = "monitors")]
+    "F_OTHER",
+    #[cfg(feature = "monitors")]
+    "F_OWNER",
+    #[cfg(feature = "monitors")]
+    "F_UNOWNED",
+    #[cfg(feature = "monitors")]
+    "F_SKIP_EARLY",
+    #[cfg(feature = "monitors")]
+    "F_SKIP_WEIGHTED",
+    // C3HUNT: D_JOINT is row-major by roughness.
+    #[cfg(feature = "monitors")]
+    "D_TRUCK",
+    #[cfg(feature = "monitors")]
+    "D_FLOOR",
+    #[cfg(feature = "monitors")]
+    "D_TILES",
+    #[cfg(feature = "monitors")]
+    "D_COVER",
+    #[cfg(feature = "monitors")]
+    "D_INVALID",
+    #[cfg(feature = "monitors")]
+    "D_VALID",
+    #[cfg(feature = "monitors")]
+    "D_FADED",
+    #[cfg(feature = "monitors")]
+    "D_ROUGH",
+    #[cfg(feature = "monitors")]
+    "D_FADE",
+    #[cfg(feature = "monitors")]
+    "D_LIGHT",
+    #[cfg(feature = "monitors")]
+    "D_PASSED",
+    #[cfg(feature = "monitors")]
+    "D_CHANGED",
+    #[cfg(feature = "monitors")]
+    "D_RIPPLE",
+    #[cfg(feature = "monitors")]
+    "D_JUMP",
+    #[cfg(feature = "monitors")]
+    "D_JOINT0",
+    #[cfg(feature = "monitors")]
+    "D_JOINT1",
+    #[cfg(feature = "monitors")]
+    "D_JOINT2",
+    #[cfg(feature = "monitors")]
+    "D_JOINT3",
+    #[cfg(feature = "monitors")]
+    "D_JOINT4",
+    #[cfg(feature = "monitors")]
+    "D_JOINT5",
+    #[cfg(feature = "monitors")]
+    "D_JOINT6",
+    #[cfg(feature = "monitors")]
+    "D_JOINT7",
+    #[cfg(feature = "monitors")]
+    "D_JOINT8",
+    #[cfg(feature = "monitors")]
+    "D_JOINT9",
+    #[cfg(feature = "monitors")]
+    "D_JOINT10",
+    #[cfg(feature = "monitors")]
+    "D_JOINT11",
+    #[cfg(feature = "monitors")]
+    "D_JOINT12",
+    #[cfg(feature = "monitors")]
+    "D_JOINT13",
+    #[cfg(feature = "monitors")]
+    "D_JOINT14",
+    #[cfg(feature = "monitors")]
+    "D_JOINT15",
+    #[cfg(feature = "monitors")]
+    "D_JOINT16",
+    #[cfg(feature = "monitors")]
+    "D_JOINT17",
+    #[cfg(feature = "monitors")]
+    "D_JOINT18",
+    #[cfg(feature = "monitors")]
+    "D_JOINT19",
+    // C3HUNT: the dev trace moves down eight words, using the spare tail of the same ledger.
+    #[cfg(feature = "monitors")]
+    "Q_RAMP",
+    #[cfg(feature = "monitors")]
+    "Q_NORMALIZE",
+    #[cfg(feature = "monitors")]
+    "Q_TRIED",
+    #[cfg(feature = "monitors")]
+    "Q_BORDER",
+    #[cfg(feature = "monitors")]
+    "Q_SURFACE",
+    #[cfg(feature = "monitors")]
+    "Q_DENSE",
+    #[cfg(feature = "monitors")]
+    "Q_SPARSE",
+    #[cfg(feature = "monitors")]
+    "Q_SUPPORT",
+    #[cfg(feature = "monitors")]
+    "T_ROUGH",
+    #[cfg(feature = "monitors")]
+    "T_ANGLE",
+    #[cfg(feature = "monitors")]
+    "T_CHANGED",
+    #[cfg(feature = "monitors")]
+    "T_SAME",
+    #[cfg(feature = "monitors")]
+    "V_CONTROL",
+    #[cfg(feature = "monitors")]
+    "V_QUARTER",
+    #[cfg(feature = "monitors")]
+    "V_ZERO",
+    #[cfg(feature = "monitors")]
+    "V_WET_Q",
+    #[cfg(feature = "monitors")]
+    "V_WET_Z",
+    #[cfg(feature = "monitors")]
+    "V_MISSING",
+    #[cfg(feature = "monitors")]
+    "V_REST",
+    #[cfg(feature = "monitors")]
+    "V_VEHICLE",
+    #[cfg(feature = "monitors")]
+    "V_L0",
+    #[cfg(feature = "monitors")]
+    "V_L1",
+    #[cfg(feature = "monitors")]
+    "V_L2",
+    #[cfg(feature = "monitors")]
+    "V_L3",
+    #[cfg(feature = "monitors")]
+    "V_UNKNOWN",
+    #[cfg(feature = "monitors")]
+    "V_ALT",
+    #[cfg(feature = "monitors")]
+    "V_MATCH",
+    #[cfg(feature = "monitors")]
+    "V_CHANGED",
+    #[cfg(feature = "monitors")]
+    "V_MASK",
+    #[cfg(feature = "monitors")]
+    "V_OUTSIDE",
+    #[cfg(feature = "monitors")]
+    "V_FADED",
+    #[cfg(feature = "monitors")]
+    "V_ZERO_STENCIL",
 ];
 const _: () = assert!(STAMPS.len() <= COUNTS_AT && (COUNTS_AT + COUNTS.len()) * 4 <= TRACE_AT);
 pub(super) const LIGHT: u32 = 64;
 pub(super) const COUNTS_AT: usize = 16;
 /// The trace's view constants, 480 bytes as the title has them, from this byte.
-pub(super) const TRACE_AT: usize = 512;
+pub(super) const TRACE_AT: usize = if cfg!(feature = "monitors") { 640 } else { 512 };
 pub(super) const TRACE_BYTES: usize = 480;
-pub(super) const LEDGER_BYTES: u64 = 1024;
+pub(super) const LEDGER_BYTES: u64 = if cfg!(feature = "monitors") { 1280 } else { 1024 };
+const _: () = assert!(TRACE_AT + TRACE_BYTES <= LEDGER_BYTES as usize);
 
 /// The planes.
 pub(super) const PLANES: [&str; 11] = [
@@ -195,8 +355,33 @@ pub(super) const FLAG_OWNERS: u32 = 16;
 pub(super) const FLAG_CAMERA: u32 = 32;
 pub(super) const FLAG_GUIDE_ALBEDO: u32 = 64;
 pub(super) const FLAG_CULL: u32 = 128;
+/// C3HUNT: only ENERGY reads these. The packed plane and stamp indices belong to RAYS.
+#[cfg(feature = "monitors")]
+pub(super) const FLAG_COVER_RAMP: u32 = 1 << 22;
+#[cfg(feature = "monitors")]
+pub(super) const FLAG_COVER_NORMALIZE: u32 = 1 << 23;
+#[cfg(feature = "monitors")]
+pub(super) const TERM_SHIFT: u32 = 20;
+#[cfg(feature = "monitors")]
+pub(super) const VEHICLE_SHIFT: u32 = 16;
+#[cfg(feature = "monitors")]
+pub(super) const VEHICLE_STENCIL: u32 = 1 << 8;
+#[cfg(feature = "monitors")]
+pub(super) const VEHICLE_MASK: u32 = 1 << 9;
 /// C3LIGHT, of [`ENERGY`]: its material is the scene's own size and in bytes, and is kept as the surface the rays left.
 pub(super) const FLAG_LAYER: u32 = 1 << 24;
+#[cfg(feature = "monitors")]
+pub(super) const FLAG_FADE_WATCH: u32 = 1 << 25;
+#[cfg(feature = "monitors")]
+pub(super) const FLAG_FADE_EARLY: u32 = 1 << 26;
+#[cfg(feature = "monitors")]
+pub(super) const FLAG_FADE_WEIGHTED: u32 = 1 << 27;
+#[cfg(feature = "monitors")]
+pub(super) const FLAG_FADE_LOCAL: u32 = 1 << 28;
+#[cfg(feature = "monitors")]
+pub(super) const FLAG_FADE_SMOOTH: u32 = 1 << 29;
+#[cfg(feature = "monitors")]
+pub(super) const ROI_SHIFT: u32 = 30;
 /// [`RAYS`]: the plane from bit 8, the stamp's dword from bit 16.
 pub(super) const PLANE_SHIFT: u32 = 8;
 pub(super) const STAMP_SHIFT: u32 = 16;
@@ -263,6 +448,30 @@ pub(super) fn source(own: &str) -> String {
         ("FLAG_GUIDE_ALBEDO", FLAG_GUIDE_ALBEDO),
         ("FLAG_CULL", FLAG_CULL),
         ("FLAG_LAYER", FLAG_LAYER),
+        #[cfg(feature = "monitors")]
+        ("FLAG_COVER_RAMP", FLAG_COVER_RAMP),
+        #[cfg(feature = "monitors")]
+        ("FLAG_COVER_NORMALIZE", FLAG_COVER_NORMALIZE),
+        #[cfg(feature = "monitors")]
+        ("TERM_SHIFT", TERM_SHIFT),
+        #[cfg(feature = "monitors")]
+        ("VEHICLE_SHIFT", VEHICLE_SHIFT),
+        #[cfg(feature = "monitors")]
+        ("VEHICLE_STENCIL", VEHICLE_STENCIL),
+        #[cfg(feature = "monitors")]
+        ("VEHICLE_MASK", VEHICLE_MASK),
+        #[cfg(feature = "monitors")]
+        ("FLAG_FADE_WATCH", FLAG_FADE_WATCH),
+        #[cfg(feature = "monitors")]
+        ("FLAG_FADE_EARLY", FLAG_FADE_EARLY),
+        #[cfg(feature = "monitors")]
+        ("FLAG_FADE_WEIGHTED", FLAG_FADE_WEIGHTED),
+        #[cfg(feature = "monitors")]
+        ("FLAG_FADE_LOCAL", FLAG_FADE_LOCAL),
+        #[cfg(feature = "monitors")]
+        ("FLAG_FADE_SMOOTH", FLAG_FADE_SMOOTH),
+        #[cfg(feature = "monitors")]
+        ("ROI_SHIFT", ROI_SHIFT),
         ("PLANE_SHIFT", PLANE_SHIFT),
         ("STAMP_SHIFT", STAMP_SHIFT),
         ("GATE_RECORD", GATE_RECORD),
@@ -433,6 +642,11 @@ void main(uint3 id : SV_DispatchThreadID) {
 /// `FLAG_FULL` they are the scene's. (A pixel of nothing has the greatest number of 16 bits.)
 const FADE: &str = r#"
 RWTexture2D<float> numbers : register(u0);
+#ifdef VEHICLE_SHIFT
+// C3HUNT: the same inputs and output as f0c91b4d2578f5bf, at the end of its dispatch.
+Texture2D<uint2> stencil_in : register(t0);
+RWTexture2D<uint> layer_mask : register(u1);
+#endif
 
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
@@ -446,7 +660,28 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= grid)) return;
     uint word = uint(numbers[id.xy] * 65535.0 + 0.5);
     uint fade = word == 0xffffu ? 0u : word >> 8u;
+#ifdef TERM_SHIFT
+    // C3HUNT: the dev raw sibling borrows bit seven of the class. Restore
+    // even for a zero selected fade, and never touch the empty sentinel.
+    bool changed = word != 0xffffu && (word & 128u) != 0u;
+    if (changed || fade != 0u) numbers[id.xy] = float(word & 127u) / 65535.0;
+    fade |= changed ? 256u : 0u;
+    if (scene && all(id.xy < uint2(width, height)) && (flags & VEHICLE_STENCIL) != 0u) {
+        uint sw, sh;
+        stencil_in.GetDimensions(sw, sh);
+        if (sw >= width && sh >= height) {
+            fade |= 512u | ((stencil_in[id.xy].y & 255u) << 16u);
+            if ((flags & VEHICLE_MASK) != 0u) {
+                uint mw, mh;
+                layer_mask.GetDimensions(mw, mh);
+                if (mw >= width && mh >= height)
+                    fade |= 1024u | ((layer_mask[id.xy] & 255u) << 24u);
+            }
+        }
+    }
+#else
     if (fade != 0u) numbers[id.xy] = float(word & 0xffu) / 65535.0;
+#endif
     if (scene && all(id.xy < uint2(width, height))) planes[uint3(id.xy, PLANE_FADE)] = fade;
 }
 "#;
@@ -598,6 +833,54 @@ int3 unpack_n10(uint p) {
 
 static const int NORMAL_DOT_MIN = 235009;
 
+#ifdef FLAG_COVER_RAMP
+// C3HUNT: a fully faded pixel can have no ray. Test compensation for a second
+// attenuation of the few surviving rays. Count only the circle already used by
+// the weighting. An incomplete image footprint is unknown. A different surface
+// or no supporting pair of rays across the centre is not a gap we can judge.
+float cover_trial(uint2 p, uint2 local, float rough, float shown, bool measure) {
+    if (measure) add(Q_TRIED, 1u);
+    if (any(p < 4u) || any(p + 4u >= uint2(width, height))) {
+        if (measure) add(Q_BORDER, 1u);
+        return shown;
+    }
+    int at = int(local.y + 8u) * 32 + int(local.x + 8u);
+    int3 normal = unpack_n10(tile_n[at]);
+    uint count = 0u;
+    uint sides = 0u;
+    bool mismatch = false;
+    [loop] for (int dy = -4; dy <= 4; ++dy) {
+        [loop] for (int dx = -4; dx <= 4; ++dx) {
+            if (!within(dx, dy, WINDOW)) continue;
+            int i = at + dy * 32 + dx;
+            float r = tile_yr[i].y;
+            if (r < 0.0) continue;
+            mismatch = mismatch || abs(r - rough) > MAX_ROUGH_DIFF
+                || dot(unpack_n10(tile_n[i]), normal) < NORMAL_DOT_MIN;
+            sides |= (dx < 0 ? 1u : dx > 0 ? 2u : 0u) | (dy < 0 ? 4u : dy > 0 ? 8u : 0u);
+            ++count;
+        }
+    }
+    if (mismatch || ((sides & 3u) != 3u && (sides & 12u) != 12u)) {
+        if (measure) add(Q_SURFACE, 1u);
+        return shown;
+    }
+    // Radius four has 49 samples including the centre. If the majority
+    // already carry rays, preserve the material's attenuation exactly.
+    if (count >= 25u) {
+        if (measure) add(Q_DENSE, 1u);
+        return shown;
+    }
+    if (measure) {
+        add(Q_SPARSE, 1u);
+        add(Q_SUPPORT, count);
+    }
+    float coverage = float(count) / 49.0;
+    float target = (flags & FLAG_COVER_NORMALIZE) != 0u ? saturate(shown / coverage) : 1.0;
+    return lerp(target, shown, smoothstep(0.25, 0.5, coverage));
+}
+#endif
+
 /// What the title's resolve wrote, in the output it picked.
 float3 title_sample(uint2 p) {
     float3 rgb = 0.0;
@@ -683,6 +966,25 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
         tile_has_traced = 0u;
         if (runs && all(gid.xy == 0u)) {
             add(there ? N_ENERGY : N_ENERGY_STALE, 1u);
+#ifdef FLAG_FADE_WATCH
+            uint patch_id = flags >> ROI_SHIFT;
+            if (there && fades && patch_id != 0u) {
+                add(D_TRUCK + 4u * (patch_id - 1u), 1u);
+                if ((flags & FLAG_COVER_RAMP) != 0u) add(Q_RAMP, 1u);
+                if ((flags & FLAG_COVER_NORMALIZE) != 0u) add(Q_NORMALIZE, 1u);
+                uint selected = (flags >> TERM_SHIFT) & 3u;
+                if (selected == 1u) add(T_ROUGH, 1u);
+                if (selected == 2u) add(T_ANGLE, 1u);
+                uint vehicle_mode = (flags >> VEHICLE_SHIFT) & 7u;
+                if (vehicle_mode != 0u && vehicle_mode <= 5u)
+                    add(V_CONTROL + 4u * (vehicle_mode - 1u), 1u);
+            }
+            if (there && (flags & FLAG_FADE_WATCH) != 0u) {
+                add(F_RUN, 1u);
+                add(F_ASK_EARLY, uint((flags & FLAG_FADE_EARLY) != 0u));
+                add(F_ASK_WEIGHTED, uint((flags & FLAG_FADE_WEIGHTED) != 0u));
+            }
+#endif
             if (there && (flags & FLAG_LAYER) != 0u) stamp(STAMP_LAYER);
             if (there && !fades) add(N_FADE_NONE, 1u);
             if ((flags & (packed_output() ? FLAG_PACKED : FLAG_PLAIN)) == 0u) add(N_NO_OUTPUT, 1u);
@@ -730,8 +1032,15 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
     uint own_word = 0xffffffffu;
     bool own_inside = all(dtid.xy < uint2(width, height));
     float3 own_rgb = own_inside ? samples[dtid.xy].rgb : 0.0;
+#ifdef TERM_SHIFT
+    uint attenuation = own_inside && tile_fades != 0u ? planes[uint3(dtid.xy, PLANE_FADE)] : 0u;
+    float shown = 1.0 - float(attenuation & 255u) / 255.0;
+#else
     float shown = own_inside && tile_fades != 0u ? 1.0 - planes[uint3(dtid.xy, PLANE_FADE)] / 255.0 : 1.0;
+#endif
+#ifndef FLAG_FADE_WATCH
     out_mul *= shown;
+#endif
     bool full = (flags & FLAG_FULL) != 0u;
     [unroll]
     for (uint oy = 0; oy < 32; oy += 16) {
@@ -771,6 +1080,117 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
 
     bool filled = own_word != 0xffffffffu && (own_word & 0x20000000u) != 0u;
     bool valid_roughness = tile_yr[(gtid.y + 8u) * 32u + gtid.x + 8u].y >= 0.0;
+#ifdef FLAG_FADE_WATCH
+    // C3HUNT: isolate the scaling at both early exits from that of the weighted ray.
+    // The title's mask and its class texture are untouched. Count before switching.
+    bool early = tile_has_traced == 0u || !valid_params || !valid_roughness;
+    bool bypass = (flags & (early ? FLAG_FADE_EARLY : FLAG_FADE_WEIGHTED)) != 0u;
+    if ((flags & FLAG_FADE_WATCH) != 0u && own_inside && shown < 1.0 && all((dtid.xy & 7u) == 0u)) {
+        add(F_TOTAL, 1u);
+        if (early) {
+            if (own_word == 0xffffffffu) {
+                add(F_MISSING, 1u);
+                if (any(own_rgb > 0.0)) add(F_MISSING_LIT, 1u);
+            } else {
+                add(filled ? F_FILLED : F_OTHER, 1u);
+            }
+        } else {
+            add((own_word & 0x80000000u) != 0u ? F_OWNER : F_UNOWNED, 1u);
+        }
+        if (bypass) add(early ? F_SKIP_EARLY : F_SKIP_WEIGHTED, 1u);
+    }
+    // C3HUNT: one sample in sixteen in the live film's crop. Only measure
+    // when the title actually provided this dispatch's fade plane.
+    uint region = flags >> ROI_SHIFT;
+    bool measure = false;
+    if (region != 0u && tile_fades != 0u && own_inside && all((dtid.xy & 3u) == 0u)) {
+        uint4 box = region == 1u ? uint4(4055, 4967, 4297, 5278) :
+                    region == 2u ? uint4(2833, 4771, 5750, 8012) : uint4(6983, 1690, 8183, 6421);
+        uint2 xy = dtid.xy * 10000u;
+        uint2 dim = uint2(width, height);
+        measure = all(xy >= box.xy * dim) && all(xy < box.zw * dim);
+        if (measure) {
+            add(D_COVER, 1u);
+            if (early) add(D_INVALID, 1u);
+        }
+    }
+    bool soften = (flags & FLAG_FADE_LOCAL) != 0u;
+    bool cover = (flags & (FLAG_COVER_RAMP | FLAG_COVER_NORMALIZE)) != 0u && full && (flags & FLAG_LAYER) != 0u;
+    // C3HUNT: the vehicle trial acts across the image. Only the counters
+    // are sampled on the one-in-sixteen grid inside the measurement box.
+    uint vm = (flags >> VEHICLE_SHIFT) & 7u;
+    bool vehicle_trial = vm != 0u && vm <= 5u;
+    if (!early && own_inside && tile_fades != 0u && (vehicle_trial || cover || soften || measure || (flags & FLAG_FADE_SMOOTH) != 0u)) {
+        float roughness = tile_yr[(gtid.y + 8u) * 32u + gtid.x + 8u].y;
+        float before = shown;
+        // C3HUNT: bit six and class 2 identify a vehicle. The title's mask
+        // puts its chosen layer above bit three, which marks an alternate.
+        if (vehicle_trial) {
+            bool bound = full && (flags & FLAG_LAYER) != 0u && (attenuation & 512u) != 0u;
+            bool masked = bound && (attenuation & 1024u) != 0u;
+            uint stencil = (attenuation >> 16u) & 255u;
+            uint layer = attenuation >> 24u;
+            bool vehicle = bound && (stencil & 0x47u) == 0x42u;
+            bool known = masked && (layer & 7u) >= 1u && (layer & 7u) <= 3u && (layer & 64u) == 0u;
+            uint which = (layer >> 4u) & 3u;
+            bool selected = vehicle && (vm <= 3u || (known && which == 3u));
+            if (selected && vm != 1u)
+                shown = (vm == 2u || vm == 4u) ? 1.0 - 0.25 * (1.0 - before) : 1.0;
+            if (measure) {
+                add(!bound ? V_MISSING : (vehicle ? V_VEHICLE : V_REST), 1u);
+                if (masked) add(V_MASK, 1u);
+                if (bound && stencil == 0u) add(V_ZERO_STENCIL, 1u);
+                if (vehicle) {
+                    add(known ? V_L0 + 4u * which : V_UNKNOWN, 1u);
+                    if (known && (layer & 8u) != 0u) add(V_ALT, 1u);
+                }
+                if (selected) {
+                    add(V_MATCH, 1u);
+                    if (before < 1.0) add(V_FADED, 1u);
+                }
+                if (abs(before - shown) > 0.5 / 255.0) add(selected ? V_CHANGED : V_OUTSIDE, 1u);
+            }
+        }
+        float mean = before;
+        if (soften || measure) {
+            float sum = 0.0;
+            uint count = 0u;
+            [loop] for (int dy = -1; dy <= 1; ++dy) {
+                [loop] for (int dx = -1; dx <= 1; ++dx) {
+                    int2 delta = int2(dx, dy);
+                    int2 p = int2(gtid.xy) + 8 + delta;
+                    // Negative y marks missing, filled, invalid and out-of-image neighbors.
+                    if (tile_yr[p.y * 32 + p.x].y >= 0.0) {
+                        sum += planes[uint3(int2(dtid.xy) + delta, PLANE_FADE)] & 255u;
+                        count++;
+                    }
+                }
+            }
+            mean = 1.0 - sum / (255.0 * float(max(1u, count)));
+        }
+        if (soften) shown = mean;
+        if ((flags & FLAG_FADE_SMOOTH) != 0u && roughness < 0.25) shown = 1.0;
+        [branch] if (cover && before < 1.0 && reach_of(roughness) >= WINDOW)
+            shown = cover_trial(dtid.xy, gtid.xy, roughness, before, measure);
+        if (measure) {
+            uint rb = uint(roughness >= 0.125) + uint(roughness >= 0.25) + uint(roughness >= 0.5);
+            uint fade = uint(round(saturate(1.0 - before) * 255.0));
+            uint fb = fade == 0u ? 0u : 1u + (fade >> 6u);
+            uint delta8 = uint(round(abs(before - mean) * 255.0));
+            add(D_JOINT0 + 4u * (5u * rb + fb), 1u);
+            add(D_VALID, 1u);
+            add((attenuation & 256u) != 0u ? T_CHANGED : T_SAME, 1u);
+            add(D_ROUGH, uint(round(roughness * 255.0)));
+            add(D_FADE, fade);
+            add(D_FADED, uint(fade != 0u));
+            add(D_RIPPLE, delta8);
+            add(D_JUMP, uint(delta8 >= 32u));
+            add(D_CHANGED, uint(abs(before - (bypass ? 1.0 : shown)) > 0.5 / 255.0));
+        }
+    }
+    if (bypass) shown = 1.0;
+    out_mul *= shown;
+#endif
     if (tile_has_traced == 0u || !valid_params) {
         if (own_inside) {
             store_sample(dtid.xy, or_the_titles(filled ? 0.0 : own_rgb * out_mul, dtid.xy, shown));
@@ -878,6 +1298,16 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
         float limit = stray_limit(lx, ly, r0, n0, s1, spare_too);
         if (v > limit) cut = limit / v;
     }
+#ifdef FLAG_FADE_WATCH
+    if (measure) {
+        // A bounded measure of the exposure-adjusted weighted ray before
+        // the ceiling. Sum the identical quantity times the applied weight.
+        float light = max(0.0, dot(own, LUMA) * weight * in_scale * exp_v * cut);
+        uint scale = uint(round(saturate(light / (1.0 + light)) * 255.0));
+        add(D_LIGHT, scale);
+        add(D_PASSED, uint(round(float(scale) * saturate(shown))));
+    }
+#endif
     if (all((dtid.xy & 7u) == 0u)) {
         float weighted = dot(own, LUMA) * weight * in_scale * exp_v * cut;
         float half_ceiling = 0.5 * asfloat(own_words.x);

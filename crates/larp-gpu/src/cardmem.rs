@@ -253,14 +253,14 @@ pub(crate) fn may_place(bytes: u64) -> bool {
 
 /// Whether the host copies of the title's alias pool share memory as the
 /// title's resources share pages (`crate::poolheap`): on every card unless
-/// `LARP_ALIAS_SHARE=0` (read once). Sharing saves the card's memory and
+/// `LARP_ALIAS_SHARE=0` (read once; a trial's `poolshare` over it, C3HUNT). Sharing saves the card's memory and
 /// costs nothing else; until C3VRAM it was only for a budget under 10 GB
 /// (as a Series S, with a host copy each, the layer held 9.4 to 9.7 GB on
 /// the card), and a card with room kept a copy of its own for each.
 pub(crate) fn share_pool() -> bool {
     static ON: std::sync::LazyLock<bool> =
         std::sync::LazyLock::new(|| share_from(std::env::var("LARP_ALIAS_SHARE").ok().as_deref()));
-    *ON
+    crate::trial::on(crate::trial::Name::PoolShare, *ON)
 }
 
 /// [`share_pool`] from the variable's text: only `0` turns it off.

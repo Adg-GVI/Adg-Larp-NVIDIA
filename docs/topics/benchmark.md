@@ -199,7 +199,7 @@ real runs, and the camera kept out of vehicles (C3BENCH round 2, `in_vehicle_*` 
   phase across all spots, not by one segment.
 - **States inside one run** (`-Cuts a,b,c`): one a pass, or with `-Windows` one every 5 s, each pass beginning one
   further on, so each stretch of the path is flown under every state. `python probes\runlog.py windows <t>`
-  compares them at the same places (the frames CSV's `cuts`: each frame's bits); its error is low by a third (c3ready1).
+  compares them at the same places (by the frames CSV's `cuts`), each spot by itself too; its error is low by a third (c3ready1).
 - Route lengths differ by spot (route length / 15 m/s), so segments are compared by name, never by
   their sequence number across different plans.
 

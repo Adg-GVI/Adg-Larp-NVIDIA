@@ -40,16 +40,24 @@ const PLAYER: usize = 0x450_4480;
 const GAME_TIMER: usize = 0x3e8_5810;
 /// The native at `e2da123d34acc3ba` `185C6`, which the script's stop always reaches.
 const PANIC_STOP: usize = 0x446_a360;
+/// C3EHOOK: whether stunt jumps may start (1 in), whether trains run (1 in), a control's value (2 in, 1 out). What the first two
+/// write: a byte of the object behind a pointer, 0 while they may not; a byte of the image, 1 while they do not run.
+const LET_STUNT_JUMPS: usize = 0x3e8_2920;
+const LET_TRAINS: usize = 0x4a9_0f80;
+const CONTROL_VALUE: usize = 0x4bc_aa40;
+const STUNT_JUMPS: (usize, usize) = (0x98f_84c0, 0x760);
+const TRAINS_OFF: usize = 0x8fe_c900;
 /// `FUN_144f61e80(&handle)`: the running script thread's handle, 0 for none.
 const THREAD_FN: usize = 0x4f6_1e80;
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
 
 /// What the fixes have done, in the order of the numbers below.
-const COUNTERS: [&str; 21] = [
+const COUNTERS: [&str; 25] = [
     "hub_clock", "hub_fade", "store_fade", "pool", "cartel_van", "phone_lock", "precinct_shops", "keys_shops",
     "antique_stalls", "pawn_shop", "gator_store", "gator_store_2", "panic_clerk", "quit_clerk",
     "party_bars", "tutorial_shop", "recruit_bar", "motel_store", "cookout_store", "high_cashier", "power_play",
+    "stunt_jumps", "trains", "partner", "twin_stick",
 ];
 const HUB_CLOCK: usize = 0;
 const HUB_FADE: usize = 1;
@@ -72,6 +80,10 @@ const MOTEL_STORE: usize = 17;
 const COOKOUT_STORE: usize = 18;
 const HIGH_CASHIER: usize = 19;
 const POWER_PLAY: usize = 20;
+const STUNT_JUMPS_BACK: usize = 21;
+const TRAINS_BACK: usize = 22;
+const PARTNER_LATE: usize = 23;
+const TWIN_STICK: usize = 24;
 
 static DONE: [AtomicU32; COUNTERS.len()] = [const { AtomicU32::new(0) }; COUNTERS.len()];
 
@@ -293,6 +305,50 @@ extern "system" fn pool_stays(call: *mut Call) {
     done(POOL);
 }
 
+/// C3EHOOK: a mission that keeps stunt jumps from starting while the player sits in its car lets them again at its end; counted
+/// where they were off.
+extern "system" fn stunt_jumps_back(_: *mut Call) {
+    // SAFETY: the title's own pointer, null until its object is made, and that object's byte; the native's one argument.
+    unsafe {
+        let jumps = ((BASE.load(Acquire) + STUNT_JUMPS.0) as *const usize).read_volatile();
+        if jumps != 0 && field::<u8>(jumps, STUNT_JUMPS.1) == 0 {
+            done(STUNT_JUMPS_BACK);
+        }
+        title_with(LET_STUNT_JUMPS, [1], 0);
+    }
+}
+
+/// C3EHOOK: the end of a mission lets the trains run again; counted where they did not.
+extern "system" fn trains_back(_: *mut Call) {
+    // SAFETY: a byte of the title's image; the native's one argument.
+    unsafe {
+        if ((BASE.load(Acquire) + TRAINS_OFF) as *const u8).read_volatile() != 0 {
+            done(TRAINS_BACK);
+        }
+        title_with(LET_TRAINS, [1], 0);
+    }
+}
+
+/// C3EHOOK: a called partner's ride has not loaded after 40 tries (`gamemodes.story000` `3E8BD`): bit 9 says so, as the title's,
+/// and the state goes on to 3, as one of the two callers has it do for that bit (`36C41D`). The other asked again for ever.
+extern "system" fn partner_late(call: *mut Call) {
+    // SAFETY: the interpreter's call: the partner's object, one result; the fields that the function and its callers write.
+    unsafe {
+        let partner = *(*call).args as usize;
+        *((partner + 0x68) as *mut u32) |= 1 << 9;
+        *((partner + 0x64) as *mut u32) = 3;
+        *(*call).results = 0;
+    }
+    done(PARTNER_LATE);
+}
+
+/// C3EHOOK: the stick's other axis, read in every frame of the game: counted once.
+extern "system" fn second_axis(call: *mut Call) {
+    // SAFETY: the script's own call of that native, whose place this took.
+    unsafe { title(CONTROL_VALUE, call) };
+    DONE[TWIN_STICK].store(1, Relaxed);
+}
+
 /// Whether the van of Hidden Charges still has bags, asked where no tower is done and no bag held; the count can fall
 /// below none, which the script takes for some.
 extern "system" fn van_has_bags(call: *mut Call) {
@@ -453,6 +509,8 @@ const TAG_TEST: u64 = 0xF1CD_0052_525B_6BEA;
 const TAG_TEST_OURS: &[Ins] = &[Ours(hub_asks_for_its_tag, 1, 1)];
 const HUB_IN: u64 = 0xF723_FF17_B9B3_6CB6;
 const HUB_IN_OURS: &[Ins] = &[Ours(hub_fades_in, 3, 0)];
+
+const SECOND_AXIS: &[Ins] = &[Word(op::PUSH32, 0xD204_7988), Ours(second_axis, 2, 1)];
 
 const STORYHUBS: (u32, &str, u32) = (0x074C_5C69, "storyhubs", 1_298_491);
 
@@ -1055,6 +1113,55 @@ pub static FIXES: &[Fix] = &[
             },
         ],
     },
+    // C3EHOOK, the next four: found by EngineHook 3.2 (`script-fix-rows.toml`, GPL-3.0-or-later), each read again here.
+    //
+    // `35782` lets stunt jumps start only while the player is not in the mission's car, at each step, and its phase's end
+    // (`61165`) leaves it as the last step had it. The end sets one time twice, here the second time.
+    Fix {
+        what: "stunt jumps start again after a getaway that ended in its car",
+        switch: "LARP_FIX_STUNT_JUMPS",
+        program: 0x359B_4F78,
+        name: "robbergetawaydriver",
+        code_len: 406_401,
+        sites: &[Site { at: 0x6_11F2, len: 16, sum: 0x39D6_D186_F29D_CD9E, new: &[Ours(stunt_jumps_back, 0, 0)] }],
+    },
+    // The phase's end (`5438C`) turns the trains off, where every other mission's turns them on.
+    Fix {
+        what: "trains run again after the mission of the hard party",
+        switch: "LARP_FIX_TRAINS",
+        program: 0xCF48_76EA,
+        name: "moneypartyhard",
+        code_len: 449_215,
+        sites: &[Site { at: 0x5_46E9, len: 10, sum: 0x147C_1176_109F_B041, new: &[Ours(trains_back, 0, 0)] }],
+    },
+    // `3E8BD` gives up on the ride's two assets after 40 tries and answers 0 from then on. `36C2F6` looks for that and goes on
+    // without them; `395463` does not, and the partner never comes.
+    Fix {
+        what: "a called partner comes although their ride did not load",
+        switch: "LARP_FIX_PARTNER",
+        program: 0x0E8E_47D1,
+        name: "gamemodes.story000",
+        code_len: 4_507_087,
+        sites: &[Site {
+            at: 0x3_E8F4,
+            len: 17,
+            sum: 0x1F44_C538_344F_F8C4,
+            new: &[Op(op::ARG0, &[]), Ours(partner_late, 1, 1), Title(0x3_E903, 2)],
+        }],
+    },
+    // The left stick's one axis for both directions, in two places: no straight up or down. The other axis as
+    // `arcadegametwinstickshooter` `39557` and others read it beside the first.
+    Fix {
+        what: "the arcade's survivor aims up and down too",
+        switch: "LARP_FIX_TWIN_STICK",
+        program: 0xC8A2_CAC4,
+        name: "arcadegamesurvivor",
+        code_len: 691_246,
+        sites: &[
+            Site { at: 0x3_52D7, len: 14, sum: 0x98CA_1EE1_30F3_EA4D, new: SECOND_AXIS },
+            Site { at: 0x5_2249, len: 14, sum: 0x98CA_1EE1_30F3_EA4D, new: SECOND_AXIS },
+        ],
+    },
 ];
 
 /// How long the clock may stand for a script before a line says so.
@@ -1212,6 +1319,19 @@ mod tests {
         assert_eq!(acted(counts), "");
         (counts[HUB_FADE], counts[QUIT_CLERK]) = (2, 1);
         assert_eq!(acted(counts), "hub_fade=2 quit_clerk=1");
+    }
+
+    /// C3EHOOK: a partner whose ride never loads goes on to the state that places them, by the title's own bit for it.
+    #[test]
+    fn a_partner_without_a_ride_goes_on() {
+        let mut partner = [0u8; 0x100];
+        put(&mut partner, 0x64, 2, 4);
+        put(&mut partner, 0x68, 1 << 8 | 1 << 5, 4);
+        let count = || DONE[PARTNER_LATE].load(Relaxed);
+        assert_eq!((ask(partner_late, partner.as_mut_ptr() as u64), count()), (0, 1));
+        // SAFETY: the test's own object.
+        let now = |at| unsafe { field::<u32>(partner.as_ptr() as usize, at) };
+        assert_eq!((now(0x64), now(0x68)), (3, 1 << 9 | 1 << 8 | 1 << 5));
     }
 
     /// Afternoon Delight's store: kept over a retry, given back at the last stop, counted only if it was held.

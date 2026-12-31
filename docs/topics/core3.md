@@ -26,9 +26,11 @@ docs stay as records, [INDEX.md](../INDEX.md) "Cores 1-2"). Decision: [decisions
   file (`pipeline/blobs.rs`), named by a hash of its description.
 - **Settings:** `settings.ini` in the data folder, the F10 menu, and `LARP_*` variables.
 - **NVIDIA driver profile** (`nvprofile.rs`): it sets the shader heap setting 0x001abc0f, bit
-  0x40000000 (needs administrator rights once). The driver matches the profile by file name,
-  so every `larp.exe` on this PC has it once it is written (`larp.exe nvprofile` exit 0 for the
-  c3bench and c3sixty builds, 2026-12-06).
+  0x40000000 (needs administrator rights once). The driver can match different profiles even for
+  executables of the same name. Check each build's path. In c3hunt50 and 51 the driver returned
+  0x40000000 and 0x50000000 respectively. If a reduced environment omits `ALLUSERSPROFILE`, NVAPI may
+  report the configured application missing and a write may fail with −137. `Run.ps1` supplies the Windows
+  common application data directory in this case and still requires a successful profile check.
 - **Frame generation:** DLSS frame generation through Streamline (`streamline.rs`, `dlssfg.rs`),
   with Reflex.
 

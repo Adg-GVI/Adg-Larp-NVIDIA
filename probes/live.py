@@ -46,7 +46,7 @@ PLAY = ROOT / "Data" / "live" / "live.json"
 HELD = 0.001
 WIDEST = livefilm.WIDEST
 WHOLE = {"step", "since_ms", "alive", "in_car", "own_cam", "clock", "frozen", "wanted", "teleporting", "cutscene", "mission", "menu",
-         "peds", "cars", "number", "at_us", "making", "drawn", "broken", "flicker_at"}
+         "peds", "cars", "number", "at_us", "making", "drawn", "broken", "flicker_at", "lightning", "strikes"}
 
 
 np = Image = ImageDraw = None
@@ -168,6 +168,42 @@ class State:
                 f"{f'; {self.making} pipelines being made' if self.making else ''}")
 
 
+class Memory:
+    """C3HUNT: the memory a line of the game's lays its big answers in (docs/topics/live.md "The line"), looked at by its name."""
+
+    def __init__(self):
+        api = self.api = ctypes.WinDLL("kernel32", use_last_error=True)
+        api.OpenFileMappingW.restype = api.MapViewOfFile.restype = ctypes.c_void_p
+        api.OpenFileMappingW.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_wchar_p]
+        api.MapViewOfFile.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_size_t]
+        api.UnmapViewOfFile.argtypes = api.CloseHandle.argtypes = [ctypes.c_void_p]
+        self.name = self.at = None
+
+    def read(self, name, *sizes):
+        """Copies of the pieces that lie there one after another, so many bytes each."""
+        if name != self.name:
+            self.close()
+            # (Opened, never made: `mmap` with a tag name would make an empty one where there is none.)
+            handle = self.api.OpenFileMappingW(4, 0, name)
+            at = handle and self.api.MapViewOfFile(handle, 4, 0, 0, 0)
+            error = ctypes.get_last_error()
+            if handle:
+                self.api.CloseHandle(handle)
+            if not at:
+                raise OSError(f"the game's memory is not to be had: Windows' error {error}")
+            self.name, self.at = name, at
+        out, at = [], self.at
+        for n in sizes:
+            out.append(ctypes.string_at(at, n))
+            at += n
+        return out
+
+    def close(self):
+        if self.at:
+            self.api.UnmapViewOfFile(self.at)
+        self.name = self.at = None
+
+
 class Line:
     """One connection: a request and its answer at a time."""
 
@@ -180,18 +216,39 @@ class Line:
         self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.socket.settimeout(150)
         self.file = self.socket.makefile("rb", buffering=1 << 20)
-        self.lock = threading.Lock()
+        self.lock, self.memory = threading.Lock(), Memory()
         self.columns = self.ask(f"hello {where['key']}")[0].split(" ")
+        self.shared()
+
+    def shared(self, on=True):
+        """Big answers by memory the game shares, or by the socket. False: by the socket (also where the game is an older build)."""
+        try:
+            name = self.ask("shared on" if on else "shared off")[0].split(" ")[0]
+        except RuntimeError:
+            return False
+        try:
+            with self.lock:
+                if on and self.memory.read(name, len(name)) == [name.encode()]:
+                    return True
+                self.memory.close()
+        except OSError:
+            pass
+        if on:
+            self.ask("shared off")
+        return False
 
     def ask(self, request):
         with self.lock:
             try:
                 self.socket.sendall(request.replace("\n", ";").encode() + b"\n")
                 head = self.file.readline().split()
-                if len(head) != 3:
+                if len(head) == 6:
+                    text, blob = self.memory.read(head[5].decode(), int(head[3]), int(head[4]))
+                elif len(head) == 3:
+                    text, blob = self.file.read(int(head[1])), self.file.read(int(head[2]))
+                else:
                     raise Gone("the game has gone")
-                text = self.file.read(int(head[1])).decode()
-                blob = self.file.read(int(head[2]))
+                text = text.decode()
             except OSError as e:
                 raise Gone(f"the game has gone ({e})") from None
         if head[0] != b"ok":
@@ -207,6 +264,7 @@ class Line:
         with self.lock:  # (A request under way ends first: the game has hung up.)
             self.file.close()
             self.socket.close()
+            self.memory.close()
 
 
 class Game(livetools.Tools, livefilm.Shows):
@@ -472,6 +530,14 @@ class Game(livetools.Tools, livefilm.Shows):
         put_trial(self.tag, text)
         time.sleep(0.15)
         self.mark(f"trial {text}")
+
+    def shared(self, on=True):
+        """C3HUNT: pictures and other big answers by memory the game shares with this program (from the start on), or, for a
+        comparison, by the socket as before: what goes over that holds a processor for up to 75 ms and the game's sound stands.
+        True: by memory. `g.about["big_shared"]`, `["big_socket"]` after `g.state()`: how many went which way."""
+        way = all([line.shared(on) for line in (self.eyes, self.hands)])
+        self.mark(f"big answers by {'memory' if way else 'the socket'}")
+        return way
 
     def mark(self, text):
         """A line in the run's log, with the present it was said at."""

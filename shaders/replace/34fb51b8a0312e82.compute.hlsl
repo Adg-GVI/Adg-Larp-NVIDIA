@@ -9,14 +9,14 @@
 //   next to no history, and a clip that lets a trail go;
 // - the memory: the matte, the glossy and the translucent light of a surface that does not move by itself are blended over
 //   HOLD_FRAMES frames, over fewer the more the light around has lately differed from the history (`mem_lasting`). Nothing
-//   decides whether a history is kept or thrown away;
+//   decides whether a history is kept or thrown away. While it still grows, the later a frame the more it weighs (MEM_LATER);
 // - a leaf (`is_leaf`) has the floor by its sway and not the memory, and does not count as something moving beside a wall.
 //
 // 34fb51b8a0312e82, compute: Temporal GI reprojection & accumulation (diffuse, specular, translucent, half-res RGB565).
 // Runs every frame in 23/24 windows (0.207 ms avg / 0.318 ms max).
 //
 // Interface (matches translation 1:1):
-// - b0, space0: UserData (8 dwords): ud[1].x = tab0, ud[1].y = tab1
+// - b0, space0: UserData (8 dwords): ud[1].x = tab0, ud[1].y = tab1; ud[0].x is the host's own (MEM_LATER), the title reads none there
 // - t252, space1: descriptor table slot lists
 // - t253, space1: per-slot raw buffer view byte shifts
 // - s0, s1, space0: immediate static samplers
@@ -42,6 +42,11 @@ ByteAddressBuffer t_shifts : register(t253, space1);
 
 SamplerState s0 : register(s0, space0);
 SamplerState s1 : register(s1, space0);
+
+#ifdef LARP_COUNTS
+// The replacements' counters (README.md "Counters").
+RWByteAddressBuffer larp_counts : register(u252, space1);
+#endif
 
 // The heap's layout per compiled variant (the build gives LARP_VIEW_HEAP_SIZE): the
 // same formula as `descriptor::host::title_end`.
@@ -392,7 +397,8 @@ bool steady_search(Texture2D<float4> zTex, Texture2D<float4> nTex, Texture2D<flo
 #ifndef HOLD_TIER
 #define HOLD_TIER 0.05f
 #endif
-// Beside something that moves by itself, on rings of up to HOLD_REACH metres: about this many frames.
+// Beside something that moves by itself, on rings of up to HOLD_REACH metres: MEM_LEAST frames, and a memory still growing counts
+// no more than HOLD_BESIDE.
 #ifndef HOLD_BESIDE
 #define HOLD_BESIDE 4.0f
 #endif
@@ -596,11 +602,26 @@ void near_mean(Texture2D<float4> diffTex, Texture2D<float4> zTex, Texture2D<floa
 #ifndef MEM_LEAK
 #define MEM_LEAK 0.15f
 #endif
+// A memory still growing (C3HUNT) is whole after 26 to 59 frames whatever the light does: nothing it could take for a change holds it
+// short. As a plain mean of its frames the road a car had just uncovered carried the shade from under it for as long, in steps one
+// frame's drive apart. So the later a frame, the more it weighs: against those before it MEM_LATER times what it would in the mean (of the
+// whole 1.6 to 3.1 times the share it has there), and what the first frames brought fades with that power of the time. From the tenth frame to the last 4 times eases to 2.5, as
+// the memory comes to hold the grain of a hundred frames down. The host says how much (user data 0, `crate::lightlater`); 1 is the plain mean.
+#ifndef MEM_LATER
+#define MEM_LATER max(asfloat(ud[0].x), 1.0f)
+#endif
 // The difference, as a share of the light, that counts one whole a frame.
 #ifndef MEM_UNIT
 #define MEM_UNIT 0.2f
 #endif
 static const float MEM_MOST = 3.5f;
+
+// Whether the gather wrote the translucent light at a pixel this frame. It writes it there alone (the glossy one it clears elsewhere):
+// at any other pixel the picture holds what its memory held before, another picture's or buffer's values among them (C3HUNT).
+bool has_trans(Texture2D<float4> flagsTex, int3 p)
+{
+    return (asuint(flagsTex.Load(p).y) & 8u) != 0u;
+}
 
 // The three lights' level at a pixel, together (the glossy and the translucent one only where this pixel has them), each in the
 // space it is blended in: in another one a grainy light's mean would lie off its history's for good.
@@ -623,7 +644,7 @@ float mem_level(Texture2D<float4> matte, Texture2D<float4> gloss, Texture2D<floa
 
 // How the light around this pixel has differed from its history of late: the last frame's sum (`was`, shared with the nearest
 // like pixels), less its leak, and this frame's part.
-float mem_lasting(Texture2D<float4> matte, Texture2D<float4> gloss, Texture2D<float4> trans, bool hasGloss, bool hasTrans,
+float mem_lasting(Texture2D<float4> matte, Texture2D<float4> gloss, Texture2D<float4> trans, Texture2D<float4> flagsTex, bool hasGloss, bool hasTrans,
                   Texture2D<float4> matteWas, Texture2D<float4> glossWas, Texture2D<float4> transWas,
                   Texture2D<float4> zTex, Texture2D<float4> matTex, Texture2D<float4> zWas, Texture2D<float4> metaWas,
                   int2 at, int2 last, int2 shift, float z, float2 zParams, uint cls, float scale, float scaleWas,
@@ -653,7 +674,13 @@ float mem_lasting(Texture2D<float4> matte, Texture2D<float4> gloss, Texture2D<fl
         [branch]
         if (ok)
         {
-            float2 level = float2(mem_level(matte, gloss, trans, hasGloss, hasTrans, p, scale, tonemapScale),
+            bool   transHere = false;
+            [branch]
+            if (hasTrans)
+            {
+                transHere = has_trans(flagsTex, p);
+            }
+            float2 level = float2(mem_level(matte, gloss, trans, hasGloss, transHere, p, scale, tonemapScale),
                                   mem_level(matteWas, glossWas, transWas, hasGloss, hasTrans, q, scaleWas, tonemapScale));
             sum += level;
             sq += (level.x - level.y) * (level.x - level.y);
@@ -670,6 +697,25 @@ float mem_lasting(Texture2D<float4> matte, Texture2D<float4> gloss, Texture2D<fl
     float error = sqrt((max(sq - n * differs * differs, 0.0f) + 0.09f * level * level) / (n * max(n - 1.0f, 1.0f)));
     float part = clamp(sign(differs) * max(abs(differs) - error, 0.0f) / (level * MEM_UNIT), -1.0f, 1.0f);
     return clamp(mad(states / sharers, 1.0f - MEM_LEAK, part), -MEM_MOST, MEM_MOST);
+}
+
+// Over how many frames the newest is blended into a memory still growing, `count` frames long with it.
+float mem_growing(float count)
+{
+    float later = 1.0f + (MEM_LATER - 1.0f) * saturate((58.0f - count) / 48.0f);
+    return (count - 1.0f + later) / later;
+}
+
+// The like neighbours in `mask` that the gather wrote the translucent light for.
+uint trans_mask(Texture2D<float4> flagsTex, int2 at, int2 last, uint mask)
+{
+    uint have = 0u;
+    [unroll]
+    for (uint i = 0u; i < (uint)HOLD_NEAR; i++)
+    {
+        have |= select(has_trans(flagsTex, int3(clamp(at + HOLD_OFFS[i], int2(0, 0), last), 0)), 1u << i, 0u);
+    }
+    return mask & have;
 }
 
 // The mean of `tex` over this pixel (`centre`, already in the blend's space) and the like neighbours in `mask` that
@@ -840,6 +886,9 @@ void main(uint3 dtid : SV_DispatchThreadID)
     int4   holdX = 0;
     int4   holdY = 0;
     int    holdStored = 1;
+    // For the counters: a memory still growing, and one whose newest frame weighs more than the plain mean gives it (C3HUNT).
+    bool   grows = false;
+    bool   leans = false;
     uint   holdMask = 0u;
     float  holdBlend = 0.0f;
     // The pixel's own part in the new light: less where the history is short, its like neighbours have the rest.
@@ -1145,7 +1194,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
                     ByteAddressBuffer tone = open_cbv_word(table_word_at(t0Base, 3840u), toneBase);
                     Texture2D<float4> toneTex = ResourceDescriptorHeap[min(table_word_at(t0Base, 2560u), NULL_VIEW_SLOT)];
                     float toneScale = asfloat(tone.Load(min(toneBase + 144u, RAW_MAX_OFFSET))) * toneTex.Load(int3(0, 0, 0)).x;
-                    float lasting = mem_lasting(curDiffTex, glossTex, transTex, (flags & 4u) != 0u, (flags & 8u) != 0u,
+                    float lasting = mem_lasting(curDiffTex, glossTex, transTex, flagsTex, (flags & 4u) != 0u, (flags & 8u) != 0u,
                                                 prevDiffTex, glossWas, transWas, depthTex, gbufMatTex, prevDepthTex, prevMetaTex,
                                                 int2(pix), int2(maxCoord), holdShift, linearZ, cam8.xy, surfaceClass, expCur.x, prevExp, toneScale,
                                                 (float)holdTop - MEM_MID, turn);
@@ -1159,10 +1208,14 @@ void main(uint3 dtid : SV_DispatchThreadID)
                 }
                 else
                 {
-                    frames = mem_frames((float)holdTop) + 1.0f;
-                    frames = select(beside, min(frames, HOLD_BESIDE), frames);
-                    holdStored = (int)floor(mem_state(frames) + turn);
+                    // Still growing: its count goes on as the plain mean's, the later frames weigh more (C3HUNT).
+                    float count = mem_frames((float)holdTop) + 1.0f;
+                    count = select(beside, min(count, HOLD_BESIDE), count);
+                    frames = mem_growing(count);
+                    holdStored = (int)floor(mem_state(count) + turn);
                     holdStored = select(holdStored >= MEM_WHOLE, (int)floor(MEM_MID + turn), holdStored);
+                    grows = true;
+                    leans = frames < count;
                 }
                 // A history off by a pixel or two (the view moves) counts the floor's frames at the most.
                 frames = select(searched, min(frames, (float)STEADY_FRAMES), frames);
@@ -1196,6 +1249,26 @@ void main(uint3 dtid : SV_DispatchThreadID)
             diffOut = select(blended > 1.0f, blended * blended, blended);
         }
     }
+
+#ifdef LARP_COUNTS
+    // (the .inputs file's two sums; a wave is a group, and most groups have none)
+    const uint growing = WaveActiveCountBits(grows);
+    [branch]
+    if (growing != 0u)
+    {
+        const uint leaning = WaveActiveCountBits(leans);
+        if (WaveIsFirstLane())
+        {
+            uint64_t before;
+            larp_counts.InterlockedAdd64(0x9b8b8u, uint64_t(growing), before);
+            [branch]
+            if (leaning != 0u)
+            {
+                larp_counts.InterlockedAdd64(0x9b8c0u, uint64_t(leaning), before);
+            }
+        }
+    }
+#endif
 
     // No history at all (off screen last frame, or just uncovered): the same average.
     [branch]
@@ -1329,8 +1402,9 @@ void main(uint3 dtid : SV_DispatchThreadID)
         [branch]
         if ((holdOwn < 1.0f) & (holdMask != 0u) & (blendFactor > 0.0f))
         {
+            uint   transMask = trans_mask(giFlagsTex, int2(pix), int2(maxCoord), holdMask);
             float3 tmOwn = tonemap_fwd(transVal, tonemapScale);
-            transVal = tonemap_inv(lerp(hold_fill(curTransTex, int2(pix), int2(maxCoord), tmOwn, holdMask, expCur.x, tonemapScale), tmOwn, holdOwn),
+            transVal = tonemap_inv(lerp(hold_fill(curTransTex, int2(pix), int2(maxCoord), tmOwn, transMask, expCur.x, tonemapScale), tmOwn, holdOwn),
                                    tonemapScale);
         }
         if (blendFactor > 0.0f)

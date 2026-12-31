@@ -67,7 +67,7 @@ impl Opt {
             Opt::NoCops => "The game makes no new random police. Police after you for a crime still come. Not seen working yet.",
             Opt::Strong => "The vehicle you sit in gets no dents, keeps its lights and its engine and tank don't catch fire. Not seen working yet.",
             Opt::Regen => "Health refills faster (how fast under Values). The game refills none while you are hungry: eat first. Off: the game's own speed back.",
-            Opt::Levels => "Rain and wind as set under World > Values (rain 0 to 1, wind in m/s). Off: the weather's own again. Not seen working yet.",
+            Opt::Levels => "Rain and wind as set under World > Values (rain 0 to 1, wind in m/s), whatever the sky. Off: the weather's own again.",
             Opt::Customise => "Vehicles you drive or spawn count as yours, not stolen, and a tracker the customs shop refuses is taken out, so shops serve them. The menu saves nothing.",
         }
     }
@@ -89,8 +89,8 @@ const VEHICLE_BOOL: [u8; 16] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x38, 0x83, 0x79, 
 /// SET_HEALTH_RECHARGE_MULTIPLIER (Ped, float).
 const RECHARGE: u64 = 0x57C5_EAAF_21E4_E6F8;
 const RECHARGE_BYTES: [u8; 16] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x38, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xce, 0x78, 0x37, 0x48];
-/// SET_RAIN (float, -1 = the weather's), SET_WIND_SPEED (float, -1 = the weather's).
-const RAIN: u64 = 0xD97C_F029_E6C2_03FA;
+/// SET_WIND_SPEED (float, -1 = the weather's). (C3HUNT: SET_RAIN, 0xD97CF029E6C203FA, writes a number nothing in the game
+/// reads: the rain is held by `Game::hold_rain`.)
 const WIND: u64 = 0x23FB_5660_2FF3_D27D;
 /// SET_VEHICLE_IS_STOLEN (Vehicle, BOOL), IS_VEHICLE_STOLEN (Vehicle) -> BOOL, SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER
 /// (Vehicle, BOOL): handlers 0x04A9_3AF0 / 0x04A8_A8A0 / 0x04A9_35A0 (read: handle at +0, the BOOL at +0x10).
@@ -110,12 +110,12 @@ const FLOAT_SET: [u8; 16] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x83, 0x79, 0x1
 
 static ON: [AtomicBool; 7] = [const { AtomicBool::new(false) }; 7];
 /// Per command hash checked: 0 not yet, 1 as expected, 2 not (never called).
-static CHECKED: [AtomicU8; 17] = [const { AtomicU8::new(0) }; 17];
+static CHECKED: [AtomicU8; COMMANDS.len()] = [const { AtomicU8::new(0) }; COMMANDS.len()];
 static TASK: zrox::host::Mutex<Option<TaskId>> = zrox::host::Mutex::new(None);
 /// The vehicle No dents or fires was last given to (its handle), so off can hand it back.
 static LAST: zrox::host::Mutex<Option<zrox::ScriptHandle>> = zrox::host::Mutex::new(None);
 
-const COMMANDS: [(u64, &[u8; 16], &str); 17] = [
+const COMMANDS: [(u64, &[u8; 16], &str); 16] = [
     (RANDOM_TRAINS, &BOOL_SET, "random trains"),
     (RANDOM_BOATS, &BOOL_SET, "random boats"),
     (RANDOM_COPS, &BOOL_SET, "random police"),
@@ -125,7 +125,6 @@ const COMMANDS: [(u64, &[u8; 16], &str); 17] = [
     (ENGINE_FIRES, &VEHICLE_BOOL, "engine fires"),
     (TANK_FIRES, &VEHICLE_BOOL, "tank fires"),
     (RECHARGE, &RECHARGE_BYTES, "health recharge"),
-    (RAIN, &FLOAT_SET, "rain"),
     (WIND, &FLOAT_SET, "wind"),
     (SET_STOLEN, &VEHICLE_BOOL, "set stolen"),
     (IS_STOLEN, &IS_STOLEN_BYTES, "is stolen"),
@@ -348,7 +347,7 @@ fn step(g: &Game<'_>, first: bool) {
         done.push(("health regeneration", regen(g, get(Num::HealthRegen))));
     }
     if is_on(Opt::Levels) {
-        done.push(("rain", real(g, RAIN, get(Num::RainLevel))));
+        done.push(("rain", crate::lab_world::hold_rain(g)));
         done.push(("wind", real(g, WIND, get(Num::WindSpeed))));
     }
     if first && !done.is_empty() {
@@ -369,7 +368,7 @@ fn hand_back(g: &Game<'_>, o: Opt) {
         // The game's own value back on every ped block written (read before the first write); the
         // game's default by the command when none could be read.
         Opt::Regen => crate::vitals::regen_hand_back() > 0 || regen_now(g, crate::vitals::GAME_DEFAULT),
-        Opt::Levels => real(g, RAIN, -1.0) & real(g, WIND, -1.0),
+        Opt::Levels => crate::lab_world::hold_rain(g) & real(g, WIND, -1.0),
         // Nothing to hand back: a vehicle is not made stolen again.
         Opt::Customise => true,
     };
@@ -477,7 +476,6 @@ mod tests {
         assert_eq!(RANDOM_BOATS, 0xB1C924780BB2BB92);
         assert_eq!(RANDOM_COPS, 0xFDB2AC92EFD1974D);
         assert_eq!(RECHARGE, 0x57C5EAAF21E4E6F8);
-        assert_eq!(RAIN, 0xD97CF029E6C203FA);
         assert_eq!(WIND, 0x23FB56602FF3D27D);
         assert!(COMMANDS.iter().all(|c| c.0 != 0));
         assert_eq!((SET_STOLEN, IS_STOLEN, OWNED), (0x200DA36593CD037E, 0x14E9193CDDCCA2CF, 0x12C6863A44A5C057));

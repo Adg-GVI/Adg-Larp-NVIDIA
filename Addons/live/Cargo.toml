@@ -14,6 +14,14 @@ larp-controls.workspace = true
 larp-gpu = { workspace = true, features = ["monitors"] }
 larp-hle = { workspace = true, features = ["monitors"] }
 tracing.workspace = true
+# C3HUNT: the memory big answers lie in (`shared.rs`).
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+] }
 
 [lints]
 workspace = true

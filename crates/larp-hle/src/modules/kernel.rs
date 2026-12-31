@@ -236,6 +236,7 @@ pub extern "system" fn OutputDebugStringW(text: *const u16) {
 /// The CRT's `exit`, through which the title's entry point returns: logs
 /// the code and the caller, then exits on the host.
 pub extern "C" fn exit(code: i32) -> ! {
+    larp_gpu::drain_reset_drops(); // C3HUNT
     tracing::info!(code, from = %host::callers(), "title: exits");
     host::exit(code)
 }

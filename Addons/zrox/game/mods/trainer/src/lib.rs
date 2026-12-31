@@ -3184,7 +3184,8 @@ impl TrainerMenu {
                     let mut rows = alloc::vec![Row::action("Natural").description("The weather changes by itself.")];
                     rows.extend(types.iter().map(|&(h, name)| {
                         let label = if name.is_empty() { alloc::format!("{h:#010x}") } else { name.into() };
-                        Row::action(label).detail(if held == Some(h) { "current" } else { "" })
+                        let row = Row::action(label).detail(if held == Some(h) { "current" } else { "" });
+                        if lab_world::rains(h) { row.description(lab_world::RAINS) } else { row }
                     }));
                     menu.push(Page::new(WEATHER, "Weather", rows));
                 }

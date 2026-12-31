@@ -12,7 +12,7 @@
 // table 1 +0x1a0 (RWTexture2D). Diffuse gather rays do not come here: the screen probes have their own miss pass
 // (b48d48f8304e5bd3), the Primary_/IrradianceCache_ chains shade their own.
 // The march (gi_march) walks the ray from 0.05 m (plus 0.4 % of the pixel's view z) to GI_T_LAST against the
-// scene's depth larp hands in (t241/t242, the `.inputs` file beside this one). On a hit whose surface faces the
+// scene's depth larp hands in (t241, the `.inputs` file beside this one). On a hit whose surface faces the
 // ray, CS_CacheScreenSpaceRadiance's texel (t240, the last frame's lit picture) at the hit moved by the motion
 // vectors (table 0 +0x840) is decoded as CS_ResolveScreenSpace (130d3d04172e5456, the same sr_tracing table
 // layout) decodes its picture, times word 0 of table 0 +0x2c0, then scaled by word 1 as the miss light is: the

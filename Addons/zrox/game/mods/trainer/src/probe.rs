@@ -212,7 +212,7 @@ pub fn parse_weather(text: &str) -> Option<u32> {
     if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
         return u32::from_str_radix(hex, 16).ok();
     }
-    const NAMES: [(&str, u32); 15] = [
+    const NAMES: [(&str, u32); 17] = [
         ("sunny", weather::SUNNY),
         ("clear", weather::CLEAR),
         ("misty", weather::MISTY),
@@ -228,6 +228,8 @@ pub fn parse_weather(text: &str) -> Option<u32> {
         ("hurricane", weather::HURRICANE),
         ("hail", weather::HAIL),
         ("sandstorm", weather::SANDSTORM),
+        ("heavy_rain", weather::HEAVY_RAIN),
+        ("tropical_storm", weather::TROPICAL_STORM),
     ];
     NAMES.iter().find(|(n, _)| n.eq_ignore_ascii_case(t)).map(|&(_, h)| h)
 }

@@ -1,0 +1,8 @@
+# Its table entries reach it as they reach the translation (README.md "Table entries as the translation reads them").
+views as the translation
+# The scene's depth, for its size alone: how many pixels of an upscaled picture a rendered pixel covers (bloom_level.hlsli).
+# The depth pyramid's first pass reads it in every frame: the title runs one of these nine, by the picture's size.
+t240 from 3102e95d21de2555|adce5d700b5d62ff|060053cd26004855|caf8b94c0aacf773|2dc602192abf6288|57e22fc89b753d80|49338beeb3ddee9f|422b8982321f5205|731d3da2c35a9194 compute table 5 byte 0x20
+# Texels in which a light far brighter than what lies round it was held down by the wide taps: this program's own sum, beside
+# 93cbd0fbe56c13e3's bloom_held.
+counts byte 0x9b7d0 u64 bloom_held_mask

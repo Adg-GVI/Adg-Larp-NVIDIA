@@ -128,9 +128,21 @@ nearly always. `shaders/replace/34fb51b8a0312e82.compute.hlsl` (C3LIGHT) stands 
 - **How it lets go:** over a disc of 36 pixels the new light's mean is held against the memory's. What exceeds the grain is summed with its
   sign over the last frames, shared with the pixels nearby, and the new light's share of a frame rises smoothly with that sum, from 1/96
   to 1/4. Nothing decides whether a memory is kept or thrown away. It counts in frames: no frame time was found in the program's constants.
+- **While it still grows** (C3HUNT; the pixel was uncovered, or the view cut, a moment ago) nothing holds it short: its count goes up by one a
+  frame, and it is whole after 26 to 59 frames by the turn it began at. The later a frame, the more it weighs: against the frames
+  before it 4 times what the plain mean gives it up to the tenth, 2.5 times at the last, a share of the whole 1.6 to 3.1 times the mean's.
+  So what the first frames brought (the shade from under a car) fades instead of staying.
+  - **Switch:** the factor is user data 0 (`lightlater.rs`); a trial's `lightlater=1` is the plain mean, `lightlater=5` lets go sooner.
+  - **Counters** (`runlog.py counters <tag> 34fb51b8a0312e82`): `resolve_growing`, the pixels a frame whose memory grows, and `resolve_leaning`, those
+    of them whose newest frame weighed more than the mean gives it: as many, and none at `lightlater=1`.
 - **Rounding:** 1/96 of a change is less than a step of the store. The threshold it is rounded by goes round evenly from frame to frame
   (`round_at`) by the frame's number, at +40 of the program's constants (checked in c3light16: a light made to pulse by it did, every 32 pictures).
-- **Beside something that moves by itself** (within 2.4 m) about 4 frames. While the view moves, a thing's motion is held against the view's
+- **The translucent light at a neighbour** (C3HUNT) is read only where the pixel's lobes (bit 8 of `giFlags`) say the gather wrote it. The gather
+  clears the matte and the glossy picture where a pixel has no such light and leaves the translucent one as it is, and the title's resolve reads
+  it at the pixel itself alone. The fill from like pixels and the disc read it at others: whatever the memory held before came in as light
+  ([grain.md](grain.md) "Coloured rain drops, violet blotches").
+- **Beside something that moves by itself** (within 2.4 m) a memory counts 4 frames at the most; one that still grows is worth 1.75 there, as its later
+  frames weigh more. Behind a person walking off that shows in no figure (c3hunt24, below). While the view moves, a thing's motion is held against the view's
   step at its own place (Fidelity's, by way of Tequila): against the step at the pixel, what stands still nearer or farther off counted too.
 - **A leaf** (class 3 in the low three bits of the stencil) has the floor by its sway and not the memory, and does not count as something moving.
 
@@ -180,8 +192,43 @@ one, of 255, in the order taken): judging motion at each thing's own place is a 
 
 - **In the second weather the worst tile stayed** in two of three films (13.6, 13.6, 3.1). What is left is not explained; the upscaler's own cycle
   on a line two pixels wide is a guess.
-- **No trail** (c3light11): of the shade of a person who is gone at once 0.2 to 0.4 % is left after 11 pictures by either rule; of a car's,
+- **What is gone at once leaves no trail** (c3light11): of a person's shade 0.2 to 0.4 % is left after 11 pictures by either rule; of a car's,
   after 16 pictures, 0.6 % with ours and up to 1.0 % with the title's.
+- **A car that drives away did, until C3HUNT.** The road from under it began its true mean in the car's shade and carried it on, in steps one
+  picture's drive apart. By turns at 12 m/s on a shaded road (c3hunt6), how much darker than the empty road a patch is, in per cent, by the
+  pictures since the car left it; what is left with the title's rule is the car's own shade and the probes' memory:
+
+  | Rule | 3 | 5 | 8 | 12 | 17 | 22 |
+  |---|---|---|---|---|---|---|
+  | the plain mean | 46, 44 | 40, 38 | 33, 32 | 26, 25 | 18, 19 | 14, 15 |
+  | cut short by a test | 39, 35 | 27, 26 | 21, 20 | 14, 14 | 9, 8 | 5, 5 |
+  | the title's | 31 | 24 | 19 | 13 | 8 | 5 |
+  | on the card's test: the plain mean | 45 | 39 | 33 | 26 | 20 | 17 |
+  | cut short by a test | 45 | 39 | 28 | 18 | 12 | 8 |
+  | **ours, later frames weigh more** | 40 | 31 | 23 | 14 | 9 | 6 |
+
+  In the game, the rules side by side in stripes of one picture behind eight cars (c3hunt24; the mean of eight, give or take 3 at first and 0.5 to 1 at the last):
+
+  | Rule | 3 | 5 | 8 | 12 | 17 | 22 |
+  |---|---|---|---|---|---|---|
+  | the plain mean | 46 | 40 | 33 | 25 | 18 | 13 |
+  | cut short by a test | 31 | 23 | 17 | 10 | 5 | 2 |
+  | **ours** | 36 | 28 | 20 | 12 | 6 | 3 |
+  | ours, the plain mean within 2.4 m of what moves | 41 | 31 | 21 | 13 | 7 | 3 |
+
+- **Why no test:** the first cure held a growing memory short where the disc around bore a change of the light out, and new ground never settled
+  (c3hunt22). Not whole 8 s after a cut in a dim room: 83 and 70 % of the pixels, with the plain mean 0, 0; bands along a car's way over the road
+  still 6 s after it. A whole memory stores no change as +0.5 or -0.5, all of one sign in a frame, and a probe's grain is common to the whole disc: both
+  look like a change. Three milder tests left 7 to 19 % (c3hunt22), and what they left stayed: 4.5, 4.0, 3.8 % after 4, 8 and 14 s (c3hunt23, the best of them).
+- **On the card** (`resolve_tests.rs`, the whole program over a wall of which a part is new): in constant light of 10 % grain all of it is whole after 60 frames by
+  ours and by the plain mean, and 90 % still grows after 90 by the test's rule. Under a shade of 55 % that lifts: the table's last three rows. Spread over a
+  disc the grain of ours is 14 to 37 % above the plain mean's while it grows, some 21 % after 89 frames. A 3840 x 2160 picture, all of it growing, takes 1.50 ms, 1.90 by
+  the test's rule; all whole 1.97 by both. The counters' share does not show in either.
+- **In the game** (c3hunt24): 8 s after a cut in the dim room 0.0 and 1.4 % of the pixels still grow, by the test 83 and 70. The first pictures after
+  a cut change by 0.25 % from one to the next, by the plain mean 0.22 (three cuts each); from the 21st on 0.19 and 0.18. The ground 1 to 2 m behind a person who
+  walks off: 0.42 %, 0.41 by the plain mean, 0.41 with the plain mean beside what moves, which is therefore not taken.
+- **Not looked at:** the half-size copy for glossy light has the same weights, so a wet or polished floor just come into view. In a moving view a thin edge that begins
+  anew every few frames has the grain of ours, not the plain mean's.
 - **Leaves** (c3light12, flicker): palms 1.56 by the title's rule, 1.52 with the hold, 1.48 with the floor alone; a bush 1.60 and 1.64, far trees 1.18
   and 1.17: no difference.
 - **Cost** (c3light11, five pairs, Beer's hold): -0.2 to +0.9 ms of the card's 23.4, the middle one +0.6, within the noise.

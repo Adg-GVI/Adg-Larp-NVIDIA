@@ -551,6 +551,31 @@ pub fn clear_weather() {
     game_fn!(g::WEATHER_CLEAR_PERSIST, fn())();
 }
 
+/// C3HUNT: holds the rain that falls (how many drops, how heavy, 0 to 1 each) whatever the clouds do; `None`: the weather's
+/// own again.
+pub fn hold_rain(rain: Option<[f32; 2]>) {
+    let held = rain.unwrap_or([-1.0; 2]);
+    // SAFETY: pinned by a verified site; numbers the game reads once a frame.
+    unsafe {
+        wr(game_addr(g::RAIN_HELD), held);
+        // Let go while a scope of the game's own has put ours by: it would bring it back at its end.
+        if rain.is_none() {
+            wr(game_addr(g::RAIN_HELD_KEPT), held);
+        }
+    }
+}
+
+/// C3HUNT: what the game has of rain where the player is, now: [drops, how heavy, the level, the ground's wetness, how soaked
+/// it is], and the lightning (0 none, 1 to 3 its kinds).
+pub fn rain_now() -> ([f32; 5], u32) {
+    // SAFETY: pinned by verified sites; numbers the game writes once a frame.
+    unsafe {
+        let [drops, heavy] = rd::<[f32; 2]>(game_addr(g::RAIN_FALLING));
+        let of = |rva: u32| rd::<f32>(game_addr(rva));
+        ([drops, heavy, of(g::RAIN_LEVEL), of(g::GROUND_WET), of(g::GROUND_SOAKED)], rd::<u32>(game_addr(g::LIGHTNING_NOW)))
+    }
+}
+
 /// Sets the game's time scale (1.0 normal, smaller is slower). `false` while another system owns
 /// time warping.
 pub fn set_time_scale(scale: f32) -> bool {

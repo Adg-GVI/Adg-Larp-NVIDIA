@@ -8,6 +8,7 @@
 param([string]$Exe = '',
       [string]$Game = '', [string]$Extra = '', [int]$LockWait = 3600)
 . (Join-Path $PSScriptRoot 'paths.ps1')
+. (Join-Path $PSScriptRoot 'crash-evidence.ps1')
 if (-not $Game) { $Game = Find-Game }
 $Exe = Resolve-Ours $Exe
 if (-not $Exe) { $Exe = "$Root\target\release\larp.exe" }
@@ -41,7 +42,7 @@ $fsr = "$Deps\fsr-sdk-2.4.0\signedbin"
 if (Test-Path (Join-Path $fsr 'amd_fidelityfx_loader_dx12.dll')) { $env:LARP_FSR_PATH = $fsr }
 # Device-removed data (a removal names the faulting command, program and address) only when
 # asked for, -Extra 'LARP_D3D12_DRED=1': it costs every frame (docs/topics/workflow.md).
-Remove-Item Env:LARP_D3D12_DRED -ErrorAction SilentlyContinue
+Remove-Item Env:LARP_D3D12_DRED, Env:LARP_DRED_REQUIRED -ErrorAction SilentlyContinue
 foreach ($kv in ($Extra -split ';' | Where-Object { $_ -match '=' })) {
   $k, $v = $kv -split '=', 2; Set-Item "env:$($k.Trim())" $v.Trim()
 }
@@ -57,15 +58,33 @@ if (-not $got) { Write-Host 'LOCK NOT TAKEN'; exit 2 }
 try {
   Set-Content $lock "$who $(Get-Date -Format s)"
   Add-Content $locklog "$(Get-Date -Format s) taken: $who"
+  $lost = "$Root\Work\device-lost.txt"
+  if (Test-Path -LiteralPath $lost) { Write-Host 'device-lost.txt present: no launch'; exit 1 }
+  $beforeCrashes = Get-LarpCrashOffsets $env:LARP_DATA_DIR
+  $started = Get-Date
   $log = "$Root\Logs\play-$(Get-Date -Format yyyyMMdd-HHmmss).log"
   Write-Host "launch $(Get-Date -Format s), log $log"
   $exeGame = Join-Path $Game 'game_scarlett_master.exe'
   $p = Start-Process -FilePath $Exe -ArgumentList 'run', "`"$exeGame`"", '--execute' -WorkingDirectory (Split-Path $Exe) `
     -RedirectStandardError $log -RedirectStandardOutput "$log.out" -PassThru
+  $null = $p.Handle
   $p.WaitForExit()
   Start-Sleep 10
   while (Get-Process larp -ErrorAction SilentlyContinue) { Start-Sleep 10 }
   Write-Host "larp ended $(Get-Date -Format s), exit $($p.ExitCode)"
+  $code = $p.ExitCode
+  $why = "play exited with code $code"
+  if (Select-String -LiteralPath $log,"$log.out" -Pattern (Get-LarpDeviceLossPattern) -Quiet) {
+    $code = 4
+    $why = 'the host device was removed'
+    "play at $(Get-Date -Format s): $why (log $log)" | Set-Content -LiteralPath $lost
+  }
+  $name = [IO.Path]::GetFileNameWithoutExtension($log)
+  try {
+    Save-LarpCrashEvidence -DataDir $env:LARP_DATA_DIR -Before $beforeCrashes -Folder "$Root\Logs\crash-$name" `
+      -Log $log -Exe $Exe -Started $started -Code $code -Reason $why -Interlock $lost
+  } catch { Write-Warning "Crash evidence incomplete: $_" }
+  if ($code -eq 4) { exit 4 }
 } finally {
   Remove-Item $lock -ErrorAction SilentlyContinue
   Add-Content $locklog "$(Get-Date -Format s) released: $who"

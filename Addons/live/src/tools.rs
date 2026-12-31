@@ -32,11 +32,14 @@ pub fn request(watch: &Watch, op: &str, rest: &str) -> Option<Answer> {
         // Programs left out from here on; the calls the ones before took.
         "leave" => ask::leave_out(rest).and_then(|took| text(took.to_string())),
         // Compiled code in the place of a program's: `put compute <hash> <file>`, `put compute <hash> off`; alone: how often it
-        // was set and how many pipelines were refused.
+        // was set and how many pipelines were refused; `put counts`: that, and a line for each program with other code.
         "put" => (|| -> Answer {
-            let (Some(stage), Some(hash)) = (words.next(), words.next()) else {
+            let (stage, hash) = (words.next(), words.next());
+            let (Some(stage), Some(hash)) = (stage, hash) else {
                 let (set, refused) = ask::put_counts();
-                return text(format!("set {set} refused {refused}"));
+                let each = if stage == Some("counts") { ask::put_each() } else { Vec::new() };
+                let each = each.iter().map(|(hash, [set, refused, making, variant])| format!("\n{hash} set {set} refused {refused} making {making} variant {variant}"));
+                return text(format!("set {set} refused {refused}{}", each.collect::<String>()));
             };
             let file = rest.splitn(3, ' ').nth(2).map(str::trim).filter(|f| !f.is_empty()).ok_or("the file is missing (or off)")?;
             ask::put_in_place(stage, hash, (file != "off").then_some(Path::new(file)))?;
@@ -62,6 +65,8 @@ pub fn request(watch: &Watch, op: &str, rest: &str) -> Option<Answer> {
         })(),
         "threads" => text(ask::threads()),
         "memory" => text(ask::memory()),
+        "textures" => ask::textures().and_then(text),
+        "heap" => larp_gpu::wcdemand::live_heap().and_then(text),
         // Every present into a file: `film start <most> <width> <left> <top> <right> <bottom> <hud|bare> <file>`; `film off`
         // ends it; alone: how it stands.
         "film" => match words.next() {
@@ -85,6 +90,8 @@ pub fn request(watch: &Watch, op: &str, rest: &str) -> Option<Answer> {
             Some((key, value)) => larp_hle::settings::set_now(key, value.trim()).and_then(text),
             None => text(larp_hle::settings::options_now()),
         },
+        // C3HUNT: things with a light state and what it is, and places in the power grids by name (`roomlights.rs`).
+        "lights" => larp_hle::roomlights::request(rest).and_then(text),
         // The title's clock quicker while it loads: `clock <least step, s> <for how long, s>`; 0: its own again.
         "clock" => (|| -> Answer {
             let (step, most): (f32, f32) = (number(&mut words, "the step")?, number(&mut words, "the time")?);

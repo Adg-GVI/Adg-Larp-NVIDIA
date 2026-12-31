@@ -2,11 +2,10 @@
 # (C3NORT, gi.hlsli "Indoors"): a missed cell in a closed-in pixel keeps the miss, its tint the room's light over
 # the sky's.
 # The pixels' bounce light of an earlier frame: the history CS_ScreenProbes_TemporalResolve reads.
-t243 from 34fb51b8a0312e82 compute table 5 byte 0x120
+t243 from 34fb51b8a0312e82|2fc5d11ece80c884|2bed88a03a2f5558|5053352ac4370ca1|3b4f6eb5edb79848|cf76630573822d04 compute table 5 byte 0x120
 # The scene's device depth behind a cell (the sky's 0 tells a cell before the sky from one before an unlit
 # surface), as b48d48f8304e5bd3 reads it.
-t241 from 57e22fc89b753d80 compute table 5 byte 0x20
-t242 from 3102e95d21de2555 compute table 5 byte 0x20
+t241 from 3102e95d21de2555|adce5d700b5d62ff|060053cd26004855|caf8b94c0aacf773|2dc602192abf6288|57e22fc89b753d80|49338beeb3ddee9f|422b8982321f5205|731d3da2c35a9194 compute table 5 byte 0x20
 # Counters (GI_COUNTS_AT 512): cells with a record, missed ones, those with both lights known, those dimmed below
 # the sky; the cell's bounce light over the sky's (x1024) of the known and of the dimmed ones; the sky's light; the
 # tint scale of the near cells given their own light (x1024); the tint of the missed (x1024); the missed without a

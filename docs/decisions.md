@@ -1,7 +1,6 @@
 # Decisions in force
 
-Each: date, decision, why, evidence. Superseded decisions move to the area's history file.
-Rules for agents' conduct (lock, cleanup, tests on the card) are in `CLAUDE.md`.
+Record the date, decision, reason and evidence. Move superseded decisions to history. See `CLAUDE.md` for locks, cleanup and card tests.
 
 ## Direction
 
@@ -35,9 +34,10 @@ Rules for agents' conduct (lock, cleanup, tests on the card) are in `CLAUDE.md`.
 - As in play, where the title's focus is the player's; quality is judged while moving, not after a landing.
   Evidence: topics/benchmark-flight.md "The flight". (run c3lmb31)
 
-### 2026-12-15 Ray tracing off: the default fixes are 0xeba9; C3NORT's rounds end here (the user)
-- Only bits a run showed acting on their fault are on. Bits 10 + 12 (the bathroom's daylight) stay off: with 5, 7, 8 and 15 on the
-  doorway's trail comes back (3.2 %, RT 1.2; c3nort98walkc, walke). The target: big differences, not RT to the percent.
+### 2026-12-31 C3HUNT uses the original daylight correction with rays off
+- This branch enables bits 10 and 12 together (`0xffa9`). The earlier `0xeba9` remains available for comparison.
+  Run 108 measured less clipping at noon on five presets. In 109 the wood trail was comparable to or below
+  106 across four sampling offsets. The mat and the complete doorway still need work.
 
 ### 2026-12-06 Core 3: larp is the base; core 2 is paused (the user)
 - Core 3 = larp (a VIctory fork, upstream branch `larp-upstream`, one commit per zip): semantic

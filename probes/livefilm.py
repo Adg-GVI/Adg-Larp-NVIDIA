@@ -5,7 +5,9 @@ a folder (Work\\live\\films\\<name>): `film.mkv` bit for bit, `frames.csv` with 
 monitors measured), `film.json`, and once it is opened later `watch.mp4` for people: slowed down, with where it flickers beside it. It is
 looked at with or without the game: `g.film(4)` returns one, `live.py film <name>` and the MCP tool `live_film` open one later.
 """
+import collections
 import csv
+import itertools
 import json
 import math
 import shutil
@@ -206,6 +208,7 @@ class Film:
         a = self.about
         ms = self.rows["ms"][1:]
         gone = f", {a['missed']} presents MISSED" if a.get("missed") else ""
+        gone += f", {len(self.others)} OF ANOTHER SIZE (film.others)" if self.others else ""
         return (f"film {self.name}: {a['frames']} frames in {np.nansum(ms) / 1000:.2f} s ({np.nanmean(ms):.1f} ms a frame{gone}), {a['size'][0]} x {a['size'][1]}"
                 f"{' of part ' + ' '.join(f'{v:.2f}' for v in a['part']) if a.get('part') else ''}, camera {'moving' if self.moving else 'still'}"
                 f"{'; ' + a['words'] if a.get('words') else ''}; {self.folder}")
@@ -250,6 +253,12 @@ class Film:
         """One frame."""
         return self.pictures(i % len(self), 1)[0]
 
+    @property
+    def others(self):
+        """C3HUNT: the frames of another size than the film's (a frame reset): {frame: (width, height, file)}, the file bit for bit. In the
+        film itself they are drawn to its size, so what they flicker is the change's own."""
+        return {int(i): (w, h, self.folder / f"frame-{i}-{w}x{h}.png") for i, (w, h) in self.about.get("others", {}).items()}
+
     def _pixels(self, part):
         w, h = self.about["size"]
         x0, y0 = min(int(part[0] * w), w - 2), min(int(part[1] * h), h - 2)
@@ -260,6 +269,53 @@ class Film:
         return f"frame {i}  {at:.3f} s  #{self.rows['number'][i]:.0f}  {self.rows['ms'][i]:.1f} ms{more}"
 
     # ---- What is wrong in it ----
+
+    def flashes(self, part=None, step=32, percent=1.0):
+        """One-frame brightness excursions in the source picture. Count pixels at least `step` grey levels above or below
+        BOTH neighbours. Returns candidates largest first, their present numbers and the number of triples checked or skipped
+        across gaps. Use a fixed camera. Motion can make a candidate. The first and last frame cannot be checked."""
+        if not (0 < step <= 255 and 0 <= percent <= 100):
+            raise ValueError("step must be in (0,255], percent in [0,100]")
+        numbers = self.rows["number"]
+        if len(numbers) != len(self) or len(self.rows["ms"]) != len(self):
+            raise ValueError("film and present counts differ")
+        # A long film can exceed the decode cache. Keep one decoder and three grey frames.
+        video = None
+        if self._all is None:
+            video = cv2.VideoCapture(str(self.folder / "film.mkv"), cv2.CAP_FFMPEG)
+        before = middle = None
+        events, skipped = [], 0
+        others = self.others
+        try:
+            for i in range(len(self)):
+                if video is None:
+                    rgb = self._all[i]
+                else:
+                    ok, bgr = video.read()
+                    if not ok:
+                        raise RuntimeError(f"{self.name}: frame {i} of {len(self)} cannot be read")
+                    rgb = bgr[..., ::-1]
+                if part:
+                    x0, y0, x1, y1 = self._pixels(part)
+                    rgb = rgb[y0:y1, x0:x1]
+                after = gray(rgb)
+                if i >= 2:
+                    j = i - 1
+                    if numbers[j] - numbers[j-1] != 1 or numbers[i] - numbers[j] != 1:
+                        skipped += 1
+                    else:
+                        up = float((middle - np.maximum(before, after) >= step).mean() * 100)
+                        down = float((np.minimum(before, after) - middle >= step).mean() * 100)
+                        if up + down >= percent and up + down > 0:
+                            events.append(dict(frame=j, present=int(numbers[j]), ms=round(float(self.rows["ms"][j]), 3),
+                                               bright=round(up, 4), dark=round(down, 4), area=round(up + down, 4),
+                                               resized=any(k in others for k in (j-1, j, i))))
+                before, middle = middle, after
+        finally:
+            if video is not None:
+                video.release()
+        return dict(checked=max(len(self) - 2, 0) - skipped, skipped=skipped,
+                    events=sorted(events, key=lambda e: -e["area"]))
 
     def flicker(self, part=None, moving=None):
         """How restless each frame is against the two before it (`film.flicker()`): "mean" and "most" (its worst tile) for each frame, "worst": the worst
@@ -429,10 +485,12 @@ def plot(values, w, h):
 class Films:
     """What `g` makes films with."""
 
-    def film(self, seconds=4.0, name="", part=None, width=0, hud=False, during=None, words="", tell=True):
+    def film(self, seconds=4.0, name="", part=None, width=0, hud=False, during=None, words="", tell=True, *, minimum=False):
         """Films every present of the next seconds, none left out, the world as it is (held or going); needs a dev build. Without `part` the
         whole picture, `width` wide (1280; up to 2560); with `part` (left, top, right, bottom, 0 to 1) that part pixel for pixel. `during`: a function that plays meanwhile
-        (`lambda: g.drive((x, y))`); the film ends with it, or after `seconds`. The Film: its flicker frame by frame, `look()`, `watch()`."""
+        (`lambda: g.drive((x, y))`). By default the film ends with the function. To keep recording for at least four seconds through a reset,
+        use `film(4, during=lambda: g.setting("upscaler", "dlss"), minimum=True)`. Pictures of another size are listed in `film.others`.
+        The Film: its flicker frame by frame, `look()`, `watch()`."""
         load()
         if shutil.disk_usage(ROOT).free < 24e9:
             raise RuntimeError("less than 24 GB free: no film")
@@ -446,7 +504,8 @@ class Films:
             began = time.perf_counter()
             if during:
                 during()
-            else:
+            # C3HUNT: a setting can return before the reset it triggers.
+            if not during or minimum:
                 while time.perf_counter() - began < seconds and self._film_at()["on"]:
                     time.sleep(min(0.1, max(0.0, seconds - (time.perf_counter() - began))))
         finally:
@@ -454,14 +513,27 @@ class Films:
         if at.get("error"):
             print(f"the film ended early: {at['error']}")
         index = [[int(v) for v in line.split()] for line in raw.with_suffix(".idx").read_text().splitlines()]
-        w, h, n = int(at["w"]), int(at["h"]), len(index)
+        n = len(index)
         if not n:
             raise RuntimeError(f"no picture came: {at}")
-        got = np.memmap(raw, np.uint8, "r", shape=(n, h, w, 3))
+        # C3HUNT: each picture's own size; the film's is the one most have.
+        sizes = [tuple(i[2:4]) or (int(at["w"]), int(at["h"])) for i in index]
+        w, h = collections.Counter(sizes).most_common(1)[0][0]
+        others = {i: size for i, size in enumerate(sizes) if size != (w, h)}
+        starts = [0, *itertools.accumulate(a * b * 3 for a, b in sizes)]
+        got = np.memmap(raw, np.uint8, "r")
+        one = lambda i: got[starts[i]:starts[i + 1]].reshape(sizes[i][1], sizes[i][0], 3)
         here = None
         try:
-            here = np.array(got) if got.nbytes < KEPT // 2 else None
-            save(folder, got if here is None else here, self._rows_of([i[0] for i in index]), self._about(part, words) | {"missed": index[-1][0] - index[0][0] + 1 - n})
+            for i, (a, b) in others.items():
+                Image.fromarray(np.array(one(i))).save(folder / f"frame-{i}-{a}x{b}.png")
+            every = (cv2.resize(one(i), (w, h), interpolation=cv2.INTER_AREA) if i in others else one(i) for i in range(n))
+            if n * w * h * 3 < KEPT // 2:
+                here = np.empty((n, h, w, 3), np.uint8)
+                for i, picture in enumerate(every):
+                    here[i] = picture
+            save(folder, every if here is None else here, self._rows_of([i[0] for i in index]), self._about(part, words)
+                 | {"missed": index[-1][0] - index[0][0] + 1 - n} | ({"others": others} if others else {}))
         finally:
             got._mmap.close()
             raw.unlink(missing_ok=True)

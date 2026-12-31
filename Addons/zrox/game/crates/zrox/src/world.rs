@@ -2,14 +2,14 @@
 //! lightning, traffic density, explosions and timecycle modifiers.
 //!
 //! Each of these is one call to the game's own script commands, and the game keeps the state
-//! afterwards (a held rain level stays until cleared, a blend runs to its end), so nothing has to
+//! afterwards (a held wetness stays until cleared, a blend runs to its end), so nothing has to
 //! be repeated.
 //!
 //! ```ignore
 //! m.action("stormy_night", Key::F9, |g| {
 //!     g.set_clock(23, 0)?;
 //!     g.blend_weather(zrox::weather::THUNDERSTORM, 20.0)?;
-//!     g.set_rain_level(Some(1.0))?;
+//!     g.hold_rain(Some((1.0, 1.0)))?;
 //!     zrox::log!("weather now {:?}", g.weather_state());
 //!     Ok(())
 //! });
@@ -40,6 +40,25 @@ pub mod weather {
     pub const HURRICANE: u32 = 0x320D_0951;
     pub const HAIL: u32 = 0x75A9_E268;
     pub const SANDSTORM: u32 = 0xB17F_6111;
+    /// The game's heaviest rain: twice as heavy as [`RAIN`]'s, wet ground two and a half times as soon.
+    pub const HEAVY_RAIN: u32 = 0xC989_B7CA;
+    /// The game's strongest storm: heavy rain under clouds of its own, lightning, a storm's wind.
+    pub const TROPICAL_STORM: u32 = 0x0669_5AA4;
+}
+
+/// C3HUNT: the rain where the player is ([`Game::rain_state`]), every number 0 to 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RainState {
+    /// How many drops fall, and how heavy they are.
+    pub drops: f32,
+    pub heavy: f32,
+    /// The middle of the two while any falls: what wets the ground, and what sound and people go by.
+    pub level: f32,
+    /// How wet the ground is, and how soaked: the puddles.
+    pub wet: f32,
+    pub soaked: f32,
+    /// The lightning now: 0 none, 1 to 3 its kinds.
+    pub lightning: u32,
 }
 
 /// The game's date.
@@ -190,10 +209,17 @@ impl Game<'_> {
         Ok(())
     }
 
-    /// Holds the rain at `level` (0 to 1) whatever the weather, or lets the weather decide again
-    /// (`None`). The rain eases towards a new level over a few seconds.
+    /// Holds how wet the ground is at `level` (0 to 1), or lets the rain decide again (`None`). The game's command is
+    /// called the rain level, but its value goes nowhere else: no drop falls by it ([`Game::hold_rain`] makes them;
+    /// `docs/topics/rain.md`).
     pub fn set_rain_level(&self, level: Option<f32>) -> Result<()> {
         self.weather_level(level, &cmd::SET_RAIN_LEVEL, &cmd::CLEAR_RAIN_LEVEL)
+    }
+
+    /// C3HUNT: what the game has of rain where the player is, now.
+    pub fn rain_state(&self) -> RainState {
+        let ([drops, heavy, level, wet, soaked], lightning) = zrox_rt::engine::rain_now();
+        RainState { drops, heavy, level, wet, soaked, lightning }
     }
 
     /// Holds the snow on the ground at `level` (0 to 1), or lets the weather decide (`None`).

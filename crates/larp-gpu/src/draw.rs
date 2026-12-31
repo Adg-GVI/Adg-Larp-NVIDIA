@@ -2194,6 +2194,30 @@ impl Picks {
         self.slots.insert(slot, picked);
     }
 
+    /// C3HUNT: adds to `slots` those kept whose record names one of the
+    /// `entries` whose views ended, and those whose watched memory one of the
+    /// `changes` meets: how many by each (a slot may be there more than once).
+    /// `long`: with the ranges found in one walk ([`Watches::meeting`]).
+    fn named_by(&self, mut entries: Vec<u32>, changes: Vec<(u64, u64)>, long: bool, slots: &mut Vec<u32>) -> [usize; 2] {
+        let before = slots.len();
+        entries.sort_unstable();
+        entries.dedup();
+        for entry in entries {
+            slots.extend(self.by_entry.range((entry, 0)..=(entry, u32::MAX)).map(|&(_, slot)| slot));
+        }
+        let released = slots.len();
+        if !changes.is_empty() {
+            let changes = joined(changes);
+            let met = if long { self.watches.meeting(&changes) } else { self.watches.meeting_each(&changes) };
+            for watch in met {
+                if let Some(at) = self.by_watch.get(&watch) {
+                    slots.extend(at.iter().copied());
+                }
+            }
+        }
+        [released - before, slots.len() - released]
+    }
+
     /// What a look at a slot no event named found changed, as an index of
     /// [`HEAP_SWEEP_FOUND`]: `before` and `now` what was kept of the slot
     /// and what is, `alive` whether its record names a view now.
@@ -2214,6 +2238,9 @@ impl Picks {
 
 /// C3DROPIT: the heap pass's ask under one lock, its holds as one shared set.
 pub(crate) mod heapquick;
+/// C3HUNT: why passes looked at every slot, for the line.
+#[cfg(feature = "monitors")]
+pub(crate) mod passwhy;
 /// C4MESH: mesh dispatches whose program is a vertex program.
 pub(crate) mod meshverts;
 /// C3CPU: the title's tables read where one memory holds them all.
@@ -2235,6 +2262,36 @@ pub(crate) fn cuts_begin() {
 
 /// Per host heap, what its passes keep ([`State::heap_pass`]).
 static HEAP_PICKS: std::sync::Mutex<Option<std::collections::HashMap<usize, Picks>>> = std::sync::Mutex::new(None);
+
+/// C3HUNT: what the heap passes keep, for `crate::poolheld`.
+#[cfg(feature = "monitors")]
+pub(crate) fn pool_holds(finder: &mut crate::poolheld::Finder) {
+    use crate::poolheld::By;
+    let Some(kept) = finder.lock("the heap pass", &HEAP_PICKS) else { return };
+    for picks in kept.iter().flat_map(|k| k.values()) {
+        picks.caught.iter().for_each(|c| finder.buffer(By::HeapPass, &c.0, || "caught".to_owned()));
+        picks.spans.values().for_each(|s| finder.buffer(By::HeapPass, &s.shadow, || "a span".to_owned()));
+        if let Some(quick) = &picks.quick {
+            quick.pool_holds(finder);
+        }
+    }
+}
+
+#[cfg(feature = "monitors")] // C3HUNT
+impl State {
+    /// The host copies it holds, for `crate::poolheld`.
+    pub(crate) fn pool_holds(&self, finder: &mut crate::poolheld::Finder, list: usize) {
+        use crate::poolheld::By::DrawState;
+        let note = |what: &str| format!("{what} of title list {list:#x}");
+        self.held.iter().for_each(|r| finder.resource(DrawState, windows::core::Interface::as_raw(&r.0), || note("a view")));
+        for (_, copy) in self.root_uav_slots.values() {
+            copy.iter().for_each(|c| finder.buffer(DrawState, c, || note("a root view")));
+        }
+        self.input_copies.iter().for_each(|c| finder.buffer(DrawState, &c.1, || note("an input")));
+        self.memo.slots.iter().flatten().for_each(|m| finder.buffer(DrawState, &m.2, || note("an answer")));
+        self.memo.spans.answers().for_each(|c| finder.buffer(DrawState, c, || note("a span's answer")));
+    }
+}
 
 /// `ranges` in order, those that meet joined.
 fn joined(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
@@ -2269,7 +2326,48 @@ impl Watches {
     }
 
     /// The held ranges `w` that [`meets`]`(joined, w)`, each once, in order.
+    ///
+    /// C3HUNT: in one walk up the held ranges, each looked at once however
+    /// many of `joined` it could reach. By a walk for each of `joined`
+    /// ([`Watches::meeting_each`]) one long held range has every walk look at
+    /// all that begin within its length: thousands of changes times thousands
+    /// of ranges.
     fn meeting(&self, joined: &[(u64, u64)]) -> Vec<(u64, u64)> {
+        let mut out = Vec::new();
+        let Some(&(first, _)) = joined.first() else { return out };
+        // (Where a range that meets [start, end) can begin: `meeting_each`.)
+        let reach = |start: u64| start.saturating_sub(self.longest);
+        let mut held = self.by_start.range((reach(first), 0)..);
+        let mut at = held.next();
+        // Those of `joined` that end past the range looked at begin here.
+        let mut past = 0;
+        for &(start, end) in joined {
+            // The ones before are of no range after either: past them at once.
+            if at.is_some_and(|w| w.0 < reach(start)) {
+                held = self.by_start.range((reach(start), 0)..);
+                at = held.next();
+            }
+            while let Some(&w) = at
+                && w.0 < end
+            {
+                while joined.get(past).is_some_and(|r| r.1 <= w.0) {
+                    past += 1;
+                }
+                if joined.get(past).is_some_and(|r| r.0 < w.1) {
+                    out.push(w);
+                }
+                at = held.next();
+            }
+            if at.is_none() {
+                break;
+            }
+        }
+        out
+    }
+
+    /// [`Watches::meeting`] as it was, for the switch `heaplog=0`: a walk for
+    /// each of `joined`.
+    fn meeting_each(&self, joined: &[(u64, u64)]) -> Vec<(u64, u64)> {
         let mut out = Vec::new();
         for &(start, end) in joined {
             // A range meets [start, end) when it begins before `end` and
@@ -3555,6 +3653,13 @@ impl State {
         if let Some(word) = crate::sunrays::word(kind).or_else(|| crate::sway::word(kind)).or_else(|| crate::farcut::word(kind)) {
             return word; // C3LIGHT
         }
+        if let Some(word) = crate::lamphistory::word(kind).or_else(|| crate::lightlater::word(kind)) {
+            return word; // C3HUNT
+        }
+        #[cfg(feature = "monitors")]
+        if kind == larp_shader::emit::USER_RR_FADE {
+            return crate::rrraw::term_word();
+        }
         // Set between the parts of a large dispatch (`group_base`).
         if kind == USER_GROUP_BASE {
             return 0;
@@ -3994,6 +4099,10 @@ impl State {
             let nort = compute && crate::shader_replace::without_ray_tracing(&stage.shader.hash, stage.shader.stage);
             if nort {
                 crate::shader_replace::nort_dispatched(&stage.shader.hash);
+                if stage.shader.hash == "b48d48f8304e5bd3" {
+                    // C3HUNT: b48d table 5 is root 1. Its cascade CBV survives when 191e stops.
+                    crate::shader_replace::cascade_gate(self.table_view(true, (1, 0x1e0 / 4)));
+                }
             }
             if stage.walks_listed && !nort {
                 crate::rt::walks_bound(&stage.shader.hash);
@@ -4381,10 +4490,11 @@ impl State {
     /// C3NORT (`docs/topics/ray-tracing-off.md` "Inputs from other programs"): binds input
     /// `t<slot> space1` of `stage`'s replacement at root parameter `param`, a one-view table. Its
     /// view: a single slot of the list's own, made a shader view of the texture its source's
-    /// table held at the source's last bind (`crate::shader_replace::source_seen`; an unordered
-    /// view's texture in that view's format), and made readable as a table's shader view is
-    /// ([`readable`]); or the null 2D view (no source dispatch yet, the view ended, not a
-    /// texture's, not made, or a layout this list's barriers left that holds no shader read). The
+    /// table held at the source's last bind (`crate::shader_replace::source_seen`, of several sources
+    /// the one bound last; an unordered view's texture in that view's format), and made readable as a
+    /// table's shader view is ([`readable`]); or the null 2D view (no source dispatch yet, the view
+    /// ended, not a texture's, not made, or a layout this list's barriers left that holds no shader
+    /// read). The
     /// slot and the texture are the list's until its submission has run, as every single slot and
     /// view it makes: nothing reuses them while the card may read them. Counted for the inputs'
     /// line. False if the dispatch must be dropped (no view heap, no free slot).
@@ -4417,12 +4527,19 @@ impl State {
         // for this consumer: `LARP_REPLACE_INPUTS_ONLY`, `_REGISTERS`): the null view, nothing looked up and
         // nothing noted as read.
         let consumer = stage.shader.hash.as_str();
+        // C3HUNT: which of the input's sources, the one bound last.
+        let mut source = None;
         let found = (|| -> Result<(View, bool, bool), InputGot> {
             if !replace::inputs_on_for(consumer, k) {
                 return Err(InputGot::Off);
             }
             let input = input.ok_or(InputGot::NoSource)?;
-            let seen = replace::source_seen(input).ok_or(InputGot::NoSource)?;
+            let last = replace::source_seen(input);
+            if replace::cascades_off(consumer, input, last.map(|(_, seen)| seen.frame)) {
+                return Err(InputGot::CascadesOff);
+            }
+            let (ran, seen) = last.ok_or(InputGot::NoSource)?;
+            source = Some(ran);
             let (i, generation) = seen.record.ok_or(InputGot::NoSource)?;
             let view = crate::descriptor::view_of_record(i, generation).ok_or(InputGot::Ended)?;
             let view = input_texture_view(view).ok_or(InputGot::NotTexture)?;
@@ -4441,7 +4558,7 @@ impl State {
             {
                 return Err(InputGot::Layout);
             }
-            replace::input_given(input, &seen);
+            replace::input_given(input, ran, &seen);
             Ok((view, seen.frame < crate::frame::current(), stated.is_none()))
         })();
         // A texture of the dimension the replacement declares (`Input::texture3d`): a 3D view is
@@ -4468,9 +4585,10 @@ impl State {
                     replace::input_counted(InputGot::Unstated);
                 }
                 if let Some(input) = input {
-                    replace::input_said(consumer, k, input, InputGot::Bound, || {
-                        // SAFETY: a live resource.
-                        let d = unsafe { resource.GetDesc() };
+                    // SAFETY: a live resource.
+                    let d = unsafe { resource.GetDesc() };
+                    replace::input_fed(consumer, k, input, InputGot::Bound);
+                    replace::input_said(consumer, k, input, source, InputGot::Bound, (d.Width, d.Height), || {
                         let dimension = match &view {
                             View::Shader(_, Some(w)) => w[1],
                             _ => 0,
@@ -4495,19 +4613,23 @@ impl State {
                 }
                 replace::input_counted(why);
                 match input {
-                    Some(input) => replace::input_said(consumer, k, input, why, || {
-                        let text = match why {
-                            InputGot::NoSource => "the source has not dispatched yet, or its table held no view there",
-                            InputGot::Ended => "the view the source's table held has ended",
-                            InputGot::NotTexture => {
-                                "the source's view is no texture's, or not of the dimension declared (texture3d or not)"
-                            }
-                            InputGot::NotMade => "the host did not make the view",
-                            InputGot::Off => "the inputs are switched off (LARP_REPLACE_INPUTS)",
-                            _ => "the reader's list left the texture in a layout that holds no shader read",
-                        };
-                        text.to_owned()
-                    }),
+                    Some(input) => {
+                        replace::input_fed(consumer, k, input, why);
+                        replace::input_said(consumer, k, input, source, why, (0, 0), || {
+                            let text = match why {
+                                InputGot::NoSource => "the source has not dispatched yet, or its table held no view there",
+                                InputGot::Ended => "the view the source's table held has ended",
+                                InputGot::NotTexture => {
+                                    "the source's view is no texture's, or not of the dimension declared (texture3d or not)"
+                                }
+                                InputGot::NotMade => "the host did not make the view",
+                                InputGot::Off => "the inputs are switched off (LARP_REPLACE_INPUTS, a trial's glow=0)",
+                                InputGot::CascadesOff => "the title switched off the sun cascades (b48d table 5 +0x1e0 byte 60)",
+                                _ => "the reader's list left the texture in a layout that holds no shader read",
+                            };
+                            text.to_owned()
+                        });
+                    }
                     None => once!(consumer, k, "replacement input: a register with no declared input, the null view"),
                 }
             }
@@ -4666,7 +4788,11 @@ impl State {
     pub(crate) fn heap_caught(
         host: &crate::descriptor::host::HostHeap,
     ) -> Vec<(std::sync::Arc<crate::shadow::Shadow>, u64, u64)> {
+        #[cfg(feature = "monitors")]
+        let asked = std::time::Instant::now();
         let mut kept = HEAP_PICKS.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(feature = "monitors")]
+        let _hold = passwhy::Hold::taken(passwhy::Who::Take, asked);
         let picks = kept.as_mut().and_then(|k| k.get_mut(&(std::ptr::from_ref(host) as usize)));
         picks.map(|p| std::mem::take(&mut p.caught)).unwrap_or_default()
     }
@@ -4701,7 +4827,21 @@ impl State {
         // copies of its memory changed (`descriptor::stage::changes_in`).
         // At a heap's first pass, and after more releases or changes than
         // their logs keep, it looks at all of them.
+        // C3HUNT: that took a quarter of a second with the submission
+        // waiting, for slots nearly all as they were, after each jump and
+        // change of upscaler: the logs are long enough for those now, and
+        // `heaplog=0` in a trial makes them as short as they were
+        // (docs/topics/dropit-ports.md "Passes over every slot").
+        let long = crate::trial::on(crate::trial::Name::HeapLog, true);
+        let most = if long {
+            (crate::descriptor::stage::LOG, crate::descriptor::ENDED_LOG)
+        } else {
+            (crate::descriptor::stage::LOG_WAS, crate::descriptor::ENDED_LOG_WAS)
+        };
         let mut kept = HEAP_PICKS.lock().unwrap_or_else(|e| e.into_inner());
+        // C3HUNT: (goes ahead of the lock.)
+        #[cfg(feature = "monitors")]
+        let (locked, mut hold) = (std::time::Instant::now(), passwhy::Hold::taken(passwhy::Who::looks(list.map(|_| frame)), started));
         let picks = kept
             .get_or_insert_with(Default::default)
             .entry(std::ptr::from_ref(host) as usize)
@@ -4714,8 +4854,22 @@ impl State {
         // its slots at the next pass.
         let seq = crate::descriptor::stage::seq();
         let ended = crate::descriptor::ended_count();
-        let mut changes = crate::descriptor::stage::changes_in(picks.seq, seq);
-        let mut entries = crate::descriptor::ended_in(picks.ended, ended);
+        let mut changes = crate::descriptor::stage::changes_in(picks.seq, seq, most.0);
+        let mut entries = crate::descriptor::ended_in(picks.ended, ended, most.1);
+        #[cfg(feature = "monitors")]
+        let mut asked = passwhy::Look {
+            first: picks.passes == 0,
+            changes: (seq - picks.seq, most.0, changes.is_none()),
+            // (Of a lost one too, as far as the log itself still has it.)
+            points: match &changes {
+                Some(changes) => changes.iter().filter(|c| c.1 - c.0 == 1).count(),
+                None => crate::descriptor::stage::changes_in(picks.seq, seq, usize::MAX)
+                    .map_or(0, |changes| changes.iter().filter(|c| c.1 - c.0 == 1).count()),
+            },
+            ended: (ended - picks.ended, most.1, entries.is_none()),
+            lock: locked - started,
+            ..Default::default()
+        };
         // C3DROPIT: more changes or releases than their logs keep: a
         // catch-up leaves them to the next pass, which looks at every slot.
         let told = changes.is_some() && entries.is_some();
@@ -4726,25 +4880,12 @@ impl State {
         let mut why = [0u64; 5];
         let all = match (picks.passes, changes, entries) {
             (1.., Some(changes), Some(entries)) => {
-                let written = slots.len();
-                for entry in entries {
-                    slots.extend(picks.by_entry.range((entry, 0)..=(entry, u32::MAX)).map(|&(_, slot)| slot));
-                }
-                let released = slots.len();
-                if !changes.is_empty() {
-                    let changes = joined(changes);
-                    // C3SIXTY round 7: the ranges the changes meet,
-                    // found by their starts (the same ranges as a look at
-                    // every one finds; the slots are sorted below).
-                    for watch in picks.watches.meeting(&changes) {
-                        if let Some(at) = picks.by_watch.get(&watch) {
-                            slots.extend(at.iter().copied());
-                        }
-                    }
-                }
-                why[0] = written as u64;
-                why[1] = (released - written) as u64;
-                why[2] = (slots.len() - released) as u64;
+                why[0] = slots.len() as u64;
+                // C3SIXTY round 7: the ranges the changes meet are
+                // found by their starts (the same ranges as a look at
+                // every one finds; the slots are sorted below).
+                let [released, changed] = picks.named_by(entries, changes, long, &mut slots);
+                (why[1], why[2]) = (released as u64, changed as u64);
                 false
             }
             _ => {
@@ -4777,6 +4918,12 @@ impl State {
         // C3SIXTY round 7: the pass's naming of the slots to look at
         // (`sixty`'s `heap_pass`).
         let named_us = started.elapsed().as_micros() as u64;
+        #[cfg(feature = "monitors")]
+        {
+            asked.named = locked.elapsed();
+            hold.slots(slots.len());
+            passwhy::looked(list.is_some(), &asked);
+        }
         if all {
             why[3] = slots.len() as u64;
         }
@@ -4950,11 +5097,11 @@ impl State {
                 // change of the copies of its memory, or by a release that
                 // ended its view. (A log that lost some counts as naming.)
                 let watches = [before.as_ref().map(|p| p.watch), now.as_ref().map(|p| p.watch)];
-                let changed = crate::descriptor::stage::changes_in(seq, seq_then).is_none_or(|told| {
+                let changed = crate::descriptor::stage::changes_in(seq, seq_then, usize::MAX).is_none_or(|told| {
                     let told = joined(told);
                     watches.iter().flatten().any(|watch| meets(&told, *watch))
                 });
-                let released = crate::descriptor::ended_in(ended, ended_then).is_none_or(|gone| {
+                let released = crate::descriptor::ended_in(ended, ended_then, usize::MAX).is_none_or(|gone| {
                     before.as_ref().and_then(|p| p.entry).is_some_and(|entry| gone.contains(&entry))
                 });
                 if !changed && !released {
@@ -5040,6 +5187,8 @@ impl State {
             }
             shadow.refresh(list, from, to - from, Ask::sized(Who::HeapViews, to - from));
         }
+        #[cfg(feature = "monitors")]
+        drop(hold);
         drop(kept);
         hp.ask_us = asking.elapsed().as_micros() as u64;
         heapquick::asked(quick.is_some(), hp.ask_us, copies, held);
@@ -5051,6 +5200,10 @@ impl State {
         (hp.us, hp.named_us, hp.slots, hp.copies, hp.held, hp.bytes) = (us, named_us, slots.len() as u64, copies, held, bytes);
         hp.cycles = if timed { crate::sixty::thread_cycles().saturating_sub(cycles) } else { 0 };
         crate::sixty::heap_pass(&hp);
+        #[cfg(feature = "monitors")]
+        if all {
+            passwhy::over_all(&asked, slots.len(), us);
+        }
         crate::passahead::ran(us);
         static LOGGED: AtomicU64 = AtomicU64::new(0);
         // The first pass and every growth of the set by half.
@@ -9084,7 +9237,35 @@ mod watch_tests {
             }
             let scan: Vec<(u64, u64)> = held.iter().copied().filter(|&w| meets(&joined, w)).collect();
             assert_eq!(watches.meeting(&joined), scan, "joined {joined:?}");
+            assert_eq!(watches.meeting_each(&joined), scan, "joined {joined:?}");
         }
+    }
+
+    /// C3HUNT: 30,000 held ranges, one of them as long as all, and 40,000
+    /// changes: the same ranges as the full scan names, each looked at once.
+    /// A walk for each change would look at 600 million.
+    #[test]
+    fn thousands_of_changes_walk_the_watches_once() {
+        let mut watches = Watches::default();
+        let mut held = std::collections::BTreeSet::new();
+        for i in 0..30_000u64 {
+            // (Some behind one another, some over their neighbours.)
+            let start = i * 0x1000;
+            held.insert((start, start + if i % 11 == 0 { 0x2800 } else { 0x700 }));
+        }
+        held.insert((0x10, 30_000 * 0x1000));
+        held.iter().for_each(|&w| watches.insert(w));
+        let changes: Vec<(u64, u64)> = (0..40_000u64).map(|i| (i * 0xc10, i * 0xc10 + 1)).collect();
+        let joined = super::joined(changes);
+        assert_eq!(joined.len(), 40_000);
+        let at = std::time::Instant::now();
+        let met = watches.meeting(&joined);
+        let took = at.elapsed();
+        let scan: Vec<(u64, u64)> = held.iter().copied().filter(|&w| meets(&joined, w)).collect();
+        assert_eq!(met, scan);
+        assert!(scan.len() > 10_000 && scan.len() < 30_000, "{}", scan.len());
+        println!("{} ranges met of {} by {} changes in {took:?}", met.len(), held.len(), joined.len());
+        assert!(took < std::time::Duration::from_secs(1), "{took:?}");
     }
 }
 
@@ -9188,6 +9369,63 @@ mod pick_tests {
         }
         assert!(same > 1000, "the sequence looks at kept slots ({same})");
         assert!(!always.spans.is_empty());
+    }
+
+    /// C3HUNT: what thousands of releases and changes name of the slots kept,
+    /// at random, is what a look at every slot finds they concern; with the
+    /// ranges found either way.
+    #[test]
+    fn a_burst_names_the_slots_it_concerns() {
+        let mut seed = 0x6a09_e667_f3bc_c909u64;
+        let mut next = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let mut picks = Picks::default();
+        for slot in 0..20_000u32 {
+            let start = next(1 << 30);
+            // (Many slots on some ranges, one range over a third of it all.)
+            let watch = match next(8) {
+                0 => (0x1000 * next(20), 0x1000 * 40),
+                1 if slot < 40 => (1 << 20, 1 << 28),
+                _ => (start, start + 1 + next(0x4000)),
+            };
+            picks.put(slot, Picked { copy: None, watch, entry: (next(3) != 0).then(|| next(12_000) as u32) });
+        }
+        for (releases, changes) in [(0, 0), (3, 2), (900, 6_000), (20_000, 30_000), (40_000, 0), (0, 60_000)] {
+            let entries: Vec<u32> = (0..releases).map(|_| next(12_000) as u32).collect();
+            let changes: Vec<(u64, u64)> = (0..changes)
+                .map(|_| {
+                    let start = next(1 << 30);
+                    // (Most of one address, a texture's.)
+                    (start, start + if next(4) == 0 { next(0x8000) + 1 } else { 1 })
+                })
+                .collect();
+            let gone: std::collections::BTreeSet<u32> = entries.iter().copied().collect();
+            let told = super::joined(changes.clone());
+            let of = |by: &dyn Fn(&Picked) -> bool| {
+                let mut slots: Vec<u32> = picks.slots.iter().filter(|(_, p)| by(p)).map(|(&slot, _)| slot).collect();
+                slots.sort_unstable();
+                slots
+            };
+            let released = of(&|p| p.entry.is_some_and(|entry| gone.contains(&entry)));
+            let changed = of(&|p| super::meets(&told, p.watch));
+            for long in [true, false] {
+                // (The changes the switch's 0 keeps up with alone: its walk is the slow one.)
+                if !long && changes.len() > 6_000 {
+                    continue;
+                }
+                let mut slots = Vec::new();
+                let n = picks.named_by(entries.clone(), changes.clone(), long, &mut slots);
+                assert_eq!(n, [released.len(), changed.len()], "{releases} releases, {} changes", changes.len());
+                let (by_entry, by_change) = slots.split_at_mut(n[0]);
+                by_entry.sort_unstable();
+                by_change.sort_unstable();
+                assert!(by_entry == released && by_change == changed);
+            }
+        }
     }
 }
 
@@ -9336,6 +9574,127 @@ mod c3open_tests {
     use crate::list::Detached;
     use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
 
+    /// The tests here one at a time: they read what the passes count.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// C3HUNT: on the card, heap passes over 2,000 views of 64 buffers, some
+    /// of which are let go and made again before each and some slots written:
+    /// after as many changes as a change of upscaler or a jump tells, more
+    /// than the log held before, a pass looks at a few slots and leaves what
+    /// a look at every slot finds. After more than the log holds now it looks
+    /// at every slot, and leaves the same.
+    #[test]
+    fn a_pass_after_a_burst_leaves_what_a_full_look_finds() {
+        use crate::descriptor::stage;
+        const BUFFERS: u64 = 64;
+        const APART: u64 = 1 << 16;
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let at = (1..64usize)
+            .find_map(|k| {
+                // SAFETY: a reservation of our own, kept for the process.
+                let at = unsafe { VirtualAlloc((k << 33) as *const _, (BUFFERS * APART) as usize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) };
+                (!at.is_null()).then_some(at as u64)
+            })
+            .expect("room below 1 TB");
+        let desc = [0u32, 4096, 1, 0, 0, 0, 0, 0];
+        let mut object: This = std::ptr::null();
+        crate::descriptor::create_heap(std::ptr::null(), desc.as_ptr().cast(), &crate::resource::PAGEABLE_IIDS[0], &mut object);
+        assert!(!object.is_null(), "no title heap");
+        let heap = crate::descriptor::heap(object);
+        let host = heap.host().expect("a host view heap on the card");
+        let key = std::ptr::from_ref(host) as usize;
+
+        let mut seed = 0xbb67_ae85_84ca_a73bu64;
+        let mut next = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        // Buffer `i`: 1 to 15 times 4 KB, as long as before each time it is made.
+        let len = |i: u64| 0x1000 * (1 + i % 15);
+        let resource = |i: u64| 0x0c30_a000 + i as usize;
+        // The title writes a raw view of 256 bytes of one of them to `slot`.
+        let write = |slot: u32, next: &mut dyn FnMut(u64) -> u64| {
+            let i = next(BUFFERS);
+            let view = at + i * APART + 0x100 * next(len(i) / 0x100);
+            let (mut words, mut desc) = ([0u32; 14], [0u32; 16]);
+            (words[0], words[4]) = (1, 0x100);
+            (desc[0], desc[1], desc[2], desc[6], desc[8]) = (39, 1, 5768, 0x40, 1);
+            (desc[10], desc[11]) = (view as u32, (view >> 32) as u32);
+            crate::descriptor::create_placed_srv(std::ptr::null(), &words, &desc, heap.handle(slot).expect("a slot"));
+        };
+        // A pass, and how many slots it looked at because it looked at all.
+        let number = std::cell::Cell::new(0);
+        let pass = || {
+            let before = HEAP_PASS_WHY[3].load(Ordering::Relaxed);
+            let list = Detached::own(crate::list::spare_list().expect("a host list"));
+            number.set(number.get() + 1);
+            State::heap_pass(heap, host, Some(list.host()), number.get());
+            crate::list::recycle(vec![list], &[0]);
+            HEAP_PASS_WHY[3].load(Ordering::Relaxed) - before
+        };
+        let take = || HEAP_PICKS.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|kept| kept.remove(&key)).expect("a pass's picks");
+        let put = |picks: Picks| HEAP_PICKS.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(|kept| kept.insert(key, picks));
+
+        (0..BUFFERS).for_each(|i| crate::shadow::register(resource(i), at + i * APART, len(i)));
+        (0..2000).for_each(|slot| write(slot * 2, &mut next));
+        assert_eq!(pass(), 2000, "a heap's first pass");
+        let mut there = [true; BUFFERS as usize];
+        let (mut copies, mut changed) = (0, 0);
+        // What each slot read after the burst before: the test is of nothing if that never changes.
+        let mut read = std::collections::HashMap::new();
+        for burst in [10, 6_000, 0, 20_000, 60_000, 70_000, 6_000, 40] {
+            let since = stage::seq();
+            // Buffers let go, made again, and both.
+            for _ in 0..12 {
+                let i = next(BUFFERS);
+                for _ in 0..1 + next(2) {
+                    let gone = there[i as usize];
+                    there[i as usize] = !gone;
+                    if gone {
+                        crate::shadow::unregister(resource(i), at + i * APART);
+                    } else {
+                        crate::shadow::register(resource(i), at + i * APART, len(i));
+                    }
+                }
+            }
+            (0..30).for_each(|_| {
+                let slot = 2 * next(2000) as u32;
+                write(slot, &mut next);
+            });
+            // Textures made and let go, one address each, some in the buffers' memory.
+            for _ in 0..burst {
+                let texture = if next(50) == 0 { at + next(BUFFERS * APART) } else { (1 << 38) + 0x1000 * next(1 << 24) };
+                stage::changed(texture, texture + 1);
+            }
+            let told = stage::seq();
+            // (As long as the log was, a burst was lost to the pass; now it is not.)
+            assert_eq!(stage::changes_in(since, told, stage::LOG_WAS).is_none(), burst >= 6_000, "{burst}");
+            assert_eq!(stage::changes_in(since, told, stage::LOG).is_none(), burst > 65_536, "{burst}");
+            assert_eq!(pass(), if burst > 65_536 { 2000 } else { 0 }, "slots looked at for the log's sake after {burst}");
+            // (What the pass's own looks made, it is told of at the next.)
+            assert_eq!(pass(), 0);
+            // Every slot looked at anew, by a pass that knows of none.
+            let kept = take();
+            assert_eq!(pass(), 2000);
+            let full = take();
+            assert_eq!((kept.slots.len(), full.slots.len()), (2000, 2000));
+            for (slot, now) in &full.slots {
+                let was = &kept.slots[slot];
+                assert!(was.same(now), "slot {slot} after {burst}: {:?} {:?}", (was.watch, was.copy.is_some()), (now.watch, now.copy.is_some()));
+                copies += usize::from(now.copy.is_some());
+                let reads = (now.watch, now.copy.as_ref().map(|c| (std::sync::Arc::as_ptr(&c.0) as usize, c.1, c.2)));
+                changed += usize::from(read.insert(*slot, reads).is_some_and(|before| before != reads));
+            }
+            put(kept);
+        }
+        println!("{copies} views with a copy in 8 looks at 2,000, {changed} of another than at the look before");
+        assert!(copies > 4000 && changed > 500, "{copies} {changed}");
+        (0..BUFFERS).filter(|&i| there[i as usize]).for_each(|i| crate::shadow::unregister(resource(i), at + i * APART));
+        take();
+    }
+
     /// On the card, heap passes over a title heap whose slots 100 to 103 are a
     /// persistent table: a view at slot 3 is picked, with its buffer's copy;
     /// the table's entry is left out and counted, at the pass over every slot,
@@ -9345,6 +9704,7 @@ mod c3open_tests {
     /// What is made for them here is never freed.)
     #[test]
     fn a_persistent_tables_entries_are_left_out_of_the_heap_pass() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         const SIZE: u64 = 0x1000;
         const ENTRY: u32 = 101;
         const RESOURCES: [usize; 2] = [0x0c30_9e01, 0x0c30_9e02];

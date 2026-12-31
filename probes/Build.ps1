@@ -124,6 +124,9 @@ try {
     $crate, $filter = $one -split ':', 2
     $features = if ($Dev) { @{ 'larp' = 'dev'; 'larp-gpu' = 'monitors'; 'larp-hle' = 'monitors'; 'victory-zrox' = 'live' }[$crate] }
     $how = @($kind | Where-Object { $_ -notin '--features', 'dev', 'diagnostics', 'capture' }) + @(if ($features) { '--features', $features })
+    # C3HUNT: the mod menu's crates are no part of this workspace: their own manifest, their own plain test profile.
+    $menu = @{ 'zrox-trainer' = 'mods\trainer'; 'zrox' = 'crates\zrox'; 'zrox-rt' = 'crates\zrox-rt'; 'zrox-layout' = 'crates\zrox-layout' }[$crate]
+    if ($menu) { $how = @('--manifest-path', "$repo\Addons\zrox\game\$menu\Cargo.toml") + @(if ($Dev -and $crate -eq 'zrox-trainer') { '--features', 'live' }) }
     # (Four at once at most: a whole suite at once on the card has taken the PC down.)
     $told = & cargo test @how -p $crate --target-dir $TargetDir -- --test-threads 4 @(if ($filter) { $filter -split ' ' }) 2>&1 | ForEach-Object { "$_" }
     $code = $LASTEXITCODE

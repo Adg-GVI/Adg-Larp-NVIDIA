@@ -141,11 +141,17 @@ line (`#` begins a comment):
 ```
 # register   source program          table (user-data dword)   byte of the view in it
 t240 from e6d8226a6870f577 compute table 5 byte 0x40
+# (the forms of one program the title chooses from, by the picture's size)
+t241 from 57e22fc89b753d80|2dc602192abf6288 compute table 5 byte 0x20
 ```
 
 - `t<240+k>`, `k` 0 to 3 and 5 to 7 (`t244` is the openings'), each once; the source's 16 hex digits and stage; the user-data dword of the source's
   table as the source's translation numbers it (its interface's `5:1/Table/0` is dword 5), and the byte of the
   view in that table (a multiple of 0x20), the addressing of "Descriptors" (`ud[5] + 0x40`).
+- Several sources, joined by `|` without spaces, each once, that hold the view at the same place: the title has
+  programs in several forms (by the picture's size, a quality level, a setting) and runs one of them. The one
+  bound last is read. Name every form, or the input is the null view wherever the title runs another: look the
+  program's name up without its last part, and compare the place in each form's own code.
 - At each bind of the source (any pipeline holding it), the layer keeps what its table holds there. At each
   dispatch of the replacement it makes, in a slot of the list's own, a shader view of that view's texture (of an
   unordered view's texture: a shader view in the unordered view's format, mip, slices and plane) and binds it
@@ -156,7 +162,8 @@ t240 from e6d8226a6870f577 compute table 5 byte 0x40
 - The null 2D view (`GetDimensions` answers 0, reads give 0) where there is nothing to show: the source has not
   run yet or its table held no view there, its view has ended (the title released the texture), it is a
   buffer's, the host did not make it, or the replacement's list left the texture in a layout that holds no
-  shader read. Test the size and fall back.
+  shader read. Test the size and fall back. An input without a view for 600 of the replacement's dispatches in a
+  row is a fault: one WARN names the replacement, the register and every source.
 - A source that runs after the replacement in a frame gives the last frame's view: what its texture holds by
   then is the title's (a texture of the title's alias pool may hold another pass's texels). Where the title keeps
   two textures at the place and swaps them every frame (a history), that view is of the one the source read: two
@@ -198,13 +205,17 @@ check hits + refused_facing + refused_off <= marched
 ```
 
 - One `counts` line: the byte (hex, a multiple of 8) and 1 to 32 names (lower-case letters, digits, `_`, each
-  once), the sums within the buffer's 4096 bytes. After it any lines `more byte <hex> u64 <name>...`: sums at
+  once), the sums within the buffer's first 0x1180 bytes, which are full, or its last 0x100 from 0x9b7d0
+  (`shader_replace::SUMS_AT`). After it any lines `more byte <hex> u64 <name>...`: sums at
   another place, logged as a line of their own. Any `check` lines: names of one of these lines joined by `+`,
   `<=`, the same; nothing else.
 - The build compiles the source with `LARP_COUNTS` defined (and again when the `.inputs` file changes), so the
   source declares the buffer under `#ifdef LARP_COUNTS`: `RWByteAddressBuffer counts : register(u252,
   space1);`, and adds at the declared byte itself (`InterlockedAdd64(byte + 8 * k, ...)`; a wave's sum with
   `WaveActiveSum` first keeps the atomics few).
+- A line with `dev` before it (`dev counts byte ...`, `dev check ...`) is a dev build's alone: such a build
+  (`probes/Build.ps1 -Dev`) compiles the source a second time, with `LARP_DEV_COUNTS` besides, into
+  `target/shader-replace-dev/`, which its layer takes first. No other build counts it, binds it or carries it.
 - The layer binds its counters' buffer there whole (a root UAV; the card's memory, zeroed at its making at
   the first such bind, kept for the run, the same for every counting replacement, with or without host ray
   tracing; declare it `globallycoherent` where waves read what others stored) and every 30 s logs each
@@ -370,7 +381,9 @@ log line.
 - Inputs: `inputs` in the `shader replaced` line and `; inputs t space1 [...]` in its interface;
   `replacement input: <consumer> t<240+k> from <source>... (format <n> <w>x<h>, view dimension <d>)` at the
   first dispatch that binds a texture there, and `...: the null view (<why>: ...)` at the first null one per
-  reason; every 30 s `replacement inputs since the start`: dispatches' inputs, bound (of them from an earlier
+  reason, each again when another of the line's sources ran or the texture has another size (16 lines an input at
+  most); a WARN `replacement input: <consumer> t<240+k> without a view for 600 of its dispatches in a row (<why>), from
+  <all sources>`, once an input; every 30 s `replacement inputs since the start`: dispatches' inputs, bound (of them from an earlier
   frame's source dispatch, and with no layout stated in the reader's list) and null by why (the parts add up to
   the total; `null_switched_off` while `LARP_REPLACE_INPUTS` has them off), with `mode`, `on_now` and the
   `window` and its parity; at places `pair` inputs read, whether the texture a reader was handed is the one the

@@ -20,7 +20,7 @@
 // programs that take sun_rr.hlsli while Ray Reconstruction takes the frames, the pixel's own point turned a
 // quarter, a half and three quarters round the disc's centre (sun_rr_turn there). Each is
 // traced as the group traces the pixel's ray, with the group's own bodies, so the sun's alpha test
-// (sun_leaf_alpha.hlsli) decides its candidates at level 0 as it does the pixel's: the near walk, the
+// (sun_leaf_alpha.hlsli) decides its candidates as it does the pixel's: the near walk, the
 // continuation, the far walk, or the far walk alone. The pixel's visibility at the group's decision is
 // the mean of its four rays: (own + extra rays that reach the sun) / (1 + extra rays traced). Every lane
 // of a group traces its three, whatever its own ray met (no test picks the lanes).

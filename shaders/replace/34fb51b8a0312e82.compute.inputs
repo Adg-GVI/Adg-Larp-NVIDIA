@@ -1,0 +1,4 @@
+# How many pixels a frame have a memory of the bounced light still growing (docs/topics/bounced-light.md "The light's memory"): of a view
+# that rests none may be left after sixty frames, but beside what moves. Then those of them whose newest frame weighed more than the
+# plain mean gives it: none with the trial `lightlater=1`. Behind the lamps' sums (`shader_replace::SUMS_AT`).
+counts byte 0x9b8b8 u64 resolve_growing resolve_leaning

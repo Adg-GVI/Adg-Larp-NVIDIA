@@ -335,10 +335,20 @@ fn opaque(b: &mut Bench, o: &Opaque) -> [Copied; 2] {
 }
 
 /// C3LIGHT: the same with a ceiling, the roughness from which the title's resolve (here: black) stays, and a limit for a lone sample.
-fn opaque_with(b: &mut Bench, o: &Opaque, [ceiling, from, stray]: [f32; 3]) -> [Copied; 2] {
-    let &Opaque { size, grid, samples, rays, words, gate, stale, roughness } = o;
+fn opaque_with(b: &mut Bench, o: &Opaque, settings: [f32; 3]) -> [Copied; 2] {
+    opaque_flags(b, o, settings, 0)
+}
+
+fn opaque_flags(b: &mut Bench, o: &Opaque, settings: [f32; 3], extra: u32) -> [Copied; 2] {
+    opaque_material(b, o, settings, extra, &|_| wall(o.roughness))
+}
+
+fn opaque_material(
+    b: &mut Bench, o: &Opaque, [ceiling, from, stray]: [f32; 3], extra: u32, surface: &dyn Fn([u32; 2]) -> Vec<u32>,
+) -> [Copied; 2] {
+    let &Opaque { size, grid, samples, rays, words, gate, stale, .. } = o;
     let color = b.texture(size, TEXEL, READ, |p| floats(&[samples(p); 4]));
-    let material = b.texture(size, TEXEL, READ, |_| wall(roughness));
+    let material = b.texture(size, TEXEL, READ, surface);
     let exposure = b.texture([1, 1], TEXEL, READ, |_| floats(&[1.0; 4]));
     let before = b.texture(grid, WORD, WRITE, |_| vec![NONE]);
     let after = b.texture(grid, WORD, WRITE, |p| vec![rays(p)]);
@@ -361,7 +371,7 @@ fn opaque_with(b: &mut Bench, o: &Opaque, [ceiling, from, stray]: [f32; 3]) -> [
     let resolve = || {
         let own = [ceiling, from].map(f32::to_bits);
         let mut call =
-            Call::new(Kind::Energy, Set { own, spare_too: stray, ..set(shaders::FLAG_PACKED | shaders::FLAG_PLAIN) });
+            Call::new(Kind::Energy, Set { own, spare_too: stray, ..set(shaders::FLAG_PACKED | shaders::FLAG_PLAIN | extra) });
         call.srvs = [Source::Ours(&color, TEXEL), Source::Ours(&material, TEXEL), Source::Ours(&exposure, TEXEL), Source::None];
         call.uavs[0] = Source::Ours(&packed, WORD);
         call.uavs[1] = Source::Ours(&plain, TEXEL);
@@ -426,6 +436,75 @@ fn a_reflection_is_dimmed_by_the_titles_fade_and_its_class_numbers_are_put_right
     }
 }
 
+// C3HUNT: a tile without rays, a mixed tile and a fully weighted tile.
+#[cfg(feature = "monitors")]
+#[test]
+fn a_reflection_is_dimmed_on_early_or_weighted_returns_independently() {
+    let mut b = Bench::new();
+    b.tick();
+    pass::copy_back(&b.list);
+    b.run();
+    let (_, was, _) = pass::landed();
+    let size = [48, 16];
+    let rays = |[x, _]: [u32; 2]| [NONE, FILLED, NONE, OWN, 0, OWN][(x / 8) as usize];
+    let o = Opaque { size, grid: size, samples: &|_| 2.0, rays: &rays, words: false, gate: [None; 2], stale: false, roughness: 0.3 };
+    for mode in [shaders::FLAG_FADE_EARLY, shaders::FLAG_FADE_WEIGHTED] {
+        let _numbers = fades(&mut b, size, size, shaders::FLAG_FULL, &|_| 51 << 8);
+        let [_, output] = opaque_flags(&mut b, &o, [0.0; 3], shaders::FLAG_FADE_WATCH | mode);
+        for p in output.all() {
+            let bypass = (rays(p) == NONE) == (mode == shaders::FLAG_FADE_EARLY);
+            let expected = if rays(p) == FILLED { 0.0 } else if bypass { 3.0 } else { 2.4 };
+            assert!((output.floats(p)[0] - expected).abs() < 0.01, "{mode} {p:?}: {:?}", output.floats(p));
+        }
+    }
+    b.tick();
+    pass::copy_back(&b.list);
+    b.run();
+    let (_, now, _) = pass::landed();
+    let since: [u32; shaders::COUNTS.len()] = std::array::from_fn(|i| now[i].wrapping_sub(was[i]));
+    let names = ["F_RUN", "F_ASK_EARLY", "F_ASK_WEIGHTED", "F_TOTAL", "F_MISSING", "F_MISSING_LIT", "F_FILLED",
+                 "F_OTHER", "F_OWNER", "F_UNOWNED", "F_SKIP_EARLY", "F_SKIP_WEIGHTED"];
+    assert_eq!(counts_of(&names, &since), [4, 2, 2, 48, 16, 16, 8, 0, 16, 8, 12, 12]);
+}
+
+// C3HUNT: the truck region contains precisely one measured pixel in
+// this image. A single isolated notch in the fade, surrounded by clear rays.
+#[cfg(feature = "monitors")]
+#[test]
+fn a_reflection_is_dimmed_at_the_selected_surface_and_counted_before_and_after() {
+    let mut b = Bench::new();
+    b.tick();
+    pass::copy_back(&b.list);
+    b.run();
+    let (_, was, _) = pass::landed();
+    let size = [48, 16];
+    let centre = [20, 8];
+    let cases = [
+        (0, 0.2, 180.0),
+        (shaders::FLAG_FADE_LOCAL, 0.2, 20.0),
+        (shaders::FLAG_FADE_SMOOTH, 0.2, 0.0),
+        (shaders::FLAG_FADE_SMOOTH, 0.4, 180.0),
+    ];
+    for (mode, roughness, expected) in cases {
+        let _numbers = fades(&mut b, size, size, shaders::FLAG_FULL, &|p| if p == centre { 180 << 8 } else { 0 });
+        let o = Opaque { size, grid: size, samples: &|_| 2.0, rays: &|_| OWN, words: false, gate: [None; 2], stale: false, roughness };
+        let [_, output] = opaque_flags(&mut b, &o, [0.0; 3], (1 << shaders::ROI_SHIFT) | mode);
+        let got = output.floats(centre)[0];
+        assert!((got - 3.0 * (1.0 - expected / 255.0)).abs() < 0.01, "{mode} {roughness} {got}");
+        assert!((output.floats([2, 2])[0] - 3.0).abs() < 0.01);
+    }
+    b.tick();
+    pass::copy_back(&b.list);
+    b.run();
+    let (_, now, _) = pass::landed();
+    let since: [u32; shaders::COUNTS.len()] = std::array::from_fn(|i| now[i].wrapping_sub(was[i]));
+    let names = ["D_TRUCK", "D_FLOOR", "D_TILES", "D_COVER", "D_INVALID", "D_VALID", "D_FADED", "D_ROUGH", "D_FADE",
+                 "D_CHANGED", "D_RIPPLE", "D_JUMP", "D_JOINT8", "D_JOINT13"];
+    assert_eq!(counts_of(&names, &since), [8, 0, 0, 8, 0, 8, 8, 510, 1440, 4, 1280, 8, 6, 2]);
+    let [light, passed] = counts_of(&["D_LIGHT", "D_PASSED"], &since);
+    assert!(light.abs_diff(1024) <= 8 && passed.abs_diff(644) <= 8, "{light} {passed}");
+}
+
 #[test]
 fn a_firefly_is_dimmed_filled_pixels_are_left_to_the_denoiser_and_others_stay() {
     let mut b = Bench::new();
@@ -441,6 +520,141 @@ fn a_firefly_is_dimmed_filled_pixels_are_left_to_the_denoiser_and_others_stay() 
     assert!(near(at(none), 1.5), "{}", at(none));
     assert!(near(at([2, 2]), 1.5) && near(at([46, 30]), 1.5), "far from it: {} {}", at([2, 2]), at([46, 30]));
     assert!(plain.all().all(|p| at(p).is_finite() && at(p) >= 0.0));
+}
+
+#[cfg(feature = "monitors")]
+#[test]
+fn a_reflection_coverage_trial_never_enables_other_material_or_history_switches() {
+    for mode in 0..=255u8 {
+        assert_eq!(fade_trial(f32::from(mode)), (mode, 0));
+    }
+    assert_eq!(fade_trial(256.0), (0, shaders::FLAG_COVER_RAMP));
+    assert_eq!(fade_trial(512.0), (0, shaders::FLAG_COVER_NORMALIZE));
+    assert_eq!(fade_trial(1024.0), (0, 1 << shaders::TERM_SHIFT));
+    assert_eq!(fade_trial(2048.0), (0, 2 << shaders::TERM_SHIFT));
+    for mode in 1..=5u32 {
+        assert_eq!(fade_trial((2048u32 << mode) as f32), (0, mode << shaders::VEHICLE_SHIFT));
+    }
+    for value in [257.0, 511.5, 768.0, 3072.0, f32::INFINITY] {
+        assert_eq!(fade_trial(value), (0, 0));
+    }
+}
+
+#[cfg(feature = "monitors")]
+#[test]
+fn a_reflection_coverage_trial_counts_sparse_rays_and_rejects_edges() {
+    let mut b = Bench::new();
+    b.tick();
+    pass::copy_back(&b.list);
+    b.run();
+    let (_, was, _) = pass::landed();
+    let size = [48, 16];
+    let centre = [20, 8];
+    let base = 25.0 / 255.0;
+    // This image's one measured position. Nine matching rays in a 49-pixel circle,
+    // then a complete circle, a discontinuity and an unsupported ray.
+    for (case, expected) in [(0, 1.0), (1, base * 49.0 / 9.0), (2, base), (3, base), (4, base)] {
+        let _numbers = fades(&mut b, size, size, shaders::FLAG_FULL, &|_| 230 << 8);
+        let rays = |[x, y]: [u32; 2]| {
+            let inside = x.abs_diff(20) <= 1 && y.abs_diff(8) <= 1;
+            if case == 2 || [x, y] == centre || (case != 4 && inside) || x < 2 { OWN } else { NONE }
+        };
+        let o = Opaque { size, grid: size, samples: &|_| 2.0, rays: &rays, words: false, gate: [None; 2], stale: false, roughness: 0.2 };
+        let mode = if case == 1 { shaders::FLAG_COVER_NORMALIZE } else { shaders::FLAG_COVER_RAMP };
+        let flags = (1 << shaders::ROI_SHIFT) | shaders::FLAG_LAYER | mode;
+        let [_, output] = opaque_material(&mut b, &o, [0.0; 3], flags, &|p| {
+            wall(if case == 3 && p == [21, 8] { 0.65 } else { o.roughness })
+        });
+        let got = output.floats(centre)[0];
+        assert!((got - 3.0 * expected).abs() < 0.01, "{case} {got}");
+        assert!((output.floats([0, 8])[0] - 3.0 * base).abs() < 0.01, "image edge");
+    }
+    b.tick();
+    pass::copy_back(&b.list);
+    b.run();
+    let (_, now, _) = pass::landed();
+    let since: [u32; shaders::COUNTS.len()] = std::array::from_fn(|i| now[i].wrapping_sub(was[i]));
+    let names = ["Q_RAMP", "Q_NORMALIZE", "Q_TRIED", "Q_BORDER", "Q_SURFACE", "Q_DENSE", "Q_SPARSE", "Q_SUPPORT", "D_CHANGED"];
+    assert_eq!(counts_of(&names, &since), [8, 2, 10, 0, 4, 2, 4, 36, 4]);
+}
+
+#[cfg(feature = "monitors")]
+#[test]
+fn a_reflection_fade_term_preserves_class_and_reports_only_changed_samples() {
+    let mut b = Bench::new();
+    b.tick();
+    pass::copy_back(&b.list);
+    b.run();
+    let (_, was, _) = pass::landed();
+    let size = [48, 16];
+    let centre = [20, 8];
+    for (mode, word, shown) in [(0, 51 << 8, 0.8), (1, 128, 1.0), (2, (51 << 8) | 128, 0.8)] {
+        let numbers = fades(&mut b, size, size, shaders::FLAG_FULL, &|p| if p[0] == 0 { 0xffff } else { word | 121 });
+        let o = Opaque { size, grid: size, samples: &|_| 2.0, rays: &|_| OWN, words: false, gate: [None; 2], stale: false, roughness: 0.2 };
+        let flags = (1 << shaders::ROI_SHIFT) | (mode << shaders::TERM_SHIFT);
+        let [_, output] = opaque_flags(&mut b, &o, [0.0; 3], flags);
+        assert!((output.floats(centre)[0] - 3.0 * shown).abs() < 0.01);
+        let restored = b.read(&numbers, WRITE);
+        b.run();
+        for p in restored.all() {
+            assert_eq!((restored.floats(p)[0] * 65535.0).round() as u32, if p[0] == 0 { 0xffff } else { 121 });
+        }
+    }
+    b.tick();
+    pass::copy_back(&b.list);
+    b.run();
+    let (_, now, _) = pass::landed();
+    let since: [u32; shaders::COUNTS.len()] = std::array::from_fn(|i| now[i].wrapping_sub(was[i]));
+    let names = ["T_ROUGH", "T_ANGLE", "T_CHANGED", "T_SAME", "D_VALID"];
+    assert_eq!(counts_of(&names, &since), [2, 2, 4, 2, 6]);
+}
+
+#[cfg(feature = "monitors")]
+#[test]
+fn a_reflection_vehicle_trial_requires_the_title_mark_and_requested_layer() {
+    let mut b = Bench::new();
+    b.tick();
+    pass::copy_back(&b.list);
+    b.run();
+    let (_, was, _) = pass::landed();
+    let size = [48, 16];
+    // C3HUNT: the meter sees only [20,8] with ROI 1, nothing with ROI 0.
+    // All pixels must get the same treatment regardless of the meter.
+    // A neighbouring person must keep the original attenuation.
+    for (roi, mode, stencil, layer, expected) in [
+        (1, 1, 0x42, 0x39, 0.2), (1, 2, 0x42, 1, 0.8), (1, 3, 0x4a, 1, 1.0),
+        (1, 4, 0x42, 0x39, 0.8), (1, 5, 0x42, 0x39, 1.0), (1, 5, 0x42, 0x21, 0.2),
+        (1, 3, 0x41, 0x39, 0.2), (1, 3, 2, 0x39, 0.2), (1, 3, 0, 0x39, 0.2),
+        (0, 2, 0x42, 1, 0.8), (0, 3, 0x4a, 1, 1.0), (0, 4, 0x42, 0x39, 0.8), (0, 5, 0x42, 0x39, 1.0),
+    ] {
+        let numbers = b.texture(size, ONE, WRITE, |_| floats(&[(204 << 8) as f32 / 65535.0]));
+        let kind = b.texture(size, WORDS, READ, |p| vec![0, if p[0] == 22 { 0x41 } else { stencil }]);
+        let mask = b.texture(size, WORD, WRITE, |_| vec![layer]);
+        let mut call = Call::new(Kind::Fade, Set { render: size, grid: size, flags: shaders::FLAG_FULL, ..Set::default() });
+        call.uavs[0] = Source::Ours(&numbers, ONE);
+        if stencil != 0 {
+            call.set.flags |= shaders::VEHICLE_STENCIL | shaders::VEHICLE_MASK;
+            call.srvs[0] = Source::Ours(&kind, WORDS);
+            call.uavs[1] = Source::Ours(&mask, WORD);
+        }
+        b.call(call, size);
+        let o = Opaque { size, grid: size, samples: &|_| 2.0, rays: &|_| OWN, words: false, gate: [None; 2], stale: false, roughness: 0.2 };
+        let flags = (roi << shaders::ROI_SHIFT) | shaders::FLAG_LAYER | (mode << shaders::VEHICLE_SHIFT);
+        let [_, output] = opaque_flags(&mut b, &o, [0.0; 3], flags);
+        for p in output.all() {
+            let got = output.floats(p)[0];
+            let shown = if p[0] == 22 { 0.2 } else { expected };
+            assert!((got - 3.0 * shown).abs() < 0.01, "roi={roi} {mode} {stencil} {layer} {p:?}: {got}");
+        }
+    }
+    b.tick();
+    pass::copy_back(&b.list);
+    b.run();
+    let (_, now, _) = pass::landed();
+    let since: [u32; shaders::COUNTS.len()] = std::array::from_fn(|i| now[i].wrapping_sub(was[i]));
+    let names = ["D_VALID", "V_MISSING", "V_REST", "V_VEHICLE", "V_L0", "V_L1", "V_L2", "V_L3",
+                 "V_UNKNOWN", "V_ALT", "V_MATCH", "V_CHANGED", "V_MASK", "V_OUTSIDE", "V_FADED", "D_CHANGED"];
+    assert_eq!(counts_of(&names, &since), [18, 2, 4, 12, 4, 0, 2, 6, 0, 6, 10, 8, 16, 0, 10, 8]);
 }
 
 #[test]

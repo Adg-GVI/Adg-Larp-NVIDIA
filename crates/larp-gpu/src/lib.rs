@@ -67,6 +67,8 @@ mod ported;
 pub mod cardmem;
 mod hostmem;
 mod poolheap;
+#[cfg(feature = "monitors")]
+mod poolheld; // C3HUNT
 pub mod heapfeed;
 // C3BEAT: the title's flip wait on an even beat (cut `pace`).
 mod pace;
@@ -83,6 +85,8 @@ mod mipreturns;
 mod bufobj;
 /// The title's freed view slots, held back from its pool while lists in flight can name them.
 pub mod slotfree;
+/// C3HUNT: the title's persistent tables let go of what they show of a pool given back.
+mod staleslots;
 /// Diagnostics: what each host descriptor shows, and those that show a destroyed object.
 mod shows;
 /// Diagnostics: the slots a material's texture-index table names, by what each names.
@@ -141,6 +145,11 @@ pub mod lmbparts; // C3LMB
 pub mod threadset; // C3DROPIT
 pub mod threadsides; // C4STEPS
 mod host;
+pub use host::resetdrop::drain_reset_drops; // C3HUNT
+#[cfg(feature = "monitors")]
+pub mod resetspan; // C3HUNT
+#[cfg(feature = "monitors")]
+mod resetwarm; // C3HUNT
 mod windowwait; // C3LOOSE
 mod windowwatch; // C3NORT round 3
 mod indirect;
@@ -163,6 +172,8 @@ pub mod rootsize;
 mod rt;
 mod sampler;
 mod sunrays; // C3LIGHT
+pub mod lamphistory; // C3HUNT
+mod lightlater; // C3HUNT
 pub mod sway; // C3LIGHT
 pub mod farcut; // C3LIGHT
 pub mod jitter; // C3LIGHT
@@ -222,7 +233,7 @@ pub fn pager_pool() -> Option<[u64; 2]> {
     pager::pool()
 }
 pub mod poolroom; // C3LMB
-pub use titleviews::title_memory_view;
+pub use titleviews::{title_memory_view, title_memory_view_longer};
 /// For the runtime's changes of mapping (`larp-hle` xmem): `f`, a call
 /// that maps (`unmap` false) or takes away (true) a view of title memory,
 /// timed with our own memory-map calls in diagnostics builds.

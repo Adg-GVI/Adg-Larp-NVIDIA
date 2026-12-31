@@ -1466,8 +1466,12 @@ impl HostPipeline {
                     )
                 };
                 let bounds = if depth_bounds { " bounds true" } else { "" };
+                let bias = match (r.DepthBias, r.DepthBiasClamp, r.SlopeScaledDepthBias) {
+                    (0, _, 0.0) => String::new(),
+                    (steps, clamp, slope) => format!(" bias {steps} clamp {clamp} slope {slope}"),
+                };
                 format!(
-                    "depth {} write {} func {}{bounds}; stencil {} read {:#x} write {:#x} front [{}] back [{}]; cull {} front-ccw {}; blend {} src {} dst {} op {} mask {:#x}",
+                    "depth {} write {} func {}{bounds}{bias}; stencil {} read {:#x} write {:#x} front [{}] back [{}]; cull {} front-ccw {}; blend {} src {} dst {} op {} mask {:#x}",
                     d.DepthEnable.as_bool(),
                     d.DepthWriteMask.0,
                     d.DepthFunc.0,

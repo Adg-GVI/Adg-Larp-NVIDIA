@@ -124,7 +124,7 @@ pub use zrox_rt::hooks;
 pub use zrox_rt::keys::{Chord, Key};
 pub use zrox_rt::math::{forward, heading_of, look_direction, look_rotation, wrap_angle, Rotation, Vec3};
 pub use zrox_rt::libm;
-pub use world::{weather, Date, WeatherState};
+pub use world::{weather, Date, RainState, WeatherState};
 
 /// Host Windows process primitives (PEB-resolved Win32 APIs and runtime mutex) for low-level mods.
 pub mod host {

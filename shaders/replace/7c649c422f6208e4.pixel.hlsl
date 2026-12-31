@@ -293,6 +293,25 @@ void frag_main()
     precise float _53 = _900 * _963;
     float _970 = mad(_51, TEXCOORD.y, _957);
     float _971 = mad(_52, TEXCOORD.y, _958);
+#ifndef C3HUNT_STOCK_GRADIENT
+    // C3HUNT: the vertical gradient after the title's statistics, minimum and middle blend.
+    // For unshifted ramps only, spread the slope change over 1/16 of the height either side.
+    // The correction and its derivative vanish at both edges. At the knee its slope goes
+    // from +turn/2 to -turn/2, cancelling the original jump. No change to horizontal grading.
+    const float gradRadius = 0.0625f;
+    const float gradKnee = _685.w;
+    const float gradInside = gradRadius - abs(_29);
+    [branch] if (gradInside > 0.0f && gradKnee > gradRadius && gradKnee < 1.0f - gradRadius
+                 && max(abs(_665.w), abs(_705.w)) < 1e-5f)
+    {
+        const float3 gradUpper = float3(_43, _44, _45) * ((1.0f - gradKnee) * _727);
+        const float3 gradLower = float3(_47, _48, _46) * (gradKnee * _726);
+        const float3 gradDelta = (gradLower - gradUpper) * (gradInside * gradInside * (0.25f / gradRadius));
+        _970 += gradDelta.x;
+        _971 += gradDelta.y;
+        _964 += gradDelta.z;
+    }
+#endif
     precise float _54 = saturate(((_900 == 0.0f) || (_963 == 0.0f)) ? 0.0f : _53) - _898.x;
     float _972 = saturate(_54);
     float4 _974 = heap_tex2d(_776).Load(int3(uint2(3u, 0u), 0u));

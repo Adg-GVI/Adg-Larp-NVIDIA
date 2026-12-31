@@ -2942,18 +2942,12 @@ void comp_main()
                         float gi_sky = gi_sky_get();
                         bool gi_known = gi_miss && (gi_cell > 0.0f) && (gi_sky > 0.0f);
                         // The device depth behind the cell (reversed: the sky writes none, 0): -1 without a depth view.
-                        uint2 gi_da;
-                        uint2 gi_db;
-                        gi_depth_a.GetDimensions(gi_da.x, gi_da.y);
-                        gi_depth_b.GetDimensions(gi_db.x, gi_db.y);
+                        uint2 gi_ds;
+                        gi_depth.GetDimensions(gi_ds.x, gi_ds.y);
                         float gi_d = -1.0f;
-                        if (gi_there && all(gi_da != 0u))
+                        if (gi_there && all(gi_ds != 0u))
                         {
-                            gi_d = gi_depth_a.Load(int3(min(gi_px, gi_da - 1u), 0)).x;
-                        }
-                        else if (gi_there && all(gi_db != 0u))
-                        {
-                            gi_d = gi_depth_b.Load(int3(min(gi_px, gi_db - 1u), 0)).x;
+                            gi_d = gi_depth.Load(int3(min(gi_px, gi_ds - 1u), 0)).x;
                         }
                         bool gi_unlit = gi_miss && !gi_known && gi_there && (gi_sky > 0.0f) && (gi_cell == 0.0f) && (gi_d > 0.0f);
                         bool gi_behind_sky = gi_miss && !gi_known && gi_there && (gi_sky > 0.0f) && (gi_cell == 0.0f) && (gi_d == 0.0f);

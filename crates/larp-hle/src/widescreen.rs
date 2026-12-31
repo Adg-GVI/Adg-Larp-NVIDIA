@@ -171,29 +171,32 @@ fn screen() -> Option<(u32, u32)> {
     }
 }
 
+/// C3HUNT: resolve launch overrides before changing the title's mode table.
+pub(crate) fn requested() -> Option<Output> {
+    let value = if let Ok(wide) = std::env::var("VICTORY_WIDE") {
+        Some(wide)
+    } else if let Some(size) = crate::settings::output_size() {
+        tracing::info!(?size, "widescreen: LARP_RESOLUTION names the output; VICTORY_WIDE unset: the title's modes kept");
+        return None;
+    } else {
+        let choice = crate::settings::display_choice();
+        if let Some(v) = &choice {
+            tracing::info!(value = %v, "widescreen: the output from display_resolution");
+        }
+        choice
+    };
+    let asked = Output::parse(value.as_deref());
+    if asked.is_none() {
+        tracing::warn!(value, "widescreen: VICTORY_WIDE is screen, native, off or WIDTHxHEIGHT; the title's modes kept");
+    }
+    asked
+}
+
 /// Makes the title's largest mode the one `VICTORY_WIDE` asks for, in its image at `base`
 /// (before it runs). Once.
 pub fn patch(base: usize) {
     GIVEN.get_or_init(|| {
-        let value = std::env::var("VICTORY_WIDE").ok();
-        // An output larp is asked for (`LARP_RESOLUTION`) wins over our default.
-        if value.is_none()
-            && let Some(size) = crate::settings::output_size()
-        {
-            tracing::info!(?size, "widescreen: LARP_RESOLUTION names the output; VICTORY_WIDE unset: the title's modes kept");
-            return None;
-        }
-        // C3DISPLAY: else the settings menu's Display resolution (settings.ini
-        // `display_resolution`, read before this).
-        let from_file = value.is_none();
-        let value = value.or_else(crate::settings::display_choice);
-        if from_file && let Some(v) = &value {
-            tracing::info!(value = %v, "widescreen: the output from settings.ini display_resolution");
-        }
-        let Some(asked) = Output::parse(value.as_deref()) else {
-            tracing::warn!(value, "widescreen: VICTORY_WIDE is screen, native, off or WIDTHxHEIGHT; the title's modes kept");
-            return None;
-        };
+        let asked = requested()?;
         let screen = screen().unwrap_or_default();
         let (w, h) = asked.for_screen(screen)?;
         match largest_mode(base, w, h) {

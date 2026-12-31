@@ -13,7 +13,7 @@
 // table 0 +0x2e0) and stores it as RGB9E5 at table 1 +0x1c0 (RWBuffer), with a second word at +0x1a0.
 // With ray tracing off every probe ray comes here (the trace programs of the set miss). The march
 // (gi_march) walks the ray from 0.1 m (plus 0.4 % of the probe's view z) to its length (at most GI_T_LAST)
-// against the scene's depth larp hands in (t241/t242, the `.inputs` file beside this one). On a hit whose
+// against the scene's depth larp hands in (t241, the `.inputs` file beside this one). On a hit whose
 // surface faces the ray, CS_CacheScreenSpaceRadiance's texel (t240, the last frame's lit picture) at the hit
 // moved by the motion vectors (table 0 +0x820) is decoded as the title's own screen trace of the probe rays,
 // CS_ScreenProbes_EvaluateRayRequests (aff1236477734c5c), decodes its screen hits: times word 0 of the raw view

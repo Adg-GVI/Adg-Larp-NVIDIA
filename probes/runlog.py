@@ -1,6 +1,8 @@
 """runlog: a run's log (Logs\\probe-<tag>.log, 3-4 MB of long lines) in a few hundred bytes.
 
   python probes\\runlog.py runs [count]                 the newest run logs
+  python probes\\runlog.py gpu-loss <tag> [--limit N]   GPU failure, stalled fences, flights and DRED evidence
+                                                       (up to N details per section, default 4, maximum 12)
   python probes\\runlog.py summary <tag> [--after S]    the world's medians: fps, frame split, sync,
                                                        card, read set, page check, warnings
   python probes\\runlog.py series <tag> [--after S]     the same per 5 s window, one row each
@@ -30,6 +32,9 @@
                                                        the states compared at the same places, with their error (C3READY)
   python probes\\runlog.py tail <tag> [--after S]        the longest frames: what they have above the median frame (C3LMB)
   python probes\\runlog.py dropit <tag> [name]         the ports' lines (`c3dropit <name>:`, `c3bv <name>:`, `c3v9 <name>:`, `c3ch3 <name>:`), medians per bench pass
+  python probes\\runlog.py sound <tag> [--after S]       C3HUNT: the sound: silent and missed periods, how low the ring ran and the
+                                                       audio thread's stops, by the state of the trial's switches soundring,
+                                                       soundfill, soundwake; what stopped it, by the watch of a dev build
   python probes\\runlog.py sixty-passes <tag>           a bench with one cuts state a pass (Run-Bench -Cuts):
                                                        per-segment deltas against pass 1's state, noise floor
   python probes\\runlog.py pacing <tag>                 a bench's present intervals per pass and phase: median,
@@ -2516,6 +2521,155 @@ def counters(tag: str, which: str, after: int | None = None) -> str:
     return "\n".join(out)
 
 
+def _loss_flights(messages, phase, limit, out):
+    """Host::say_flights emits one record per execution position, plus optional command notes."""
+    header = re.compile(re.escape(phase) + r": (\d+) flights, oldest first .*?submissions \[([\d, ]*)\]")
+    detail = re.compile(re.escape(phase) + r", submission (\d+) \((?:([^,]+) queue, )?fence (\d+)\)(?:, list (\d+) \((\d+) of (\d+) as they run\)|: the layer's own)")
+    ids, count, rows = [], None, {}
+    for _, msg in messages:
+        if not msg.startswith(phase):
+            continue
+        if m := header.match(msg):
+            ids = re.findall(r"\d+", m[2])
+            count, rows = int(m[1]), {}
+        elif m := detail.match(msg):
+            rows.setdefault(m[1], []).append(m.groups()[1:])
+    if count is None and not rows:
+        return None
+    valid = count == len(ids) == len(set(ids)) and set(ids) == set(rows)
+    lists, flights = [], []
+    for sid in ids or rows:
+        entries = rows.get(sid, [])
+        if not entries:
+            continue
+        queue, fence, _, _, total = entries[0]
+        valid &= len(entries) == (int(total) if total else 1)
+        flights.append(f"{sid} {queue or 'layer'} fence {fence} ({total or 'copy'})")
+        for i, (q, f, local, pos, n) in enumerate(entries, 1):
+            valid &= (queue, fence, total) == (q, f, n) and (int(pos) == i if pos else total is None)
+            if local is not None:
+                lists.append(f"submission {sid} {q} fence {f} list {local}")
+    out.append(f"{phase}: {len(rows)}/{count if count is not None else '?'} flights, {len(lists)} list records, "
+               f"order {'checked' if valid else 'incomplete'}; oldest first " + ", ".join(flights[:limit])
+               + (f", +{len(flights)-limit} more" if len(flights) > limit else ""))
+    return (len(rows), lists) if valid else (None, [])
+
+
+def _loss_crumbs(report, lists, limit, out):
+    """A missing breadcrumb history can omit a stop. Never zip ambiguous histories to flights."""
+    for msg in re.findall(r"; (DRED (?:device state -?\d+|page fault data unavailable [^;]*))", report):
+        out.append(cut(msg, 180))
+    if m := re.search(r"; page fault at (0x[\da-fA-F]+)", report):
+        out.append("GPU page fault at " + m[1])
+        for where in ("inside", "inside freed"):
+            hit = re.search(r"; " + where + r" (\[.*?\])(?=; |$)", report)
+            if hit:
+                out.append(f"  {where} " + cut(hit[1], 200))
+    progress = re.search(r"breadcrumbs \(done/count, list\) \[([^\]]*)\]", report)
+    if not progress:
+        reason = re.search(r"(?:no breadcrumbs \([^\n;]*|no device-removed data from this D3D12)", report)
+        out.append("DRED: " + (cut(reason[0], 200) if reason else "no breadcrumb report in log"))
+        notes = re.findall(r"; (list \d+ of \d+, of its \d+: .*?)(?=; list \d+ of |; device removed:|$)", report)
+        out.extend("  recorded only: " + cut(note, 190) for note in notes[:limit])
+        return
+    nodes = re.findall(r'"(\d+|\?)/(\d+) (?:Some\((\d+)\)|None)"', progress[1])
+    pending = [(d, n, idx) for d, n, idx in nodes if d != "?" and int(d) < int(n)]
+    missing = sum(d == "?" for d, _, _ in nodes)
+    # Older builds only emitted the command. New ones also identify the
+    # recording and report ring wrap or a null history instead of an opcode.
+    stops = list(re.finditer(
+        r"; (?:a list stopped at command|DRED ([^:;]+): first unfinished command) "
+        r"(\d+) of (\d+) \((op -?\d+|overwritten in breadcrumb ring|no command history)\)", report))
+    valid = (len(nodes) * 2 == progress[1].count('"') and all(d == "?" or int(d) <= int(n) for d, n, _ in nodes)
+             and missing == report.count("; DRED list missing completion counter")
+             and [(d, n) for d, n, _ in pending] == [(m[2], m[3]) for m in stops])
+    if not nodes and not stops:
+        out.append("DRED: empty breadcrumb list" if not progress[1] else "DRED: unreadable breadcrumb list")
+        return
+    out.append(f"DRED: {len(nodes)} lists, {len(pending)} unfinished ({sum(int(d)==0 for d, _, _ in pending)} at zero), "
+               f"{missing} missing completion counters, {len(stops)} stop records; "
+               + ("progress matched" if valid else "incomplete history"))
+    # Prefer lists that did start. Zero done is not proof of a fault on the first command.
+    for i in sorted(range(len(stops)), key=lambda i: int(stops[i][2]) == 0)[:limit]:
+        m = stops[i]
+        idx = pending[i][2] if valid else ""
+        link = lists[int(idx)] if idx and int(idx) < len(lists) else ""
+        if m[1]:
+            # Keep the host's own location even if the flight dump is incomplete.
+            direct = m[1].split(" recording ")[0]
+            conflict = (link and direct.startswith("submission ") and
+                        re.sub(r" \S+ fence ", " fence ", link) != direct)
+            if conflict:
+                out.append("  flight and DRED locations disagree; no index association")
+                idx = ""
+            link = m[1]
+        end = stops[i + 1].start() if i + 1 < len(stops) else len(report)
+        body = re.split(r"; (?:DRED list missing|list \d+ of |device removed:|debug layer:|no debug layer)", report[m.end():end], 1)[0]
+        prefix, _, marker = body.split("; command ")[0].partition(" last marker at ")
+        location = f" ({link})" if link else ""
+        out.append(f"  list {idx or '?'}{location} {m[2]}/{m[3]} {m[4]}" + cut(prefix, 150))
+        if marker:
+            out.append("    last marker at " + cut(marker, 220))
+        markers = re.findall(r"; command (\d+) \(op (-?\d+)\): (.*?)(?=; command \d+ \(op |$)", body)
+        if markers:
+            command, op, text = min(markers, key=lambda x: abs(int(x[0]) - int(m[2])))
+            out.append(f"    command {command} op {op}: " + cut(text, 220))
+    if not valid or missing:
+        unknown = [(n, idx) for d, n, idx in nodes if d == "?"]
+        for n, idx in unknown[:limit]:
+            out.append(f"  progress list {idx or '?'} ?/{n} (missing completion counter)")
+        if not valid:
+            for d, n, idx in pending[:limit]:
+                out.append(f"  progress list {idx or '?'} {d}/{n}")
+
+
+def gpu_loss(tag: str, limit: int = 4) -> str:
+    """C3HUNT: compact device-removal evidence, with the original reason codes and list order."""
+    run = Run(tag)
+    limit = min(12, max(1, limit))
+    messages = [(0, line) for line in run.head] + [(t, msg) for t, _, _, msg in run.lines] + run.raw
+    failures = [(t, msg) for t, msg in messages if REMOVED.search(msg) or "host GPU failure:" in msg
+                or "fences read as a removed device" in msg or msg.startswith("device removal:")]
+    waits = [(t, msg) for t, msg in messages if msg.startswith("card wait:") and "stands in or before" in msg]
+    startup = [f"{t} s " + cut(msg, 270) for t, msg in messages if msg.startswith("C3HUNT DRED: ")]
+    if not startup:
+        startup = [cut(msg, 270) for _, msg in messages if msg.startswith("LARP_DRED_REQUIRED=1: ")]
+    if not failures:
+        status = (f"No GPU device removal recorded. Last wait at {waits[-1][0]} s: " + cut(waits[-1][1], 320)
+                  if waits else "No GPU device removal or stalled fence recorded.")
+        return "\n".join([status, *startup[-4:]])
+    # The first warning may predate the final report by seconds. Only the latter
+    # appends GetDeviceRemovedReason. Its code differs from the DRED query error.
+    report = max((msg for _, msg in failures), key=lambda s: ("breadcrumbs" in s or "page fault at" in s,
+                 "host GPU device removed after" in s, "device removed:" in s, len(s)))
+    reasons = [m[1] for _, msg in failures if (m := re.search(
+        r"(?:device removed: |removal reason[: ]+)(.*?)(?=; (?:no )?debug layer|$)", msg))]
+    context = report.split("host GPU failure: ")[-1].removeprefix("the run ends: ").split("; ")[0]
+    out = [f"GPU failure at {min(t for t, _ in failures)} s: " + cut(context, 180),
+           "Reason: " + (cut(reasons[-1], 260) if reasons else "not reported"), *startup[-4:]]
+    if waits:
+        out.append(f"{waits[-1][0]} s " + cut(waits[-1][1], 320))
+    if m := next((s for _, s in failures if s.startswith("device removal: the submitting thread")), None):
+        out.append(cut(m.split("; objects let go")[0], 270))
+    if m := re.search(r"; debug layer: (.+)", report):
+        out.append("Debug layer: " + cut(m[1], 180))
+    elif "; no debug layer messages" in report:
+        out.append("Debug layer: no messages")
+    landing = _loss_flights(messages, "landing at the removal", limit, out)
+    queued = _loss_flights(messages, "in the line at the removal", limit, out)
+    if landing is None and queued is None and _loss_flights(messages, "unfinished", limit, out) is None:
+        out.append("No flight list recorded.")
+    # Only the landing set, in execution order, is flattened by Host::relay_land.
+    count = re.search(r"after (\d+) submissions sent ahead of (\d+) lists", report)
+    n, lists = landing or (None, [])
+    if not count or n != int(count[1]) or len(lists) != int(count[2]):
+        if lists:
+            out.append("Flight list count does not match the removal report. No DRED mapping.")
+        lists = []
+    _loss_crumbs(report, lists, limit, out)
+    return "\n".join(out)
+
+
 def grep(tag: str, pattern: str, limit: int = 20, width: int = 0, after: int | None = None) -> str:
     run = Run(tag)
     rx = re.compile(pattern)
@@ -3512,9 +3666,9 @@ WINDOW_FIELDS = ("frame_ms", "rec_active", "rec_even", "rec_long_start", "rec_ta
 def windows(tag: str, lead: int = 1, settle: int = 0, only: int | None = None) -> str:
     """C3READY: a bench whose cuts changed every 5 s (`Run-Bench -Windows`): the frames (the frame
     table's `cuts`, travel and the first `lead` passes left out, and `settle` ms, 300 if 0, after each change) by state,
-    compared at the same place of the path: interval = state + place (2.5 s of the flight) + pass, each
+    compared at the same place of the path: interval = state + place (2.5 s of the flight at one spot) + pass, each
     piece of one state in one place weighed by its time. `+-` is twice the standard error, from what is
-    left of each 5 s stretch. Then the sixty line's fields and the `ready` line by the state held.
+    left of each 5 s stretch. Several spots: each by itself too. Then the sixty line's fields and the `ready` line by the state held.
     A run whose title numbers change by pass too (LARP_TITLE_TUNE) gives one such table for each of their states (`only`)."""
     import csv
     tuned = 1 + max((int(m.group(1)) for *_, msg in Run(tag).lines if (m := re.match(r"title tune: state (\d+)", msg))), default=0)
@@ -3540,29 +3694,37 @@ def windows(tag: str, lead: int = 1, settle: int = 0, only: int | None = None) -
                 continue
             front.setdefault(p, []).append(1 if r.get("front") == "1" else 0)
             if since - ms > (settle or 300):
-                cells.setdefault((bits, (r["phase"], int(at // 2500)), p, stretch), []).append(ms)
+                cells.setdefault((bits, (r.get("spot", ""), r["phase"], int(at // 2500)), p, stretch), []).append(ms)
     if not cells:
         return f"{tag}: no frames with their cuts"
-    # A piece's mean frame, weighed by the time flown in it.
-    rows = [((b, pl, p), sum(v) / len(v), sum(v)) for (b, pl, p, _s), v in cells.items() if len(v) >= 5]
-    eff = _fit(rows)
-    states = sorted({r[0][0] for r in rows})
-    base = states[0]
-    # What is left of each stretch once place and pass are out: the spread the states are judged by.
-    left: dict[tuple, list[float]] = {}
-    for (b, pl, p, s), v in cells.items():
-        if len(v) >= 5:
-            rest = sum(v) / len(v) - eff[1].get(pl, 0.0) - eff[2].get(p, 0.0)
-            a = left.setdefault((b, s), [0.0, 0.0])
-            a[0] += rest * sum(v)
-            a[1] += sum(v)
-    by: dict[int, list[float]] = {}
-    for (b, _s), (x, w) in left.items():
-        by.setdefault(b, []).append(x / w)
 
-    def err(b: int) -> float:
-        v = by[b]
-        return statistics.stdev(v) / len(v) ** 0.5 if len(v) > 1 else float("nan")
+    def judged(cells: dict[tuple, list[float]]) -> tuple[dict, dict]:
+        # A piece's mean frame, weighed by the time flown in it.
+        rows = [((b, pl, p), sum(v) / len(v), sum(v)) for (b, pl, p, _s), v in cells.items() if len(v) >= 5]
+        eff = _fit(rows) if rows else [{}, {}, {}]
+        # What is left of each stretch once place and pass are out: the spread the states are judged by.
+        left: dict[tuple, list[float]] = {}
+        for (b, pl, p, s), v in cells.items():
+            if len(v) >= 5:
+                rest = sum(v) / len(v) - eff[1].get(pl, 0.0) - eff[2].get(p, 0.0)
+                a = left.setdefault((b, s), [0.0, 0.0])
+                a[0] += rest * sum(v)
+                a[1] += sum(v)
+        by: dict[int, list[float]] = {}
+        for (b, _s), (x, w) in left.items():
+            by.setdefault(b, []).append(x / w)
+        return eff[0], by
+
+    def against(eff: dict, by: dict, b: int) -> str:
+        def err(b: int) -> float:
+            v = by[b]
+            return statistics.stdev(v) / len(v) ** 0.5 if len(v) > 1 else float("nan")
+
+        return "".join(f" {other:>#11x} {eff[b] - eff[other]:>+7.2f} {2 * (err(b) ** 2 + err(other) ** 2) ** .5:>5.2f}"
+                       for other in sorted(by) if other < b)
+
+    eff, by = judged(cells)
+    states = sorted(by)
 
     run = Run(tag)
     named: dict[str, int] = {}
@@ -3578,10 +3740,11 @@ def windows(tag: str, lead: int = 1, settle: int = 0, only: int | None = None) -
         secs = sum(v) / 1e3
         line = (f"  {b:>#11x} {len(by[b]):>9} {secs:>6.1f} {len(v):>7} {sum(v) / len(v):>8.2f} {v[len(v) // 2]:>6.1f} "
                 f"{v[min(len(v) - 1, int(.99 * len(v)))]:>6.1f} {sum(x > 50 for x in v) / secs * 60:>8.1f}")
-        for other in [s for s in states if s < b]:
-            d = eff[0][b] - eff[0][other]
-            line += f" {other:>#11x} {d:>+7.2f} {2 * (err(b) ** 2 + err(other) ** 2) ** .5:>5.2f}"
-        out.append(line)
+        out.append(line + against(eff, by, b))
+    spots = sorted({k[1][0] for k in cells})
+    for spot in spots if len(spots) > 1 else []:
+        there = judged({k: v for k, v in cells.items() if k[1][0] == spot})
+        out += [f"  at {spot} alone:"] + [f"  {b:>#11x} {'':>43}" + against(*there, b) for b in sorted(there[1])[1:]]
     out.append("  window in front, share of frames by pass: " + " ".join(f"{p}:{sum(v) / len(v):.2f}" for p, v in sorted(front.items())))
     began = {}
     for t, _l, _g, msg in run.lines:
@@ -3624,6 +3787,84 @@ def windows(tag: str, lead: int = 1, settle: int = 0, only: int | None = None) -
             out.append(f"  {k:<16}" + "".join(f"{on + '=' + format(statistics.median(float(d[k]) for d in ds if k in d), '.10g'):>16}" for on, ds in sorted(ready.items())))
         if "1" in ready:
             out.append("  picked, the last line with it on: " + ready["1"][-1].get("picked", "-"))
+    return "\n".join(out)
+
+
+def sound(tag: str, after: float | None = None) -> str:
+    """The lines `c3ch3 sound`, `watch` and `stood` (`larp-hle` ch3fix.rs, soundwatch.rs;
+    docs/topics/chapter3-play.md "The sound"): sums and extremes by the state the ring, the filling
+    and the waking were in. A window in which one of them changed counts for none, nor does one
+    before the device asks for sound."""
+    run = Run(tag)
+    # (Counted a window; the most, or the least, of a window.)
+    sums = ("out_silent", "out_silent_title", "out_low", "out_missed", "out_anew", "out_anew_asked", "loops_long",
+            "sleeps_late", "mixes_long", "filled", "woken", "woken_late", "xma_dry")
+    tops = ("mix_top_us", "loop_top_us", "sleep_over_top_us", "wake_to_mix_top_us", "out_gap_top_us")
+    by: dict[str, list[dict[str, str]]] = {}
+    watch: dict[str, dict[str, int]] = {}
+    stood: list[str] = []
+    said: list[str] = []
+    state, left_out = "", 0
+    for t, lvl, _tgt, msg in run.lines:
+        if after is not None and t < after:
+            continue
+        if msg.startswith("c3ch3 sound: ") and lvl == "WARN":
+            said.append(f"  {t:>5} s WARN {msg[13:]}")
+        elif msg.startswith("c3ch3 sound: "):
+            d = dict(re.findall(r"([a-z_0-9]+)=(\S+)", msg))
+            now = f"ring {d.get('blocks', '?')}" + "".join(f" {k}" for k in ("fill", "wake") if d.get(k) == "1")
+            if d.get("own") == "0":
+                now += " worker"
+            if d.get("turned") == "1" or d.get("out_periods", "0") == "0":
+                state, left_out = "", left_out + 1
+                continue
+            state = now
+            by.setdefault(state, []).append(d)
+            if d.get("check", "ok") != "ok":
+                said.append(f"  {t:>5} s check={d['check']} ({state})")
+        elif msg.startswith("c3ch3 watch: "):
+            for k, v in re.findall(r"(by_[a-z_]+)=(\d+)", msg):
+                if state and int(v):
+                    at = watch.setdefault(k[3:], {})
+                    at[state] = at.get(state, 0) + int(v)
+        elif msg.startswith("c3ch3 stood: "):
+            stood.append(f"  {t:>5} s {state or 'changed'}: {msg[13:]}")
+    if not by:
+        return f"{tag}: no `c3ch3 sound` line with periods in it"
+    cols = sorted(by)
+    minutes = {c: len(by[c]) / 12 for c in cols}
+    wide = max(12, max(len(c) for c in cols) + 2)
+    def row(name: str, cells: list[str]) -> str:
+        return f"  {name:<34}" + "".join(f"{c:>{wide}}" for c in cells)
+    def nums(c: str, k: str) -> list[float]:
+        return [float(d[k]) for d in by[c] if re.fullmatch(r"-?\d+(\.\d+)?", d.get(k, ""))]
+    def cell(vs: list[float], text) -> str:
+        return text(vs) if vs else "-"
+    out = [f"{tag}: the sound by the switches' state; {left_out} windows left out (a switch changed, or no sound yet)",
+           row("", cols), row("minutes", [f"{minutes[c]:.1f}" for c in cols]),
+           row("mixes in 5 s (median)", [cell(nums(c, "mixes"), lambda v: f"{statistics.median(v):.0f}") for c in cols]),
+           row("least left in the ring, ms", [cell(nums(c, "out_left_ms"), lambda v: f"{min(v):.1f}") for c in cols]),
+           row("  median of a window's least", [cell(nums(c, "out_left_ms"), lambda v: f"{statistics.median(v):.1f}") for c in cols]),
+           row("silent windows", [str(sum(v > 0 for v in nums(c, "out_silent"))) for c in cols])]
+    for k in sums:
+        out.append(row(f"{k}, all (a minute)", [cell(nums(c, k), lambda v: f"{sum(v):.0f} ({sum(v) / minutes[c]:.2f})") for c in cols]))
+    lows = {c: [float(d["out_low"]) for d in by[c] if d.get("out_low", "0") != "0" and d.get("loops_long", "0") != "0"] for c in cols}
+    out.append(row("out_low of a window with a stop", [cell(lows[c], lambda v: f"{statistics.mean(v):.1f}") for c in cols]))
+    for k in tops:
+        out.append(row(f"{k}, the most", [cell(nums(c, k), lambda v: f"{max(v):.0f}") for c in cols]))
+    who = {c: {} for c in cols}
+    for c in cols:
+        for d in by[c]:
+            if d.get("stood", "no") != "no":
+                who[c][d["stood"]] = who[c].get(d["stood"], 0) + 1
+    for name in sorted({n for c in cols for n in who[c]}):
+        out.append(row(f"windows in which stood {name}", [str(who[c].get(name, 0)) for c in cols]))
+    for name, at in sorted(watch.items(), key=lambda kv: -sum(kv[1].values())):
+        out.append(row(f"stops by the watch: {name}", [str(at.get(c, 0)) for c in cols]))
+    if stood:
+        out += ["", f"each stop the watch told of ({len(stood)}):"] + [line[:420] for line in stood[-60:]]
+    if said:
+        out += ["", f"warnings and checks ({len(said)}):"] + [line[:520] for line in said[-40:]]
     return "\n".join(out)
 
 
@@ -3693,7 +3934,7 @@ def tail(tag: str, after: int | None = None) -> str:
     for t, _lvl, _tgt, msg in run.lines:
         if m := re.search(r"\bcuts=(\S+)", msg):
             state = m.group(1)
-        m = re.search(r"sixty tail: frames=(\d+) long=(\d+)(?: median_ms=(\S+) long_ms=(\S+) worst_ms=(\S+) long_by=(\S+) worst_by=(\S+))?", msg)
+        m = re.search(r"sixty tail: frames=(\d+) long=(\d+)(?: median_ms=(\S+) long_ms=(\S+) worst_ms=(\S+) long_by=(\S+) worst_by=(\S+)(?: worst_submit=(\S+))?)?", msg)
         if m and t >= (after or 0):
             got.setdefault(state, []).append((t, m))
     if not got:
@@ -3744,6 +3985,8 @@ def tail(tag: str, after: int | None = None) -> str:
         out.append("  the longest:")
         for t, m in sorted(rows, key=lambda x: -float(x[1].group(5)))[:6]:
             out.append(f"  {t:>5} s {float(m.group(5)):>7.1f} ms  {m.group(7)[:330]}")
+            if m.group(8):  # C3HUNT
+                out.append(f"  {'':>20}  the submitting threads: {m.group(8)}")
     return "\n".join(out)
 
 
@@ -3807,6 +4050,12 @@ def mcp_main() -> None:
         1's builds and refits; then per spot the `top` pipelines that differ most between route and
         circle (rq: programs with ray queries)."""
         return _fresh().card_phases(tag, top)
+
+    @app.tool()
+    def run_gpu_loss(tag: str, limit: int = 4) -> str:
+        """GPU device removal reason, stalled fences, flight queues and DRED faults and breadcrumbs.
+        Shows up to limit details (1-12) per section, including a nearby command when known."""
+        return _fresh().gpu_loss(tag, limit)
 
     @app.tool()
     def run_grep(tag: str, pattern: str, limit: int = 20, width: int = 0, after_s: int | None = None) -> str:
@@ -3920,10 +4169,13 @@ def main(argv: list[str]) -> int:
             return int(v)
         return default
 
-    after, limit, width, until = opt("--after"), opt("--limit", 20), opt("--width", 0), opt("--until")
+    default_limit = 4 if argv[0] == "gpu-loss" else 20
+    after, limit, width, until = opt("--after"), opt("--limit", default_limit), opt("--width", 0), opt("--until")
     op, args = argv[0], argv[1:]
     if op == "runs":
         print(runs(int(args[0]) if args else 12))
+    elif op == "gpu-loss":
+        print(gpu_loss(args[0], limit))
     elif op == "summary":
         print(summary(args[0], after))
     elif op == "series":
@@ -3961,6 +4213,8 @@ def main(argv: list[str]) -> int:
         print(where(args[0], args[1:]))
     elif op == "windows":
         print(windows(args[0], *(int(a) for a in args[1:3])))
+    elif op == "sound":
+        print(sound(args[0], after))
     elif op == "dropit":
         print(dropit(args[0], args[1] if len(args) > 1 else None))
     elif op == "tail":

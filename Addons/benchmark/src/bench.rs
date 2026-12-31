@@ -37,7 +37,7 @@
 use std::f32::consts::TAU;
 
 use crate::game::{Date, Entity, Game, Hits, Kind, Result, parse_weather};
-use crate::math::{Rotation, Vec3, forward, heading_of, look_rotation, wrap_angle};
+use crate::math::{Rotation, Vec3, blend, forward, heading_of, look_rotation, wrap_angle};
 use crate::population::Show;
 use crate::{camera, env, env_on, population, routes, say, spots, stand, who};
 
@@ -280,7 +280,8 @@ const HIGH_CHORD_S: f32 = 0.25;
 const HIGH_OVER_M: f32 = 40.0;
 
 /// One glide: from a pose to a pose, between two times into the phase (s). The game moves the
-/// camera linearly between them (graph 0 for position and rotation, `SET_CAM_ACTIVE_WITH_INTERP`).
+/// camera evenly between them, along the line and round one axis ([`blend`]; graph 0 for position and
+/// rotation, `SET_CAM_ACTIVE_WITH_INTERP`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glide {
     pub from: (Vec3, Rotation),
@@ -295,14 +296,12 @@ impl Glide {
         if self.t1 > self.t0 { (self.to.0 - self.from.0) * (1.0 / (self.t1 - self.t0)) } else { Vec3::ZERO }
     }
 
-    /// Where the glide has the camera at `t` (held at its ends).
+    /// Where the glide has the camera at `t` (held at its ends). The next glide starts from here, so it
+    /// has to be where the game has it: with pitch and yaw each taken evenly on their own, the view
+    /// jumped by up to 2 degrees and tilted by up to 3.6 at the glides' joints in the climb (C3GLIDE).
     pub fn at(&self, t: f32) -> (Vec3, Rotation) {
         let u = if self.t1 > self.t0 { ((t - self.t0) / (self.t1 - self.t0)).clamp(0.0, 1.0) } else { 1.0 };
-        let (a, b) = (self.from.1, self.to.1);
-        (
-            self.from.0 + (self.to.0 - self.from.0) * u,
-            Rotation { pitch: a.pitch + (b.pitch - a.pitch) * u, roll: a.roll + (b.roll - a.roll) * u, yaw: a.yaw + (b.yaw - a.yaw) * u },
-        )
+        (self.from.0 + (self.to.0 - self.from.0) * u, blend(self.from.1, self.to.1, u))
     }
 }
 
@@ -1549,12 +1548,13 @@ mod tests {
         for s in &spots::SPOTS {
             for ph in PHASES {
                 let secs = ph.secs(s);
-                let (mut t, mut k, mut last, mut made) = (0.0f32, 0usize, None::<Glide>, 0u32);
+                let (mut t, mut k, mut last, mut made, mut tilt) = (0.0f32, 0usize, None::<Glide>, 0u32, 0.0f32);
                 while t < secs {
                     if let Some(g) = next_glide(s, ph, t, last) {
                         if let Some(old) = last {
                             // Where the old glide has the camera is where the new one starts.
                             assert!((old.at(t).0 - g.from.0).length() < 1e-3, "{} {:?} at {t}", s.slug, ph);
+                            assert_eq!(blend(old.from.1, old.to.1, (t - old.t0) / (old.t1 - old.t0)), g.from.1, "{} {:?} at {t}", s.slug, ph);
                             assert!(old.t1 - t < RENEW_S + 1e-3);
                         }
                         assert!(g.t1 - g.t0 > RENEW_S || g.t1 >= secs - 1e-3);
@@ -1568,6 +1568,7 @@ mod tests {
                     for q in 0..=10 {
                         let tq = t + (next - t) * q as f32 / 10.0;
                         assert!(tq <= g.t1 + 1e-3, "{} {:?}: the glide ran out at {tq}", s.slug, ph);
+                        tilt = tilt.max(g.at(tq).1.roll.abs());
                         let d = (g.at(tq).0 - pose(s, ph, tq).0).length();
                         assert!(
                             d < 2.0 + path_speed(s, ph, tq) * 0.5,
@@ -1587,6 +1588,9 @@ mod tests {
                 // Fewer glides than calls (one per 0.45 s before): long ones on straight stretches,
                 // shorter only where the path turns.
                 assert!(made as f32 <= secs / 0.9 + 2.0, "{} {:?}: {made} glides in {secs} s", s.slug, ph);
+                // The view tilts on the way where it turns and looks down at once (the climb), not much.
+                println!("{} {ph:?}: tilts by {:.1} degrees at most", s.slug, tilt.to_degrees());
+                assert!(tilt.to_degrees() < 10.0, "{} {:?}: tilted by {:.1} degrees", s.slug, ph, tilt.to_degrees());
             }
         }
     }

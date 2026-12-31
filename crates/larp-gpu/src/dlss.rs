@@ -431,6 +431,8 @@ pub fn resetting() {
     }
     let asked = asked_for();
     let was = TAKEN.swap(asked, Relaxed);
+    // C3HUNT: the first native picture after DLAA is incomplete.
+    crate::host::resethold::reset(was == packed(1.0f32.to_bits(), DLSS) && asked == packed(1.0f32.to_bits(), OWN));
     crate::rr::forget(); // C3RR
     crate::rrraw::taken(asked & RAW != 0); // C3RAW
     if was != asked {
@@ -1844,6 +1846,10 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
         if succeeded(result) {
             EVALUATED.fetch_add(1, Relaxed);
             RESETS.fetch_add(u64::from(reset), Relaxed);
+            #[cfg(feature = "monitors")] // C3GLIDE: beside `larp-hle` `camcuts.rs`, which says why.
+            if reset {
+                tracing::info!("upscaler: history {} restarted by the title, dispatch {}", RESETS.load(Relaxed), EVALUATED.load(Relaxed));
+            }
             code = FFX_OK;
             // C3DLSS5: DLSS 5, behind the title's tone mapping, takes these.
             crate::dlss5::given(

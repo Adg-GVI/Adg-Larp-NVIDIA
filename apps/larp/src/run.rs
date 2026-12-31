@@ -181,6 +181,10 @@ pub fn run(
     larp_hle::widescreen::patch(image.base());
     larp_hle::gameclock::install(image.base());
     larp_hle::gametime::install(image.base());
+    #[cfg(feature = "dev")] // C3GLIDE
+    larp_hle::camcuts::install(image.base());
+    #[cfg(feature = "dev")] // C3HUNT
+    larp_hle::screengrad::install(image.base());
     larp_hle::exposure::install(image.base()); // C3NORT
     // C3NORT: with ray tracing off, the title's own passes without it. C3LIGHT: with it, small static things stay in its scene farther out.
     larp_hle::rtscene::install(image.base());
@@ -216,6 +220,9 @@ pub fn run(
     // C3LMB: textures for the output's size, no darker edges while aiming (docs/topics/lmb-ports.md).
     // SAFETY: as above.
     unsafe { larp_hle::lmb::install(&hash, image.base()) };
+    #[cfg(feature = "dev")] // C3HUNT
+    // SAFETY: as above.
+    unsafe { larp_hle::lodwatch::install(&hash, image.base()) };
     // C3LIGHT: the player's headlights may take the sharp shadow maps (docs/topics/lamp-shadows.md "The player's headlights").
     // SAFETY: as above.
     unsafe { larp_hle::headlights::install(&hash, image.base()) };
@@ -256,6 +263,16 @@ pub fn run(
     // C3TU: faults of the scripts and the weather that later updates name (docs/topics/title-update.md).
     // SAFETY: the mapped title image; no title code runs yet.
     unsafe { larp_hle::titleupdate::install(&hash, image.base(), image.info().size_of_image as usize) };
+    // C3EHOOK: faults of the title's that end or stop the game (docs/topics/title-update.md "Guards"), the camera's whole turn in its
+    // motion data, and where its ray-tracing item's time goes (docs/topics/enginehook-ports.md).
+    // SAFETY: the mapped title image; no title code runs yet.
+    unsafe {
+        larp_hle::titleguards::install(&hash, image.base());
+        larp_hle::fullturn::install(&hash, image.base());
+        larp_hle::aliaspages::install(&hash, image.base()); // C3HUNT
+        larp_hle::psobytes::install(&hash, image.base()); // C3HUNT
+        larp_hle::rtwalk::install(&hash, image.base());
+    }
     // C3MENU3: our menu and the exit in the title's pause menu (docs/topics/ui.md "The pause menu's two entries").
     larp_hle::pausemenu::install(&hash, image.base());
     // SAFETY: the mapped title image; no title code runs yet.
@@ -292,9 +309,9 @@ pub fn run(
     }));
     // SAFETY: imports are bound; from here on we run title code.
     let main = unsafe { Arc::new(image).spawn_main(dlls, larp_hle::modules::placement::title_thread)? };
-    let code = main
-        .join()
-        .map_err(|_| anyhow::anyhow!("title main thread panicked"))??;
+    let result = main.join();
+    larp_hle::drain_reset_drops(); // C3HUNT
+    let code = result.map_err(|_| anyhow::anyhow!("title main thread panicked"))??;
     println!("title exited with {code}");
     Ok(())
 }

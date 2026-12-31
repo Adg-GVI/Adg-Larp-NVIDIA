@@ -805,6 +805,7 @@ pub(crate) fn views_mapped(at: usize, len: usize) {
     if others.is_empty() {
         return;
     }
+    OTHERS.fetch_add(others.len() as u64, std::sync::atomic::Ordering::Relaxed); // C3HUNT
     let mut g = guards();
     for block in others {
         if g.protected.contains(&block) && g.clean.remove(&block) {
@@ -1240,10 +1241,40 @@ impl Drop for Span {
     }
 }
 
-/// Since the last frame-rate line: changes of title memory's mapping, the
+/// Since the start: changes of title memory's mapping, the
 /// microseconds they waited for reads in place, and those they were under
-/// way.
+/// way (the frame-rate line takes what was added since its last,
+/// [`remaps_since`]; C3HUNT: a long frame's line, since the frame began).
 pub(crate) static REMAPS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// C3HUNT: a change of the mapping that took no call of the system's and
+/// waited for nobody ([`crate::title_memory_view_longer`]), begun at
+/// `since`: counted in [`REMAPS`] as the others are.
+pub(crate) fn went_on(since: std::time::Instant) {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    // (Each takes about a microsecond: whole ones of their sum are added.)
+    static NANOS: AtomicU64 = AtomicU64::new(0);
+    let took = since.elapsed().as_nanos() as u64;
+    let before = NANOS.fetch_add(took, Relaxed);
+    REMAPS[0].fetch_add(1, Relaxed);
+    REMAPS[2].fetch_add((before + took) / 1000 - before / 1000, Relaxed);
+}
+
+/// [`REMAPS`] since the last call.
+pub(crate) fn remaps_since() -> [u64; 3] {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    static LAST: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+    std::array::from_fn(|i| {
+        let now = REMAPS[i].load(Relaxed);
+        now.saturating_sub(LAST[i].swap(now, Relaxed))
+    })
+}
+
+/// C3HUNT, since the start: the other addresses of the pages mapped that
+/// [`views_mapped`] went over. It grows with the pages mapped and with how
+/// many addresses show each: with every pool the title gave back still
+/// mapped, by as much again at each frame reset.
+pub(crate) static OTHERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Since the last frame-rate line: views of title memory mapped and the
 /// pages they show, views taken away and their pages, of those the views

@@ -245,7 +245,7 @@ Unlocked is the default, in the benchmark (`probes\Run-Core2.ps1`) and in the us
   never given. (unverified)
 - `VICTORY_WIDE`: `screen` (launcher default; 4296x1800 on 3440x1440, scaled down; 16:9 screens
   keep 3840x2160), `native` (the screen's size, no rescale or bars; too large screens get their
-  shape at the arena's most), `WxH`, `off` (3840x2160, bars on 21:9). (test sizes::tests)
+  shape at the arena's most), `WxH`, `off` (3840x2160, bars on 21:9). Priority at launch is `VICTORY_WIDE`, `LARP_RESOLUTION`, `LARP_SET=display_resolution=...`, then the saved choice.
 - `VICTORY_RENDER`: unset/`title` 2/3 per side; `dlaa` 1.0, `quality` 0.667, `balanced` 0.58,
   `performance` 0.5, `ultra` 0.333; `<n>p` (n rows at the output's shape: `1080p` = 2580x1080 on
   3440x1440); `WxH`; a scale. Rows to a multiple of 8; `Render::size` does the title's arithmetic. (code sizes.rs)

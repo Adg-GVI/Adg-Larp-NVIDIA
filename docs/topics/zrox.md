@@ -103,8 +103,8 @@ Z-ROX (`Addons/zrox/game/`) is the player-facing launcher and mod layer around V
   the working set, S by region query (T ms in them, longest L ms)`.
 - **What the next play must show:** `long frame` WARNs (`runlog.py grep <tag> "long frame:"`) far
   under 64 in 10 min with the mod menu on, and `memory checks` lines with S and T small (T under
-  100 ms a minute). Long frames left over: the stall watch now also saves the stacks of every 16th
-  long frame (16, 32, 48, 64), not only the first 4.
+  100 ms a minute). Frames of 150 to 300 ms are in the `long frames:` lines, one a window
+  ([core3-sixty-line.md](core3-sixty-line.md) "Long frames"); stacks are saved of the first 4 and each 16th to the 64th.
 
 ## Updates and the mod store (in the launcher, before the game starts)
 

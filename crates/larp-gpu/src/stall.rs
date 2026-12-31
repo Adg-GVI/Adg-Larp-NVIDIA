@@ -15,6 +15,11 @@
 //! and the journal's: held or free, and the thread that last took each).
 //! One run stopped for 4 min 30 s with nothing said; this says who waits for
 //! whom.
+//!
+//! C3HUNT (docs/topics/core3-sixty-line.md "Long frames"): world frames over 150 ms are
+//! told of too, their length and what was done in them by the presents
+//! themselves ([`presented`]); the thread above says who waits in one that has
+//! not ended ([`Looks`]).
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
@@ -306,7 +311,7 @@ pub(crate) fn start() {
             let mut said = 0;
             // C3ERRORS: the pipelines made by then (all, and on title threads).
             let mut made_at = pipelines_made();
-            let mut long = LongFrame::new(frame);
+            let mut looks = Looks::default();
             loop {
                 let (asleep, times) = (std::time::Instant::now(), crate::sixty::system_times());
                 std::thread::sleep(std::time::Duration::from_millis(100));
@@ -318,6 +323,7 @@ pub(crate) fn start() {
                 }
                 COARSE.store(now_ms(), Relaxed);
                 crate::host::tick();
+                looks.look(); // C3HUNT: by the presents, not by the frames begun.
                 let now = crate::frame::current();
                 // C3ERRORS (docs/topics/core3-additions.md "Errors"): the
                 // title held by us at its render phases until every queued
@@ -325,14 +331,10 @@ pub(crate) fn start() {
                 // "the title's render phases are built" says how long) makes
                 // no frame and is no stall.
                 if now != frame || crate::pipeline::stall_counts().1 {
-                    // C3ERRORS round 9: a long world frame said ends here.
-                    long.ended(since.elapsed());
                     (frame, since, said) = (now, std::time::Instant::now(), 0);
                     made_at = pipelines_made();
-                    long.begin(frame);
                     continue;
                 }
-                long.check(frame, since.elapsed());
                 let s = since.elapsed().as_secs();
                 // C3ERRORS: the sixty line on its own 5 s while no present
                 // comes (c3bench5's last was 23 s before its stall line).
@@ -371,18 +373,15 @@ pub(crate) fn start() {
 // 10.45 over 89, 0.93 s), but a window's sums do not name the frame. This
 // names it: what every thread waits on while the frame is long, and what was
 // created meanwhile once it ends.
-
-/// Draws run by the host at the last present, and in the frame it ended.
-static DRAWN_AT_PRESENT: AtomicU64 = AtomicU64::new(0);
-static FRAME_DRAWS: AtomicU64 = AtomicU64::new(0);
-
-/// A present: `drawn`, the host's draws so far (`crate::draw::drawn`),
-/// gives the draws of the frame it ends: a world frame draws thousands, a
-/// loading screen about ten.
-pub(crate) fn presented(drawn: u64) {
-    let before = DRAWN_AT_PRESENT.swap(drawn, Relaxed);
-    FRAME_DRAWS.store(drawn.saturating_sub(before), Relaxed);
-}
+//
+// C3HUNT (docs/topics/core3-sixty-line.md "Long frames"): its length and what was done
+// in it come from the two presents it lies between. The watch thread measured
+// both before, from its look a tenth of a second after the frame's start to its
+// first look after the end; and between the two it took every thread's stack
+// for the first long frames. So c3hunt12 said 1,136 ms of a frame of 369 and
+// c3hunt16 1,064 of one of 287 (by the times between the presents), with the
+// counts of the frames after it; and frames of 254 and 250 ms between two looks
+// were not said at all.
 
 /// The milliseconds after which a world frame is long (`LARP_LONG_FRAME_MS`,
 /// 150 by default; 0: never said).
@@ -390,16 +389,25 @@ pub(crate) fn presented(drawn: u64) {
 /// C3HITCH 2: 150 from 500. The play of 2026-12-06 14:37 had two world frames over 500 ms
 /// (pipelines loaded by title threads: 2 in 534 ms, 59 in 908 ms) and present gaps of 100-456 ms in
 /// 19 more of its 5 s windows that nothing named; at 150 each is said with what was created in it,
-/// or every thread's stack when nothing was ([`LongFrame::check`]).
+/// or every thread's stack when nothing was ([`Looks::look`]).
 fn long_ms() -> u64 {
     static MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *MS.get_or_init(|| std::env::var("LARP_LONG_FRAME_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(150))
 }
 
+/// Whether a time between two presents is over that bound.
+pub(crate) fn over(us: u32) -> bool {
+    is_over(u64::from(us), long_ms())
+}
+
+fn is_over(us: u64, bound_ms: u64) -> bool {
+    bound_ms != 0 && us >= bound_ms * 1000
+}
+
 /// Long frames with no pipeline creation running whose every thread's stack
 /// is said (`LARP_LONG_FRAME_STACKS`, the first 4 by default, then every
-/// [`STACKS_EVERY`]th: [`stacks_due`]); and long frames said at all
-/// ([`LONG_SAID`]).
+/// [`STACKS_EVERY`]th: [`stacks_due`]); and long frames whose waits are said at
+/// all ([`LONG_SAID`]). C3HUNT: the frames themselves are all said and counted.
 fn long_stacks() -> u64 {
     static N: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *N.get_or_init(|| std::env::var("LARP_LONG_FRAME_STACKS").ok().and_then(|v| v.parse().ok()).unwrap_or(4))
@@ -416,27 +424,29 @@ fn stacks_due(n: u64, first: u64) -> bool {
     first != 0 && (n <= first || n % STACKS_EVERY == 0)
 }
 
-/// Whether a frame begun `waited_ms` ago, after one that drew `draws`, is a
-/// long world frame to say now: past `bound_ms` (0: never), after a world
-/// frame (a loading screen's present comes seconds apart), not said yet,
-/// and fewer than [`LONG_SAID`] said before.
-fn long_due(waited_ms: u64, bound_ms: u64, draws: u64, said: bool, said_before: u64) -> bool {
-    bound_ms != 0
-        && !said
-        && waited_ms >= bound_ms
-        && draws >= u64::from(crate::benchrun::WORLD_DRAWS)
-        && said_before < LONG_SAID
+/// The draws from which a frame is the world's: one draws thousands, a loading
+/// screen's about ten.
+fn world(draws: u64) -> bool {
+    draws >= u64::from(crate::benchrun::WORLD_DRAWS)
 }
 
-/// The stall thread's watch of long world frames ([`start`]).
-struct LongFrame {
-    frame: u64,
-    /// Said for this frame: the pipeline counts when it began.
-    said: bool,
-    at_begin: [u64; 7],
-    times: u64,
-    /// Long frames said with no pipeline creation running.
-    stacks_said: u64,
+/// Whether a frame that has lasted `waited_ms`, after one that drew `draws`, is a
+/// long world frame whose waits to say now: past `bound_ms` (0: never), after a
+/// world frame (a loading screen's present comes seconds apart), not said yet,
+/// and fewer than [`LONG_SAID`] said before.
+fn long_due(waited_ms: u64, bound_ms: u64, draws: u64, said: bool, said_before: u64) -> bool {
+    !said && is_over(waited_ms * 1000, bound_ms) && world(draws) && said_before < LONG_SAID
+}
+
+/// What a long frame's line says was done in it: [`pipeline_counts`], then
+/// [`mapping_counts`].
+const COUNTS: usize = 12;
+type Counts = [u64; COUNTS];
+
+/// Those counted since the start.
+fn counts() -> Counts {
+    let (pipelines, mapping) = (pipeline_counts(), mapping_counts());
+    std::array::from_fn(|i| if i < pipelines.len() { pipelines[i] } else { mapping[i - pipelines.len()] })
 }
 
 /// [`crate::pipeline::sixty_counts`], then those of them made ahead of any draw, for which no frame
@@ -447,75 +457,256 @@ fn pipeline_counts() -> [u64; 7] {
     [created, loaded, made, here, us, ahead, ahead_us]
 }
 
-impl LongFrame {
-    fn new(frame: u64) -> LongFrame {
-        LongFrame { frame, said: false, at_begin: pipeline_counts(), times: 0, stacks_said: 0 }
+/// C3HUNT: changes of title memory's mapping since the start, their
+/// microseconds, the other addresses gone over in them, the reservations the
+/// title gave back and the microseconds of that: what a frame reset of the
+/// title does with its pool (docs/topics/hle.md "What a frame reset costs").
+fn mapping_counts() -> [u64; 5] {
+    let [changes, waited, under_way] = crate::watch::REMAPS.each_ref().map(|c| c.load(Relaxed));
+    let [back, back_us] = crate::regions::given_back_so_far();
+    [changes, waited + under_way, crate::watch::OTHERS.load(Relaxed), back, back_us]
+}
+
+/// One present of the title's, as it stood when it returned.
+#[derive(Clone, Copy)]
+struct Present {
+    at: std::time::Instant,
+    /// The title's frame number, and the host's draws so far.
+    frame: u64,
+    drawn: u64,
+    counts: Counts,
+    /// How long we have held the title at its render phases so far, and whether
+    /// we do now (`crate::pipeline::held_at_phases`).
+    held_us: u64,
+    held: bool,
+}
+
+/// A long world frame with a line of its own.
+#[derive(Debug, PartialEq)]
+struct Long {
+    /// Its number among all long world frames of the run, from 1.
+    times: u64,
+    frame: u64,
+    us: u32,
+    /// The watch took every thread's stack in it, which held it up.
+    stacks: bool,
+    counts: Counts,
+}
+
+/// The times between presents over the bound since the last [`window`].
+#[derive(Default, Debug, PartialEq)]
+struct Window {
+    /// World frames, and those of them with a line of their own.
+    world: u32,
+    own: u32,
+    /// No world frames: after a loading screen's, and with the title held by us.
+    loading: u32,
+    held: u32,
+    /// The world frames without a line of their own: their length together, the
+    /// longest, and what was done in them.
+    us: u64,
+    longest_us: u32,
+    counts: Counts,
+}
+
+/// A world frame from this length on has a line of its own, but for a stretch
+/// with more than so many in a window: those, and the shorter ones, share the
+/// window's.
+const OWN_LINE_MS: u64 = 300;
+const OWN_LINES: u32 = 4;
+
+/// The title's presents: what stood at the last, and what the times between
+/// them were. The end of one frame is the start of the next, by one reading of
+/// everything counted, so nothing is counted in two frames or in none.
+struct Presents {
+    last: Present,
+    /// Of `last`: how many came before it, and the draws of the frame it ended.
+    number: u64,
+    draws: u64,
+    /// The watch took every thread's stack since it.
+    stacks: bool,
+    /// Long world frames so far.
+    times: u64,
+    window: Window,
+}
+
+static PRESENTS: std::sync::Mutex<Option<Presents>> = std::sync::Mutex::new(None);
+
+fn presents() -> std::sync::MutexGuard<'static, Option<Presents>> {
+    PRESENTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Presents {
+    fn new(first: Present) -> Presents {
+        Presents { last: first, number: 0, draws: 0, stacks: false, times: 0, window: Window::default() }
     }
 
-    /// A frame begins.
-    fn begin(&mut self, frame: u64) {
-        (self.frame, self.said, self.at_begin) = (frame, false, pipeline_counts());
+    /// The present `now`, `us` after the last (`None`: not known, the first). The
+    /// frame it ends, if that is a long world frame with a line of its own.
+    fn present(&mut self, now: Present, us: Option<u32>, bound_ms: u64) -> Option<Long> {
+        let before = std::mem::replace(&mut self.last, now);
+        let draws = std::mem::replace(&mut self.draws, now.drawn.saturating_sub(before.drawn));
+        let stacks = std::mem::take(&mut self.stacks);
+        self.number += 1;
+        let us = us.filter(|&us| is_over(u64::from(us), bound_ms))?;
+        let w = &mut self.window;
+        let free_us = u64::from(us).saturating_sub(now.held_us.saturating_sub(before.held_us));
+        if before.held || now.held || !is_over(free_us, bound_ms) {
+            w.held += 1;
+            return None;
+        }
+        if !world(draws) {
+            w.loading += 1;
+            return None;
+        }
+        self.times += 1;
+        w.world += 1;
+        let counts: Counts = std::array::from_fn(|i| now.counts[i].saturating_sub(before.counts[i]));
+        if u64::from(us) >= OWN_LINE_MS * 1000 && w.own < OWN_LINES {
+            w.own += 1;
+            return Some(Long { times: self.times, frame: before.frame, us, stacks, counts });
+        }
+        w.us += u64::from(us);
+        w.longest_us = w.longest_us.max(us);
+        for (all, n) in w.counts.iter_mut().zip(counts) {
+            *all += n;
+        }
+        None
     }
+}
 
-    /// The frame has lasted `waited`: said once it passes the bound.
-    fn check(&mut self, frame: u64, waited: std::time::Duration) {
-        let ms = waited.as_millis() as u64;
-        if !long_due(ms, long_ms(), FRAME_DRAWS.load(Relaxed), self.said, self.times) {
+/// A present of the title's returned at `at`, `us` after the one before it (the
+/// host's meter of the presents, `crate::host`, whose own line has the same
+/// times).
+pub(crate) fn presented(at: std::time::Instant, us: Option<u32>) {
+    let (held_us, held) = crate::pipeline::held_at_phases();
+    let now = Present { at, frame: crate::frame::current(), drawn: crate::draw::drawn(), counts: counts(), held_us, held };
+    let long = {
+        let mut presents = presents();
+        match presents.as_mut() {
+            Some(p) => p.present(now, us, long_ms()),
+            None => {
+                *presents = Some(Presents::new(now));
+                None
+            }
+        }
+    };
+    let Some(Long { times, frame, us, stacks, counts: c }) = long else { return };
+    tracing::warn!(
+        times,
+        frame,
+        ms = us / 1000,
+        // (1: the stop of every thread for its stack is in `ms`.)
+        stacks = u8::from(stacks),
+        pipelines_loaded = c[1],
+        pipelines_made = c[2],
+        by_title_threads = c[3],
+        pipelines_ms = c[4] / 1000,
+        of_them_ahead = c[5],
+        ahead_ms = c[6] / 1000,
+        // (All threads' together; the giving back is part of the changes' time.)
+        mapping_changes = c[7],
+        mapping_ms = c[8] / 1000,
+        other_addresses = c[9],
+        given_back = c[10],
+        given_back_ms = c[11] / 1000,
+        "long frame: a world frame took over {} ms from one present to the next; the host pipelines created in it, and \
+         the title's changes of its memory's mapping",
+        long_ms()
+    );
+}
+
+/// The host's meter says the times between the presents since its last line
+/// (every 5 s), of which `gaps` were over the bound ([`over`]): one line for the
+/// long world frames that had none of their own, if there were any.
+pub(crate) fn window(gaps: u32) {
+    let (times, w) = {
+        let mut presents = presents();
+        let Some(p) = presents.as_mut() else { return };
+        (p.times, std::mem::take(&mut p.window))
+    };
+    let whole = w.world + w.loading + w.held == gaps;
+    if w.world == w.own && whole {
+        return;
+    }
+    let c = w.counts;
+    tracing::warn!(
+        times,
+        ms = w.us / 1000,
+        longest_ms = w.longest_us / 1000,
+        gaps,
+        own_line = w.own,
+        loading = w.loading,
+        held = w.held,
+        check = if whole { "ok" } else { "failed" },
+        pipelines_loaded = c[1],
+        pipelines_made = c[2],
+        by_title_threads = c[3],
+        pipelines_ms = c[4] / 1000,
+        of_them_ahead = c[5],
+        ahead_ms = c[6] / 1000,
+        mapping_changes = c[7],
+        mapping_ms = c[8] / 1000,
+        other_addresses = c[9],
+        given_back = c[10],
+        given_back_ms = c[11] / 1000,
+        "long frames: {} world frames over {} ms had no line of their own since the last line of the times between presents \
+         (under {OWN_LINE_MS} ms, or more than {OWN_LINES} in it); their length together, the longest, and what was done in them",
+        w.world - w.own,
+        long_ms()
+    );
+}
+
+/// The stall thread's looks at the frame that has not ended ([`start`]): what
+/// every thread waits on in it, and every thread's stack. Its length and what was
+/// done in it are said by the present that ends it ([`presented`]).
+#[derive(Default)]
+struct Looks {
+    /// The present before the frame said last ([`Presents::number`]), if one was.
+    said_after: Option<u64>,
+    said: u64,
+    /// Long frames said with no pipeline creation running.
+    stacks_said: u64,
+}
+
+impl Looks {
+    fn look(&mut self) {
+        let (number, frame, draws, ms, times, held) = {
+            let presents = presents();
+            let Some(p) = presents.as_ref() else { return };
+            (p.number, p.last.frame, p.draws, p.last.at.elapsed().as_millis() as u64, p.times + 1, p.last.held)
+        };
+        if held
+            || crate::pipeline::held_at_phases().1
+            || !long_due(ms, long_ms(), draws, self.said_after == Some(number), self.said)
+        {
             return;
         }
-        self.said = true;
-        self.times += 1;
-        let draws = FRAME_DRAWS.load(Relaxed);
+        self.said_after = Some(number);
+        self.said += 1;
         let running = crate::pipeline::removal_note();
         // C3OPEN: (one made ahead of any draw holds no frame, and is not in this count.)
         let creating = !running.ends_with("no creation running") && crate::pipeline::host_counts()[2] > 0;
         let why = format!(
-            "long frame {}: no frame begun for {ms} ms in the world (frame {frame}, the one before drew {draws}); {running}",
-            self.times
+            "long frame {times}: no present for {ms} ms in the world (frame {frame}, the one before drew {draws}); {running}"
         );
         say_at(&why, false);
         // Every thread's stack when no pipeline creation is running (which
         // the lines above name, with the threads that make or wait for it),
         // so world-entry frames full of them leave the stacks to the others.
         self.stacks_said += u64::from(!creating);
-        if !creating
-            && stacks_due(self.stacks_said, long_stacks())
-            && let Some(dump) = STACKS.get()
-        {
-            let lines = dump();
-            tracing::info!("long frame {}: the stacks of {} threads follow, innermost frame first", self.times, lines.len());
-            write_stalls(&format!("{why}; every thread's stack"), &lines);
-            for line in &lines {
-                tracing::info!("  long frame {} stack: {line}", self.times);
-            }
-        }
-    }
-
-    /// The frame said long has ended after `took`: what was made meanwhile
-    /// (host pipelines created by anyone, from a blob or anew, their
-    /// milliseconds, and those made by title threads that waited), against
-    /// its length.
-    fn ended(&mut self, took: std::time::Duration) {
-        if !self.said {
+        if creating || !stacks_due(self.stacks_said, long_stacks()) {
             return;
         }
-        self.said = false;
-        let now = pipeline_counts();
-        let d: Vec<u64> = now.iter().zip(self.at_begin).map(|(a, b)| a.saturating_sub(b)).collect();
-        tracing::warn!(
-            times = self.times,
-            frame = self.frame,
-            ms = took.as_millis() as u64,
-            pipelines_loaded = d[1],
-            pipelines_made = d[2],
-            by_title_threads = d[3],
-            pipelines_ms = d[4] / 1000,
-            of_them_ahead = d[5],
-            ahead_ms = d[6] / 1000,
-            "long frame: a world frame took over {} ms (to the stall watch's tenth of a second); the host pipelines \
-             created meanwhile",
-            long_ms()
-        );
+        if let Some(p) = presents().as_mut().filter(|p| p.number == number) {
+            p.stacks = true;
+        }
+        let Some((lines, how)) = take_stacks() else { return };
+        tracing::info!("long frame {times}: the stacks of {} threads follow, innermost frame first; {how}", lines.len());
+        write_stalls(&format!("{why}; every thread's stack"), &lines);
+        for line in &lines {
+            tracing::info!("  long frame {times} stack: {line}");
+        }
     }
 }
 
@@ -527,13 +718,33 @@ fn pipelines_made() -> (u64, u64) {
     ((made + loaded).saturating_sub(ahead), crate::pipeline::stall_counts().0)
 }
 
-/// What gives every thread's stack, a line each (`larp_loader::stack_lines`,
-/// [`stacks_with`]).
-static STACKS: std::sync::OnceLock<fn() -> Vec<String>> = std::sync::OnceLock::new();
+/// Every thread's stack, a line each, and the longest any one of them stood for
+/// it; asked whether they and the asker may be raised over all others meanwhile
+/// (`larp_loader::stack_lines`).
+pub type StackDump = fn(bool) -> (Vec<String>, std::time::Duration);
+static STACKS: std::sync::OnceLock<StackDump> = std::sync::OnceLock::new();
 
-/// Keeps `dump` for [`stacks`].
-pub(crate) fn stacks_with(dump: fn() -> Vec<String>) {
+/// Keeps `dump` for [`take_stacks`].
+pub(crate) fn stacks_with(dump: StackDump) {
     let _ = STACKS.set(dump);
+}
+
+/// Every thread's stack, and how long that took. C3HUNT: raised (a trial's
+/// `dumpraised=0`: as they are), or a thread stopped on a busy PC stands until
+/// this one has a processor again: the sound's, or one it waits for
+/// (docs/topics/core3-sixty-line.md "Long frames").
+fn take_stacks() -> Option<(Vec<String>, String)> {
+    let dump = STACKS.get()?;
+    let raised = crate::trial::on(crate::trial::Name::DumpRaised, true);
+    let began = std::time::Instant::now();
+    let (lines, longest) = dump(raised);
+    let how = format!(
+        "taken in {:.0} ms, the longest any one stood for it {:.2} ms ({})",
+        began.elapsed().as_secs_f64() * 1e3,
+        longest.as_secs_f64() * 1e3,
+        if raised { "raised over all others meanwhile" } else { "not raised" }
+    );
+    Some((lines, how))
 }
 
 /// Every thread's stack, once per run: where each thread waits during a
@@ -544,12 +755,11 @@ pub(crate) fn stacks_with(dump: fn() -> Vec<String>) {
 /// its minidump could not walk the render, submit and Streamline threads.
 fn stacks(why: &str) {
     static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let Some(dump) = STACKS.get() else { return };
-    if DONE.swap(true, Relaxed) {
+    if STACKS.get().is_none() || DONE.swap(true, Relaxed) {
         return;
     }
-    let lines = dump();
-    tracing::warn!("stall: {why}; the stacks of {} threads follow, innermost frame first (said once)", lines.len());
+    let Some((lines, how)) = take_stacks() else { return };
+    tracing::warn!("stall: {why}; the stacks of {} threads follow, innermost frame first (said once); {how}", lines.len());
     write_stalls(&format!("stall: {why}; every thread's stack"), &lines);
     for line in &lines {
         tracing::info!("  stall stack: {line}");
@@ -701,7 +911,7 @@ fn say_at(why: &str, warn: bool) {
 /// C3ERRORS round 9: when a long world frame is said.
 #[cfg(test)]
 mod long_frame_tests {
-    use super::{LONG_SAID, long_due, stacks_due, stood};
+    use super::{COUNTS, LONG_SAID, OWN_LINES, Present, Presents, Window, long_due, stacks_due, stood};
 
     /// C3CH3: a sleep of 18.5 s is said with the processors' shares, a slow one of a loaded PC is not.
     #[test]
@@ -747,5 +957,108 @@ mod long_frame_tests {
         assert!(!long_due(2026, 0, WORLD, false, 0));
         assert!(!long_due(2026, 500, WORLD, false, LONG_SAID));
         assert!(long_due(2026, 500, WORLD, false, LONG_SAID - 1));
+    }
+
+    /// C3HUNT: presents made by hand: each `ms` after the one before, its frame having drawn `draws` and
+    /// done `did` of everything counted.
+    struct Title {
+        presents: Presents,
+        now: Present,
+        started: std::time::Instant,
+        ms: u64,
+        /// All times over the bound, as the host's meter counts them.
+        gaps: u32,
+    }
+
+    impl Title {
+        const BOUND: u64 = 150;
+
+        fn new() -> Title {
+            let started = std::time::Instant::now();
+            // (Counted before the first present: no frame's.)
+            let now = Present { at: started, frame: 0, drawn: 0, counts: [1_000; COUNTS], held_us: 0, held: false };
+            Title { presents: Presents::new(now), now, started, ms: 0, gaps: 0 }
+        }
+
+        fn frame(&mut self, ms: u64, draws: u64, did: u64) -> Option<super::Long> {
+            self.ms += ms;
+            self.now.at = self.started + std::time::Duration::from_millis(self.ms);
+            self.now.frame += 1;
+            self.now.drawn += draws;
+            self.now.counts = self.now.counts.map(|n| n + did);
+            self.gaps += u32::from(super::is_over(ms * 1000, Self::BOUND));
+            self.presents.present(self.now, Some(ms as u32 * 1000), Self::BOUND)
+        }
+
+        fn window(&mut self) -> Window {
+            self.gaps = 0;
+            std::mem::take(&mut self.presents.window)
+        }
+    }
+
+    /// C3HUNT: a long frame's length and counts are those between its two presents: what was done in the
+    /// frames beside it is not in it, and each frame's is in one frame alone.
+    #[test]
+    fn a_long_frame_has_what_was_done_between_its_two_presents() {
+        let mut t = Title::new();
+        assert_eq!(t.frame(16, WORLD, 5), None);
+        assert_eq!(t.frame(16, WORLD, 7), None);
+        let long = t.frame(369, WORLD, 100).expect("a line of its own");
+        assert_eq!((long.times, long.frame, long.us, long.counts), (1, 2, 369_000, [100; COUNTS]));
+        // (The first frame after it too, which the watch counted to it.)
+        assert_eq!(t.frame(16, WORLD, 11), None);
+        let next = t.frame(400, WORLD, 13).expect("a line of its own");
+        assert_eq!((next.times, next.frame, next.counts), (2, 4, [13; COUNTS]));
+        let w = t.window();
+        assert_eq!((w.world, w.own, w.counts), (2, 2, [0; COUNTS]));
+    }
+
+    /// C3HUNT: every time over the bound is in one place: a line of its own, the window's line, a loading
+    /// screen's or a hold of ours; and what was done in the frames without a line adds up in the window's.
+    #[test]
+    fn every_time_over_the_bound_is_counted_once() {
+        let mut t = Title::new();
+        t.frame(16, WORLD, 0);
+        let mut said = 0;
+        // A slow stretch: 7 frames past the length of a line, 3 of 151 to 299 ms, 2 under the bound.
+        for ms in [900, 160, 850, 149, 700, 299, 650, 640, 630, 100, 620, 151] {
+            said += u64::from(t.frame(ms, WORLD, ms).is_some());
+        }
+        assert_eq!(said, u64::from(OWN_LINES), "a slow stretch does not fill the log");
+        assert_eq!(t.gaps, 10);
+        let gaps = t.gaps;
+        let w = t.window();
+        assert_eq!(w.world + w.loading + w.held, gaps);
+        assert_eq!((w.world, w.own, w.longest_us), (10, OWN_LINES, 640_000));
+        // (Said themselves: 900, 850, 700, 650.)
+        let left = 160 + 299 + 640 + 630 + 620 + 151;
+        assert_eq!((w.us, w.counts), (left * 1000, [left; COUNTS]));
+        // The next window has lines again, and the count goes on.
+        assert_eq!(t.frame(500, WORLD, 1).map(|l| l.times), Some(11));
+    }
+
+    /// C3HUNT: the frame after a loading screen's is no world frame, whatever it drew itself, nor is one in
+    /// which we held the title at its render phases; both are counted as what they are.
+    #[test]
+    fn loading_screens_and_our_own_holds_are_no_long_world_frames() {
+        let mut t = Title::new();
+        assert_eq!(t.frame(1_969, LOADING, 0), None);
+        assert_eq!(t.frame(2_000, WORLD, 0), None);
+        // Held 1.9 of its 2 s; and under a hold at its end, or at its start.
+        t.now.held_us += 1_900_000;
+        assert_eq!(t.frame(2_000, WORLD, 0), None);
+        t.now.held = true;
+        assert_eq!(t.frame(2_000, WORLD, 0), None);
+        t.now.held = false;
+        assert_eq!(t.frame(2_000, WORLD, 0), None);
+        // Held for 100 ms of a second: the rest is still long.
+        t.now.held_us += 100_000;
+        assert!(t.frame(1_000, WORLD, 0).is_some());
+        let gaps = t.gaps;
+        let w = t.window();
+        assert_eq!((w.world, w.loading, w.held), (1, 2, 3));
+        assert_eq!(w.world + w.loading + w.held, gaps);
+        assert_eq!(t.presents.present(t.now, Some(9_000_000), 0), None, "0: off");
+        assert_eq!(t.window(), Window::default());
     }
 }

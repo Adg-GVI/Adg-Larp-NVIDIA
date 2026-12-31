@@ -3,8 +3,8 @@
 //! GPL-3.0-or-later) and the picture's detail.
 //! `docs/topics/lmb-ports.md` "The cut `lmb`".
 //!
-//! `LARP_LMB` names the parts the cut turns on, joined by `+` (`none` for
-//! none):
+//! `LARP_LMB` names the parts the cut turns on, joined by `+` (`all` for
+//! all, as without it, `none` for none):
 //!
 //! - `keep`: blocks a zlib request made are kept and copied when asked for
 //!   again (`modules::dstorage::again`);
@@ -124,11 +124,11 @@ const ALL: u32 = 1702882;
 const SAMPLERS_AGAIN: usize = 0x0247_5F80;
 const MIP_BIAS: usize = 0x075B_3120;
 
-/// `LARP_LMB`: the parts it names; all without it, `None` for what is not
-/// its words.
+/// `LARP_LMB`: the parts it names; all without it or by the word `all`,
+/// `None` for what is not its words.
 fn parse(text: Option<&str>) -> Option<u32> {
     match text.map(str::trim) {
-        None | Some("") => Some(ALL),
+        None | Some("" | "all") => Some(ALL),
         Some("none") => Some(0),
         Some(t) => t.split('+').try_fold(0, |all, w| Some(all | WORDS.iter().find(|p| p.0 == w.trim())?.1 as u32)),
     }
@@ -139,19 +139,20 @@ fn parts() -> u32 {
     *PARTS.get_or_init(|| {
         let text = std::env::var("LARP_LMB").ok();
         parse(text.as_deref()).unwrap_or_else(|| {
-            tracing::warn!("LARP_LMB={}: parts are keep, mips, aniso, point, occl, fed, look, meter, hold, wide, awake, group, direct, table joined by '+', or none; all are on", text.unwrap_or_default());
+            tracing::warn!("LARP_LMB={}: parts are keep, mips, aniso, point, occl, fed, look, meter, hold, wide, awake, group, direct, table joined by '+', or all, or none; all are on", text.unwrap_or_default());
             ALL
         })
     })
 }
 
-/// `LARP_LMB_HELD`: parts on whatever the cut and the turns say, so that a comparison of others runs beside them.
+/// `LARP_LMB_HELD`, in the same words: parts on whatever the cut and the turns say, so that a comparison of others runs beside them;
+/// `all` for one of settings (`LARP_SET_TURNS` goes by the cut's turns: without it one arm has the settings and the parts, the other neither).
 fn held() -> u32 {
     static HELD: OnceLock<u32> = OnceLock::new();
     *HELD.get_or_init(|| {
         let Some(text) = std::env::var("LARP_LMB_HELD").ok() else { return 0 };
         parse(Some(&text)).unwrap_or_else(|| {
-            tracing::warn!("LARP_LMB_HELD={text}: the words of LARP_LMB joined by '+'; none is held");
+            tracing::warn!("LARP_LMB_HELD={text}: the words of LARP_LMB joined by '+', or all; none is held");
             0
         })
     })
@@ -221,6 +222,7 @@ pub(crate) fn frame() {
     larp_gpu::trial::frame();
     larp_gpu::sway::frame();
     larp_gpu::farcut::frame();
+    larp_gpu::lamphistory::frame(); // C3HUNT
     crate::headlights::frame();
     larp_gpu::lmbparts::set(now());
     larp_gpu::poolroom::frame(on(Part::Wide), crate::texkeep::levels());
@@ -289,11 +291,12 @@ fn line() {
     let (grouped, [named, not_named]) = (larp_gpu::itemorder::grouped(), larp_gpu::named_counts());
     tracing::info!(
         target: "larp_hle::dropit",
-        "c3lmb: on={over} parts={} kept_asked={} kept_hits={} kept_hit_mb={:.1} kept_mb={:.1} \
+        "c3lmb: on={over} parts={} held={} kept_asked={} kept_hits={} kept_hit_mb={:.1} kept_mb={:.1} \
          kept_blocks={} kept_out={} \
          lod_scale={:.3} lod_again={} \
          mip_bias={:.3} mip_given={bias:.3} mips_taken={biased} mips_left={unbiased} slants_1_2_4_8_16={}/{}/{}/{}/{} slants_16={} points={} pool_mb={:.0} pool_of_mb={:.0} turn={} grouped={grouped} named={named} not_named={not_named} tables={tables} parts_read={read_again} bottoms={bottoms} check={}{occl}",
         parts(),
+        held(),
         kept.asked,
         kept.hits,
         kept.hit_bytes as f64 / 1e6,
@@ -335,6 +338,9 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     unsafe { crate::texkeep::install(base) };
     // SAFETY: as above.
     unsafe { crate::loads::install(base) };
+    #[cfg(feature = "monitors")] // C3HUNT
+    // SAFETY: as above.
+    unsafe { crate::roomlights::install(base) };
     if cut_asked(CUT_LMB) {
         each_step(line);
     }
@@ -373,6 +379,10 @@ mod tests {
     #[test]
     fn parts_are_read_by_word() {
         assert_eq!(parse(None), Some(ALL));
+        // C3HUNT: for both variables, in one word.
+        assert_eq!(parse(Some(" all ")), Some(ALL));
+        assert_eq!(parse(Some(&WORDS.map(|w| w.0).join("+"))), Some(ALL));
+        assert_eq!(parse(Some("all+mips")), None);
         assert_eq!(parse(Some("none")), Some(0));
         assert_eq!(parse(Some("keep+mips")), Some(34));
         assert_eq!(parse(Some("few+mips")), None);

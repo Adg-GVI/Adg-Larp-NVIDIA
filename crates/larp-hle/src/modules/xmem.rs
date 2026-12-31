@@ -136,7 +136,7 @@ pub extern "system" fn XMemVirtualAlloc(
     }
     // SAFETY: the title's own arguments, cleaned of console bits; the
     // parameter points at `requirements`, which outlives the call.
-    let at = unsafe {
+    let mut place = || unsafe {
         VirtualAlloc2(
             GetCurrentProcess(),
             base,
@@ -151,6 +151,11 @@ pub extern "system" fn XMemVirtualAlloc(
             constrained.into(),
         )
     };
+    let mut at = place();
+    // C3HUNT: no room left below the bound: the ranges kept back go now.
+    if at.is_null() && constrained && release_kept(&mut physical()) {
+        at = place();
+    }
     if base.is_null() {
         tracing::debug!(
             size,
@@ -517,6 +522,14 @@ struct Physical {
     /// The placeholders known to cover exactly a range (`map` needs no
     /// split there).
     placeholders: Placeholders,
+    /// C3HUNT: ranges the title gave back, an empty placeholder each
+    /// ([`give_back`]): base and length.
+    kept: Vec<(usize, usize)>,
+    /// C3HUNT: the view of the alias pool that is mapped further than the
+    /// title has asked yet ([`room`]): its address and the bytes mapped.
+    /// `views` has the bytes asked for alone. One at most: any other change
+    /// of a mapping first cuts it to them ([`settle`]).
+    ahead: Option<(usize, usize)>,
 }
 
 /// Placeholders known to cover exactly `[start, start + len)`, by start:
@@ -725,6 +738,8 @@ pub extern "system" fn XMemMapPhysicalPages(
     n: usize,
     pages: *const usize,
 ) -> *mut c_void {
+    #[cfg(feature = "monitors")]
+    let mut reset = crate::resettimes::mapping();
     let base = address as usize;
     #[cfg(feature = "diagnostics")]
     count_change(n, !pages.is_null());
@@ -739,10 +754,22 @@ pub extern "system" fn XMemMapPhysicalPages(
         // SAFETY: the title passes `n` page numbers.
         let wanted = unsafe { std::slice::from_raw_parts(pages, n) };
         if shown_already(&physical, base, wanted) {
+            #[cfg(feature = "monitors")]
+            if let Some(clock) = &mut reset {
+                clock.mapped(crate::resettimes::Mapping::Shown);
+            }
             larp_gpu::mapping_note(3, n as u64);
             return address;
         }
+        if goes_on(&mut physical, base, wanted) {
+            #[cfg(feature = "monitors")]
+            if let Some(clock) = &mut reset {
+                clock.mapped(crate::resettimes::Mapping::Ahead);
+            }
+            return address;
+        }
     }
+    settle(&mut physical);
     // Until the pages are mapped again: `unmap` takes whole views away and
     // maps what stays of them again, and a mapped view is a reservation
     // until it is committed. A read of title memory in place must not fall
@@ -800,12 +827,47 @@ pub extern "system" fn XMemMapPhysicalPages(
             };
             larp_gpu::title_memory_view_short(why, 1);
         }
-        if !map_joined(&mut physical, base + i * PAGE, run * PAGE, first) {
+        if !map_joined(&mut physical, base + i * PAGE, run * PAGE, first, i + run == n) {
             return std::ptr::null_mut();
         }
         i += run;
     }
+    #[cfg(feature = "monitors")]
+    if n == 1 && let Some(clock) = &mut reset {
+        clock.mapped(reset_view(&physical, base));
+    }
     address
+}
+
+/// C3HUNT: inspect the final view only. A single page immediately following a
+/// full view would qualify for room on this call. Count a second call only
+/// if the joined view really did grow ahead on its next consecutive page.
+#[cfg(feature = "monitors")]
+fn reset_view(physical: &Physical, base: usize) -> crate::resettimes::Mapping {
+    use crate::resettimes::Mapping;
+    if let Some((at, whole)) = physical.ahead
+        && at + PAGE == base
+        && whole > 2 * PAGE
+        && let Some((size, slice)) = physical.views.get(&at)
+        && *size == 2 * PAGE
+        && slice.section.4
+    {
+        return Mapping::Growth([at, slice.section.0 as usize, slice.index]);
+    }
+    if physical.ahead.is_none()
+        && let Some((size, slice)) = physical.views.get(&base)
+        && *size == PAGE
+        && slice.section.4
+        && let Some(at) = base.checked_sub(VIEW_MOST)
+        && let Some((prior, left)) = physical.views.get(&at)
+        && *prior == VIEW_MOST
+        && Arc::ptr_eq(&left.section, &slice.section)
+        && left.index + VIEW_MOST / PAGE == slice.index
+        && room(physical, base, PAGE, slice) > PAGE
+    {
+        return Mapping::First([base, slice.section.0 as usize, slice.index]);
+    }
+    Mapping::Other
 }
 
 #[cfg(feature = "diagnostics")]
@@ -974,6 +1036,78 @@ pub extern "system" fn XMemMapPhysicalPagesScatter(
     1
 }
 
+/// C3HUNT: the title gives the whole reservation at `base` back (its
+/// `VirtualFree`, `super::memapi`). Whether it is one that takes physical
+/// pages and all of it is an empty placeholder now: the views in it are
+/// taken away, the GPU side told as for any page cleared, and it is a
+/// reservation no more. `false`: the call is the host's.
+///
+/// The addresses are kept, with nothing behind them, so that the next pool
+/// lies elsewhere, as it always has: copies of the last one's targets may
+/// be in lists the card has not run, and are found by address. They are let
+/// go when the title asks for memory and there is no room
+/// ([`release_kept`]; a pool is some 3 to 4 GiB of the 1 TiB below 2^40).
+///
+/// The alias pool goes this way at every frame reset of the title
+/// (`FUN_142473690`). While Windows refused the call, its pages stayed
+/// shown at the old addresses too, and every page mapped after that went
+/// over all of them (`larp_gpu` `watch::views_mapped`): some 170 ms more in
+/// each reset than in the one before (c3hunt10; docs/topics/hle.md
+/// "What a frame reset costs").
+pub(crate) fn give_back(base: usize) -> bool {
+    let mut physical = physical();
+    let Some(&len) = physical.reservations.get(&base) else {
+        return false;
+    };
+    let started = std::time::Instant::now();
+    settle(&mut physical);
+    let views = physical.views.range(base..base + len).count();
+    {
+        let _changing = larp_gpu::title_memory_remapping(base, len);
+        unmap(&mut physical, base, len);
+        // What the views left and what never had one, side by side, are one
+        // placeholder again (refused where it is one already).
+        // SAFETY: acts only on placeholders, and only on exactly these.
+        unsafe { VirtualFree(base as *mut c_void, len, MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS) };
+    }
+    physical.reservations.remove(&base);
+    physical.placeholders.forget(base, len);
+    // SAFETY: MEMORY_BASIC_INFORMATION is plain data.
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: queries the process's own address space into `info`.
+    unsafe { VirtualQueryEx(GetCurrentProcess(), base as *const c_void, &mut info, size_of::<MEMORY_BASIC_INFORMATION>()) };
+    let empty = info.State == MEM_RESERVE && info.AllocationBase as usize == base && info.RegionSize >= len;
+    if empty {
+        physical.kept.push((base, len));
+    } else {
+        tracing::warn!(
+            base = format_args!("{base:#x}"),
+            len = format_args!("{len:#x}"),
+            "physical pages: a reservation given back is not one empty range once its views are gone: left to the host"
+        );
+    }
+    let (alive, kept) = (physical.views.len(), physical.kept.len());
+    drop(physical);
+    #[cfg(feature = "monitors")]
+    crate::resettimes::released(started);
+    larp_gpu::regions::given_back(base, len, views, alive, kept, started.elapsed());
+    empty
+}
+
+/// C3HUNT: lets go of the ranges kept back ([`give_back`]); whether there
+/// were any.
+fn release_kept(physical: &mut Physical) -> bool {
+    let kept = std::mem::take(&mut physical.kept);
+    for &(base, _) in &kept {
+        // SAFETY: a placeholder of ours with nothing in it.
+        unsafe { VirtualFree(base as *mut c_void, 0, MEM_RELEASE) };
+    }
+    if !kept.is_empty() {
+        tracing::info!(ranges = kept.len(), "physical pages: no room for a reservation: the ranges the title gave back are let go");
+    }
+    !kept.is_empty()
+}
+
 /// The most a view grows to by joining its neighbours ([`map_joined`]). A
 /// view is taken away and mapped again whole for every page that joins it
 /// and for every page of it the title changes, and for that moment none of
@@ -991,9 +1125,14 @@ const VIEW_MOST: usize = 64 * PAGE;
 /// of a process's views: 0.3 to 0.4 ms a call with 50,000 of them,
 /// in two runs). The caller's change of mapping holds the neighbours
 /// too ([`joins`]).
-fn map_joined(physical: &mut Physical, mut base: usize, mut len: usize, mut slice: Slice) -> bool {
+///
+/// C3HUNT: a view of the alias pool that grew at its end is mapped as far
+/// as it may yet grow (`last`: nothing else is mapped in this call):
+/// [`room`].
+fn map_joined(physical: &mut Physical, mut base: usize, mut len: usize, mut slice: Slice, last: bool) -> bool {
     let fresh = (base, base + len);
     let mut joined = 0;
+    let mut goes_up = false;
     if let Some((&at, (size, s))) = physical.views.range(..base).next_back()
         && at + size == base
         && size + len <= VIEW_MOST
@@ -1004,6 +1143,7 @@ fn map_joined(physical: &mut Physical, mut base: usize, mut len: usize, mut slic
         lift(physical, at);
         (base, len, slice) = (at, len + size, s);
         joined += 1;
+        goes_up = true;
     }
     if let Some((size, s)) = physical.views.get(&(base + len))
         && size + len <= VIEW_MOST
@@ -1017,10 +1157,101 @@ fn map_joined(physical: &mut Physical, mut base: usize, mut len: usize, mut slic
     }
     if joined > 0 {
         larp_gpu::title_memory_view_short(larp_gpu::ViewShort::Joined, joined);
+        let ahead = if goes_up && last { room(physical, base, len, &slice) } else { 0 };
         // One placeholder under the view to be: `map` then maps at once.
-        join(physical, base, len);
+        join(physical, base, len + ahead);
+        if ahead > 0 {
+            return map_ahead(physical, base, len, ahead, slice, fresh);
+        }
     }
     map(physical, base, len, slice, fresh)
+}
+
+/// C3HUNT: how many bytes behind `[base, base + len)`, a view of the alias
+/// pool from `slice` on, its view may show already: up to [`VIEW_MOST`],
+/// the next view, the reservation's end and the section's. 0 for other
+/// memory.
+///
+/// The title places a resource page after page, a call each, at rising
+/// addresses and mostly in the order of the pool's pages
+/// (`FUN_142473e20`). Windows cannot make a view longer, so each page took
+/// the view before it away and mapped it one page longer: 1.2 to 1.6 s of
+/// every frame reset (c3hunt15; docs/topics/hle.md "What a frame reset
+/// costs"). Mapped this far at once, the pages that follow are there when
+/// the title asks for them, and asking is a note ([`goes_on`]).
+///
+/// What a caller may count on stays as it was: a page asked for is mapped
+/// when the call returns, and shows what was asked. A page of the view not
+/// asked for yet shows memory where there was none; it is in no table, so
+/// nobody takes it for one the title mapped, and it holds nothing: the
+/// pool's section is reserved, never committed. Where the next page asked
+/// for is another than the view shows, the view is cut first ([`settle`]).
+fn room(physical: &Physical, base: usize, len: usize, slice: &Slice) -> usize {
+    if !slice.section.4 {
+        return 0;
+    }
+    let Some((&start, &size)) = physical.reservations.range(..=base).next_back() else {
+        return 0;
+    };
+    let from = base + len;
+    let next = physical.views.range(from..).next().map_or(usize::MAX, |(&at, _)| at);
+    let end = (start + size).min(next).min(base + VIEW_MOST);
+    let places = slice.section.2.saturating_sub(slice.index * PAGE + len);
+    end.saturating_sub(from).min(places) / PAGE * PAGE
+}
+
+/// C3HUNT: whether the title's mapping of `pages` at `base` on goes on with
+/// the view mapped [`ahead`](Physical::ahead): they are mapped there then,
+/// and noted so.
+fn goes_on(physical: &mut Physical, base: usize, pages: &[usize]) -> bool {
+    let Some((at, whole)) = physical.ahead else {
+        return false;
+    };
+    let Some((size, slice)) = physical.views.get(&at).cloned() else {
+        return false;
+    };
+    let len = pages.len() * PAGE;
+    if at + size != base || size + len > whole {
+        return false;
+    }
+    // (A page mapped for the first time takes its place here as there.)
+    let wanted = physical.wanted(base);
+    let next = slice.index + size / PAGE;
+    for (k, &page) in pages.iter().enumerate() {
+        match physical.slice(page, wanted.map(|w| w + k)) {
+            Some(s) if Arc::ptr_eq(&s.section, &slice.section) && s.index == next + k => {}
+            _ => return false,
+        }
+    }
+    larp_gpu::title_memory_view_longer(at, size, len);
+    physical.views.insert(at, (size + len, slice));
+    if size + len == whole {
+        physical.ahead = None;
+    }
+    true
+}
+
+/// C3HUNT: cuts the view mapped [`ahead`](Physical::ahead) to the pages the
+/// title asked for, before anything else is mapped or taken away. Called
+/// under no [`larp_gpu::title_memory_remapping`] of the caller's.
+fn settle(physical: &mut Physical) {
+    let Some((at, whole)) = physical.ahead.take() else {
+        return;
+    };
+    let Some((size, slice)) = physical.views.remove(&at) else {
+        return;
+    };
+    let _changing = larp_gpu::title_memory_remapping(at, whole);
+    larp_gpu::title_memory_view_again(at, size);
+    // SAFETY: a view we mapped; it becomes a placeholder again.
+    let unmapped = larp_gpu::mapping_call(true, || unsafe {
+        UnmapViewOfFile2(GetCurrentProcess(), MEMORY_MAPPED_VIEW_ADDRESS { Value: at as *mut c_void }, MEM_PRESERVE_PLACEHOLDER)
+    });
+    if unmapped != 0 {
+        physical.placeholders.one(at, whole);
+    }
+    larp_gpu::title_memory_view_call(false, whole / PAGE, physical.views.len());
+    map(physical, at, size, slice, (at, at));
 }
 
 /// The bytes a mapping of `[from, to)` changes with the neighbours
@@ -1103,6 +1334,13 @@ fn join(physical: &mut Physical, base: usize, len: usize) -> bool {
 /// view cut, a neighbour joined), and the GPU side is told nothing of it
 /// but the view.
 fn map(physical: &mut Physical, base: usize, len: usize, slice: Slice, fresh: (usize, usize)) -> bool {
+    map_ahead(physical, base, len, 0, slice, fresh)
+}
+
+/// [`map`], the view reaching `ahead` bytes further where that can be had
+/// ([`room`]).
+fn map_ahead(physical: &mut Physical, base: usize, asked: usize, ahead: usize, slice: Slice, fresh: (usize, usize)) -> bool {
+    let len = asked + ahead;
     // SAFETY: maps the section in place of the placeholder that is exactly
     // the range; changes nothing where there is none.
     // (Timed with larp_gpu's memory-map calls in diagnostics builds.)
@@ -1155,6 +1393,10 @@ fn map(physical: &mut Physical, base: usize, len: usize, slice: Slice, fresh: (u
     if view.Value as usize != base && len > PAGE && join(physical, base, len) {
         view = replace();
     }
+    // Not with what lies ahead: without.
+    if view.Value as usize != base && ahead > 0 {
+        return map(physical, base, asked, slice, fresh);
+    }
     // Still not: page by page, each inside the placeholder that holds it.
     if view.Value as usize != base && len > PAGE {
         larp_gpu::title_memory_view_short(larp_gpu::ViewShort::Placeholders, len / PAGE);
@@ -1188,8 +1430,11 @@ fn map(physical: &mut Physical, base: usize, len: usize, slice: Slice, fresh: (u
     }
     // What the range shows now: what the GPU side reads in place, and the
     // addresses that show the same bytes (`larp_gpu` `titleviews`).
-    larp_gpu::title_memory_view(base, len, slice.section.0 as usize, (slice.index * PAGE) as u64);
-    physical.views.insert(base, (len, slice));
+    larp_gpu::title_memory_view(base, asked, slice.section.0 as usize, (slice.index * PAGE) as u64);
+    physical.views.insert(base, (asked, slice));
+    if ahead > 0 {
+        physical.ahead = Some((base, len));
+    }
     larp_gpu::title_memory_view_call(true, len / PAGE, physical.views.len());
     true
 }
@@ -1430,6 +1675,10 @@ pub extern "system" fn XMemTransferMemory(kind: u32, size: usize) -> BOOL {
             .is_ok();
     moved.into()
 }
+
+#[cfg(test)]
+#[path = "xmem/tests.rs"]
+mod tests;
 
 pub(crate) fn module() -> HleModule {
     larp_gpu::regions::mapped_pages_from(mapped_pages);

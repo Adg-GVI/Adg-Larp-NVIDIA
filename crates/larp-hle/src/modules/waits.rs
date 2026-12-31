@@ -18,6 +18,10 @@ extern "system" fn sleep_from(ms: u32, caller: usize) {
     // An offset past the image's end is a caller above the title, and
     // reads as one.
     let place = runtime::main_image().and_then(|base| caller.checked_sub(base)).unwrap_or(0);
+    // C3HUNT: the sound's two threads sleep apart: they are timed there, and take no lock of ours.
+    if crate::ch3fix::sound_sleep(place, ms) {
+        return float_mode();
+    }
     // SAFETY: plain wait.
     larp_gpu::framewaits::title_sleep(place, ms, || unsafe { windows_sys::Win32::System::Threading::Sleep(ms) });
     larp_gpu::window_slept(); // C3LOOSE
@@ -40,6 +44,8 @@ fn float_mode() {
 }
 
 extern "system" fn WaitForSingleObject(handle: Handle, ms: u32) -> u32 {
+    #[cfg(feature = "monitors")]
+    let _reset = crate::resettimes::wait(handle as usize);
     // C3ERRORS: noted for a stall's report.
     let _noted = larp_gpu::title_waiting(handle as usize, ms);
     let result = larp_gpu::sixty::title_wait(handle as usize, || larp_gpu::window_wait(handle as usize, ms));
@@ -48,6 +54,8 @@ extern "system" fn WaitForSingleObject(handle: Handle, ms: u32) -> u32 {
 }
 
 extern "system" fn WaitForSingleObjectEx(handle: Handle, ms: u32, alertable: i32) -> u32 {
+    #[cfg(feature = "monitors")]
+    let _reset = crate::resettimes::wait(handle as usize);
     // C3ERRORS: noted for a stall's report.
     let _noted = larp_gpu::title_waiting(handle as usize, ms);
     // SAFETY: the title's own wait, passed on.
@@ -62,6 +70,8 @@ extern "system" fn WaitForMultipleObjects(count: u32, handles: *const Handle, al
     // C3ERRORS: noted for a stall's report, by its first handle.
     // SAFETY: the title's array of count handles.
     let first = if count > 0 && !handles.is_null() { (unsafe { handles.read() }) as usize } else { 0 };
+    #[cfg(feature = "monitors")]
+    let _reset = crate::resettimes::wait(first);
     let _noted = larp_gpu::title_waiting(first, ms);
     // SAFETY: the title's own wait, passed on.
     let result = larp_gpu::sixty::title_wait(first, || unsafe {

@@ -58,7 +58,14 @@ extern "system" fn wc_heap_alloc(allocator: u64, size: u64, align: u64) -> u64 {
     // SAFETY: the function as it was, with its arguments.
     let original: extern "system" fn(u64, u64, u64) -> u64 =
         unsafe { std::mem::transmute(WC_HEAP_ALLOC.load(Ordering::Acquire)) };
+    // C3HUNT: the smallest BVH pool is 250 MiB. Observe the result before the title handles a failed allocation.
+    #[cfg(feature = "dev")]
+    let before = (size >= 250 << 20).then(larp_hle::wcdemand::before_large_request);
     let at = original(allocator, size, align);
+    #[cfg(feature = "dev")]
+    if let Some(before) = before {
+        larp_hle::wcdemand::large_request(allocator as usize, size as usize, align as usize, at as usize, before);
+    }
     larp_hle::wcdemand::allocated(allocator as usize, at as usize, size as usize);
     at
 }
@@ -867,6 +874,9 @@ static POST_FRAME_TOKEN: AtomicUsize = AtomicUsize::new(0);
 /// title's frame reset (`larp_gpu::dlss` `render_frame_begins`), then
 /// the function, which posts the item the submit thread runs.
 extern "system" fn frame_token_posting(token: u64) -> u64 {
+    #[cfg(feature = "dev")]
+    larp_hle::resettimes::token(token); // C3HUNT
+    larp_hle::psobytes::frame(); // C3HUNT
     // SAFETY: the function as it was.
     let original: extern "system" fn(u64) -> u64 = unsafe { std::mem::transmute(POST_FRAME_TOKEN.load(Ordering::Acquire)) };
     larp_hle::reflex::frame_posted(token);
@@ -1519,6 +1529,9 @@ static RESET_SIZES: AtomicUsize = AtomicUsize::new(0);
 /// itself, which asks the upscaler's pick and render size, as does every
 /// callback of the reset after it.
 extern "system" fn reset_sizes() {
+    #[cfg(feature = "dev")]
+    larp_hle::resettimes::sizes(); // C3HUNT
+    larp_hle::psobytes::sizes(); // C3HUNT
     larp_hle::dlss::resetting();
     // SAFETY: what the detour stored before this could be reached: the
     // function as it was, which takes nothing and returns nothing.
@@ -1614,17 +1627,21 @@ pub fn upscaler_mode(base: usize, mode: &larp_game::hooks::UpscalerMode) -> bool
 /// `xmem_alloc_wc_256_or_break` and `xmem_free_bvh` as they were.
 static BVH_ALLOC: AtomicUsize = AtomicUsize::new(0);
 static BVH_FREE: AtomicUsize = AtomicUsize::new(0);
+static BVH_WC_FREE: AtomicUsize = AtomicUsize::new(0);
 
 /// In place of `xmem_alloc_wc_256_or_break(size)`: a host buffer's card address
 /// (`larp_gpu::bvh::structure_block`), or what the function as it was makes, a block of the
 /// write-combined heap.
 extern "system" fn bvh_alloc(size: u64) -> u64 {
-    larp_hle::bvh::structure_block(size, |size| {
+    let at = larp_hle::bvh::structure_block(size, |size| {
         // SAFETY: the function as it was, which takes the size and returns the address.
         let original: extern "system" fn(u64) -> u64 =
             unsafe { std::mem::transmute(BVH_ALLOC.load(Ordering::Acquire)) };
         original(size)
-    })
+    });
+    #[cfg(feature = "dev")]
+    larp_hle::bvh::watch::block(at, size);
+    at
 }
 
 /// In place of `xmem_free_bvh(memory)`: the layer ends what it holds at the address
@@ -1633,12 +1650,36 @@ extern "system" fn bvh_alloc(size: u64) -> u64 {
 /// the two frees, or returns what a test left in `rax`; the callers read in the database call
 /// it for nothing back), so 0 stands for it when it does not run.
 extern "system" fn bvh_freed(memory: u64) -> u64 {
-    if !larp_hle::bvh::structure_freed(memory) {
+    let title = larp_hle::bvh::structure_freed(memory);
+    #[cfg(feature = "dev")]
+    let watched = larp_hle::bvh::watch::free(memory, title);
+    if !title {
         return 0;
     }
     // SAFETY: the function as it was, which takes the address; its `rax` is passed back.
     let original: extern "system" fn(u64) -> u64 = unsafe { std::mem::transmute(BVH_FREE.load(Ordering::Acquire)) };
-    original(memory)
+    let result = original(memory);
+    #[cfg(feature = "dev")]
+    if watched {
+        larp_hle::bvh::watch::after(memory);
+    }
+    result
+}
+
+/// C3HUNT: only the call in FUN_145b1a6e0 that replaces the backing block.
+/// Ordinary suballocations, including one at the block's start, still use bvh_freed.
+extern "system" fn bvh_resize_free(memory: u64) -> u64 {
+    let helper = BVH_WC_FREE.load(Ordering::Acquire);
+    if helper != 0 && let Some(len) = larp_hle::bvh::backing::resize_length(memory) {
+        // SAFETY: the verified WC branch of xmem_free_bvh on this build. It takes one live
+        // WC address and releases it through the title's own allocator and our page hooks.
+        let free: extern "system" fn(u64) = unsafe { std::mem::transmute(helper) };
+        free(memory);
+        let left = larp_hle::wcdemand::live_length(memory as usize);
+        tracing::info!(at = memory, len, ?left, "C3HUNT BVH resize returned backing to WC");
+        return 0;
+    }
+    bvh_freed(memory)
 }
 
 /// Detours `xmem_alloc_wc_256_or_break` and `xmem_free_bvh` in the image at `base`, both or
@@ -1664,6 +1705,9 @@ pub fn bvh_memory(blake3_hex: &str, base: usize) -> bool {
         return false;
     }
     larp_hle::bvh::arena_at(base + arena, hooks.and_then(|h| h.bvh_alloc_fail).map(|rva| base + rva));
+    if let Some(rva) = hooks.and_then(|h| h.bvh_backing) {
+        larp_hle::bvh::backing::start(base + rva);
+    }
     let placed = [
         ("xmem_alloc_wc_256_or_break", alloc, bvh_alloc as *const () as usize, &BVH_ALLOC),
         ("xmem_free_bvh", free, bvh_freed as *const () as usize, &BVH_FREE),
@@ -1677,6 +1721,23 @@ pub fn bvh_memory(blake3_hex: &str, base: usize) -> bool {
             Err(e) => {
                 tracing::warn!("hook: {name} at title+{:#x} not placed: {e}", f.rva);
                 return false;
+            }
+        }
+    }
+    // C3HUNT: the host's RT buffers already have their own retirement path.
+    if larp_hle::nort::off()
+        && let Some((site, helper)) = hooks.filter(|h| h.bvh_backing.is_some()).and_then(|h| h.bvh_resize_free)
+    {
+        let address = base + helper.rva;
+        // SAFETY: the exact build's mapped code before the title runs.
+        let bytes = unsafe { std::slice::from_raw_parts(address as *const u8, helper.entry.len()) };
+        if bytes != helper.entry {
+            tracing::warn!("hook: BVH arena resize left alone, WC helper differs at title+{:#x}", helper.rva);
+        } else {
+            BVH_WC_FREE.store(address, Ordering::Release);
+            // SAFETY: the loader verifies this build's direct call. Its original target jumps to xmem_free_bvh.
+            if let Err(e) = unsafe { larp_loader::call_site(base + site.rva, &site.bytes, bvh_resize_free as *const () as usize) } {
+                tracing::warn!("hook: BVH arena resize at title+{:#x} not placed: {e}", site.rva);
             }
         }
     }

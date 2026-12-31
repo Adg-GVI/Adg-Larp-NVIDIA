@@ -2,6 +2,636 @@
 
 Newest first. One entry per item. Grep before trying something.
 
+## 2026-12-31 C3HUNT compares release pacing without diagnostics
+
+- DRED and Sixty are opt-in through Run.ps1 -Extra. The same optimized build with both on and
+  off (124 and 127) gave 26.56 and 32.96 fps over 11 matched segments. The original play gave
+  33.10 fps. Run 127 still had 35 frames over 50 ms, 25 of them on the southern suburbs route.
+- For play with worktree probes set both shader directories to the play copies. Run 125 paired
+  the old input parser with new shaders and was excluded. Run 126 used the right pair.
+
+## 2026-12-31 C3HUNT indexes large texture lists
+
+- In c3hunt115 the first south route spike landed at frame 6 in all five passes.
+  Searching by texture identity cost 0.172–0.220 ms with the index and 0.593–0.822 ms without it.
+  Both modes still took 80–90 ms for that frame. Keep the bounded index for the lookup saving.
+- The fifth pass traced 2,383 submission waits. Inferred links to geometry item 140fd2d80 account
+  for 16.945 of 26.728 s across the sample. This does not isolate a cause for the spike.
+
+## 2026-12-31 C3HUNT tests attenuation on vehicle surfaces
+
+- Run 123. A vehicle-only quarter fade cleared the wet tank center, 398 dark pixels to zero
+  and 401 restored. The upper rim remained mottled. Leave the switch off by default.
+
+## 2026-12-31 C3HUNT checks the doorway and neon interiors
+
+- Runs 118, 120 and 122. Reducing the diffuse and glossy updates cut the mat's flicker,
+  but raised the wood's brightness even with a roughness gate. Keep the trial off.
+  The early room counters precede the new resolve counters in the copy.
+- Run 120, native Potato at 23:00. All 1385 frames at Jack of Hearts, Delights and
+  Tankard had the expected interior. Delights' letters stopped blinking with the world held.
+- Run 122, 1099 more frames. A 32-frame floor pulse at Jack of Hearts survived the
+  lamp history, farcut and glow switches. Camera (−686.53,1208.82,5.2), yaw 15, pitch −5, FOV 68.
+
+## 2026-12-31 C3HUNT separates mat flicker from the daytime window
+
+- Run 116 without overrides read 0xffa9 on the card. At noon 34.69% of the pane was white,
+  33.41% on Potato. The mirror at 22:30 still clipped 755 of 850 pixels on the right.
+- Run 114, 881 frames. The preceding daylight flags give the same mat flicker as the new
+  default. Turning off primary room classification with closed rays already off cuts the
+  tile score from 0.636 to 0.093 but removes daylight. Leave the classification in place.
+- Run 113. No violet outside the two compass icons after four cuts to the wet truck. Sparse
+  normalization cut dark excursions from 282 to 128 but left large dark areas after a pan.
+
+## 2026-12-31 C3HUNT enables the measured daylight path
+
+- c3hunt109. With the original shaders at 0xffa9 the 1451-frame walk passed the coverage check
+  at all four sampling offsets. Wood trail 2.26–2.71% versus 2.70–2.93% in 106. The full region
+  including the mat was 2.92–3.84%. The prior 0xeba9 decision followed c3nort98walkc and walke.
+- Omitting 25eb, 34fb and 48e7 separately reduced mat flicker from 1.07/1.08/1.06 to
+  0.33/0.49/0.45 in held trials. Skipping 34fb also clipped the wood. No programs disabled.
+- 4179 first-approach observations were unsupported. Run 84 at 494–514 s showed kind 35 while
+  absent and 43 on return. FUN_144e91330 gates the lookup on bit 3. Track detached owners separately.
+
+## 2026-12-31 C3HUNT rejects extra recording and descriptor threads
+
+- c3hunt112. Control, both trials twice, control. All 3694 consecutive intervals matched.
+  At route frames 1–29, recording cost per region was 1964/2732/2585/2010 ns. Mirroring cost
+  2954/3373/3357/3130 ns per handle. Both worker paths are removed. Indexed search alone
+  warrants isolation. Search took 1.94/0.74/0.69/2.55 ms across the same route openings.
+- The stale mirror fixture failed when a queue switched to unbind-only. It now verifies rejection
+  and resets its own counts. All 15 GPU and 11 LOD tests then passed.
+- All C3HUNT runs now require the crash recorder by default, including benchmarks.
+
+## 2026-12-31 C3HUNT rejects the smooth-surface bypass
+
+- c3hunt104. At 22:30 the RT mirror showed the lit wall but clipped zero of 850 right-side pixels
+  throughout 170 frames. The reverse view shows the fluorescent tube. Without rays 108 clipped 751.
+- A wet tank at 13:55 had 311/278/10/290/0/359 dark pixels before a pan with raw, local averaging,
+  smooth bypass, raw, filtered and raw. Across six pans 535 frames contained no violet in the crop.
+  At 412 s the bypass changed 4378 of 4472 valid samples. It also worsened tile specks at 17:30.
+  The wood did not provide weighted samples at this angle. Hard cuts still need a separate check.
+
+## 2026-12-31 C3HUNT keeps loaded rooms at reduced detail
+
+- c3hunt111. At 112 s the southern cluster passed all 14 rows. At 224 s the bank passed all 9.
+  At 0.75 after loading at 1, switching off reduced bright pixels from 242 to 3 on the tower,
+  512/464 to 205/76 on the adjacent buildings, 10263 to 2256 on the bank. First approach still dark.
+  4811 plans completed with 195274 edits checked against the applied sets. At 193 s the independent
+  detailed slot audit exceeded its capacity by 58 samples. Exclude that window from slot totals.
+- Doorway at 334 s. The mat and floor scored 2.32 and 1.79 on the live flicker meter. Four candidates
+  remain after 28 trials. No single program confirmed.
+
+## 2026-12-31 C3HUNT identifies texture work on the longest route frames
+
+- c3hunt110 matched 2897 consecutive intervals. The longest interval of each route was frame 7.
+  Recording 5682–7867 copies took 11.27–13.65 ms. Draining metadata for 3123–3233 mirrors took
+  8.95–9.79 ms with zero upload lists. These are parts of an 88–93 ms interval.
+- At 125 s two separate travel frames (seq 5 frames 35 and 47) took 164.795 and 160.662 ms on
+  the host. The second included 47.524 ms on textures and 85.414 ms waiting at 142481f73.
+
+## 2026-12-31 C3HUNT separates stale membership from unloaded rooms
+
+- c3hunt106 at 129 s. The warm cluster had 12 current and two unregistered rows, despite 14 table entries.
+  At 230/235/246/256 s the bank had four of nine current. Both lost their children after lowering detail.
+  The tower stayed resident with all six. Its bright count went from 251 to 3 with the trial disabled.
+- 67 windows balanced, 4979 plans finished. All 33 disabled windows skipped planning. The dev trial
+  now checks bounded portions of the current table before accepting a complete resident group.
+
+## 2026-12-31 C3HUNT links southern route stutters to texture work
+
+- c3hunt105 matched 2826/2826 consecutive benchmark intervals by index and duration. All three first-30
+  peaks occurred on frame 6. Pass 3 took 98.646 ms including 23.76 ms on mips and 7.62 ms on events.
+  Pass 1 frame 6 instead counted 70.33 ms waiting and 2.82 ms in textures, with mips higher on frames 7–8.
+  The new linked measurements separate these operations and check time and work totals.
+
+## 2026-12-31 C3HUNT checks the original daylight programs after the rollback
+
+- c3hunt108, DRED ready at 4 s. The original shaders with 0xffa9 ran to completion. At 117 s room 98
+  gate_x16=0, EV −6.734. Pane clipping 33.74% against 89.19% stock in 103. After travel 32.71%.
+  The last five presets measured 30.81–32.20%. The upper rail never lit up. No changes to the default.
+- The walk had 940 consecutive frames, but 85–87% floor coverage failed the required 90%.
+  At 22:30 the mirror's right side was white in 751/850 pixels at the median of 128 frames,
+  while the pane had 0/2072. The same reflection appears with the original flags in 77.
+
+## 2026-12-31 C3HUNT retires the experimental room-light latch
+
+- c3hunt103 used the restored binaries until live substitution. Stock pane 89.19% at 100 s.
+  At 123 s the changed b48d ran once and progress stopped. At 136 s 0x887A0006.
+  DRED identified submission 32852 list 25 recording 597195. Both marker 1997 and first incomplete
+  command 1998 named b48d. The other 131 unfinished lists had no progress. No instruction or fault address.
+- Removed the entire extra latch and its two shader branches. Startup and live loading reject the retired
+  pair by length and digest. Live loads log their digest. Use only the original compiled programs for the
+  [daylight check](../topics/ray-tracing-off.md#the-seen-day). No second run of the failed variant.
+
+## 2026-12-31 C3HUNT follows whole room groups across a detail switch
+
+- c3hunt102, 23:50, tower above the highway. At 0.75 on arrival 3/1770 bright with or without the trial.
+  After scale 1, dropping to 0.75 with the trial retained 256, disabling it gave 3, a second transition 248.
+  The nearby cluster failed both times. The bank had zero known groups after moving to its location.
+- All 19 changed reports balance by ticket and member, 2096 plans finished, no partial set.
+  295/1295 registrations missed. Disabled planning still took 287 µs per submission at 112 s.
+  Separate registration, residency, eligibility and scheduling on the next run. Keep automatic changes dev only.
+
+## 2026-12-31 C3HUNT verifies GPU diagnostics before live debugging
+
+- c3hunt94 left no command breadcrumbs. With the user's approval, archive its block and report under
+  `Logs/crash-c3hunt94` and resume monitored testing after matching all 101 startup replacements to 89.
+- c3hunt101 at 4/5 s confirmed forced settings and ready device probes. Required mode fails before play
+  if these checks fail. The recorder bounds the command ring and associates intact markers with recordings.
+  [Workflow](../topics/workflow.md#debugging-a-removed-device-or-a-hang) covers crash archives and runlog.
+  Four DRED tests and synthetic append, truncate, new report and interlock checks passed.
+
+## 2026-12-31 C3HUNT localizes a recurring long frame on the southern route
+
+- Across c3hunt0/39/40/48/50/51/55/56/57/59 the longest of the first 30 intervals on the suburbs-south
+  route occurs at frame 6–9 in 12 of 13 passes, counting from zero. The exception is 55 at frame 16.
+  Baseline 0 frame 7 took 95.380 ms. In 57 without captures, frames 7/6/6/6 took 67.823/82.487/75.350/70.101 ms.
+- At 140 s the host tail showed 82.5 ms, including 54.5 ms submit waits and 18.4 ms sending textures.
+  At 186 s the window peak was 72.8 ms, so matching by duration alone fails. The new dev
+  [tail CSV](../topics/core3-sixty-line.md#the-tail-line) associates the two clocks by present.
+  Verify the matching rows before attributing the route peak to a specific operation.
+
+## 2026-12-31 C3HUNT catches a device removal between launcher polls
+
+- c3hunt94 reached picture 2932, then graphics stopped before fence 16491 and copy before 655.
+  At 73 s all 11 submissions were still pending. The device reported 0x887A0006. No DRED breadcrumbs.
+  Windows recorded nvlddmkm 153 and a WATCHDOG dump. The first unfinished list names 724 pipelines.
+- Run.ps1 broke out on process exit before checking the last messages. It now checks the merged
+  streams, writes the interlock before collecting diagnostics and checks again after lock acquisition.
+  Seven synthetic exit cases passed. The manual interlock blocked c3hunt95 before launch.
+- All 255 LOD submissions were daytime with zero edits. Only b48d and b957 changed among 101 shaders.
+  Offline rebuild 97 matches all 101 sizes and logged BLAKE3 prefixes in 89, with the original 4864-byte readback.
+  The specific GPU cause remains open. See [the launch rule](../topics/workflow.md#debugging-a-removed-device-or-a-hang).
+
+## 2026-12-31 C3HUNT separates the reflection fade on weighted samples
+
+- c3hunt88 444–500 s, rain on the truck. The first seven frames gave 309 dark pixels at rest,
+  326 bypassing only early exits, zero bypassing only weighted samples and zero bypassing both.
+  At 480 s all 253,824 faded samples were weighted and owned. Removing the weight on the bathroom
+  tiles instead raised the spatial residual from 2.05 to 3.05. Keep the weight until locally pinned.
+- Switching the filter with time held also changed exposure. Exclude those image pairs.
+  All 37 complete RR intervals accounted for 11,069 evaluations and 122 SR dispatches, none held.
+
+## 2026-12-31 C3HUNT checks the reset worker and depth prediction
+
+- c3hunt88 84–170 s. Across 15 presets the last 11 job-free switches had a median 518.8 ms peak
+  with a single long frame per reset. The second frame after the peak took 27.9 ms at the median.
+  The worker drained all 104,217 references across 22 switches by 553 s.
+- Across the first 14 switches all 168 unused prewarmed textures came from three Series X resets.
+  Each followed two lower local shadow settings. Test whether separate histories improve coverage.
+
+## 2026-12-31 C3HUNT separates camera fill from window light
+
+- c3hunt89 at noon, from 165 to 195 s all 1,218 room light records were the moving camera fill.
+  Leaving it out alone raised pane clipping from 89.14% to 99.32%. Adding measured daylight through
+  the openings took clipping to 31.64%, with 20,232,478 rays taking that path. Restoring gave 89.76%.
+- The [day gate](../topics/ray-tracing-off.md#the-day-gate) keeps both kinds of evidence. A thin-surface
+  override raised the top rail's spatial residual to 10.70 vs 1.64 stock. The camera-only branch avoids it.
+  Check entry and walking after the rebuild. The blind itself remains darker than with traced rays.
+
+## 2026-12-31 C3HUNT isolates two groups of illuminated rooms on the southern skyline
+
+- c3hunt87 at 23:50. Selecting the six-row group at detail scale 0.75 brought the tower from 3 to 257
+  bright pixels, and back to 3 when released. The 14-row group restored the nearby cluster independently.
+- At 173, 240 and 366 s all groups balanced. The 158 and 168 s reports each saw two host frames
+  with partial groups. Neither interval establishes atomicity. Selection by ticket remains a dev trial.
+
+## 2026-12-31 C3HUNT checks the light behind the bathroom blind
+
+- c3hunt86. At noon the lower pane clipped 88.60% of 38,414 pixels at 115 s. Taking only measured bins
+  for the back of the blind gave 64.73% at 266 s. The complementary test contributed no settled rays.
+- Substituting uniform sky light left the top rail speckled. RMS of the 4-pixel horizontal residual
+  was 10.54 versus 1.66 stock. Checking the actual crossing twice also left RMS over 10. Neither ships.
+- The room gate was on with camera fill included. Distinguish that fill from the room's own lights next.
+
+## 2026-12-31 C3HUNT separates the raw reflection fade from the material mask
+
+- c3hunt85, 17:30 bathroom then rain at 13:55. At 172–452 s all 8,135 RR dispatches ran. The first
+  interval at 162 s counted an outstanding request and is excluded. Count after the result from now on.
+- A dev switch kept class restoration but skipped the final fade weight. Dark outliers on the tank
+  fell from 391 to zero and returned to 397. The wall tile deviation was 0.17/0.17/0.15. Reinstating
+  the title's dither instead gave 0.30. A global removal risks the bright floor from c3raw10.
+- At 460 s all 52,363 references sent to the release worker had drained. Ten preset switches still
+  paused for 530–934 ms. See [settings](../topics/hle.md#the-follow-up-frame-during-a-preset-change).
+
+## 2026-12-31 C3HUNT checks the loaded rooms behind distant glass
+
+- c3hunt80, bank at 23:50, scale 1. Changing only nine sibling radii took the bright area from 3.14% to
+  16.13%, back to 3.28%, then 16.05%. All nine passed the initial cull either way. At 0.75 the trial
+  kept nine where stock kept zero. Repeated culls shared a frame number, so frame count alone cannot verify coverage.
+- c3hunt84 found the same bank ticket after travel with a different parent instance. Switching from 1 to 0.75
+  and back changed the resident child item again. The [dev census](../topics/lmb-ports.md#checking-lit-rooms-in-a-dev-build)
+  now records those identities. The trial rechecks them before changing one selected dictionary.
+
+## 2026-12-31 C3HUNT isolates the blind and a second skyline
+
+- c3hunt82 held the exposure while checking three ways to bring daylight in. Restoring day rays alone
+  darkened the blind. Taking light from seen openings on all day rays lit the entire room too strongly.
+- In c3hunt84 with exposure active, thin surfaces alone took pane clipping from 88.68% to 64.24% and
+  back to 89.55%. The upper rail lit up too, 8.38% over 230 against zero. Two walks gave overlapping
+  doorway decay ranges (0.93–1.01 and 0.95–1.09 s). No change to the default.
+- From suburbs south at 23:50, three building groups lost their resident children at scale 0.75. The
+  x625–654 tower went from 238 to 3 to 239 pixels above 90 in one or more channels in the 1/.75/1 cycle.
+
+## 2026-12-31 C3HUNT keeps the scene's guides in the bathroom
+
+- c3hunt81 at 108 s showed the scene's 2864×1200 albedo unprotected after a 2880×1216 bind with different
+  motion vectors and depth. The last related release had no discard. The trace could not prove submission order.
+- In c3hunt83 switching protection off/on/off/on at 110/135/159/183 s yielded 0 of 296, 292 of 292, 0 of 299
+  and 299 of 299 dispatches running Ray Reconstruction at 120/150/180/200 s. The two successful windows retained
+  the scene through 585 and 599 other binds. The startup window at 100 s failed dispatch accounting and is excluded.
+
+## 2026-12-31 C3HUNT separates the second settings stall
+
+- At 148 and 154 s in c3hunt80, dropping 4,944 and 4,514 references took 149.7 and 171.3 ms.
+- In c3hunt82 the bounded worker drained 45,904 references, with no outstanding work at shutdown.
+  At 76 s the first batch took 252.4 ms, spanning nine presents. At 270–320 s the second frame after
+  each of nine changes took 23–32 ms. The larger initial pause remains.
+
+## 2026-12-31 C3HUNT removes the bathroom entry starburst
+
+- In c3hunt77/79/80 the same noon Potato entry with rays off gave ring means of 201.67/115.63/114.10 during seconds 3–8 of the film.
+  The original, live trial and rebuilt shader gave four/zero/zero bulb pulses. Rebuilt star contrast fell from 23.75 to −2.03.
+- At 105–110 s in 80, b48d switched from the temporary estimate to 29 weighted cells across 120 ticks. At 120 s the counters
+  read 43,434,393 temporary and 9,287,770 handover rays. The 884-frame film missed none. No pixels stepped by over 50 in the crop.
+- The settled pane still had 88.72% near white. Skipping 939c in a second visit took it from 89.2% to 4.0% and back to 88.8%.
+  That draw removes visible geometry. Its material cannot be dropped as a fix.
+
+## 2026-12-31 C3HUNT separates the bathroom window from the room flash
+
+- c3hunt76 with the room held untrained, 9b75 removed the coloured ghost, 4273 the star rays, 5460 the soft glow.
+  Taking out the last dropped the surrounding ring's mean RGB from 206 to 130. The pane remained over 92% near white.
+- c3hunt77 the cold daylight blend ran 120 ticks on each visit. Both used the same slot, with distinct room IDs 418 and 34.
+  The maximum RGB crop step fell from 51.44 to 0.98 and 1.19. In 161,184 pixels none changed by over 50.
+- Native-sized glass under the blind, excluding the bottle, all three channels at least 250. At noon 88.64% and 88.52%,
+  at 17:30 0.08%, at 22:30 zero and back to noon 87.07%. The pre-blend halo and bulb pulses are still open.
+
+## 2026-12-31 C3HUNT separates the bathroom flash, distant windows and reflection noise
+
+- c3hunt70 held back room readiness. The lighting step followed re-enabling it. Without a swap in 72, present 3590
+  went from 83.22 to 142.83 mean light as the room gained 29 eligible cells. Holding too early had hidden the fault.
+- c3hunt70 bank at 23:50, distance scale 1, just 2.97% bright. In 72 extending nine siblings to 717.93 m gave 15.65%.
+  Registration is shared across hours. A permanent correction needs narrower scope.
+- c3hunt69/71/73 truck in rain. Dark speckles on the tank track raw RR, including during a pan. The chrome stripe
+  also occurs with DLSS without RR. A violet pixel count alone cannot separate reflected colour from corruption.
+
+## 2026-12-31 C3HUNT measures the first-use preset freeze
+
+- c3hunt69 found 21,378 byte-identical repeated reads out of 25,596 in four resets. Reuse in 71 left thousands.
+- c3hunt72 had 3,285 and 3,719 repeated reads. All started before an earlier copy was ready.
+- In 74 the first reset served 6,370 of 7,588 requests from 1,218 distinct reads. All 3,303 waits succeeded.
+  Time taking jobs fell from 668 ms to 258 ms. The remainder of a preset change includes other work.
+
+## 2026-12-31 C3HUNT rounds off the rainy grade and checks shadow availability
+
+- c3hunt63 isolated the slope change. c3hunt65 compared two widths at two hours and found the narrower one shifted brightness less.
+- c3hunt68 switched [the rebuilt composite](../topics/hdr.md#the-vertical-grade-before-output) to stock and back at both hours.
+- In c3hunt65 the missing atlas followed the title's cascade gate. In 68 the [night path](../topics/visual-debugging.md#night-after-a-reset) ran and day resumed.
+- c3hunt67 isolated room glass on the bank. The distance 1 control drifted from 28.9 to 39.8 ms. No cost estimate from this pass.
+
+## 2026-12-31 C3HUNT checks room lighting on arrival
+
+- c3hunt43 had no eligible cells in the bathroom. The held Potato bulb changed by 46.75 levels in one frame.
+- In c3hunt65, 29 cells and 435 held Potato frames showed no repeat of the pulse.
+- In c3hunt68 the room had 30 weighted cells before the first bathroom film. The first Potato film peaked at 3.84 levels.
+- The [two-view patrol](../topics/presets.md#live-checks-after-a-preset-change) covers all five presets. Wider coverage and generated screens during switches remain open.
+- Other open checks include the game's elapsed clock with wet ground, the texture worker trial and the separate reflection experiment.
+
+## 2026-12-31 C3HUNT indexes shared pages during a change of preset
+
+- c3hunt64 separated first-use waits from a long search after mapping, sampled in FUN_142473e20.
+- c3hunt66 matched the ordered results for every row in seven resets including Ray Reconstruction.
+- c3hunt67 reduced [the second cycle's median peak](../topics/hle.md#render-target-aliases) from 1,364 to 552 ms.
+- First-use waits, a shorter second hitch and sound starvation remain open.
+
+## 2026-12-31 C3HUNT compares the same rainy street on five presets and extra layers
+
+- c3hunt59 established 31.65 fps over 11 matched segments at the corrected 3440×1440 output size.
+- c3hunt60 saw one repeat event on the minimap. c3hunt61 showed that setting weather alone left one pass dry.
+- c3hunt62 held rain and wetness through 572 source frames with [no large flash](../topics/presets.md#holding-the-rain).
+
+## 2026-12-31 C3HUNT retires displaced light views in persistent tables
+
+- c3hunt54 left ten old 2864×1200 light textures in 43 slots after returning to Default.
+- Recheck the cast target and slot after submission. c3hunt58 kept ten current textures and none of the old set.
+- [Other sizes and sweep cost](../topics/hle.md#views-of-replaced-light-textures) include four remaining old textures.
+- In the separate c3hunt57 release comparison the recording tail shrank, but the matched frame interval included zero.
+
+## 2026-12-31 C3HUNT applies the display choice for a single launch
+
+- c3hunt48 asked for 3440×1440 but the selector read only the saved choice, yielding 4296×1800. Use the resolved value.
+- Explicit `VICTORY_WIDE` and `LARP_RESOLUTION` retain priority. The saved settings remain untouched.
+- c3hunt53 at 3 and 9 s reported 3440×1440 output, 2288×960 scene. At night the hold skipped incomplete source frame 5262.
+
+## 2026-12-31 C3HUNT clears ended R16 array descriptors after submission
+
+- Each superseded set had 54 unchanged direct slots, holding nine arrays and nine twins. Copies and rewritten slots stay intact.
+- c3hunt54 returned all 486 of these slots' holds after two cycles. Retained resources fell from 162 to zero.
+- This leaves ten initial format 42 textures held only by memory descriptors. [Evidence](../topics/hle.md#depth-arrays-held-after-a-frame-reset)
+
+## 2026-12-31 C3HUNT follows individual texture charges across settings changes
+
+- The live client returns exact memory bytes without moving the printed comparison baseline.
+- In dev with `LARP_TEXTURE_HOLDS=1`, creation IDs and destruction notifications track each texture through address reuse.
+- c3hunt52 found 18 resources, 40.5 MiB, held only by slots whose views had ended after each change from the second on.
+- A new card test first saw no host views. It now makes the texture resident before writing descriptors, as a first use does.
+- The test checks a direct write against a copy, a replacement and a returned slot. See [visual debugging](../topics/visual-debugging.md).
+
+## 2026-12-31 C3HUNT looks up the existing NVIDIA profile from a reduced environment
+
+- Before c3hunt48 NVAPI failed to find the program (−166) or profile (−163) and refused a write (−137).
+- Setting just the missing `ALLUSERSPROFILE` to Windows' common application data path found 0x50000000 for all three queries.
+- `Run.ps1` fills in the missing variable before checking. The release passed the normal check and logged 0x50000000 at 4 s.
+
+## 2026-12-31 C3HUNT returns the old structure pool on resize
+
+- The new live heap meter and the title's own free trace in c3hunt44 found a 500 MiB request still live after replacement.
+- One checked resize call now gives the empty backing block to the title's WC allocator with rays off. Inner frees keep their route.
+- c3hunt45 counted ten returns for ten replacements, including ultra back to high. The individual quality setting needs a frame reset.
+- The film reader checks both bright and dark one-frame jumps. The night reset source in c3hunt44 changed over 26.6% of the frame.
+- [Evidence and remaining checks](../topics/visual-debugging.md)
+
+## 2026-12-31 C3HUNT traces a crash when returning from PS5 Pro with ray tracing off
+
+- At c3hunt42 frame 7357 the title broke asking for a 500 MiB pool with 491.36 MiB free. The earlier pool was 700 MiB.
+- The preset now keeps the Series X pool without rays. An explicit level still takes precedence.
+- c3hunt43 returned to Default with no new allocation and reached the house. Other level changes still add pools. [Evidence](../topics/visual-debugging.md)
+
+## 2026-12-31 C3HUNT keeps the last picture through the first incomplete frame
+
+- c3hunt42 measured the source before the flip and the centre of the game's window after it. Both controls flashed, neither hold did.
+- The first frame after the DLAA to native reset lost the street at night too. The hold covers that one frame without frame generation.
+- The default path in c3hunt43 withheld the exact first frame and gave zero white desktop samples in both day switches.
+- The source and live film still see the fault. The reset still stalls. [Evidence](../topics/visual-debugging.md)
+
+## 2026-12-31 C3HUNT isolates the white picture in the composite
+
+- c3hunt41 read the exposure from the 1×1 texture through the composite. It rose from 0.000130832 to 0.807732 for one present.
+- Holding the input at its neighbour cut the white fraction from 97.126% to 0.002% twice. The view still jumped and lost its road.
+- Rejected the shader override. [Films and measurements](../topics/visual-debugging.md)
+
+## 2026-12-31 C3HUNT rules out the CPU exposure read as the cause of the flash
+
+- c3hunt38 held the previous EV on each fresh read in two of four resets. The EV stopped falling to zero. The first picture stayed 97.182% white.
+- Removed the trial write. The dev trace keeps the present and time to compare the CPU's readings with films.
+- The composite's raw scalar stayed 256 throughout the fifth reset. [Evidence](../topics/visual-debugging.md)
+
+## 2026-12-31 C3HUNT checks after rebuilding the resolve
+
+- c3hunt37 showed zero coloured drops in 21 samples across two resets. A truck still timed out.
+- The heavy rain sky's join followed the title's gradient in two switches. Overcast and night remain inconclusive.
+- The first city picture after switching off DLAA was 97.18% white twice. The EV reached zero on two new read maps.
+- [Measurements, coverage and open work](../topics/visual-debugging.md)
+
+## 2026-12-31 C3HUNT: coloured rain drops and violet blotches: our resolve read light nobody wrote
+
+- **Cause:** the resolve of the bounced light (34fb51b8a0312e82, C3LIGHT's) took the translucent light of neighbours the gather had not written it for. With the alias pool shared
+  (C3VRAM) the ray hits lie in that memory. Now a neighbour counts only if its lobes say so. [Topic](../topics/grain.md)
+- **Shown** (c3hunt36, by turns): drops 5,740 to 8,681 pixels to 0 in 3 of 3; violet 1,261 and 1,292 to 38 and 38.
+- **How it was found:** `poolshare=0` took both away (c3hunt33), halves of the pool led to a pair, the ray hits' buffer and one picture (c3hunt34), a frame written down to that
+  picture's three programs (c3hunt36).
+- **Failed before it:** the hue rule (below); a wait where pool memory changes hands (c3hunt35: it acted 464 to 544 times a line and changed neither fault, taken out. On the card a
+  test showed the next owner's pass overlapping the last one's without it: no fault of the game is known that comes from that).
+
+## 2026-12-31 C3HUNT live tools for frame resets and shader changes
+
+- In c3hunt30, `g.shader` counted for 500 ms while the driver took 2,797 ms for `df11dcd012cd7382`. The client now waits for the replacement pipeline.
+  A worker makes it alongside the frame and discards it if cancelled. The same cause for `71883e40620a567a` is unverified.
+- In c3hunt29 the films ended after 14 or 15 presents, before the reset. The new `minimum=True` keeps recording after the action.
+  The index gives each picture's dimensions. `film.others` lists the originals saved separately when the size changes.
+- For `g.still(screen=True)`, the host now presents one frame itself under FSR frame generation. In-game verification is pending.
+
+## 2026-12-30 C3HUNT: violet blotches with raw reflections after a cut: the hue rule acted and did not help, taken out
+
+- **The fault, measured better** (c3hunt29, dev 246e7c1f): the truck `phantom` on its side downtown, Ray Reconstruction with raw reflections. Its dark underside is clean in the first two pictures after a
+  cut, from the 3rd or 4th on full of violet, blue and orange blotches (up to 14,194 violet pixels of a still 1900 wide), and clean again after some 20 to 25. `rr_reflections=filtered` and DLSS: 0 at all times.
+- **Not the drops:** dried (`rain off; wet 0`) it is there too, 4,691 of a still 700 wide.
+- **Not odd colours by lot:** the area's mean light rises from 28.3 29.5 34.6 to 35.7 34.9 45.7 where `filtered` has 28.0 32.6 33.0: red and blue too much, green nearly none.
+- **What was tried** (0914c80a): a raw sample on turned ground that is much purer in colour than its 5 by 5 pixels gets their hue. On the card's made-up samples it took away 98 %. In the game, by turns three
+  times, most violet pixels without 14,194, 12,423, 3,986, with it 5,854, 5,779, 6,247, while it changed up to 72,646 counted samples in 5 s. So lone samples of pure colour are not the cause.
+
+## 2026-12-30 C3HUNT: objects at twice the distance: the scene of the rays is recorded early again
+
+- **Asked:** `lod_scale` 2 costs 15.6 ms at suburbs-south by day (c3hunt25, dev build), 6.1 on record (c3lmb8, in the city).
+- **Cause of some 5 ms, in that dev build:** of the lists that wait on one counter only the heaviest went first. At 1 that is the scene of the rays; at 2 two geometry lists weigh more, so the scene's
+  stayed the fifteenth, began some 20 ms late and ended the recording alone. With the sun's rays at low, in the same run, it was 8.8 ms shorter and the frame 5.0. In the release runs on record
+  (c3ehook2, c3hunt28) the scene's is the heaviest at 2 already: the gain there is unknown.
+- **Now:** the cut `groupall`: all heavy lists of a group first, heaviest first. The order of submission is the title's, so the picture is the same. The order line says when each heavy list ran (`heaviest=`)
+  and what items waited for command memory (`memory_ms=`). It acts only while the cut `lmb` and its part `group` are on.
+- **To confirm:** by turns in a release run, `-groupall` against it, `lmb` on in both arms: `group_all` above 0, `rec_last_by` another list, `rec_active` and the frame shorter.
+- **The rest** is work for more objects, spread over the recording and the job threads. Leaving out what is too small to see would win little (520 of 18,072 draws cover 1 to 4 pixels).
+  [Topic](../topics/enginehook-ports.md) "The order of recording"
+
+## 2026-12-30 C3HUNT: rain, what the title asks for and what the mod menu gives
+
+- **Asked:** c3hunt25 showed "rain" dry for minutes, a road dry again 9 s after a thunderstorm took heavy rain's place, no lightning, no drops on a windscreen.
+- **Read in the title:** rain falls under its type's clouds only; the ground's wetness is a map and a number (20 s to wet, 100 s for puddles); a held weather has all the rules
+  of one that came by the plan; the thunderstorm asks for half of heavy rain. None of the rain's programs is replaced or left out by us. [Topic](../topics/rain.md)
+- **Faults of the mod menu:** "Rain & wind levels" called SET_RAIN, whose number nothing reads; "Heavy rain" held the ground wet and the weather, but no rain between the clouds.
+  Both hold the title's own pair for the falling rain now (0x149e6ffd0); the Weather page has Heavy rain and Tropical storm.
+- **For the run that is to show it:** state fields `rain`, `rain_heavy`, `wet`, `soaked`, `lightning`, `strikes`; commands `rain` and `wet`.
+- **Not explained:** the dry road and the missing lightning; by the code neither can be. **Not seen in any run:** the change itself.
+
+## 2026-12-30 C3HUNT: the live line stopped the sound itself, by its pictures over the socket
+
+- **Corrects the sound's entry below,** which took the stops of 35 to 53 ms for the PC's own. Windows' trace beside c3hunt25: while stills of up to 18 MB went over the loopback socket, single put-off calls
+  of `tcpip.sys` held a processor for up to 75 ms (44 over 5 ms in 8.5 s; at rest 2.4 ms at most). c3hunt24's three fit it and were not traced. A smaller receive window only made it less.
+- **Fix:** answers over 16 KB lie in memory shared by the connection's name for it; the socket has the line alone. An old client or exe goes on as before. Compare by `g.shared(False)`.
+  Without the game (a test, 60 answers of 18 MB, three times each way): by the socket 11 or 12 sleeps of 1 ms of a time-critical thread ended over 5 ms late, by up to 69; by memory none, 1.8 at
+  most, and an answer takes 18 ms for 51 to 61. [Topic](../topics/live.md) "The line"
+- **A `tp`'s jump is a cut:** the title marks one only where another camera leads; its own went 54 m with none (c3hunt25). Marked in dev builds while the command lasts, `jumpcut=0`: not. `cam ... ms=0` too.
+- `drivertrace.py` goes through a trace once and tells windows by driver (`--windows`); `lights` keeps 131,072 things and lets the oldest go.
+- **Left:** a release's own teleports (the mod menu's) have no cut either; no run has shown any of this yet.
+
+## 2026-12-30 C3HUNT: long frames at jumps: host copies past their bound, and textures left to the submission
+
+- **Long frames of c3hunt24 and c3hunt25 by cause** (24 and 62, 7.4 and 50.4 s together): 33 frame resets 45.8 s and 24 just after one 4.8 s, each set off by a
+  setting the live session changed (upscaler, taa, the sun's shadows, frame generation); 7 shaders tried live 3.1 s; 18 at jumps 3.4 s; 2 at a change of swap chain 0.6 s; 2 while loading 0.2 s. No change of mapping and no pipeline at a jump.
+- **At a jump** the title's threads wait for the submitting one: its texture stage 470 and 575 ms in the middle window of five seconds, 800 at most (38 to 150 in calm ones), its looks at slots 290 to 680 (35 to 100).
+- **Two bounds of ours:** the copies' heaps stopped at 512 MB, past which a copy takes 0.9 to 1.4 ms and not 8 us (4,302 and 3,081 of them), and of the textures made ahead 256 could wait: the
+  submission made 31 and 41 % itself. Now 1 GB and 4,096, the second within its 64 MB as before.
+- **The lock of the picks** (93 and 99 ms at two jumps): the log named no holder. That copies past the bound made those waits is inferred: beside the most of them no wait was longer than some 20 ms.
+  `picks_wait_by=` and `picks_held_top=` name it now, and `worst_submit=` tells the longest frame by the submitting thread's places, `passes` among them.
+- **Not yet seen in a run.** Switches `slabroom=0`, `texroom=0`; counters `past_was=`, `slab_heaps=`, `early_past=`, the pass marks in the [Topic](../topics/card-memory.md) "Two bounds that made frames long at jumps"
+
+## 2026-12-30 C3HUNT: coloured rain drops at native: the title's filter makes none on the card with made-up input; a script to name what does
+
+- **Fault** (c3hunt25): green and blue rims on the drops on dark paint with the title's filter, 639 to 3,056 pixels a still, with DLSS 1 to 250, which drew 2144x896 for its 2864x1200.
+- **Tried on the card with larp's own translation and made-up input:** `CS_TAA2_Resolve` leaves a moving grey rim grey (84 cases of its other textures; of 30 made-up sets of constants a
+  third blew up in light, not in hue), and so does the scene colour's history. Rims coloured in the input stay so, a quarter to two thirds of the pixels.
+- **Inferred, seen in no run:** the colour is in the filter's input. No fix was written. Suspected: the colours of the reflections' own rays; the resolves' clamp made none in a model of it.
+- **Added** (taken out again 2026-12-31, the cause is found)**:** `probes\drops.py`, switches by turns in a running world, as `g.pin` holds the world and the fault is gone then. Its first version's "filter shows its input" gave
+  every pixel a neighbour's texel and it knew two of the 13 resolves; put right before any run. [Topic](../topics/grain.md) "Coloured rain drops"
+
+## 2026-12-30 C3HUNT: new ground's bounced light settles again, and the trail stays away
+
+- **Fault:** the cure of the trail behind a driving car (entry below) kept new ground from ever settling: 83 and 70 % of a dim room's pixels still growing 8 s after a cut (c3hunt22), bands on the road.
+- **Cause:** its test. The neighbours' stored sum is never 0, and a probe's grain is common to all the places it looks at. In a model that gives the room's five measured shares within 1.5 points
+  every variant with a test leaves some; in the game the best one 3.8 % after 14 s (c3hunt23).
+- **Now:** no test. The count goes on as in the plain mean, the later frames weigh 4 times as much (2.5 at the last), switched by `lightlater=`, counted by `resolve_growing`, `resolve_leaning`. On the
+  card's test whole within 60 frames, the ground 6 % too dark 22 frames after a car's shade (plain mean 17, the test's rule 8), for 14 to 37 % more grain while it grows.
+- **c3hunt24:** 0.0 and 1.4 % still growing 8 s after a cut; behind eight cars, side by side, 2.6 % too dark after 22 pictures (plain mean 13.3, the test 2.2); no more flicker behind a walker.
+  [Topic](../topics/bounced-light.md) "The light's memory"
+- **Left:** a stronger factor (5, 6: a point less trail, more grain), a longer reach of the test, giving back what the first frames brought.
+
+## 2026-12-30 C3HUNT: the lamps' memory and who walks up to the camera, a rule to try and its sums
+
+- **From the code, seen in no run** (c3hunt23 looked at Jason walking away: nothing)**:** the surface rule takes for still what comes straight at a held camera, as its place in the picture hardly changes. On the card, at 8 m and
+  3 cm a frame, all of it forgets by rule 2 and nothing by the title's or by 3, which leaves out what the title marks. It stays 2; 4 is what 3 was (no tile forgets).
+- **c3hunt24 refutes it for the game:** 12 walks to and fro before a held camera, 1.5 to 2.2 % of what is marked refused, the same grain and flicker by 1, 2 and 3.
+- **The mark:** the stencil byte, made in 0x14008eee0 of the entity's kind (0x144de6130): 0x41 a person, 0x42 a vehicle, 0x40 an object. In c3nort54off indoors a fifth of the
+  picture carries bit 6 without a person: furniture. "What the player holds" was wrong.
+- **To decide it in one run:** a dev build sums what kept, lost and found nothing by rule and mark, about 0.02 ms of the card a million pixels asked, none by `lampsums=0`. Lines `dev` in an `.inputs` file and a folder
+  `shader-replace-dev` keep it out of every other build. The line of the rule says the one in force: in c3hunt16 it said 2 while 0 ran.
+- **The bloom's two programs** added to one sum; each has its own now, behind the counters' state, where there is room. [Topic](../topics/lamp-shadows.md) "What a lamp's shadow remembers"
+
+## 2026-12-30 C3HUNT: what stops the sound's threads: counters, a watch, and three remedies to try by turns
+
+- **Known from the logs:** a click about once in 50 minutes of live runs, from stops of the audio thread of 30 ms and more, in a mix or outside by chance; in 6 of 32
+  every time-critical thread stood. What stops them is not known: only the mix was timed.
+- **Now:** the audio thread's whole way round (`soundloop.rs`), the device's periods the output missed, streams made anew, each silence with its 60 ms as parts; in
+  dev builds a watch (`soundwatch.rs`) that asks Windows for a standing thread's state. **To try:** `soundring=12`, `soundfill=1`, `soundwake=1`.
+- **Wrong until now:** the title sleeps after every mix, not only at a full ring; `out_silent_title` counted 2 to 5 times too many (now a ring of 4 kept beside ours);
+  the audio thread took the sixty line's lock after each sleep. [Topic](../topics/chapter3-play.md) "What stops the mixer"
+- **c3hunt24:** three stops of 35 to 53 ms were the PC's: every sleep late at once, one processor at interrupts for as long. Which driver is not known. No remedy is shown to help.
+
+## 2026-12-30 C3HUNT: long frames said by the presents, and FSR goes on until XeSS is ready
+
+- **Figures too long:** the stall watch measured a long frame to its own first look after it, and took every thread's stack in between: 1,136 ms said of 369 (c3hunt12), with the
+  next frames' counts. Two presents now bound the length and all counts, each time over 150 ms is said or summed once a window, and the meter goes on over
+  a change of the swap chain. [Topic](../topics/core3-sixty-line.md) "Long frames"
+- **The stacks could stop the sound:** on a PC with every processor at work one thread stood 2.3 to 2.4 s for its stack (test); raised with its reader, 0.03 ms.
+- **FSR to XeSS:** FSR went off as XeSS was asked for: 18 s with nothing generated while its pipelines compiled (c3hunt14). It now goes on as DLSS did; a card test of the
+  host's own presents changes there and back three times. XeSS taken back while it compiles held one present for 1.4 s in it, 4 to 6 ms now. [Topic](../topics/xess-frame-generation.md) "Changing in play"
+- **c3hunt24:** XeSS took over after 1.6 s, FSR generating until then (18 s with nothing before).
+
+## 2026-12-30 C3HUNT: the heap pass is told of all a jump or a change of upscaler does
+
+- **Seen:** 440 passes over every slot of the heap past the first 90 s in 50 of 300 runs' logs, some 110,000 slots nearly all as they were: 212 ms in the
+  middle, 350 at most, the submission waiting. c3hunt12 after its jump: 255 ms of a frame of 369.
+- **Cause, read from the code:** the two logs a pass asks what came since its last look. c3ehook4's reset lets go of and makes some 1,500 textures, up to two
+  entries each time: past the 4,096 changes one held; the other held 16,384 ended views, and the view table has had 12,091 entries at most. c3hunt24
+  names it: 6,083 changes, 67.7 ms (`heaplog=0`); 4,120 and no such pass with the fix.
+- **Fix:** 65,536 of each, and the ranges met found in one walk. Without the game: after 6,000, 20,000 and 60,000 changes a pass on the card looks at no slot
+  for the log's sake and leaves what a look at every slot finds. Switch `heaplog=0`. [Topic](../topics/dropit-ports.md) "Passes over every slot"
+- **Not the walk:** 48 passes were 79 to 453 ms at naming few slots; the four looked at stood behind another thread's pass over every slot, which had the
+  lock.
+
+## 2026-12-30 C3HUNT: slots the title never writes again let go of the pools it gave back
+
+- **Seen (c3hunt20, the count of the entry below):** 1,317 MB of the first pool for good, 1,014 MB of a later one for minutes: 63 copies, all held by title view
+  slots 332,600 to 339,714 alone, 61 with no view in their record, 2 naming memory.
+- **Cause:** the title's 62 persistent view tables, two of each. A pass writes its table only in a frame it runs in; one that stopped with the last upscaler leaves views
+  of released targets, on the console bytes nobody reads. Here a host slot keeps what it shows until its record is made again.
+- **Fix:** `staleslots.rs` looks at those tables for 10 s after a give-back and lets go of such slots three frames and their submissions later. On the card's test
+  the heap stays until then and goes after. In c3hunt22 618 slots let go and nothing is left over (2,331 MB in c3hunt20). [Topic](../topics/hle.md) "What a frame reset costs"
+- **The mapping of the entry below, in that run:** 62 to 85 ms a reset, 1,242 to 1,601 before.
+
+## 2026-12-30 C3HUNT: a run of the pool's pages is mapped once, and a count of what holds old heaps
+
+- **Mapping:** c3hunt15 has the growth gone, and 1.2 to 1.6 s of each reset's 2.1 to 3.1 s in mapping: each page mapped the view before it anew, one page
+  longer. Now a run's view is mapped as far as it may grow and cut when the run ends otherwise. Without the game 1,050 to 1,114 ms
+  before, 64 to 71 ms now, as many views; in c3hunt20 62 to 85, the reset's frame 0.8 to 1.3 s. [Topic](../topics/hle.md) "What a frame reset costs"
+- **Not done:** mapping a run when it ends. The title may touch a page at once, and nothing ends the last run.
+- **1,317 MB on the card:** the live pool until the first reset, left over only after one. The ranges kept empty hold none. The code has some
+  six places that may hold them: `poolheld.rs` counts the copies by holder in dev builds. c3hunt20: 61 of 63 by view slots of the title's with no view in their record.
+
+## 2026-12-30 C3HUNT: every frame reset froze the game longer than the one before
+
+- **Fault:** 1.95 s at the first reset, 5.43 s at the last of c3hunt10; 152 to 178 ms more each time, resets to the same upscaler compared (c3hunt10, 11).
+- **Cause:** ours. The title gives its alias pool back with `VirtualFree`; Windows refuses it while views lie in the range, and nobody looked. All
+  earlier pools stayed mapped, and each of some 50,000 pages mapped went over every address that shows it. In the runs: the reset's stacks
+  in `title_memory_view` and `aliases_of_block`, and each pool 3 to 3.7 GB above the last.
+- **Fix:** `modules/memapi.rs` serves that call, `xmem::give_back` takes the views away. Without the game: nine pools 1,026 to 1,837 ms before, 951 to
+  1,014 ms now. In the game (c3hunt15, 16 resets): DLSS 2.1 to 2.3 s, the title's own 2.6 to 3.0 s, no rise. [Topic](../topics/hle.md) "What a frame reset costs"
+- **Not it:** pipelines (none made). **Beside it, open:** earlier pools' heaps on the card, up to 9.0 GB for minutes, 1,317 MB for good.
+
+## 2026-12-30 C3HUNT: a lamp's traced shadow got steps and lit patches while the camera moved
+
+- **Seen (c3hunt10, 11):** a table's shadow under a restaurant's lamp: its front edge wobbles 0.37 to 0.39 pixels standing, 0.60 to 0.80 at 4 m/s, alike with both upscalers; in the
+  pictures steps on the slanted edge and a lit patch beside a chair's leg.
+- **Cause, read in the code and not yet pinned in a run, the title's own design:** a pixel takes one of the four around its place in the last frame by lot, and floor from behind the leg takes the leg's light. Why the front edge, which is nearly level, wobbles more at 4 m/s is **open**.
+- **Fix:** all four by their weights, and none off the pixel's own surface, in the five traces of both sets, switched by `lamphistory=`. On the card's test a slanted edge steps by 0.85 to 1.07 pixels in motion by the title's rule, by 0.27 to 0.29 by ours, 0.29 standing. In the game (c3hunt16): 4.5 % of the pixels off by the title's rule, 3.8 % by ours, for 0.12 ms.
+- **Not it:** the ray's place in a block (Eighth) and the way back (Half) are the console's, step for step; no limit on the camera's movement. In a simulation twice the rays gained a third of what this does.
+  [Topic](../topics/lamp-shadows.md) "What a lamp's shadow remembers"
+
+## 2026-12-30 C3HUNT: three times the glow round lamps under DLSS and Ray Reconstruction
+
+- **Fault** (c3hunt11, night, 4296x1800): the bloom adds 2.5 to the wall beside a tube lamp with the title's own upscaler, 7.2 with DLSS Performance, 6.8
+  with Ray Reconstruction; stars 0.1 and 1.1; lens ghosts 0 and 6.9. Scene light's brightest 122-178 own, 182-243 DLAA, 750-2,070 Quality, 3,000-7,000 Performance.
+- **Cause (from the title's code and a model of it that rises the same way):** the bloom's weights against glints go by the picture's pixel, and there a rendered pixel covers
+  two or three. **Not it:** the coronas (left out in c3hunt15: scene light 5,559 with, 5,803 without), the chain's sizes, the exposure's scale.
+- **Fix:** the first level's taps go by the rendered pixel, all 13 weighed in one. [Topic](../topics/core3-additions.md) "The glow under an upscaler"
+- **Tried in the model and left:** wider taps in the title's five boxes (as much far glow as before), one weighing of narrow taps (two glints side by side get through).
+- **Seen in c3hunt18, by turns with `glow=0`:** the bloom's share at Performance 6.1-6.8 to 1.8-2.3, ghosts 5.6 6.7 1.9 to 0, stars 1.1 to 0. "Scene light" did not fall: a wrong measure.
+
+## 2026-12-30 C3HUNT: a dark, stepped trail on the road behind a driving car
+
+- **Cause:** ours, C3LIGHT's long memory of the bounced light. A pixel just uncovered took the true mean of all its pictures, the first of them in the car's shade.
+  Pinned by swapping the resolve (34fb51b8a0312e82) while the game ran: 22 pictures after the car the road was 14 % too dark, 5 % by the title's rule.
+- **Fix:** a memory still growing lets go too, by the title's own length, where six of the disc's nine places bear a change out: 5 % and no steps (c3hunt6).
+  [Topic](../topics/bounced-light.md) "The light's memory"
+- **Not it:** the upscaler (`taa` 0), the light's level, the sun's rays. **Without the count of places** thin edges lost their memory while the view moved.
+
+## 2026-12-30 C3HUNT: the live line's own faults that looked like the game's
+
+- **A jump of the camera left dark tiles** for a moment: the title marks a cut only where another camera leads. A jump over 5 m or 30 degrees now makes one; the old one goes
+  8 steps later (at once, every second jump fell back to the game's camera: c3hunt3). Cuts marked after three jumps of three (c3hunt4).
+- **A switch of an option that was the title's own did not go back,** and the switches after it stayed on: it goes back by `default` now.
+
+## 2026-12-30 C3HUNT: without ray tracing no ray was marched at most picture sizes
+
+- **Fault:** c3hunt4 (Potato, 2864x1200, ray tracing off): cold white light on the living room's floor, blotches in the bathroom; b48d and 06bb
+  `marched` 0, half the null inputs' reads at t241, the rest at t242.
+- **Cause:** the scene's depth was taken from two of the nine forms of CS_InitDepthPyramid; the title chooses by size, 3x3 there. Over all logs t241 had a
+  view at 2144x896, 2288x960 and 2293x960 alone (3x4), t242 (2x2) never. The fall back to the title's miss light hid it.
+- **Fix:** an `.inputs` line names every form of its source, the one bound last is read; t242 and its code are gone; the resolve's and the screen trace's
+  other forms are named too; an input 600 dispatches without a view is a WARN.
+- **Seen in c3hunt9:** b48d marches 53.7 of 54.2 million rays (0 before), null inputs 21 at the start and no more (272,027 before), the floor warm, the bathroom's wall
+  even; flicker of 8 px cells there 0.16 % in the median and 0.63 at the 95th hundredth, 2.3 and 10.7 before. No error line. [Topic](../topics/ray-tracing-off.md) "Inputs from other programs"
+
+## 2026-12-30 C3GLIDE: a far advert screen blinked while the camera rose
+
+- **Cause:** ours, C3LIGHT's waves of 48 pixels for far nets: the screen is smaller than a wave, so it was all there or all gone. Pinned by the trial `farcut` on one climb
+  (blink4): jumps of 29.4 with waves, 3.2 and 5.3 without.
+- **Fix:** the waves only while the camera stands. 27.0, 27.1 to 4.1, 2.1 by turns (blink5); in the flight filmed again, 0 draws by waves (glide4) and the blinking of
+  all lights from 34 to 36 s, weighed by size, 570, 446, 438, 337, 179 to 184, 87, 36, 55, 5. [Topic](../topics/grain.md) "Far netting"
+- **Told as fixed too early:** the entry below removed the smears, not this. Only the whole picture's sharpness had been looked at, not each light.
+- **Not it:** the title's depth bias (never asked for), its culling of small things (33.4 with it off), a depth fight, the jitter's order.
+
+## 2026-12-30 C3GLIDE: distant lights smeared in the benchmark's flight
+
+- **Cause:** the benchmark's own camera. A separate start camera made the title mark a cut at nearly every glide, and the upscaler began afresh in full flight.
+  Pinned by flying both ways by turns in one run (glide1): 5 smears in each old climb, at the marked cuts; none in the new.
+- **Behind it:** the plan turned the view otherwise than the title does; the joints of the climb jumped by up to 50 pixels. Predicted from the title's own
+  functions, seen in the video to 0.1-0.5 degrees, gone in glide3.
+- **Play is not touched:** 61 s of driving downtown at night without a cut or a restart (glide2). [Topic](../topics/benchmark-flight.md) "How the camera moves"
+
+## 2026-12-30 C3HUNT: tree crowns too thin in the sun's rays
+
+- **Seen** in c3hunt3, by changing `sun_alpha_commits` while the game ran: a wall behind a tree at 102 with ours, 90 at the texture's level 3, 48 with whole cards, 76 in the
+  drawn maps.
+- **Not the threshold** (first idea: 0.5): `FUN_144ee0570` gives trees 0.1, below the 0.176 of their drawn shadow; 0.5 is for people's materials.
+- **The level:** ours read level 0, the finest. Now the rule of the title's own rays, with the sun's disc for the lamp's size over its distance: 32 texels kept for leaves, 64
+  for all else. By turns in c3hunt10, means over 25 s: under the poster 53 before, 27 and 26 now; the pavement 51, 40 and 40; the card 0.1 to 0.4 ms less (c3hunt7).
+- **c3hunt7's wall (88 to 95, 79) proved nothing:** the palm moves, one reading of it is anything from 63 to 96. Behind leaves: means over 25 s, by turns.
+- **32 for all** made a chain-link fence's shadow darker (52 for 60 on a road of 77): the record's kind 3 parts leaves from fences. [Topic](../topics/lamp-shadows.md) "The sun by rays"
+
+## 2026-12-30 C3HUNT: dark towers at night with `lod_scale` 1
+
+- **The title's own, no fix:** at 1 the second far model stands there, which has no rooms; its far windows follow `powergrids.zmt`, and at 23:50 most offices' plans are off.
+- **Measured (c3hunt9):** the bank's panes are `standard`'s program at 1, `standard_2lyr_interior`'s at 2; bright pixels 4,098 and 19,475. The first far models have a state at 1 as well
+  (strength 1, renewed 118 times): loaded, not drawn. Power: `da361b46` 0.3, `fadf760e` 0, `1a5ffb3a` and `17724ae1` 1.
+- **Why so near:** the title's street areas (`AIWE_Global_LOD_.8`) end the first far model at 641 m there, not at 718.
+- **Ruled out:** the card's test of what is hidden, the far windows' colours and ids, quads behind the far model's wall, a simpler program of the same material, a fault of ours.
+- **Added, dev builds alone:** `g.lights`, `g.power` (`roomlights.rs`). `g.lights` gave places within 32 m cells until its fix the same day. [Topic](../topics/lmb-ports.md) "Far windows at night"
+
+## 2026-12-30 The seventh release, v2026.12.30
+
+- The user: commit, merge main, push both origins, a release on GitHub; the release before stays there.
+- Source 7dfb18b (main 6177318). c3release7: the zip from a new folder to the end of a benchmark flight, no warning. [Topic](../topics/release.md)
+
 ## 2026-12-30 C3THIRDS: yellow-green reflections at native 4K
 
 - **Cause:** the title makes the place of a pixel's three dwords in floats, which hold no odd number past 2^24: row 1456 of 3840 x 2160. The trace wrote every odd pixel's
@@ -261,6 +891,7 @@ Newest first. One entry per item. Grep before trying something.
 - The probe views' placement: the player was held in the air or far off in three runs; now he must have landed near the place, else he
   is teleported again. Something draws him back after a landing (fidlast1: 4 of 4); clearing his tasks did not stop it (fidlast2).
   [Topic](../topics/fidelity-ports.md)
+
 ## 2026-12-27 C4SHARE: each vertex of a mesh group worked out once, by an index buffer the card writes: slower, taken out
 - The card test promised -1.3 to -2.5 ms a frame. In the game the mesh draws gained 0.23 ms and writing the indices cost 0.66: the card's work
   +0.47 +- 0.09 ms, the frame +0.52 (c4share1). The programs drew the same triangles (6,395 of 6,685 can have it).
@@ -628,6 +1259,7 @@ Newest first. One entry per item. Grep before trying something.
 - c3bv7 (clean): -4.19 +- 1.33 ms; the newest three (`blocks near rtpool`) -0.73 +- 1.53, `near` shows no gain.
 - The relay took a removed device's fences for finished work and told the title so: it asks first now. A standing card is said
   after 4 s. (c3bv6's end was the user's remote session switching the display: not a fault.)
+
 ## 2026-12-22 C3XEFG: Intel XeSS frame generation as a third generator
 - The user, 2026-12-22: build dlssg_for_sm86's `Engine=XeSS` into the project, not its DLL and ini. It publishes
   no source and runs shaders taken out of Intel's library, which the licence forbids; so Intel's own library is driven by our code
@@ -646,6 +1278,7 @@ Newest first. One entry per item. Grep before trying something.
 - Not taken from that repository: 15 % of the rooms lit and extra lamps (invented: our room data equals the title's, about
   half lit at 23:13), the occlusion test switched off (not shown to be wrong here), waiting for the window pipelines (ours are).
 - Open: what it changes in the final picture and in frame time is not measured.
+
 ## 2026-12-22 C3FREEZE: the freeze in the first world frame (nightwin1): sorted items starved the earliest one
 - All 8 recording threads waited for command memory in items whose turn it was not (title+0x4a19), the render thread for
   the item whose turn it was (title+0x43c3d5d): no thread had begun it. Of `order` and `group` together (first=4, grouped=13).
@@ -1914,6 +2547,7 @@ Newest first. One entry per item. Grep before trying something.
   play: ring 2109,868 for 2494,1307), then the title's zlib inflate (later plays: same miss).
 - C3MAPRING: the title's five readers of the pixels read our slot; the observables get the canvas
   place. Confirmed: the user's play 2026-12-06 (16 openings, the line each time): the ring on the cursor.
+
 ## 2026-12-06 C3MAPRETICLE: the map's white reticle came from a GPU pick against a 4K texture
 - The user's third report: destinations land down-right of the reticle, blips hover only with it
   far up-left. The play log had camera size = device (3440x1440), so C3MAPCUR never scaled.
@@ -2093,6 +2727,7 @@ Newest first. One entry per item. Grep before trying something.
   vector of copies. The asks stay at their place in the list (steps run in order).
 - Measured next: `heap_pass_look/mirror/find/ask/cpu`, slots by why, `same`, `made`, `held`,
   `mb`, `heap_pass_by` (item, `none`), `heap_pass_long`, `heap_pass_check`.
+
 ## 2026-12-06 C3ERRORS round 8: a present waits for the title's CPU gate store
 - c3bench2/3/5/11 (measured): the queue WARNs come in the first world second (10 draws/frame
   before), direct queue, `>=`, 64-bit, memory one below the reference (378/379, 384/385; c3bench5 13
@@ -2122,6 +2757,7 @@ Newest first. One entry per item. Grep before trying something.
 - New fields `heap_pass_n heap_pass heap_pass_named heap_pass_slots heap_pass_copies`; `line_fn`
   takes three functions (next: `list_entry` 2.3-2.6, `stage::quick` 2.1-2.4).
 - Unconfirmed until a bench: `heap_pass_named` and 3104 down ~0.6-1 ms, 4968 gone, `rec_item_cpu` down 1-2.
+
 ## 2026-12-06 C3ERRORS round 7: a buffer taken under a window judged by the window's asks
 - c3bench10 313 s: INFO "made beside a buffer the GPU owns" (window 0x15e400000+4 MiB for 104
   bytes at 0x15e40fda0, frame 8579), then WARN "windows of title memory already over a buffer

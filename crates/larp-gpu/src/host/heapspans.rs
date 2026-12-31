@@ -36,6 +36,13 @@ impl Layer {
     }
 }
 
+#[cfg(feature = "monitors")] // C3HUNT
+impl Layer {
+    pub(super) fn pool_holds(&self, finder: &mut crate::poolheld::Finder) {
+        self._copies.iter().for_each(|c| finder.buffer(crate::poolheld::By::HeapPass, c, || "a layer".to_owned()));
+    }
+}
+
 impl Drop for Layer {
     /// Its copies go on a thread of their own: it may be the last to hold a thousand of them
     /// ([`letgo`]).

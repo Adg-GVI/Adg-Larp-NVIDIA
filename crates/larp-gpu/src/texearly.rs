@@ -7,7 +7,7 @@
 //! thread, in the middle of recording a list. The storage threads that detile could make them,
 //! but all of them would wait on the allocator's lock (`crate::texheap`) at once. One thread makes
 //! them, at the usual priority (a drain may wait for the one it is making), and what is made ahead
-//! of the drain is bounded: at most [`MOST`] textures wait to be made, or, made, for their drain,
+//! of the drain is bounded: at most [`MOST`] textures (C3HUNT: [`MOST_WAS`] before) wait to be made, or, made, for their drain,
 //! and at most [`MOST_BYTES`] of them. Past that, or with no thread, the drain makes the texture as
 //! before. A making the host has no memory for is not kept: the drain tries again.
 //!
@@ -28,7 +28,13 @@ use crate::texcut::{self, Longest, N, nanos};
 use crate::texevents::Hosted;
 
 /// Textures that wait to be made early, or made early wait for their drain, at most.
-const MOST: u64 = 256;
+///
+/// C3HUNT: as many as [`MOST_BYTES`] holds of their usual 15 KB. With the reference's 256
+/// ([`MOST_WAS`], `texroom=0` in a trial) the drains made 31 and 41 % of the textures that came in
+/// the five seconds of a jump (`at_drain` of `at_drain` and `early`, c3hunt24 and c3hunt25), up to
+/// 250 ms of the submitting thread (docs/topics/card-memory.md "Textures made ahead at a jump").
+const MOST: u64 = 4096;
+const MOST_WAS: u64 = 256;
 
 /// Bytes of textures made early and waiting for their drain, at most, whatever their sizes.
 const MOST_BYTES: u64 = 64 << 20;
@@ -39,6 +45,24 @@ const MOST_BYTES: u64 = 64 << 20;
 pub(crate) struct Slot {
     early: Early<(ID3D12Resource, u64)>,
     track: Track,
+}
+
+/// [`MOST`], or what it was with `texroom=0` in a trial.
+fn most() -> u64 {
+    if crate::trial::on(crate::trial::Name::TexRoom, true) { MOST } else { MOST_WAS }
+}
+
+/// With `given` ones not dealt with yet, the one being made among them, whether the queue takes no
+/// more. (It is made once, for [`MOST`]: this has it as it was with `texroom=0`.)
+fn full(given: u64) -> bool {
+    given > most()
+}
+
+/// Whether one more of `bytes` (`None`: not known, the drain's) may be made early beside those that
+/// wait in `undrained`: if so, whether as many wait as did at most before, else why not.
+fn let_in(undrained: &Undrained, bytes: Option<u64>) -> Result<bool, N> {
+    undrained.room(bytes.ok_or(N::HeldBytes)?, most(), MOST_BYTES)?;
+    Ok(undrained.get().0 >= MOST_WAS)
 }
 
 /// Textures made early and not drained yet.
@@ -66,8 +90,12 @@ pub(crate) fn give(hosted: &Arc<Hosted>) {
     static MAKER: OnceLock<Option<Ahead<Arc<Hosted>>>> = OnceLock::new();
     let maker = MAKER.get_or_init(|| Ahead::start("larp-mips-textures", MOST as usize, make));
     // (Counted before it is given: its thread may be done with it before `give` returns.)
-    QUEUED.fetch_add(1, Relaxed);
-    let given = maker.as_ref().map_or(Given::Stopped, |m| m.give(hosted.clone()));
+    let before = QUEUED.fetch_add(1, Relaxed);
+    let given = match maker {
+        None => Given::Stopped,
+        Some(_) if full(before) => Given::Full,
+        Some(m) => m.give(hosted.clone()),
+    };
     if given == Given::Queued {
         texcut::add(N::Given, 1);
     } else {
@@ -94,16 +122,20 @@ fn make(hosted: Arc<Hosted>) {
         texcut::add(N::Unheld, 1);
         return slot.track.dealt_with();
     }
-    // (Only this thread adds to the waiting: what it lets in stays within both bounds. One whose
-    // size is not known is the drain's.)
-    let room = hosted.bytes_estimate().map_or(Err(N::HeldBytes), |bytes| UNDRAINED.room(bytes, MOST, MOST_BYTES));
-    if let Err(why) = room {
-        texcut::add(why, 1);
-        return slot.track.not_given();
-    }
+    // (Only this thread adds to the waiting: what it lets in stays within both bounds.)
+    let past = match let_in(&UNDRAINED, hosted.bytes_estimate()) {
+        Ok(past) => past,
+        Err(why) => {
+            texcut::add(why, 1);
+            return slot.track.not_given();
+        }
+    };
     let began = Instant::now();
     match hosted.make_early() {
-        MadeEarly::Made => texcut::took(N::Made, N::MadeNs, Some(Longest::Early), nanos(began.elapsed())),
+        MadeEarly::Made => {
+            texcut::took(N::Made, N::MadeNs, Some(Longest::Early), nanos(began.elapsed()));
+            texcut::add(N::MadePast, u64::from(past));
+        }
         MadeEarly::NotMade => texcut::add(N::NotMade, 1),
         MadeEarly::Already => texcut::add(N::Already, 1),
     }
@@ -387,6 +419,11 @@ mod tests {
 
     const TEN: Duration = Duration::from_secs(10);
 
+    /// One of `bytes` made early waits in `undrained`.
+    fn one_waits(undrained: &Undrained, bytes: u64) {
+        Track(AtomicU8::new(GIVEN), AtomicU64::new(0)).made(undrained, bytes);
+    }
+
     /// What threads give is done on the one thread, each giver's in the order it gave them, none
     /// lost.
     #[test]
@@ -476,40 +513,88 @@ mod tests {
         assert_eq!(undrained.get(), (0, 0));
     }
 
-    /// Only as many bytes as the bound holds are let in, whatever the sizes; one larger than the
-    /// bound never is.
+    /// Only as many bytes as the bound holds are let in, whatever the sizes, with the bound on their
+    /// number there is and the one there was; one larger than the bound never is.
     #[test]
     fn what_is_made_early_stays_within_both_bounds() {
-        let undrained = Undrained::new();
         let sizes = [64 << 10, 1 << 20, 22 << 20, 256 << 10, 9 << 20];
-        let mut waiting = std::collections::VecDeque::new();
-        let (mut held, mut most) = ([0; 2], 0);
-        for n in 0..1200usize {
-            // (Large and small at first, then small ones alone, which the count bounds.)
-            let bytes = if n < 600 { sizes[n % sizes.len()] } else { 4096 };
-            match undrained.room(bytes, MOST, MOST_BYTES) {
-                Ok(()) => {
-                    let track = Track::default();
-                    assert!(track.give());
-                    track.made(&undrained, bytes);
-                    waiting.push_back(track);
+        for most in [MOST_WAS, MOST] {
+            let undrained = Undrained::new();
+            let mut waiting = std::collections::VecDeque::new();
+            let (mut held, mut top) = ([0; 2], 0);
+            // (One in three steps drains one: twice as many steps as may wait reach their number.)
+            for n in 0..1200 + 2 * most as usize {
+                // (Large and small at first, then small ones alone, which the count bounds.)
+                let bytes = if n < 600 { sizes[n % sizes.len()] } else { 4096 };
+                match undrained.room(bytes, most, MOST_BYTES) {
+                    Ok(()) => {
+                        let track = Track::default();
+                        assert!(track.give());
+                        track.made(&undrained, bytes);
+                        waiting.push_back(track);
+                    }
+                    Err(N::HeldBytes) => held[0] += 1,
+                    Err(_) => held[1] += 1,
                 }
-                Err(N::HeldBytes) => held[0] += 1,
-                Err(_) => held[1] += 1,
+                let (count, bytes) = undrained.get();
+                assert!(count <= most && bytes <= MOST_BYTES, "{count} {bytes} after {n}");
+                top = top.max(bytes);
+                if n % 3 == 0
+                    && let Some(track) = waiting.pop_front()
+                {
+                    assert!(track.off(&undrained));
+                }
             }
-            let (count, bytes) = undrained.get();
-            assert!(count <= MOST && bytes <= MOST_BYTES, "{count} {bytes} after {n}");
-            most = most.max(bytes);
-            if n % 3 == 0
-                && let Some(track) = waiting.pop_front()
-            {
-                assert!(track.off(&undrained));
-            }
+            assert!(held[0] > 0 && held[1] > 0 && top > MOST_BYTES / 2, "{most}: {held:?} {top}");
+            assert!(Undrained::new().room(MOST_BYTES + 1, most, MOST_BYTES).is_err());
+            assert!(waiting.iter().all(|t| t.off(&undrained)));
+            assert_eq!(undrained.get(), (0, 0));
         }
-        assert!(held[0] > 0 && held[1] > 0 && most > MOST_BYTES / 2, "{held:?} {most}");
-        assert!(Undrained::new().room(MOST_BYTES + 1, MOST, MOST_BYTES).is_err());
-        assert!(waiting.iter().all(|t| t.off(&undrained)));
-        assert_eq!(undrained.get(), (0, 0));
+    }
+
+    /// C3HUNT: a jump's textures wait in their thousands, small as they are; larger ones wait as few as before the bytes let in no more.
+    #[test]
+    fn a_jumps_textures_wait_in_their_thousands_within_the_bytes() {
+        let waiting = |bytes: u64, most: u64| {
+            let undrained = Undrained::new();
+            let mut n = 0;
+            while undrained.room(bytes, most, MOST_BYTES).is_ok() {
+                one_waits(&undrained, bytes);
+                n += 1;
+            }
+            n
+        };
+        let usual = 15 << 10;
+        assert_eq!((waiting(usual, MOST), waiting(usual, MOST_WAS)), (4096, 256));
+        for large in [1 << 20, 5 << 20] {
+            assert_eq!(waiting(large, MOST), MOST_BYTES / large);
+        }
+    }
+
+    /// C3HUNT: what is made ahead goes by [`MOST`], and is told of from [`MOST_WAS`] on; with `texroom=0` in a trial the bound and the
+    /// queue are what they were.
+    #[test]
+    fn a_trial_has_the_old_bound_and_the_old_queue_again() {
+        use crate::trial::{Name, tests::HERE};
+        fn both<T>(ask: impl Fn() -> T) -> (T, T) {
+            let now = ask();
+            HERE.set(Some((Name::TexRoom, 0.0)));
+            let was = ask();
+            HERE.set(None);
+            (now, was)
+        }
+        let (undrained, usual) = (Undrained::new(), 15 << 10);
+        let asked = || both(|| let_in(&undrained, Some(usual)));
+        (1..MOST_WAS).for_each(|_| one_waits(&undrained, usual));
+        assert_eq!(asked(), (Ok(false), Ok(false)));
+        one_waits(&undrained, usual);
+        assert_eq!(asked(), (Ok(true), Err(N::HeldCount)));
+        (MOST_WAS..MOST).for_each(|_| one_waits(&undrained, usual));
+        assert_eq!(undrained.get().0, MOST);
+        assert_eq!(asked(), (Err(N::HeldCount), Err(N::HeldCount)));
+        assert_eq!(let_in(&Undrained::new(), None), Err(N::HeldBytes));
+        // (One of the given is being made, the others stand in the queue.)
+        assert_eq!([MOST_WAS, MOST_WAS + 1, MOST, MOST + 1].map(|n| both(|| full(n))), [(false, false), (false, true), (false, true), (true, true)]);
     }
 
     /// The whole way on the card, with the host device of the layer: a mip handle's texture given is

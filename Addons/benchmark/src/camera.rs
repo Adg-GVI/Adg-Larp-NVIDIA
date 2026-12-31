@@ -86,7 +86,7 @@ impl Camera {
             return Err(Error("no free camera"));
         }
         let c = Camera(h);
-        c.tell(cmd::SET_CAM_COORD, |a| a.vec3(v.position));
+        c.tell(cmd::SET_CAM_COORD, |a| a.vec3(v.position).bool(false));
         c.tell(cmd::SET_CAM_ROT, |a| a.vec3(angles(v.rotation)).u32(ORDER).bool(false));
         c.set_fov(v.fov);
         c.activate();
@@ -116,9 +116,18 @@ impl Camera {
         self.tell(cmd::SET_CAM_FOV, |a| a.f32(fov));
     }
 
-    fn place(self, position: Vec3, rotation: Rotation) {
-        self.tell(cmd::SET_CAM_COORD, |a| a.vec3(position));
-        self.tell(cmd::SET_CAM_ROT, |a| a.vec3(angles(rotation)).u32(ORDER).bool(false));
+    /// At once, as a cut: the last flag of each command marks the frame as one (the title takes the mark
+    /// back where the camera has hardly moved), and the upscaler starts afresh.
+    fn cut_to(self, position: Vec3, rotation: Rotation) {
+        self.tell(cmd::SET_CAM_COORD, |a| a.vec3(position).bool(true));
+        self.tell(cmd::SET_CAM_ROT, |a| a.vec3(angles(rotation)).u32(ORDER).bool(true));
+    }
+
+    /// Whether it had the most weight in the last frame's blend.
+    fn leads(self) -> bool {
+        // SAFETY: a pointer of the known build's data; it is only compared.
+        let leading = unsafe { rd::<usize>(at(ad::CAM_LEADING)) };
+        leading != 0 && leading == game_fn!(ad::CAM_OF_HANDLE, fn(i32) -> usize)(self.0)
     }
 
     fn set_view(self, v: View) {
@@ -216,7 +225,11 @@ fn render_state(d: usize) -> u32 {
 
 /// The camera while it is out.
 pub struct Out {
-    cam: Camera,
+    /// The two cameras the glides run between, made once and reused: a new one a glide ran the game out
+    /// of script cameras 375 s into run benchs3.
+    cams: [Camera; 2],
+    /// Which of them is the active one: where the last glide goes to.
+    to: usize,
     position: Vec3,
     /// Where the player is held.
     anchor: Vec3,
@@ -226,9 +239,6 @@ pub struct Out {
     focus: bool,
     /// Glides whose line passed through the map since [`take_bumps`] last read it.
     bumps: u32,
-    /// The camera each glide starts from, made once and reused: a new one a glide ran the game out of
-    /// script cameras 375 s into run benchs3.
-    start: Option<Camera>,
 }
 
 /// The benchmark's camera: out, or not.
@@ -243,7 +253,14 @@ pub fn take_out(g: &Game, shared: &Shared, fov: f32) -> Result<()> {
     let me = g.player()?;
     let anchor = me.position()?;
     let from = gameplay_view();
-    let cam = Camera::create(View { fov, ..from })?;
+    let spare = Camera::create(View { fov, ..from })?;
+    let cam = match Camera::create(View { fov, ..from }) {
+        Ok(cam) => cam,
+        Err(e) => {
+            spare.destroy();
+            return Err(e);
+        }
+    };
     let d = director();
     if !claim(d) {
         crate::say!("bench: note not on the game's list of cameras' scripts: a script's end may take the screen back");
@@ -252,7 +269,7 @@ pub fn take_out(g: &Game, shared: &Shared, fov: f32) -> Result<()> {
         game_fn!(ad::CAM_START_RENDERING, fn(usize, u32, u8))(d, 0, 1);
     }
     let _ = me.stand_still();
-    *shared.borrow_mut() = Some(Out { cam, position: from.position, anchor, stood: g.now_ms(), focus: false, bumps: 0, start: None });
+    *shared.borrow_mut() = Some(Out { cams: [cam, spare], to: 0, position: from.position, anchor, stood: g.now_ms(), focus: false, bumps: 0 });
     Ok(())
 }
 
@@ -262,7 +279,7 @@ pub fn step(g: &Game, shared: &Shared) {
     let mut slot = shared.borrow_mut();
     let Some(out) = slot.as_mut() else { return };
     let d = director();
-    if d == 0 || render_state(d) == 3 || !out.cam.exists() {
+    if d == 0 || render_state(d) == 3 || !out.cams.iter().all(|c| c.exists()) {
         crate::say!("bench: note the game took the camera away: back on the player");
         drop(slot);
         bring_back(g, shared);
@@ -296,7 +313,7 @@ pub fn follow(g: &Game, shared: &Shared, at: Vec3, speed: Vec3) {
 pub fn place(shared: &Shared, position: Vec3, rotation: Rotation) {
     if let Some(out) = shared.borrow_mut().as_mut() {
         out.position = position;
-        out.cam.place(position, rotation);
+        out.cams[out.to].cut_to(position, rotation);
     }
 }
 
@@ -308,6 +325,11 @@ pub fn place(shared: &Shared, position: Vec3, rotation: Rotation) {
 ///
 /// It starts where the last glide has the camera now, not at the last drawn frame: that lies a frame or
 /// more behind, and run benchs2, started there, trailed its path by a third of a second.
+///
+/// It starts from the camera that leads now, whichever of the two that is (C3GLIDE). In a glide's first
+/// moment all the weight is its start's, and where another camera leads than in the last frame, the game
+/// marks a cut (`larp-hle` `camcuts.rs`): with a start camera of its own every glide that the game first
+/// drew in that moment restarted the upscaler in full flight, and at night the lights far off smeared.
 pub fn glide(g: &Game, shared: &Shared, from: (Vec3, Rotation), to: (Vec3, Rotation), fov: f32, ms: u32) -> Result<Option<bool>> {
     let mut slot = shared.borrow_mut();
     let Some(out) = slot.as_mut() else { return Ok(None) };
@@ -316,17 +338,16 @@ pub fn glide(g: &Game, shared: &Shared, from: (Vec3, Rotation), to: (Vec3, Rotat
     out.bumps += u32::from(bumped);
     // The end's yaw the short way round from the start's, so the blend never turns the long way.
     let yaw = from.1.yaw + wrap_angle(to.1.yaw - from.1.yaw);
-    let first = View { position: from.0, rotation: from.1, fov };
-    let start = match out.start.filter(|c| c.exists()) {
-        Some(c) => {
-            c.set_view(first);
-            c
-        }
-        None => Camera::create(first)?,
-    };
-    out.start = Some(start);
-    out.cam.set_view(View { position: to.0, rotation: Rotation { yaw, ..to.1 }, fov });
-    start.blend_to(out.cam, ms.max(1));
+    let leads = out.cams.iter().position(|c| c.leads()).unwrap_or(out.to);
+    let (start, end) = (out.cams[leads], out.cams[1 - leads]);
+    start.set_view(View { position: from.0, rotation: from.1, fov });
+    if leads != out.to {
+        // (Shown before the other goes ahead to the glide's end.)
+        start.activate();
+    }
+    end.set_view(View { position: to.0, rotation: Rotation { yaw, ..to.1 }, fov });
+    start.blend_to(end, ms.max(1));
+    out.to = 1 - leads;
     Ok(Some(bumped))
 }
 
@@ -350,9 +371,8 @@ pub fn bring_back(g: &Game, shared: &Shared) {
             game_fn!(ad::CAM_STOP_RENDERING, fn(usize, u32, u8))(d, 0, 1);
         }
     }
-    out.cam.destroy();
-    if let Some(s) = out.start {
-        s.destroy();
+    for cam in out.cams {
+        cam.destroy();
     }
     if out.focus {
         g.set_focus(None, 0);

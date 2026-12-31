@@ -517,13 +517,13 @@ pub fn console_choice() -> Option<bool> {
     Some(v != 0.0)
 }
 
-/// C3DISPLAY: the display size the file asks for (its choice's text, `VICTORY_WIDE`'s
-/// words); `None` for the default. Known from [`load`] on.
+/// C3HUNT: the display size for this run, including `LARP_SET`. The widescreen patch
+/// checks `VICTORY_WIDE` first. Use the choice's text even for a numeric setting.
 pub fn display_choice() -> Option<String> {
     let guard = state();
     let s = guard.as_ref()?;
     let o = s.opts.iter().find(|o| o.def.target == Target::Display)?;
-    o.running.map(|i| o.def.choices[i].text.to_owned())
+    o.written().map(|value| o.number(value))
 }
 
 /// How one of the layer's own options stands, where it can say: a line
@@ -970,6 +970,10 @@ pub unsafe fn applying(block: *mut u8) {
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
         };
+        #[cfg(feature = "monitors")]
+        if o.def.key == "bvh_quality" {
+            tracing::info!(was, written = ?o.written(), first, "C3HUNT BVH apply");
+        }
         match o.written() {
             None => o.title = Some(was),
             Some(v) => {
@@ -994,6 +998,11 @@ pub unsafe fn applying(block: *mut u8) {
             }
         }
     }
+    // C3HUNT: the applied local shadow level predicts demand in the next reset.
+    #[cfg(feature = "monitors")]
+    larp_gpu::resetspan::local_quality(
+        s.opts.iter().find(|o| o.def.key == "local_shadow_quality").and_then(|o| o.written().or(o.title))
+    );
     // C3LMB: what is held each frame after this apply (`crate::lmb::frame`).
     crate::lmb::applied(s.opts.iter().find(|o| o.def.key == "lod_scale").and_then(Opt::written));
     // C3RR: at `ultra` the title draws its reflections at the render's own size. C3NIGHT: not with its side placed (`crate::rrtitle`).
@@ -1355,6 +1364,16 @@ pub unsafe fn asking(manager: usize) {
         if o.def.target.in_block()
             && let Some(v) = pick.map(|i| o.def.choices[i].value).or(o.ours()).or(o.title)
         {
+            if o.def.key == "bvh_quality" {
+                // SAFETY: our copy of the current block.
+                let old = unsafe { get(block, o.def.target) };
+                #[cfg(feature = "monitors")]
+                tracing::info!(?old, new = v, ?pick, "C3HUNT BVH setting");
+                // C3HUNT: skip the extra reset when two presets use the same structure pool.
+                if old == Some(v) {
+                    continue;
+                }
+            }
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };
             resets |= READ_AT_RESET.contains(&o.def.key);

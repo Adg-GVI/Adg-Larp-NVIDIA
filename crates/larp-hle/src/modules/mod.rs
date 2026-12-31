@@ -21,6 +21,7 @@ pub mod gameinput;
 pub mod kernel;
 pub mod lifecycle;
 pub mod media;
+pub mod memapi; // C3HUNT
 pub mod net;
 pub mod placement;
 pub mod rpcrt4; // C3ERRORS
@@ -56,6 +57,7 @@ pub(crate) fn all() -> Vec<HleModule> {
         xg::module(),
         apu::module(),
         media::module(),
+        memapi::module(), // C3HUNT
         dstorage::module(),
         files::module(),
         lifecycle::module(),

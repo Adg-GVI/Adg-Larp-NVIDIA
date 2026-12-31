@@ -151,9 +151,16 @@ const SWEEP_FRAMES: u64 = 4;
 /// the thread begins another set within the frame (a title that presents
 /// nothing for a long time has no frames to end one).
 const FRAMED_MOST: usize = 1 << 15;
-/// Changes of host copies kept for those that ask what was told since a
-/// count ([`met_since`], [`changes_in`]).
-const LOG: usize = 4096;
+/// Changes of host copies kept for the heap pass, which asks what was told
+/// since its last look ([`changes_in`]). C3HUNT: 1 MB. A change of upscaler
+/// tells some 6,000 of its textures alone (1,500 let go and 1,500 made at an
+/// address, two each: c3ehook4), a jump one a texture streamed in, 6,000 to
+/// 27,000 in 5 s.
+pub(crate) const LOG: usize = 1 << 16;
+/// How many changes a making that asks whether one met it looks through at
+/// most ([`met_since`]): more, and it is made again. C3HUNT: also what the log
+/// was before, for the switch `heaplog=0`.
+pub(crate) const LOG_WAS: usize = 1 << 12;
 const BUFFER: u32 = 1;
 
 /// On lines of memory of its own (64 bytes each): what recording threads
@@ -473,6 +480,84 @@ impl Drop for Ended {
     }
 }
 
+/// C3HUNT: what the staged views hold, for `crate::poolheld`: those that answer, those that ended and
+/// wait, and the threads' sets of views of per-frame memory.
+#[cfg(feature = "monitors")]
+pub(crate) fn pool_holds(finder: &mut crate::poolheld::Finder) {
+    use crate::poolheld::{By, Finder};
+    use windows::core::Interface;
+    fn kept(finder: &mut Finder, by: By, view: &Arc<Kept>, note: &dyn Fn() -> String) {
+        if !finder.first(Arc::as_ptr(view)) {
+            return;
+        }
+        if let Some(resource) = &view.staged.resource {
+            finder.resource(by, resource.as_raw(), note);
+        }
+        if let Some((copy, ..)) = &view.resolved {
+            finder.buffer(by, copy, note);
+        }
+        if let Some(copy) = view.texture.as_ref().and_then(|t| t.side.copy.as_ref()) {
+            finder.texture(by, copy, note);
+        }
+    }
+    fn set(finder: &mut Finder, by: By, set: &SetInner, note: &dyn Fn() -> String) {
+        for resource in &set.resources {
+            finder.resource(by, resource.as_raw(), note);
+        }
+        for framed in &set.framed {
+            if let Some((copy, ..)) = &framed.resolved {
+                finder.buffer(by, copy, note);
+            }
+        }
+    }
+    let frame = crate::frame::current();
+    for (table, name) in [(&TABLE, "entry"), (&PLACED_TABLE, "placed entry")] {
+        for (p, page) in table.0.iter().enumerate() {
+            for (i, entry) in page.get().into_iter().flatten().enumerate() {
+                if entry.used.load(Relaxed) == 0 {
+                    continue;
+                }
+                let Some(view) = finder.lock("a staged view", &entry.kept) else { continue };
+                if let Some(view) = view.as_ref() {
+                    let used = entry.used.load(Relaxed);
+                    kept(finder, By::StagedView, view, &|| {
+                        format!("{name} {}, last used {} frames ago", p * PAGE + i, (frame + 1).saturating_sub(used))
+                    });
+                }
+            }
+        }
+    }
+    for shard in &SHARED {
+        let Some(views) = finder.lock("the shared staged views", shard) else { continue };
+        for view in views.iter().flat_map(|m| m.values()) {
+            kept(finder, By::StagedView, view, &|| {
+                format!("by address, last used {} frames ago", (frame + 1).saturating_sub(view.used.load(Relaxed)))
+            });
+        }
+    }
+    if let Some(views) = finder.lock("the staged views with a range", &RANGED_PLACED) {
+        for (view, ..) in views.iter().flat_map(|r| r.by_id.values()) {
+            kept(finder, By::StagedView, view, &|| "by range alone".to_owned());
+        }
+    }
+    let open = finder.lock("the sets of views", &OPEN_SETS).map(|s| s.clone()).unwrap_or_default();
+    for open in open.iter().filter_map(Weak::upgrade) {
+        if let Some(inner) = finder.lock("a set of views", &open.inner) {
+            set(finder, By::ViewSet, &inner, &|| format!("set {} of {} views", open.serial, inner.framed.len()));
+        }
+    }
+    if let Some(order) = finder.lock("the order of lists", &ORDER) {
+        let oldest = order.live.first().copied().unwrap_or(order.serial);
+        for (stamp, ended) in &order.ended {
+            let note = || format!("ended at list {stamp}, the oldest live one is {oldest} of {}", order.serial);
+            match ended {
+                Ended::Kept(view) => kept(finder, By::StagedEnded, view, &note),
+                Ended::Set(inner) => set(finder, By::StagedEnded, inner, &note),
+            }
+        }
+    }
+}
+
 /// `ended`, which answers no more to any look begun from now on (the
 /// caller made it so before this call: the module notes, "The order of
 /// lists"), waits from now on: stamped with the last serial given, it is
@@ -569,9 +654,9 @@ impl Drop for Live {
 }
 
 /// Changes of the host copies buffer views find by address: a count, and
-/// the last [`LOG`] of them as (count after it, start, end).
+/// the last [`LOG`] of them as (start, end).
 static SEQ: crate::apart::Apart<AtomicU64> = crate::apart::Apart(AtomicU64::new(0));
-static CHANGES: Mutex<VecDeque<(u64, u64, u64)>> = Mutex::new(VecDeque::new());
+static CHANGES: Mutex<super::told::Told<(u64, u64)>> = Mutex::new(super::told::Told::new(LOG));
 
 /// The host copy that answers for addresses in `[start, end)` may be
 /// another from now on (`crate::shadow`): the staged buffer views there
@@ -585,13 +670,9 @@ pub(crate) fn changed(start: u64, end: u64) {
     }
     {
         let mut log = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
-        // Under the lock: the log's counts are in order. (After the change
-        // itself: a making that began after this count saw the change.)
-        let seq = SEQ.fetch_add(1, SeqCst) + 1;
-        if log.len() == LOG {
-            log.pop_front();
-        }
-        log.push_back((seq, start, end));
+        // Under the lock: the count is the log's. (After the change itself: a
+        // making that began after this count saw the change.)
+        SEQ.store(log.tell((start, end)), SeqCst);
     }
     // The kept views whose range it meets: their entries answer no more.
     // (After the count: a making that does not find this here sees it in
@@ -694,18 +775,14 @@ pub(crate) fn seq() -> u64 {
 }
 
 /// The changes told with counts in `(after, upto]` as (start, end); `None`
-/// if the log no longer has them all. With `upto` a count read before a
-/// copy was found ([`seq`]), the changes that copy does not show are those
-/// of later counts.
-pub(crate) fn changes_in(after: u64, upto: u64) -> Option<Vec<(u64, u64)>> {
+/// if those are more than `most`, or if the log no longer has them all.
+/// With `upto` a count read before a copy was found ([`seq`]), the changes
+/// that copy does not show are those of later counts.
+pub(crate) fn changes_in(after: u64, upto: u64, most: usize) -> Option<Vec<(u64, u64)>> {
     if upto <= after {
         return Some(Vec::new());
     }
-    let log = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
-    if log.front().is_none_or(|c| c.0 > after + 1) {
-        return None;
-    }
-    Some(log.iter().rev().skip_while(|c| c.0 > upto).take_while(|c| c.0 > after).map(|c| (c.1, c.2)).collect())
+    CHANGES.lock().unwrap_or_else(|e| e.into_inner()).since(after, upto, most)
 }
 
 /// A buffer view's host copy as `super::host::buffer_copy` resolved it: the
@@ -718,11 +795,10 @@ pub(crate) type Resolved = (Arc<crate::shadow::Shadow>, u64, u64);
 /// the view answers: a change that meets the range is told at its event.
 pub(crate) type Answer<'a> = ((&'a Arc<crate::shadow::Shadow>, u64, u64), u64, (u64, u64));
 
-/// Whether a change told after `stamp` met `[start, end)`; true too if the
-/// log no longer has them all.
+/// Whether a change told after `stamp` met `[start, end)`; true too if more
+/// than [`LOG_WAS`] were told since.
 pub(crate) fn met_since(stamp: u64, (start, end): (u64, u64)) -> bool {
-    let log = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
-    log.front().is_some_and(|c| c.0 > stamp + 1) || log.iter().rev().take_while(|c| c.0 > stamp).any(|c| c.1 < end && start < c.2)
+    CHANGES.lock().unwrap_or_else(|e| e.into_inner()).any_since(stamp, LOG_WAS, |c| c.0 < end && start < c.1)
 }
 
 /// Hashes a record's two words; and the keys of the per-list maps

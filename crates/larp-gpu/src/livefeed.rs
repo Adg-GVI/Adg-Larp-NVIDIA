@@ -358,6 +358,12 @@ pub(crate) fn screen_wanted() -> bool {
     SCREEN_WANTED.load(Relaxed)
 }
 
+/// The present whose finished screen was copied last and not taken since.
+#[cfg(test)]
+pub(crate) fn screen_of() -> Option<u64> {
+    Some(SCREEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.of?.number)
+}
+
 /// Copies the finished back buffer, in the copy source state, on the present's own list.
 pub(crate) fn copy_screen(device: &ID3D12Device, list: &ID3D12GraphicsCommandList, back: &ID3D12Resource, number: u64) {
     SCREEN_WANTED.store(false, Relaxed);

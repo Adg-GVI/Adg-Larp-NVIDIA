@@ -444,6 +444,27 @@ pub const CUT_BYTITLE: Cuts = 1 << 71;
 /// C4RTJOIN: the bottom levels of the title's build calls that follow one another are built side by side, with one
 /// wait behind the last (`crate::rt::join`).
 pub const CUT_RTJOIN: Cuts = 1 << 72;
+/// C3EHOOK: the camera's whole turn between two pictures in the title's motion data, past its limit of 220 degrees a second
+/// too (`larp-hle` `fullturn.rs`; run c3ehook4: 22 % more of the finest detail at 500 degrees a second).
+pub const CUT_FULLTURN: Cuts = 1 << 73;
+/// C3EHOOK, as the next five: the top levels of a build call have their instance descriptions in one buffer (`crate::rt::record_call`).
+pub const CUT_RTTOPS: Cuts = 1 << 74;
+/// A bottom level that is updated keeps its decoded indices from its build (`crate::rt::kept`; needs `rtwaits`).
+pub const CUT_RTKEEP: Cuts = 1 << 75;
+/// An update that differs from the last one in its vertices' address alone takes the rest from it (`crate::rt::kept`;
+/// needs `rtread`).
+pub const CUT_RTSAME: Cuts = 1 << 76;
+/// Counts the updates whose corners no program reads, and changes nothing (`crate::rt::kept`).
+pub const CUT_RTSUNCOPY: Cuts = 1 << 77;
+/// Of a prebuilt bottom level the title reads the header alone: no more is inflated (`larp-hle` `dstorage/bvhhead.rs`).
+pub const CUT_BVHHEAD: Cuts = 1 << 78;
+/// The heaviest item of a group goes first though its body once waited (`crate::itemorder`); [`CUT_READY`] takes such a one for ready.
+pub const CUT_GROUPONCE: Cuts = 1 << 79;
+/// C3HUNT: all heavy items of a group go first, heaviest first, not the heaviest alone (`crate::itemorder`; as [`CUT_GROUPONCE`] only while
+/// [`CUT_ORDER`] and [`CUT_LMB`] with its part `group` are on). In a dev build with objects at twice the console's distance the scene of the
+/// rays is not the heaviest of the picture's own group, was left at its place, the fifteenth, and ended the recording alone; in the release
+/// runs on record it is the heaviest there too. `docs/topics/enginehook-ports.md` "The order of recording".
+pub const CUT_GROUPALL: Cuts = 1 << 80;
 /// C3V9: the speedups of vodka 0.9 (the word `v9`), a part of [`CUTS_DEFAULT`] but for [`CUT_SURPLUS`]: no chunk
 /// was turned away in c3v9a, so it had nothing to do.
 pub const CUTS_V9: Cuts =
@@ -451,7 +472,7 @@ pub const CUTS_V9: Cuts =
 /// Every cut there is.
 const CUT_ALL: Cuts = (1 << CUT_WORDS.len()) - 1;
 /// The cuts' words, in their bits' order.
-const CUT_WORDS: [(&str, Cuts); 73] = [
+const CUT_WORDS: [(&str, Cuts); 81] = [
     ("marks", CUT_MARKS),
     ("feed", CUT_FEED),
     ("jobs", CUT_JOBS),
@@ -525,6 +546,14 @@ const CUT_WORDS: [(&str, Cuts); 73] = [
     ("second", CUT_SECOND),
     ("bytitle", CUT_BYTITLE),
     ("rtjoin", CUT_RTJOIN),
+    ("fullturn", CUT_FULLTURN),
+    ("rttops", CUT_RTTOPS),
+    ("rtkeep", CUT_RTKEEP),
+    ("rtsame", CUT_RTSAME),
+    ("rtsuncopy", CUT_RTSUNCOPY),
+    ("bvhhead", CUT_BVHHEAD),
+    ("grouponce", CUT_GROUPONCE),
+    ("groupall", CUT_GROUPALL),
 ];
 
 /// A state of cuts by name: its words joined by `+` in [`CUT_WORDS`]'s
@@ -617,6 +646,11 @@ pub const CUTS_BASE: Cuts = CUT_MARKS | CUT_FEED | CUT_JOBS | CUT_RUNS | CUT_PAC
 /// C4CARD: [`CUT_HEAVY`] and no longer [`CUT_SIDE`] (c4group1, states every 5 s: -0.87 +- 0.43 ms a frame, p99 58.4 to 52.9).
 /// C4RTJOIN: [`CUT_RTJOIN`] with [`CUT_RTWAITS`] (c4steps1, a state a pass: the card's ray-tracing builds 0.82 to 0.54 ms a
 /// frame, -0.28 +- 0.02; of the frame itself +0.13 +- 0.49, not shown: the processor sets it).
+/// C3EHOOK: [`CUT_GROUPONCE`] (c3ehook3, states every 5 s, night: -1.27 +- 0.63 ms a frame) and with it [`CUT_RTTOPS`],
+/// [`CUT_RTKEEP`], [`CUT_RTSAME`] and [`CUT_BVHHEAD`] (all five -1.68 +- 0.60; by day, c3ehook2, -4.62 +- 1.39 downtown and
+/// +0.23 +- 0.89 at suburbs-south; the four alone: not shown in the frame), and [`CUT_FULLTURN`] for the picture.
+/// C3HUNT: [`CUT_GROUPALL`], for the dev build of run c3hunt25 (58.3 ms with objects at twice the distance, 42.7 at the console's); what
+/// it gains is not measured, and not known at all for a release build.
 pub const CUTS_DEFAULT: Cuts = CUTS_BASE
     | (CUTS_BV & !CUT_OPUS)
     | (CUTS_V9 & !CUT_SURPLUS)
@@ -643,7 +677,14 @@ pub const CUTS_DEFAULT: Cuts = CUTS_BASE
     | CUT_LOCKS
     | CUT_STREAM
     | CUT_AUDIO
-    | CUT_TEX;
+    | CUT_TEX
+    | CUT_GROUPONCE
+    | CUT_GROUPALL
+    | CUT_RTTOPS
+    | CUT_RTKEEP
+    | CUT_RTSAME
+    | CUT_BVHHEAD
+    | CUT_FULLTURN;
 
 /// `LARP_SIXTY_CUTS`: `none`, `marks`, `feed`, `marks,feed` (on for the
 /// run), `turns`, or `passes:<state>,<state>,...` (each state `none`,
@@ -857,6 +898,12 @@ pub fn cut(bit: Cuts) -> bool {
     #[cfg(test)]
     test_asked();
     CUTS_NOW.has(bit)
+}
+
+/// C3EHOOK: where a cut's state stands, for code of ours that the title runs: the byte, and the cut's bit in it.
+pub fn cut_byte(bit: Cuts) -> (usize, u8) {
+    let at = bit.trailing_zeros() as usize;
+    (CUTS_NOW.0.0[at / 64].as_ptr() as usize + at % 64 / 8, 1 << (at % 8))
 }
 
 /// C3CPU: the bench's pass under way (0: none, or the benchmark is over), for `LARP_PCS_PASS`.
@@ -1125,6 +1172,8 @@ fn cuts_step() -> &'static str {
             let line = CUT_WINDOW.fetch_add(1, Relaxed) + 1;
             CUTS_NOW.set(window_state(list, CUT_PASS.load(Relaxed), line));
         }
+        // C3EHOOK: on since the start ([`cuts_init`]); what [`live_cuts`] changed since stays, which lasted a line at most.
+        CutsAsked::Fixed(_) => {}
         _ => {
             CUTS_NOW.set(cuts_state(n, asked));
         }
@@ -1502,6 +1551,9 @@ static HOST_CALLS: [AtomicU64; ROLES] = [const { AtomicU64::new(0) }; ROLES];
 
 /// Where the title's frame threads wait and sleep: (0 wait / 1 sleep, role,
 /// place in the title's image) to microseconds since the last line.
+/// C3HUNT: under one lock, which passes no priority on: the sound's two
+/// time-critical threads never come here (`larp-hle` `ch3fix.rs`
+/// `sound_sleep` makes their sleeps; their waits are of no frame thread).
 static PLACES: Mutex<Option<HashMap<(u8, u8, u32), u64>>> = Mutex::new(None);
 
 fn place_add(kind: u8, role: Role, place: u32, us: u64) {
@@ -1600,6 +1652,12 @@ fn title_wait_timed<R>(handle: usize, wait: impl FnOnce() -> R) -> R {
         place_add(0, role, wait_place(), us);
     }
     result
+}
+
+/// C3HUNT: the same title offset as the frame sampler for the render thread's longest reset wait.
+#[cfg(feature = "monitors")]
+pub fn reset_wait_place() -> u32 {
+    wait_place()
 }
 
 /// The first return address in the title's image outside its wait
@@ -2027,7 +2085,9 @@ pub(crate) fn present() {
         let us = (now - before).as_micros().min(u128::from(u32::MAX)) as u32;
         p.1.push(us);
         drop(p);
-        tail::frame(us); // C3LMB
+        #[cfg(feature = "monitors")]
+        crate::resetspan::present(before, now); // C3HUNT
+        tail::frame(us, now); // C3LMB
         items::present(us);
         jobs::presented(u64::from(us)); // C3CPU
     }
@@ -3913,6 +3973,19 @@ mod tests {
         assert!((0..10).all(|n| bg_state(n, (Bg::Low, false)) == Bg::Low));
     }
 
+    /// C3EHOOK: a line of `LARP_SIXTY` put the cuts back that the live line had changed.
+    #[cfg(feature = "monitors")]
+    #[test]
+    fn a_line_leaves_what_was_changed_live() {
+        // (A cut that no test asks for.)
+        let named = |now: &str| now.split('+').any(|w| w == "bytitle");
+        assert!(!named(&live_cuts("").unwrap()));
+        assert!(named(&live_cuts("+bytitle").unwrap()));
+        cuts_step();
+        assert!(named(&live_cuts("").unwrap()));
+        assert!(!named(&live_cuts("-bytitle").unwrap()));
+    }
+
     /// C3SIXTY round 4: `LARP_SIXTY_CUTS` reads its words, and `turns` goes
     /// none, marks, feed, both, four lines each, then again.
     #[test]
@@ -4000,7 +4073,9 @@ mod tests {
             // C4SECOND: nothing without `LARP_SECOND_FORM`.
             | CUT_SECOND
             // C4ASYNC: nothing without the title's async compute.
-            | CUT_BYTITLE;
+            | CUT_BYTITLE
+            // C3EHOOK: counts, and changes nothing.
+            | CUT_RTSUNCOPY;
         assert_eq!(jobs_at(CUTS_DEFAULT), Some(0));
         assert_eq!((CUTS_DEFAULT & CUTS_BASE, CUTS_DEFAULT), (CUTS_BASE, CUT_ALL & !off));
         assert_eq!(cut_name(0), "none");

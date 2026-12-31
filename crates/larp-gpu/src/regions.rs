@@ -152,7 +152,9 @@ enum Owner {
 /// not overlap, so the range an address lies in is the last one starting
 /// at or below it: a lookup by address, however many buffers are taken.
 /// The alias pool's reservation alive: the title gives a pool back with
-/// `VirtualFree`, which we do not see; its next pool's reservation, or
+/// `VirtualFree` ([`given_back`]: its pages go, its range stays the GPU's,
+/// as lists the card has not run may still name its targets); its next
+/// pool's reservation, or
 /// another reservation over its addresses, is what says it is gone
 /// ([`reserved`]). Taken buffers come and
 /// go with the title's creation and release ([`take`], [`untake`]).
@@ -756,6 +758,37 @@ pub fn reserved(base: usize, len: usize, kind: u32, flags: u64, protect: u32, ti
         protect,
         counts: [const { AtomicU64::new(0) }; COUNTS],
     });
+}
+
+/// C3HUNT, since the start: reservations of physical pages the title gave
+/// back ([`given_back`]), and the microseconds that took.
+static GIVEN_BACK: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// [`GIVEN_BACK`].
+pub(crate) fn given_back_so_far() -> [u64; 2] {
+    GIVEN_BACK.each_ref().map(|c| c.load(Relaxed))
+}
+
+/// C3HUNT: the title gave the reservation `[base, base + len)` back and
+/// `larp_hle` took the `views` in it away, in `took` (`xmem::give_back`);
+/// `alive` views of title memory are left, and `kept` such ranges are held
+/// back empty. Its line goes, so that the counts do not look through one
+/// more at each frame reset. Said each time: once a frame reset.
+pub fn given_back(base: usize, len: usize, views: usize, alive: usize, kept: usize, took: std::time::Duration) {
+    GIVEN_BACK[0].fetch_add(1, Relaxed);
+    GIVEN_BACK[1].fetch_add(took.as_micros() as u64, Relaxed);
+    crate::staleslots::given_back();
+    let left = {
+        let mut regions = REGIONS.write().unwrap_or_else(|e| e.into_inner());
+        regions.retain(|r| (r.base, r.len) != (base, len));
+        regions.len()
+    };
+    tracing::info!(
+        "title memory given back (C3HUNT): {} MB of addresses at {base:#x} with {views} views in {:.1} ms; views left {alive}, \
+         reservations left {left}, ranges kept empty {kept}",
+        len >> 20,
+        took.as_secs_f64() * 1e3,
+    );
 }
 
 fn smallest(regions: &[Region], at: usize) -> Option<&Region> {

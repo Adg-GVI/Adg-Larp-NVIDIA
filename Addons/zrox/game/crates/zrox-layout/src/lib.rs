@@ -400,6 +400,24 @@ mod tests {
         assert_eq!(Imp::GET_MODULE_FILE_NAME_W as usize, IMPORT_COUNT - 1);
     }
 
+    /// C3HUNT: the addresses of the rain are the ones the code at their sites reads and writes.
+    #[test]
+    fn the_rains_addresses_are_the_codes_own() {
+        // `at`: where in the site the instruction's distance stands, its last four bytes.
+        let named = |s: Site, at: usize| {
+            let far = i32::from_le_bytes(s.bytes[at..at + 4].try_into().unwrap());
+            (s.rva + at as u32 + 4).wrapping_add_signed(far)
+        };
+        use game::*;
+        assert_eq!(named(RAIN_HELD_READ, 4), RAIN_HELD);
+        assert_eq!(RAIN_HELD_KEPT, RAIN_HELD + 16);
+        assert_eq!(named(RAIN_LEVEL_STEP, 4), RAIN_FALLING);
+        assert_eq!(named(RAIN_LEVEL_SET, 4), RAIN_LEVEL);
+        assert_eq!(named(GROUND_WET_READ, 8) + 0x3a8, GROUND_WET);
+        assert_eq!(named(GROUND_SOAKED_READ, 4), GROUND_SOAKED);
+        assert_eq!(named(LIGHTNING_READ, 13), LIGHTNING_NOW);
+    }
+
     #[test]
     fn link_block_layout() {
         let l = Link::unlinked();

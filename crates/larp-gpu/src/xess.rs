@@ -25,6 +25,7 @@ use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Instant;
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D12::{
@@ -404,11 +405,14 @@ pub(crate) fn flags(depth_inverted: bool, vectors_jittered: bool, vectors_at_out
 /// to come: they are compiled on the library's threads while the frames go on
 /// (developer guide, "Asynchronous Shader Compilation").
 static WARMING: Mutex<Option<(Context, u32)>> = Mutex::new(None);
+/// C3HUNT: since when nobody asks for it ([`cool`]).
+static COOLING: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Whether the pipelines for `flags` are compiled; begins it if need be.
 pub(crate) fn warmed(device: &ID3D12Device, flags: u32) -> Result<bool, String> {
     let api = api()?;
     let mut warming = held(&WARMING);
+    *held(&COOLING) = None;
     if warming.as_ref().is_none_or(|(_, of)| *of != flags) {
         *warming = None;
         let context = Context::new(api, device)?;
@@ -427,11 +431,32 @@ pub(crate) fn warmed(device: &ID3D12Device, flags: u32) -> Result<bool, String> 
     }
 }
 
-/// Lets a context made for a swap chain that is not wanted any more go.
+/// Lets a context made for a swap chain that is not wanted any more go, once
+/// its pipelines are compiled.
+///
+/// C3HUNT: not before. The library waits for the end of the compile as the
+/// context goes, and this is the title's present: 1.4 s of one in
+/// `crate::dlssfg` `change_tests`, where the compile takes 1.7 (18 in the loaded game,
+/// c3hunt14). Asked for again meanwhile, XeSS goes on with it. A trial's
+/// `fsrgoeson=0`: at once, as before.
 pub(crate) fn cool() {
-    if let Ok(mut warming) = WARMING.try_lock() {
-        *warming = None;
+    let Ok(mut warming) = WARMING.try_lock() else { return };
+    let Some((context, _)) = warming.as_ref() else { return };
+    let since = *held(&COOLING).get_or_insert_with(Instant::now);
+    // SAFETY: a live context.
+    let compiling = api().is_ok_and(|api| unsafe { (api.fg_build_status)(context.0) } == IN_PROGRESS);
+    if compiling && crate::trial::on(crate::trial::Name::FsrGoesOn, true) {
+        return;
     }
+    let (went_on, began) = (since.elapsed(), Instant::now());
+    *warming = None;
+    *held(&COOLING) = None;
+    tracing::info!(
+        compiled_on_ms = went_on.as_millis() as u64,
+        held_ms = format_args!("{:.1}", began.elapsed().as_secs_f64() * 1e3),
+        "XeSS frame generation: taken back before it had the swap chain; how long its pipelines were compiled on beside the \
+         frames, and how long letting them go held this present"
+    );
 }
 
 /// The swap chain is XeSS-FG's now ([`Chain`]): latency calls go to XeLL.
@@ -751,4 +776,4 @@ fn taken(call: &'static str, result: i32) -> bool {
 
 #[cfg(test)]
 #[path = "xess_tests.rs"]
-mod tests;
+pub(crate) mod tests;

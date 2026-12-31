@@ -28,6 +28,9 @@ use windows::core::Interface;
 use crate::dlss::{Frame, Map, Ngx, Params, succeeded};
 use crate::rrdecode::Outputs;
 
+#[cfg(feature = "monitors")]
+pub(crate) mod layoutwatch;
+
 /// `NVSDK_NGX_Feature_RayReconstruction`.
 const FEATURE: i32 = 13;
 /// The modes' model parameters (`nvsdk_ngx_defs_dlssd.h`).
@@ -341,13 +344,21 @@ static COUNTS: Mutex<(Option<Instant>, Counts)> = Mutex::new((None, Counts {
 static RAN: AtomicU64 = AtomicU64::new(0);
 static WHY: Mutex<Option<&'static str>> = Mutex::new(None);
 
+// C3HUNT. A request updates several fields before it has an answer. End
+// the interval at a completed dispatch, including on the very first line.
+impl Counts {
+    fn complete(&self) -> bool {
+        self.asked == self.ran + self.held + self.left
+    }
+}
+
 /// Adds to the counts, and says them every ten seconds.
 fn count(add: impl FnOnce(&mut Counts)) {
     let mut held = COUNTS.lock().unwrap_or_else(|e| e.into_inner());
     let (since, counts) = &mut *held;
     let began = *since.get_or_insert_with(Instant::now);
     add(counts);
-    if began.elapsed().as_secs() < 10 {
+    if began.elapsed().as_secs() < 10 || !counts.complete() {
         return;
     }
     let (n, seconds) = (std::mem::take(counts), began.elapsed().as_secs_f64());
@@ -377,6 +388,8 @@ fn say(n: &Counts, seconds: f64) {
         named + assumed,
     );
     crate::rrraw::say(seconds); // C3RAW
+    #[cfg(feature = "monitors")]
+    layoutwatch::say(n.missed[Miss::Layout as usize]);
 }
 
 /// For the settings menu, while Ray Reconstruction is taken: how it stands.
@@ -442,7 +455,11 @@ fn guides(list: &crate::host::HostList, asked: &Asked, depth: &ID3D12Resource, t
         let undefined = (Miss::Layout, "a G-buffer target holds nothing here");
         let readable = |layout: u32| crate::barriers::layout_holds(layout) & NON_PIXEL_SHADER_RESOURCE != 0;
         match list.stated_here(copy) {
-            Some(crate::barriers::LAYOUT_UNDEFINED) => return Err(undefined),
+            Some(crate::barriers::LAYOUT_UNDEFINED) => {
+                #[cfg(feature = "monitors")]
+                layoutwatch::miss(list, &found, &copies, i, None);
+                return Err(undefined);
+            }
             Some(layout) if !readable(layout) => {
                 let [to, from] =
                     crate::barriers::around(&copy.texture, crate::barriers::WHOLE, layout, crate::barriers::ACCESS_SHADER_RESOURCE);
@@ -453,6 +470,8 @@ fn guides(list: &crate::host::HostList, asked: &Asked, depth: &ID3D12Resource, t
             None => {
                 let layouts = copy.layouts();
                 if layouts.iter().any(|(_, layout)| *layout == crate::barriers::LAYOUT_UNDEFINED) {
+                    #[cfg(feature = "monitors")]
+                    layoutwatch::miss(list, &found, &copies, i, layouts.iter().find(|p| p.1 == crate::barriers::LAYOUT_UNDEFINED).map(|p| p.0));
                     return Err(undefined);
                 }
                 if !layouts.iter().all(|(_, layout)| readable(*layout)) {
@@ -461,6 +480,8 @@ fn guides(list: &crate::host::HostList, asked: &Asked, depth: &ID3D12Resource, t
             }
         }
     }
+    #[cfg(feature = "monitors")]
+    layoutwatch::ready(list, &found, &copies);
     if !there.is_empty() {
         crate::barriers::record_textures(&list.list, &there);
     }
@@ -592,6 +613,10 @@ pub(crate) unsafe fn run(
         }
         return left("a call of NVIDIA's failed");
     };
+    #[cfg(feature = "monitors")] // C3GLIDE: a restart of ours; the title's are said in `dlss.rs`.
+    if reset && !asked.frame.reset {
+        tracing::info!("DLSS Ray Reconstruction: history restarted by us (the last frame was not its)");
+    }
     let frame = Frame { reset, ..*asked.frame };
     crate::cardzones::own(list, "layer: DLSS Ray Reconstruction");
     // SAFETY: the caller's; the guides are textures of ours, readable and held by the list.
@@ -698,6 +723,19 @@ pub(crate) unsafe fn evaluate(ngx: &Ngx, list: *mut c_void, feature: &Feature, f
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rr_interval_ends_after_the_last_answer() {
+        let mut counts = super::Counts { asked: 308, ran: 268, left: 39, ..Default::default() };
+        assert!(!counts.complete());
+        counts.held += 1;
+        assert!(counts.complete());
+        counts.asked += 1;
+        counts.turned += 1;
+        assert!(!counts.complete());
+        counts.left += 1;
+        assert!(counts.complete());
+    }
+
     use super::*;
 
     #[test]

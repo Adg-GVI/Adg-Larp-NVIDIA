@@ -42,6 +42,19 @@ const HEAD: [u8; 8] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0xc5];
 const WHITE: f32 = 11.2;
 /// How far it may differ from that, as a share.
 const NEAR: f32 = 0.02;
+
+/// C3HUNT: immediately after FUN_14162ddb0, when the current slot should hold a complete pair.
+#[cfg(feature = "monitors")]
+pub(crate) fn trace_pair(base: usize) {
+    if let Some(block) = peek::copy(base + FRONT, BLOCK) {
+        let r = Reading::of(&block);
+        tracing::info!(
+            "exposure pair: frame={} at_us={} index={} ev={} multiplier={} other_ev={} white_ok={}",
+            larp_gpu::frame::current(), larp_gpu::livefeed::now_us(), r.index, r.ev, r.multiplier,
+            Reading::other(&block).ev, r.whole() && r.factor_is(WHITE)
+        );
+    }
+}
 /// C3NORT errors76: the override's two weights; FUN_1428ebe20 takes the override's white points
 /// where either is over 0, else the settings' (11.2 both).
 const OVERRIDE: [usize; 2] = [0xab4_9a50, 0xab4_9a74];

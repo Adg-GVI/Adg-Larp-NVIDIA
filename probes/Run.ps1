@@ -44,6 +44,7 @@ param([Parameter(Mandatory = $true)][string]$Tag, [Parameter(Mandatory = $true)]
       [string]$CacheDir = '', [string]$DataDir = '', [string]$DataBase = '',
       [int]$LockWait = 7200)
 . (Join-Path $PSScriptRoot 'paths.ps1')
+. (Join-Path $PSScriptRoot 'crash-evidence.ps1')
 if (-not $Game) { $Game = Find-Game }
 $Exe = Resolve-Ours $Exe; $CacheDir = Resolve-Ours $CacheDir; $DataDir = Resolve-Ours $DataDir; $DataBase = Resolve-Ours $DataBase
 if (-not $CacheDir) { $CacheDir = "$Root\Work\cache-bench" }
@@ -54,7 +55,7 @@ $locklog = "$Root\Logs\build-lock.log"
 $lost = "$Root\Work\device-lost.txt"
 # Our own words, then Windows' for the two removals (0x887A0005, 0x887A0006): a run may write only those,
 # and was called finished then.
-$gonePattern = 'host GPU device removed|device removed: |host device was removed|GPU device instance has been suspended|0x887A000[5-7]'
+$gonePattern = Get-LarpDeviceLossPattern
 $log = "$Root\Logs\probe-$Tag.log"
 $who = "Run.ps1 ${Tag}: $Exe"
 foreach ($play in "$Root\Cache", "$Root\Data") {
@@ -73,6 +74,12 @@ $freeGb = (Get-PSDrive E).Free / 1GB
 Write-Host ("E: free {0:N1} GB" -f $freeGb)
 if ($freeGb -lt 20) { Write-Host 'under 20 GB free on E: no run (CLAUDE.md)'; exit 3 }
 # The driver's shader heap setting for this path (docs/topics/core3.md "Building and running").
+# C3HUNT: a reduced process environment can omit the Windows application data path used by NVAPI.
+# Then even a configured profile looks absent. Restore the standard path for this run and its children.
+if (-not $env:ALLUSERSPROFILE) {
+  $common = [Environment]::GetFolderPath('CommonApplicationData')
+  if ($common -and (Test-Path -LiteralPath $common -PathType Container)) { $env:ALLUSERSPROFILE = $common }
+}
 & $Exe nvprofile 2>&1 | Select-Object -Last 3 | ForEach-Object { Write-Host "nvprofile: $_" }
 if ($LASTEXITCODE -ne 0) {
   Write-Host "NO LAUNCH: the NVIDIA profile's setting is not set for $Exe (exit $LASTEXITCODE): run '$Exe nvprofile' once as administrator"
@@ -111,8 +118,9 @@ $env:LARP_XESS_PATH = "$Deps\xess-sdk-3.0.2\bin"
 # FSR (frame_generator = fsr, and the upscaler on other cards): AMD's signed FidelityFX runtime, FSR SDK 2.4.0.
 $fsr = "$Deps\fsr-sdk-2.4.0\signedbin"
 if (Test-Path (Join-Path $fsr 'amd_fidelityfx_loader_dx12.dll')) { $env:LARP_FSR_PATH = $fsr }
-# (The crash recorder, LARP_D3D12_DRED=1, only when asked for: it costs every frame; docs/topics/workflow.md.)
-Remove-Item Env:LARP_D3D12_DRED -ErrorAction SilentlyContinue
+# C3HUNT. Keep release timings free of inherited probes. Request diagnostics
+# explicitly through -Extra (docs/topics/workflow.md).
+Remove-Item Env:LARP_D3D12_DRED, Env:LARP_DRED_REQUIRED, Env:LARP_SIXTY -ErrorAction SilentlyContinue
 # C3SPOTIFY: no run takes the user's key and starts their player; one that needs Spotify asks (docs/topics/spotify.md).
 $env:LARP_SPOTIFY = '0'
 $env:VICTORY_NO_CRASH_DIALOG = '1'
@@ -163,12 +171,19 @@ $code = 0
 try {
   Set-Content $lock "$who $(Get-Date -Format s)"
   Add-Content $locklog "$(Get-Date -Format s) taken: $who"
+  # C3HUNT: another run may have lost its device while we were waiting for this lock.
+  if (Test-Path -LiteralPath $lost) {
+    Write-Host 'NO LAUNCH: the prior run lost the device'
+    Get-Content -LiteralPath $lost | Write-Host
+    exit 4
+  }
   # The same save and settings every run.
   robocopy $DataBase $DataDir /MIR /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
   if ($LASTEXITCODE -ge 8) { Write-Host "data reset failed (robocopy $LASTEXITCODE)"; exit 1 }
   Remove-Item $log, "$log.out" -ErrorAction SilentlyContinue
   if ($Live) { Remove-Item $env:LARP_LIVE -ErrorAction SilentlyContinue } # (the last run's, of the same tag)
   $exeGame = Join-Path $Game 'game_scarlett_master.exe'
+  $beforeCrashes = Get-LarpCrashOffsets $DataDir
   $started = Get-Date
   Write-Host "launch $(Get-Date -Format s), log $log"
   # stderr (the tracing log) and stdout (the start's lines: build, mod menu, settings) apart, put
@@ -180,6 +195,8 @@ try {
   } else {
     $shell = Start-Process -FilePath $Exe -ArgumentList 'run', "`"$exeGame`"", '--execute' -WorkingDirectory (Split-Path $Exe) `
       -RedirectStandardError $log -RedirectStandardOutput "$log.out" -PassThru
+    # Windows PowerShell may discard the exit status if first queried after the process is gone.
+    $null = $shell.Handle
   }
   $size = -1; $grewAt = Get-Date; $seen = $false
   while ($true) {
@@ -226,12 +243,26 @@ try {
     if (((Get-Date) - $grewAt).TotalSeconds -gt $Stall) { $why = "the log did not grow for $Stall s (a hang?)"; $code = 5; break }
     if ($t -gt $Wait) { $why = "the wait of $Wait s ran out"; $code = 8; break }
   }
+  if ($code -eq 0 -and !$ClassicConsole -and $shell.HasExited -and $null -ne $shell.ExitCode -and $shell.ExitCode -ne 0) {
+    $why = "larp exited with code $($shell.ExitCode)"
+    $code = 1
+  }
   Get-Process larp -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $Exe } | Stop-Process -Force
   Start-Sleep 2
   if (Test-Path "$log.out") {
     $all = [IO.File]::ReadAllLines("$log.out") + $(if (Test-Path $log) { [IO.File]::ReadAllLines($log) } else { @() })
     [IO.File]::WriteAllLines($log, [string[]]$all)
     Remove-Item "$log.out"
+  }
+  # C3HUNT: a removal and exit can both happen between polls. Check the completed streams too.
+  $gone = Select-String -LiteralPath $log -Pattern $gonePattern -List -ErrorAction SilentlyContinue
+  if ($gone) {
+    $code = 4
+    $why = 'the host device was removed'
+  }
+  if ($code -eq 4) {
+    # Keep the interlock even if copying a dump or collecting Windows records fails.
+    "run $Tag at $(Get-Date -Format s): host device removed (log $log)" | Set-Content -LiteralPath $lost
   }
   # The title's own dump of a crash lies in the run's data, which the next launch resets: kept, to be read and then deleted (300 MB).
   $dumps = @(Get-ChildItem $DataDir -Recurse -File -Include '*.dmp', '*.crash.log' -ErrorAction SilentlyContinue |
@@ -243,9 +274,8 @@ try {
     Write-Host "THE TITLE CRASHED: its dump is kept in $kept"
   }
   if ($code -eq 4) {
-    $gone = Select-String -Path $log -Pattern $gonePattern -List
     $head = (& git -C $Root rev-parse --short HEAD 2>$null)
-    $text = ($gone.Line -replace '\x1b\[[0-9;]*m', '')
+    $text = if ($gone) { $gone.Line -replace '\x1b\[[0-9;]*m', '' } else { $why }
     # Windows' own records of the run: when it called the card hung (its dump's name) and reset it. They tell
     # whether our waits ended because of the reset, which our log cannot. And whether the display changed
     # under the game (a remote session connecting): that run's figures do not count.
@@ -268,6 +298,10 @@ try {
     ) | Set-Content $lost
     Write-Host "DEVICE LOST: $lost written; every launch refuses until the fix's commit deletes it"
   }
+  try {
+    Save-LarpCrashEvidence -DataDir $DataDir -Before $beforeCrashes -Folder "$Root\Logs\crash-$Tag" -Log $log `
+      -Exe $Exe -Started $started -Code $code -Reason $why -Interlock $lost
+  } catch { Write-Warning "Crash evidence incomplete: $_" }
   "{0}: stopped after {1:N0} s ({2})" -f $Tag, ((Get-Date) - $started).TotalSeconds, $why | Write-Host
 } finally {
   Remove-Item $lock -ErrorAction SilentlyContinue

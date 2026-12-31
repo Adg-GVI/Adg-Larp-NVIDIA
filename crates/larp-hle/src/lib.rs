@@ -12,6 +12,7 @@
 //! then the host if [`HostPolicy`] allows that DLL, then `Missing`.
 
 mod host;
+pub mod aliaspages; // C3HUNT
 // (ours, C3BENCH) The benchmark's input side, the unattended run's window and crash dialog.
 pub mod bench;
 pub mod modview; // C3MENU3: the Z-ROX menu, drawn by the layer
@@ -25,6 +26,13 @@ pub mod settings;
 // game-speed meter (`VICTORY_GAME_TIME`), the screen's shape (`VICTORY_WIDE`).
 pub mod gameclock;
 pub mod gametime;
+#[cfg(feature = "monitors")]
+pub mod camcuts; // C3GLIDE
+#[cfg(feature = "monitors")]
+pub mod screengrad; // C3HUNT
+#[cfg(feature = "monitors")]
+pub mod resettimes; // C3HUNT
+pub mod psobytes; // C3HUNT
 pub mod exposure; // C3NORT
 pub mod openings; // C3NORT
 pub mod joinwake; // C3DROPIT
@@ -43,7 +51,13 @@ pub mod keylight; // C3PT
 pub mod listcuts; // C4STEPS
 pub mod jobpools; // C4STEPS
 pub mod ch3fix; // C3CH3
+mod soundloop; // C3HUNT
+#[cfg(feature = "monitors")]
+mod soundwatch; // C3HUNT
 pub mod animblock; // C3CRASH
+pub mod titleguards; // C3EHOOK
+pub mod fullturn; // C3EHOOK
+pub mod rtwalk; // C3EHOOK
 pub mod scriptfix; // C3TU
 pub mod titleupdate; // C3TU
 pub mod pausemenu; // C3MENU3
@@ -53,11 +67,18 @@ mod occlusion; // C3LMB
 mod loads; // C3LMB
 mod steps; // C3LMB
 mod texkeep; // C3LMB
+#[cfg(feature = "monitors")]
+pub mod roomlights; // C3HUNT
+#[cfg(feature = "monitors")]
+pub mod lodwatch; // C3HUNT
+#[cfg(any(feature = "monitors", test))]
+pub(crate) mod windowlod; // C3HUNT
 pub mod widescreen;
 
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};
 pub use larp_gpu::bvh;
+pub use larp_gpu::drain_reset_drops; // C3HUNT
 pub use larp_gpu::v09; // C3V9
 pub use larp_gpu::titletune; // C3GAMECPU
 pub use larp_gpu::cardmem;

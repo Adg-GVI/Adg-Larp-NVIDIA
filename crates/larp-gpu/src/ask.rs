@@ -37,6 +37,12 @@ pub fn put_counts() -> (u64, usize) {
     HostPipeline::live_put_counts()
 }
 
+/// C3HUNT: for each program with other code: how often a pipeline with it was set since the last change, how many were refused,
+/// how many are being made now, and how often it was bound in a variant, which keeps its own code.
+pub fn put_each() -> Vec<(String, [u64; 4])> {
+    HostPipeline::live_put_each()
+}
+
 /// Program `hash`'s code into `folder`: `<hash>.<stage>.dxil` as the card runs it, `.cdxil` as the title gave it. Its stage.
 pub fn save_code(hash: &str, folder: &Path) -> Result<&'static str, String> {
     HostPipeline::live_save(hash, folder)
@@ -53,6 +59,11 @@ pub fn dump(folder: PathBuf) -> Result<u64, String> {
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     crate::capture::folder_now(folder);
     Ok(crate::capture::key())
+}
+
+/// C3HUNT: the card's committed texture objects by creation and current holder.
+pub fn textures() -> Result<String, String> {
+    crate::poolheld::textures::snapshot()
 }
 
 /// The process's, the PC's and the card's memory, `name bytes` a line; the layer's pools by place.

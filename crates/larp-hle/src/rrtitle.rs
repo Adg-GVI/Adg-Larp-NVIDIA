@@ -192,7 +192,18 @@ unsafe extern "C" fn before(_: *mut Regs) {
     // SAFETY: globals of the title's in its mapped image, which it writes and reads as plain
     // values on this thread and its workers.
     unsafe {
-        if told.cut {
+        let cut = told.cut;
+        // C3HUNT: cut on entering a different live combination, then isolate history from blur.
+        #[cfg(feature = "monitors")]
+        let cut = if raw {
+            static LAST: AtomicU8 = AtomicU8::new(0xff);
+            let parts = larp_gpu::rrraw::raw_parts();
+            let now = parts.unwrap_or(0xff);
+            LAST.swap(now, Relaxed) != now || parts.map_or(cut, |bits| bits & 4 == 0)
+        } else {
+            cut
+        };
+        if cut {
             ((base + CUT) as *mut u8).write_volatile(1);
         }
         ((base + UPSCALE) as *mut u8).write_volatile(told.upscale);

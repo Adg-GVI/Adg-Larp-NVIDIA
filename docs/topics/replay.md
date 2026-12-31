@@ -20,7 +20,9 @@ build, below) and `passrec` (chosen programs, diagnostics) ([core3-additions.md]
   arms it; F7, or a file `now` in the folder,
   captures a frame whole: `frame-<n>-ops.txt` (every draw and dispatch with its program, targets,
   user data and views; clears, copy-resource, resolves, submissions, runs of held submissions,
-  fence waits), one PNG per target it writes (`LARP_CAPTURE_RAW` adds texels), `frame-<n>-cells.txt`.
+  fence waits), one PNG per target it writes (`LARP_CAPTURE_RAW` adds texels), `frame-<n>-cells.txt` (48 places of the
+  picture before and after each draw; `LARP_DUMP_CELLS=<left>,<top>,<right>,<bottom>`, each 0 to 1, lays
+  them over one part of it, which names the draw behind a small thing).
   `capture key: this frame is captured` names the frame at info. The title stands while files are
   written. `LARP_CAPTURE_FRAMES=<n>` is both a run of n frames after the key and frame n listed.
   F7 is blanked while a benchmark holds the input and, with `VICTORY_KEYS_FROM=load`, scripted keys start

@@ -54,6 +54,8 @@
 // the title's area, which is not traced.
 // C3LAMP: the atlas's byte is written and read through lamp_atlas.hlsli (the visibility above, the history below and
 // inverted), as every program of the path does; docs/topics/lamp-shadows.md "The atlas's byte".
+// C3HUNT: what a pixel had in the last frame it finds through lamp_history.hlsli too, by the word this program is told in
+// user data 0 (0: the title's own rule, whose code stays); docs/topics/lamp-shadows.md "What a lamp's shadow remembers".
 static uint _15973;
 
 ByteAddressBuffer _54 : register(t252, space1);
@@ -79,6 +81,9 @@ groupshared uint _79[1155];
 #define NORT_LIGHT_COUNTS_AT 0x1140u // the five files' one block (their .inputs; lamps72)
 #include "../replace/lamp_atlas.hlsli"
 #include "lightshadows.hlsli"
+#define LAMP_HISTORY_LIST _54 // C3HUNT
+#define LAMP_HISTORY_SAMPLER _75
+#include "../replace/lamp_history.hlsli"
 
 uint spvPackHalf2x16(float2 value)
 {
@@ -3514,6 +3519,7 @@ void comp_main()
         {
             _13667 = (asuint(table_cbv(asuint(asfloat(_54.Load<uint>((min((((_119 + 5824u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 13u)).y != 0u) ? 4294967295u : 0u;
         }
+        _13667 = lamp_history_moves(asuint(_71_m0[0u].x), _13667); // C3HUNT
         uint4 _13674 = WaveActiveBallot(4294967295u == _13667);
         uint _13675 = _13674.x;
         bool _13676 = _150 >= 32u;
@@ -3670,11 +3676,21 @@ void comp_main()
             float _13931 = (_13779 || (_13780 || _13782)) ? _13930 : _13898;
             uint _13932 = uint(_13921);
             uint _13933 = uint(_13923);
+            lamp_history_begin(asuint(_71_m0[0u].x), uint2(_119, _116), _13721); // C3HUNT
+            float3 lamp_to = float3(((_13901 || (_13812 == 0.0f)) ? 0.0f : _13900), _13917, ((_13901 || (_13814 == 0.0f)) ? 0.0f : _13924));
             uint _14494;
             uint _14495;
             uint _14496;
             uint _14497;
-            if ((asuint(asfloat(heap_srv_raw(_13833).Load<uint>(shifted(_13833, (_13879 >> 2u) * 4 + 0)))) < _13932) || (asuint(asfloat(heap_srv_raw(_13833).Load<uint>(shifted(_13833, (_13872 >> 2u) * 4 + 0)))) > _13932))
+            if (lamp_history_mode != 0u) // C3HUNT
+            {
+                LampHistory lamp_old = lamp_history_take(float2(_13921, _13923), _13931, float2(_667, _663), lamp_to, asfloat(_13538), 0u == _702);
+                _14495 = asuint(lamp_old.visibility);
+                _14497 = (0u == _702) ? 0u : lamp_old.missing;
+                _14496 = asuint(lamp_old.frames);
+                _14494 = _702;
+            }
+            else if ((asuint(asfloat(heap_srv_raw(_13833).Load<uint>(shifted(_13833, (_13879 >> 2u) * 4 + 0)))) < _13932) || (asuint(asfloat(heap_srv_raw(_13833).Load<uint>(shifted(_13833, (_13872 >> 2u) * 4 + 0)))) > _13932))
             {
                 _14494 = _702;
                 _14495 = _13538;

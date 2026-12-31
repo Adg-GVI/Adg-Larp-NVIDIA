@@ -330,6 +330,29 @@ fn runs(key: &str) -> (Option<f64>, bool, bool) {
     (o.written(), o.wanted.is_some(), o.env.is_some())
 }
 
+/// C3HUNT: resolve the size as the launch does, before the one-time patch of the title's modes.
+#[test]
+fn display_resolution_for_one_run_keeps_the_file_and_launch_precedence() {
+    use crate::widescreen::{Output, requested};
+
+    let file = "display_resolution = 2560x1080\n";
+    let with = |vars: &[(&'static str, &str)]| {
+        let p = play_with("display-resolution", file, vars);
+        let choice = requested();
+        assert_eq!(p.file(), file);
+        choice
+    };
+    let set = ("LARP_SET", "upscaler=off,dlss5=off,path_tracing=off,display_resolution=3440x1440,ray_tracing=on");
+    assert_eq!(with(&[]), Some(Output::Size(2560, 1080)));
+    assert_eq!(with(&[set]), Some(Output::Size(3440, 1440)));
+    assert_eq!(with(&[("LARP_SET", "display_resolution=default")]), Some(Output::Screen));
+    assert_eq!(with(&[("LARP_SET", "display_resolution=3840x2160")]), Some(Output::Size(3840, 2160)));
+    assert_eq!(with(&[("LARP_SET", "display_resolution=1")]), Some(Output::Native));
+    let resolution = ("LARP_RESOLUTION", "1920x1080");
+    assert_eq!(with(&[set, resolution]), None);
+    assert_eq!(with(&[set, resolution, ("VICTORY_WIDE", "2560x1440")]), Some(Output::Size(2560, 1440)));
+}
+
 /// `LARP_SET` puts an option at its default whatever the file has, by itself or as a level of a preset; the file stays.
 #[test]
 fn a_preset_for_one_run_takes_its_defaults_too() {
@@ -344,6 +367,9 @@ fn a_preset_for_one_run_takes_its_defaults_too() {
     let low = (Some(0.0), true, false);
     assert_eq!(with("lod_scale=Default"), [ours, low, low, (Some(3.0), false, false)], "the others keep the file's, or our default");
     assert_eq!(with("preset=PS5 Pro,lod_scale=1")[0], (Some(1.0), true, true), "one named beside it wins");
+    // C3HUNT: the preset keeps the Series X pool with rays off. Explicit overrides still win.
+    assert_eq!(with("preset=PS5 Pro,ray_tracing=off")[3], (Some(2.0), false, true));
+    assert_eq!(with("preset=PS5 Pro,ray_tracing=off,bvh_quality=ultra")[3], (Some(3.0), false, true));
 }
 
 /// In a run started with a preset the row names it, by what the environment fixes; its drawn shadows go by the run's ray

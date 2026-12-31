@@ -11,8 +11,8 @@
 // the code, room_sent and the dots in a run decide). One change: with the
 // camera in an interior, a cell before a room's surface (roommap.hlsli), or one whose slice middle lies within
 // NORT_NEAR_ROOM (1 m) of the camera whatever its tile (what Jason holds), goes on the list where the title gives it
-// -2, and 36f0 gives it no light (a near one the light of the surface behind it). Not a cell with the sky behind it (the scene's device depth at its middle 0: t241, else
-// t242, read at the cell's place times the depth view's size; blocks58): 36f0 keeps such a cell's open sky, and over
+// -2, and 36f0 gives it no light (a near one the light of the surface behind it). Not a cell with the sky behind it (the scene's device depth at its middle 0: t241,
+// read at the cell's place times the depth view's size; blocks58): 36f0 keeps such a cell's open sky, and over
 // the sky the room map holds what a surface left there frames before (b48d writes no tile without a probe), so the
 // glass before the sky switched its light tile by tile as the camera moved. Such a cell keeps the title's -2. Counted
 // at u252 0x740 (the .inputs names the sums). Without LARP_COUNTS, or with the camera outside, every result is the
@@ -49,28 +49,21 @@ RWTexture3D<float4> heap_RWTexture3D_float4(uint i) { RWTexture3D<float4> r = Re
 #include "roommap.hlsli"
 
 #ifdef LARP_COUNTS
-// C3NORT blocks58: the scene's device depth (reversed: the sky writes none, 0), the views the .inputs file names
-// (t242 where t241 is the null view: the title runs one variant by size).
-Texture2D<float4> nort_depth_a : register(t241, space1);
-Texture2D<float4> nort_depth_b : register(t242, space1);
+// C3NORT blocks58: the scene's device depth (reversed: the sky writes none, 0), the view the .inputs file names.
+Texture2D<float4> nort_depth : register(t241, space1);
 
 // Whether the sky lies behind the cell whose middle is at uv (0 to 1 over the picture). False without a view (an input
 // not there yet, or switched off): the cell is sent as before.
 bool nort_sky_behind(float2 uv)
 {
-    uint2 da;
-    uint2 db;
-    nort_depth_a.GetDimensions(da.x, da.y);
-    nort_depth_b.GetDimensions(db.x, db.y);
-    bool a = all(da != 0u);
-    if (!a && !all(db != 0u))
+    uint2 size;
+    nort_depth.GetDimensions(size.x, size.y);
+    if (!all(size != 0u))
     {
         return false;
     }
-    uint2 size = a ? da : db;
     uint2 px = min(uint2(saturate(uv) * float2(size)), size - 1u);
-    float d = a ? nort_depth_a.Load(int3(px, 0)).x : nort_depth_b.Load(int3(px, 0)).x;
-    return d == 0.0f;
+    return nort_depth.Load(int3(px, 0)).x == 0.0f;
 }
 #else
 bool nort_sky_behind(float2 uv)

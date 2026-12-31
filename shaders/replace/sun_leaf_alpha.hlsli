@@ -44,12 +44,21 @@
 // a road marking had it clear (each looked at alone, then the fence with a marking beside it). A decal's
 // front faces out from the surface it lies on, so the sun's ray from that surface meets its back: a
 // one-sided decal no longer shadows the road under it, and a two-sided cut-out (a fence, a grating) shadows
-// from either side as before. The candidate's face comes from the program's loop (sun_note_front, in its
-// test before the site's body).
+// from either side as before. The candidate's face comes from the program's loop (sun_note_candidate, in
+// its test before the site's body).
+//
+// The texture's level (C3HUNT) is the rule of the title's own rays, taken to the sun: min(7 + log2(2 k t), log2 of the
+// texture's smaller side - SUN_LEAF_KEEP), never below 0. For a local light k is the light's size over its distance (lod_scale;
+// 07c93bfb77fecebb), so 2 k t is the width of its face as the leaf stands before it, and the level the one whose texel is as wide
+// on a card of 128 texels a metre. The sun's programs have no such factor: k is the sun's own, SUN_LEAF_DISC, and t the
+// candidate's. The second term keeps so many texels of the texture: 64 in the local lights' rays (6), 32 where the title's rays
+// meet trees (5, 173eb108a2e8ad07). Ours keeps 32 for leaves, the records the console commits whole (R[r] & 7 == 3), and 64 for all
+// else: with 32 a chain-link fence's shadow is a third darker (c3hunt7). Level 0, which was read here before, leaves every gap between a card's leaves
+// open; neither the picture nor the drawn shadow maps do that. They read a level averaged over many leaves against a low threshold
+// (a tree casts from 90 / 255 / 2 = 0.176 up; its record's is 0.1), and a crown's edge let too much sun through
+// (docs/topics/lamp-shadows.md "The sun by rays"). No texture is read more often, only a smaller level.
 //
 // Departures from trace_shadow_rays.hlsli's test, all ours:
-// - the texture's level is 0. The local lights' level rises with the ray's t by a factor of their pass
-//   (ShadowRaysPass.lod_scale), which the sun's programs do not have;
 // - the sampler is the body's own (the one of its first path), and the UV is taken into 0..1 before the
 //   sample, as the local lights' sampler would repeat it: the body's sampler words are not read;
 // - alpha test 2 (R[r] bit 18: a second texture through a palette of the local lights' pass, table
@@ -97,13 +106,22 @@
 // console writes 16u ("A block of leaves keeps its ray rate" above).
 static const uint SUN_LEAF_BLOCK_MARK = 0u;
 
-// The face of the candidate the program's loop is testing (RayQuery CandidateTriangleFrontFace), noted in its
-// test before the site's body runs; read by the third path (sun_alpha_commits).
-static bool sun_cand_front = true;
+// C3HUNT: the tangent of half the angle the sun's disc takes in the sky (0.53 degrees), and the levels left above the texture's last,
+// for leaves and for all else (header).
+static const float SUN_LEAF_DISC = 0.00465f;
+static const float SUN_LEAF_KEEP = 5.0f;
+static const float SUN_ELSE_KEEP = 6.0f;
 
-bool sun_note_front(bool front)
+// The face of the candidate the program's loop is testing (RayQuery CandidateTriangleFrontFace) and its distance along the ray
+// (CandidateTriangleRayT), noted in its test before the site's body runs; read by the third path and by the texture's level
+// (sun_alpha_commits).
+static bool sun_cand_front = true;
+static float sun_cand_t = 0.0f;
+
+bool sun_note_candidate(bool front, float t)
 {
     sun_cand_front = front;
+    sun_cand_t = t;
     return true;
 }
 
@@ -117,6 +135,15 @@ Texture2D<float4> sun_leaf_tex(uint i) { Texture2D<float4> r = ResourceDescripto
 uint sun_leaf_shift(uint slot)
 {
     return view_shifts.Load(slot * 4u);
+}
+
+// The level the alpha is read at (header).
+float sun_leaf_level(Texture2D<float4> image, float keep)
+{
+    uint width, height;
+    image.GetDimensions(width, height);
+    float spread = 7.0f + log2(max(2.0f * SUN_LEAF_DISC * sun_cand_t, 1.0e-6f));
+    return clamp(spread, 0.0f, max(0.0f, log2(float(min(width, height))) - keep));
 }
 
 uint sun_leaf_slot(uint word)
@@ -216,8 +243,8 @@ bool sun_alpha_commits(bool whole, uint records, uint at, uint primitive, float2
     // of s0's first word are 0). What the body's sampler does outside 0..1 is not read, so the UV is taken
     // into 0..1 here.
     float2 wrapped = float2(tu - floor(tu), tv - floor(tv));
-    float alpha = sun_leaf_tex(NonUniformResourceIndex(image)).SampleLevel(s, wrapped, 0.0f).w;
-    return alpha >= threshold;
+    Texture2D<float4> leaf = sun_leaf_tex(NonUniformResourceIndex(image));
+    return leaf.SampleLevel(s, wrapped, sun_leaf_level(leaf, whole ? SUN_LEAF_KEEP : SUN_ELSE_KEEP)).w >= threshold;
 }
 
 // The test for a candidate the console's body commits whole (R[r] & 7 == 3) and for no other: whether it

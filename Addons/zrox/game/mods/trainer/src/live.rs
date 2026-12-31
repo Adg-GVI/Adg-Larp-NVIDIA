@@ -15,6 +15,7 @@ use core::cell::{Cell, RefCell};
 use core::fmt::Write;
 
 use zrox::camera::{CameraView, Ease};
+use zrox::libm::{cosf, sinf};
 use zrox::query::Hits;
 use zrox::{Camera, DrivingStyle, Entity, Error, Flow, Gait, Game, Model, Result, Rotation, Seat, Vec3, Vehicle};
 
@@ -54,6 +55,7 @@ lights on|off|auto: the title's own command for a car's lights; says what then b
 drive x y [z] speed [stop within] | cruise speed | walk|run|sprint x y [z] | stop
 cam x y z yaw pitch [fov] [ms] | cam look x y z tx ty tz [fov] [ms] | cam on dx dy dz [fov] | cam off
 time hh:mm | freeze on|off | weather name|0xhash|off | slow scale|off | traffic density|off
+rain drops [heavy] | rain off: rain here whatever the weather, 0 to 1 | wet level|off: how wet the ground is
 clear [radius] | god on|off | never on|off | wanted n | heal | weapon name [ammo]
 near [radius] | ray x y z x y z | ground x y [z] | me | skip | focus x y z | wait ms
 native 0xhash [0xhash|12|1.5|x,y,z|me|car ...]: a command of the title's scripts, its answer as bits, a number, a fraction
@@ -94,12 +96,16 @@ struct Live {
     steps: u32,
     began: u64,
     cam: Option<Camera>,
+    /// C3HUNT: cameras that led before a jump, and the step from which they may go: the new one leads by then.
+    left: Vec<(Camera, u32)>,
     /// Where our camera is, for the world to load there; and when that was last asked for.
     cam_at: Option<Vec3>,
     focus_at: u64,
     watch: Rc<Cell<Option<Watch>>>,
     /// The people, the cars and the mission's flag: looked at twice a second.
     crowd: [u32; 3],
+    /// C3HUNT: the lightning of the step before, and how many have struck.
+    lightning: (u32, u32),
 }
 
 /// Follows the page, if there is one.
@@ -114,7 +120,7 @@ pub(crate) fn start(g: &Game<'_>, trainer: Rc<RefCell<TrainerMenu>>) {
     zrox::log!("live: commands are taken, the state is written");
     // (A command asked for before now is still to be done: its asker waits.)
     let seen = page.taken();
-    let mut live = Live { page, trainer, seen, job: None, steps: 0, began: g.now_ms(), cam: None, cam_at: None, focus_at: 0, watch: Rc::new(Cell::new(None)), crowd: [0; 3] };
+    let mut live = Live { page, trainer, seen, job: None, steps: 0, began: g.now_ms(), cam: None, left: Vec::new(), cam_at: None, focus_at: 0, watch: Rc::new(Cell::new(None)), crowd: [0; 3], lightning: (0, 0) };
     g.want_frequent_steps(10_000);
     g.every(1, move |g| {
         g.want_frequent_steps(10_000);
@@ -123,7 +129,21 @@ pub(crate) fn start(g: &Game<'_>, trainer: Rc<RefCell<TrainerMenu>>) {
     });
 }
 
+/// C3HUNT: from `was` to `is` no camera moves in one step: over 5 m, or turned by over 30 degrees. (A loop that steers ours
+/// moves it by less: 60 m/s are 2.4 m a frame at 25 a second, half a turn a second is 7 degrees.)
+fn jumps(was: &CameraView, is: &CameraView) -> bool {
+    let looks = |r: Rotation| Vec3::new(-sinf(r.yaw) * cosf(r.pitch), cosf(r.yaw) * cosf(r.pitch), sinf(r.pitch));
+    let (a, b) = (looks(was.rotation), looks(is.rotation));
+    was.position.distance(is.position) > 5.0 || a.x * b.x + a.y * b.y + a.z * b.z < cosf(30f32.to_radians())
+}
+
 /// The numbers `words` begin with.
+/// C3HUNT: the lightning now and how many have struck, from those of the step before: one more where one begins or another
+/// kind takes its place. (One that is over between two steps is not seen.)
+fn struck((was, strikes): (u32, u32), now: u32) -> (u32, u32) {
+    (now, strikes + u32::from(now != 0 && now != was))
+}
+
 fn numbers(words: &[&str]) -> Vec<f32> {
     words.iter().map_while(|w| w.trim_matches(',').parse::<f32>().ok().filter(|v| v.is_finite())).collect()
 }
@@ -369,6 +389,14 @@ impl Live {
         self.watch_landing(g);
         self.keep_loaded(g);
         self.commands(g);
+        // (Gone in the step of the jump itself, the old camera took the picture back to the game's own: c3hunt3.)
+        self.left.retain(|&(cam, from)| {
+            let stays = self.steps.wrapping_sub(from) > u32::MAX / 2;
+            if !stays {
+                cam.destroy();
+            }
+            stays
+        });
         self.write(g);
     }
 
@@ -656,6 +684,21 @@ impl Live {
                 }
                 ok()
             }
+            // C3HUNT: the rain itself, and the ground's wetness, apart from the weather.
+            "rain" => {
+                let rain = match (rest, n.as_slice()) {
+                    (&["off"], _) => None,
+                    (_, &[drops]) => Some((drops, drops)),
+                    (_, &[drops, heavy]) => Some((drops, heavy)),
+                    _ => return Err(wrong("rain drops [heavy]|off")),
+                };
+                g.hold_rain(rain)?;
+                ok()
+            }
+            "wet" => {
+                g.set_rain_level(if rest == ["off"] { None } else { Some(*n.first().ok_or(wrong("wet level|off"))?) })?;
+                ok()
+            }
             "slow" => {
                 g.set_slow_motion(if rest == ["off"] { None } else { Some(*n.first().ok_or(wrong("slow scale|off"))?) })?;
                 ok()
@@ -791,14 +834,25 @@ impl Live {
                 (CameraView { position: Vec3::new(x, y, z), rotation: turned(yaw, pitch), fov: more.first().copied().unwrap_or(FOV) }, more.get(1).copied())
             }
         };
+        // C3HUNT: a glide of no time is none (`g.cam(..., ms=0)` says so): it jumped, and as a glide it had no cut.
+        let ms = ms.filter(|ms| *ms >= 1.0);
+        // C3HUNT: a far jump is a cut. The title marks one only where another camera leads (`larp-hle` `camcuts.rs`); one camera
+        // put elsewhere keeps the last view's memory of light, which stood as dark tiles on a wall for some 7 s. So another one.
+        let left = self.cam.filter(|cam| cam.exists() && ms.is_none() && cam.view().is_ok_and(|was| jumps(&was, &view)));
+        if left.is_some() {
+            self.cam = None;
+        }
         let new = self.cam.is_none_or(|cam| !cam.exists());
         let cam = self.own(g, view)?;
         // (Free of what it may have been riding on.)
         let _ = cam.detach();
         let _ = cam.stop_pointing();
-        g.move_camera(&cam, view, if new { 0 } else { ms.unwrap_or(0.0).max(0.0) as u32 }, Ease::Linear)?;
+        g.move_camera(&cam, view, if new { 0 } else { ms.unwrap_or(0.0) as u32 }, Ease::Linear)?;
         if !g.cameras_rendering() || !cam.is_rendering() && ms.is_none() {
             g.render_cameras(&cam, 0)?;
+        }
+        if let Some(left) = left {
+            self.left.push((left, self.steps.wrapping_add(8)));
         }
         if self.cam_at.replace(view.position).is_none_or(|before| before.distance(view.position) > 100.0) {
             self.focus_at = 0;
@@ -820,6 +874,8 @@ impl Live {
         if self.steps % 15 == 1 {
             self.crowd = [g.peds().len() as u32, g.vehicles().len() as u32, u32::from(crate::chaos::mission_flag(g) == Some(true))];
         }
+        let rain = g.rain_state();
+        self.lightning = struck(self.lightning, rain.lightning);
         let mut w = [0u32; WORDS];
         let mut set = |f: Field, v: u32| w[f as usize] = v;
         set(Field::Step, self.steps);
@@ -871,6 +927,28 @@ impl Live {
         set(Field::Peds, self.crowd[0]);
         set(Field::Cars, self.crowd[1]);
         set(Field::Mission, self.crowd[2]);
+        for (f, value) in [(Field::Rain, rain.drops), (Field::RainHeavy, rain.heavy), (Field::Wet, rain.wet), (Field::Soaked, rain.soaked)] {
+            set(f, bits(value));
+        }
+        set(Field::Lightning, self.lightning.0);
+        set(Field::Strikes, self.lightning.1);
         self.page.write_state(&w);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use super::struck;
+
+    /// C3HUNT: one strike seen in several steps counts once, one of another kind right after it is another.
+    #[test]
+    fn a_strike_counts_once() {
+        let seen = [0, 0, 2, 2, 2, 0, 1, 3, 3, 0].into_iter().scan((0, 0), |s, now| {
+            *s = struck(*s, now);
+            Some(s.1)
+        });
+        assert_eq!(seen.collect::<Vec<_>>(), [0, 0, 1, 1, 1, 1, 2, 3, 3, 3]);
     }
 }

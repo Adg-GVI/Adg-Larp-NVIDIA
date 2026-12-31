@@ -166,7 +166,8 @@ fn lines() {
         let seconds = began.elapsed().as_secs_f64();
         let state = |on: bool, mixed: bool| if mixed { "mixed" } else if on { "1" } else { "0" };
         let line = stream_line(&counts, &detile, seconds, state(now.0, mixed.0));
-        tracing::info!(target: "larp_hle::dropit", "{line}");
+        // C3EHOOK: and the requests for prebuilt structures among them.
+        tracing::info!(target: "larp_hle::dropit", "{line}{}", super::dstorage::prebuilt_line());
         let line = audio_line(&counts, seconds, state(now.1, mixed.1));
         tracing::info!(target: "larp_hle::dropit", "{line}");
         (began, detiled, first, mixed) = (Instant::now(), total, now, (false, false));

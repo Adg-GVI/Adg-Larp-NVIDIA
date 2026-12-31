@@ -50,7 +50,7 @@ capture = []
 # pictures handed out (`livefeed.rs`, `livefilm.rs`), and what it is asked while it runs (`ask.rs`):
 # programs left out or put in place of others, the card's time by program, where the threads
 # stand, a frame's targets. Never in a release build.
-monitors = ["capture"]
+monitors = ["capture", "larp-shader/rr-terms"]
 # NVIDIA's Aftermath (`aftermath.rs`): off in every build unless asked for.
 aftermath = []
 

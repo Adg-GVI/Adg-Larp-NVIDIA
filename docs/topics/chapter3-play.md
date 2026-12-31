@@ -54,25 +54,69 @@ c3ch3run8, is the play build at the user's own settings. No run has played chapt
 
 ## The sound
 
-- The way of the sound (the title's code): the audio thread (`FUN_141e95040`) mixes blocks of 256 samples (5.3 ms) into a ring of
-  4 blocks (21 ms) whenever one is free, else sleeps 1 ms. The output thread (`FUN_1443adc40`) waits for the device
-  (`ISpatialAudioClient`) and copies its period (480 samples if it is 10 ms) from the ring (`FUN_1443adf30`). If no more than those wait
-  there it copies nothing: a period of silence, a crackle. The title's XAudio2 hand-over (`FUN_1443ae5a0`) gives 0 bytes: dead code.
-- So one mix of about 10 ms can be enough (a model of that rule: 10 ms at 24 of 60 phases; 8 blocks: 30 ms).
+- The way of the sound (the title's code): the audio thread (`FUN_141e95040`) goes round. Where the ring of 4 blocks (21 ms) has room it mixes a
+  block of 256 samples (5.3 ms) and then sleeps 4.33 ms less what the mix took, cut to whole milliseconds, however empty the ring is; where there
+  is no room it sleeps 1 ms. The output thread (`FUN_1443adc40`) waits for the device (`ISpatialAudioClient`) and copies its period (480 samples
+  if it is 10 ms) from the ring (`FUN_1443adf30`). If no more than those wait there it copies nothing: a period of silence, a crackle. The title's
+  XAudio2 hand-over (`FUN_1443ae5a0`) gives 0 bytes: dead code.
+- So with 4 blocks one mix of about 10 ms can be enough, and a ring that ran low fills slowly: 1.1 to 1.3 blocks mixed for each played (a model of
+  those rules). With 8 blocks at least 28 ms are left after a copy, with 12 at least 49, as long as the thread comes round.
 - Measured in c3ch3run1, the mix on the audio thread: 3.1 ms on average, 40 of some 19,600 over 5.3 ms, the longest of four windows
   10.7, 12.8, 14.8 and 19.2 ms. In the play one Opus packet took 5 to 20 ms in 63 windows of 5 s.
 - **The ring now has 8 blocks** (`LARP_SOUND_RING`, 0: the title's 4; the instruction at title+0x1e7f5bd, from which every size of the ring
   comes). The sound comes 21 ms later.
-- **Seen at work** in c3ch3run2-8: no silent period in some 113,000 (`out_silent_all=0` in each), the least left in the ring 8.0 ms. With 4
-  blocks c3ch3run8 would have had 51 silent ones in its 2.5 minutes, one every 3 s: the crackling now and then. Nobody has listened yet.
+- **Seen at work** in c3ch3run2-8: no silent period in some 113,000 (`out_silent_all=0` in each), the least left in the ring 8.0 ms. The number of
+  crackles the title's 4 blocks would have had in those runs was counted 2 to 5 times too high until 2026-12-30.
 - Before that, and still on: the audio thread mixes itself instead of a job worker, the title's own other way (`LARP_MIX_OWN=0`: a
   worker, `alternate:<s>`: by turns); our XMA decoder is time-critical (`LARP_XMA_FIRST=0`: normal); the cut `opus` is off
   ([bv-ports.md](bv-ports.md)): the longest packet of a window 1.08 -> 0.28 ms (medians, the play and c3ch3run1). Whether the
   first two help is not shown (the longest mixes are up to 19.7 ms with both on).
-- Line `c3ch3 sound`: `out_periods` the device asked for (about 500 in 5 s, or the counter is on the wrong path again), `out_silent` of them
-  silent (must be 0; else a WARN), `out_silent_title` those that would have been with 4 blocks (above 0: the fault was there and the ring
-  took it), `out_left_ms` the least left in the ring; `mix_top_us` the longest mix, `mix_top_off_us` how much of it its thread did not run
-  (near the whole: put aside or waiting; near 0: work).
+
+### What stops the mixer (C3HUNT): in runs with the live line, its own pictures
+
+- **Measured (the logs of all runs with 8 blocks, their first minute left out):** a click is left about once in 50 minutes of live runs: 32 windows of
+  5 s with silence among 28,522. In 13 of them the audio thread alone came late, in 7 our decoder as well, in 6 every time-critical thread stood
+  (30 to 125 ms), in 6 mixes were slow. The stops fall into a mix as often as the mixes' share of the time says: they have nothing to do with
+  the mixing. In 223 more live windows, about one in 7 minutes, the output thread itself missed 2 to 11 of the device's periods, which nothing
+  counted. That a missed one is heard is inferred.
+- **What stopped them** (c3hunt25, with Windows' own trace of the interrupts beside it, `probes\drivertrace.ps1`): the tool that watched. A still of up to 18 MB went to `live.py` in one write
+  over the loopback socket, and Windows hands that on in the network stack's put-off work (`tcpip.sys`), on one processor and in one call: up to 75 ms, 44, 37 and 18 of them over 5 ms in 8.5 s
+  (with a receive window of 64 KB 12, 10 and 6, up to 63 ms still; of 256 KB 78 and 40). At rest, 30 s, 2.4 ms at most and none over 5.
+  The run's log has ten `c3ch3 stood ... why=all` of 26 to 62 ms, those of the traced seconds among them, one processor at put-off work for as long: the timers that processor serves wait, and
+  every timed sleep of the process ends late.
+  Now such answers lie in shared memory ([live.md](live.md) "The line"), and nothing of them goes over the socket.
+- Inferred: c3hunt24's three such stops (35, 43 and 53 ms, processor 8 at interrupts for 31, 47 and 47 ms), and most of the 223 windows above, were the same; none of them was
+  traced. Without the live line: c3hunt26, a release exe, 4.7 minutes, no such stop, no silence and one period missed. Too short to say that a play has none; its log tells (`out_missed`,
+  `stood`), as these counters are in every build.
+- How it was seen: the whole way round is kept by `soundloop.rs`, and in dev builds a watch (`soundwatch.rs`, `LARP_SOUND_WATCH=0`: none), time-critical itself, asks Windows what a thread is
+  at while it stands. One more stop of c3hunt24 was a mix of 14 ms that worked all the while, and heard by nobody. The ring of 8 blocks held each time there (`out_silent=0`), and all but once
+  in c3hunt25; the device's own periods are lost all the same, as its thread stands too, and no ring of ours mends that.
+- **Three remedies, by turns in a running game** (each acts, c3hunt24: 45 ms left for 23, 962 mixes without a sleep, 519 wakings in 5 s; none is shown to help) (`g.trial(...)`, [live.md](live.md); only a run with a trial has them, else the title's loop is as it was):
+  - `soundring=<4..12>`: the blocks the ring may hold (with a trial it is made for 12). 12: the sound comes 43 ms later than the title's own, 21 more than now.
+    The model: silent from stops of some 50 ms on, not of 30.
+  - `soundfill=1`: no sleep after a mix, so that an emptied ring is full again at once. It shortens the time at risk and cures no long stop.
+  - `soundwake=1`: the output sets an event after each copy, and the thread's sleep ends with it: a timer that comes late no longer matters.
+- `python probes\runlog.py sound <tag>`: all of it by the switches' state, each stop with its reason, warnings and checks.
+- The sound's two threads sleep in `ch3fix.rs` `sound_sleep`, not in the sixty line's timing, whose lock threads of less priority hold.
+
+### The lines
+
+- `c3ch3 sound`, every 5 s: `out_periods` the device asked for (about 500, or the counter is on the wrong path again), `out_silent` of them silent (must be
+  0; else a WARN with the time before it as mix, sleep asked for, asleep past that, and the rest), `out_silent_title` those a ring of 4 blocks beside ours
+  would have had, `out_low` those that found under 31 ms, `out_left_ms` the least left after a copy (at 10 ms or less the next period would have been
+  silent), `out_missed` the periods asked for while the output thread stood, `out_gap_top_us` its longest time between two.
+- `out_anew` / `out_anew_asked`: streams the title made anew because its own wait for the device ended (four in c3live10, some 160 ms without sound each), and
+  because its code asked for one. 290 of 300 runs make one 38 to 100 s in (of the second kind, by the code), so a run's first is no WARN; every later one of the
+  first kind is. `out_away_ms` how long there was none, `out_drained_blocks` what was mixed and never played.
+- `loop_*`: the audio thread's turns: mix, sleep asked for and taken, the rest; `loops_long` turns of 20 ms and more, `sleeps_late` sleeps 10 ms over;
+  `sleep_over_top_us`, `wake_to_mix_top_us` the longest; `mix_top_us` the longest mix, `mix_top_off_us` how much of it its thread did not run
+  (near the whole: put aside or waiting; near 0: work); `filled`, `woken`, `woken_late` the remedies at work; `xma_dry` rings of our decoder that stood empty
+  for longer than a mix lasts.
+- `stood`: `mixer`, `output`, `away` (no stream), joined by `+`. `check`: `periods` + missed against the asks' time, `blocks` mixed against played and thrown away,
+  `loop` the turns against the window.
+- `c3ch3 watch` (dev builds): its own late wakings (`late`: the whole process or PC stood), the two threads' stops, all by reason; `c3ch3 stood` one stop each: `why=no_processor`
+  (ready and not run), `timer`, `waits` (a lock or an event: with the stack), `suspended` (our own samplers), `page`, `runs` (work, or an interrupt on top), and what the processors did meanwhile: `most_interrupts` the one with the most time at interrupts, `deferred` its share of
+  that in the work drivers put off to after the interrupt itself.
 
 ## The short freezes: first draws of new effects
 

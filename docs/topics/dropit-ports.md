@@ -23,11 +23,10 @@ c3beat1 (2026-12-07, `suburbs-south`, ray tracing on), the passes with our defau
 | Heap pass `heap_pass` | 7.5 | once a frame, on a recording or title thread |
 | Card busy / idle | 25.4 / 16.8 | the card is not the limit at 42 ms; it is at 16.7 |
 
-- **Long heap passes:** 530 of 16 ms or more in 4.5 min (6,606 frames, all cuts), 48 of 50 ms or
-  more, the longest 202 ms. About half of that time makes host copies (`mirror_made`), 38 % is off
-  the processor.
-- **Lighting alone at the span's end is mostly gone.** 8.3 ms in c3paths1, which ran without
-  `long`; 1.1 ms with it (all items: `rec_tail` 4.2). `core3-sixty.md`'s ranking predates this.
+- **Long heap passes:** 530 of 16 ms or more in 4.5 min (6,606 frames, all cuts), 48 of 50 ms or more, the longest 202 ms. About half of that time makes host
+  copies (`mirror_made`), 38 % is off the processor.
+- **Lighting alone at the span's end is mostly gone.** 8.3 ms in c3paths1, which ran without `long`; 1.1 ms with it (all items: `rec_tail` 4.2).
+  `core3-sixty.md`'s ranking predates this.
 - These are older runs. The first port's run must show the baseline again before it is judged.
 
 ## What is in
@@ -44,7 +43,7 @@ denorm join bind locks stream audio tex level`, `place` since C3BV and `rtwaits`
 |---|---|---|---|
 | `pass` | `pass` | `passahead.rs` | No submission of its own: the pass fills a host list that never runs, and the first list that asked takes its steps. Every submission with such a list catches up, changed copies and ended views included. A pass not begun after 20 ms is made by the submitter |
 | `quick` | `quick` | `draw/heapquick.rs`, `host/heapspans.rs` | The held copies are one set of layers, made anew every 16 passes; what an ended layer held last is freed on the thread `larp-held-go` (freed by the pass, a jump's thousand buffers stood it for 191-224 ms: c3dropit2) |
-| `slabs` | `copies` | `copyslab.rs`, `onemaker.rs` | 512 MB on the card at most (theirs 1024), 256 MB in the PC's memory |
+| `slabs` | `copies` | `copyslab.rs`, `onemaker.rs` | 1 GB on the card at most as theirs (512 MB until C3HUNT, [card-memory.md](card-memory.md) "Copies past the heaps' bound"), 256 MB in the PC's memory |
 | `ahead` | `copies` | `bufahead.rs`, `heapahead.rs` | A copy waits in a table of its own until the first ask, so one let go was never used; at most one empty heap a kind (theirs grew 100-120 MB a minute) |
 | `sweep` | `copies` | `host.rs` | - |
 | `place`, `objplace` | `place` | `heapfeed/place.rs`, `host/mapped.rs`; `shadow/objdirect.rs` | Rewritten without a lock by C3BV: [bv-ports.md](bv-ports.md) "The fed heap written in place". `objplace` as it was |
@@ -56,7 +55,7 @@ denorm join bind locks stream audio tex level`, `place` since C3BV and `rtwaits`
 | `locks` | `locks`, `cells` | `regions.rs`, `descriptor/*`, `subrender/cells.rs` | - |
 | `stream` | `cpu` | `larp-hle` `dstorage/*`, `larp-formats` | Expect little in a warm bench: the store answers most requests |
 | `audio` | `cpu` | `dsp.rs`, `apu.rs`, `larp-formats` `xma/*` | No worker threads: the title's mixer (priority 15) would wait for a thread of ours |
-| `tex` | `tex` | `texearly.rs`, `texheap.rs`, `wckeep.rs`, `pipeline/make.rs` | Textures are given as their read lands, before detiling |
+| `tex` | `tex` | `texearly.rs`, `texheap.rs`, `wckeep.rs`, `pipeline/make.rs` | Textures are given as their read lands, before detiling; 4,096 may wait for their submission, 256 until C3HUNT (the same, "Textures made ahead at a jump") |
 | `waits` | `card` | `barriers/chain.rs` | The host list's `Deref` ends a chain and records what is held: work goes through `list.list`, pure state through `quiet()` |
 | `rtwaits` | `card` | `cardwaits.rs` | Compute is named before the barrier after a build that copied positions; on by default with `rtjoin` ([core3-card.md](core3-card.md)) |
 | `level`, `ready` | `prio=` of the sixty line; `ready` | `sixty.rs` `jobs_priorities`; `itemorder.rs` `pop`, `subrender/order.rs` `take` | From LarpCeption, next section |
@@ -65,54 +64,65 @@ denorm join bind locks stream audio tex level`, `place` since C3BV and `rtwaits`
 
 Read in github.com/larpalpatin/LarpCeption at a521335, GPL-3.0-or-later.
 
-- **`ready`:** each time a recording thread comes for an item, under the ring's lock (the call at
-  title+0x43c42ac), it takes the heaviest item that can run if the next one still waits, or if it is 3 ms
-  or more and heavier than the next. The rest keep their order; nothing crosses the null that ends a
-  thread's batch. Two of the eight threads always take the ring's own next item, the ones `order` sends
-  first counted too, so every item is begun in the end (`no_batch_stands_still`); theirs froze without it.
-- **Why items wait** (title code): the counter in an item's first word is signalled by a job
-  (`FUN_1425d8000`, `FUN_1400317f0`), once and for all that wait; the draw lists of one object share it,
-  some 18 of them (`FUN_140137470`). c3dropit4: of ~58 items a batch ~30 still waited when it was sorted.
-  So the job workers' priority sets how long the recording threads stand.
-- **Differs from theirs:** weights are this run's own; slot 90, whose body waits for such jobs, never
-  goes ahead, nor does one whose body waited 0.5 ms in its last 512 runs; their first eight takes of a batch
-  are left as they are, ours follow the rule from the first (`order` has sorted them).
-- **Command memory:** of the title's 216 pages of 128 KiB items share 46 past what each has by its place
-  (384 pages now, [bv-ports.md](bv-ports.md) "The frame ring"); one waits at title+0x4d9f49c when they are
-  gone and gives its own back only once every earlier item is submitted (`FUN_1400049b0`, `FUN_1407d1550`).
-  So `ready` sends nothing ahead with under 4 left (`least_spare=`, `short=`).
-- **The earliest item always has a thread** (C3FREEZE, `itemorder.rs` `must_begin`; with `order` or `ready`): a
-  thread that comes for an item while all others are in items later than the earliest one not begun takes that one.
-  The render thread submits in the phase list's order (`FUN_1443c38a0`): it marks an item as the one whose turn it is
-  (bit 25 of the item's word at +0x28) and waits for its end; the callback of a submission (`FUN_1450bb3f0`) gives
-  back its segments. In the title's own order that item is always begun; sorted, all threads could stand in later
-  ones for its memory. nightwin1 froze so in its first world frame: all eight threads at title+0x4a19 (the wait of an
-  item whose turn it is not), the render thread at title+0x43c3d5d. A check of the memory left at the sort cannot
-  prevent it, as the items take their segments while they record. Line `c3dropit earliest:`: `earliest_kept` times it
-  went before the ring's next, `most_later` threads in later items (always under `threads`; c3freeze1: 1,750 of 234,575 items, 7 of 8).
+- **`ready`:** each time a recording thread comes for an item, under the ring's lock (the call at title+0x43c42ac), it takes the heaviest item that can run if
+  the next one still waits, or if it is 3 ms or more and heavier than the next. The rest keep their order; nothing crosses the null that ends a thread's
+  batch. Two of the eight threads always take the ring's own next item, the ones `order` sends first counted too, so every item is begun in the end
+  (`no_batch_stands_still`); theirs froze without it.
+- **Why items wait** (title code): the counter in an item's first word is signalled by a job (`FUN_1425d8000`, `FUN_1400317f0`), once and for all that wait;
+  the draw lists of one object share it, up to 20 of them (`FUN_140137420`, `FUN_140137470`). c3dropit4: of ~58 items a batch ~30 still waited when it was sorted. So the job
+  workers' priority sets how long the recording threads stand.
+- **Differs from theirs:** weights are this run's own; slot 90, whose body waits for such jobs, never goes ahead, nor, without `grouponce`, one whose body waited 0.5 ms in
+  its last 512 runs; their first eight takes of a batch are left as they are, ours follow the rule from the first (`order` has sorted them).
+- **Command memory:** of the title's 216 pages of 128 KiB items share 46 past what each has by its place (384 pages now, [bv-ports.md](bv-ports.md) "The frame
+  ring"); one waits at title+0x4d9f49c when they are gone and gives its own back only once every earlier item is submitted (`FUN_1400049b0`, `FUN_1407d1550`).
+  So `ready` sends nothing ahead with under 4 left (`short=`). The order line, `ready` on or off: the least left (`least_spare=`), the waits (`memory_ms=`).
+- **The earliest item always has a thread** (C3FREEZE, `itemorder.rs` `must_begin`; with `order` or `ready`): a thread that comes for an item while all others
+  are in items later than the earliest one not begun takes that one. The render thread submits in the phase list's order (`FUN_1443c38a0`): it marks an item
+  as the one whose turn it is (bit 25 of the item's word at +0x28) and waits for its end; the callback of a submission (`FUN_1450bb3f0`) gives back its
+  segments. In the title's own order that item is always begun; sorted, all threads could stand in later ones for its memory. nightwin1 froze so in its first
+  world frame: all eight threads at title+0x4a19 (the wait of an item whose turn it is not), the render thread at title+0x43c3d5d. A check of the memory left
+  at the sort cannot prevent it, as the items take their segments while they record. Line `c3dropit earliest:`: `earliest_kept` times it went before the
+  ring's next, `most_later` threads in later items (always under `threads`; c3freeze1: 1,750 of 234,575 items, 7 of 8).
 - **`level`:** with `jobs`, the title's job workers run at normal, not below it; the title's own is 2.
-- **Measured** (c3ready1: suburbs-south, 7 passes, the state changed every 5 s, passes 2-7 judged, window
-  in front throughout; `runlog.py windows`): against the default set, `level` -1.75 ms a frame (+-0.96),
-  frames over 50 ms 260 -> 200 a minute, the update thread's job waits (title+0x509898d) 25.7 -> 23.9 ms;
-  `level+ready` -1.64 (+-0.84), so `ready` adds nothing (+0.12 +-0.93). `ready` does shorten the
-  recording: its wait at title+0x43c433c 22.7 -> 15.5 ms, the longest item starts at 0.31 of the span, not
-  0.36, but the frame does not follow. `level` was faster in all 6 passes (-0.9 to -2.4 ms), a third of it
-  in frames over 50 ms; the states' labels shuffled within each pass gave as much in 0.7 % of orders, so
-  its error is +-1.5 ms, not the +-0.96 the fit prints. So `level` is on by default and `ready` off.
-- **Not taken:** their storage workers below normal. Ours hold the scheduler's lock and buffers' while they
-  unpack; on a full processor one would keep the title's threads waiting. Their lighting split and raised
-  lighting thread are not taken either.
-- **The crash recorder** (`LARP_D3D12_DRED`) is off unless asked for, and `0` means off: theirs never
-  sets it, ours did in every script ([workflow.md](workflow.md) "Debugging a removed device or a hang").
+- **Measured** (c3ready1: suburbs-south, 7 passes, the state changed every 5 s, passes 2-7 judged, window in front throughout; `runlog.py windows`): against
+  the default set, `level` -1.75 ms a frame (+-0.96), frames over 50 ms 260 -> 200 a minute, the update thread's job waits (title+0x509898d) 25.7 -> 23.9 ms;
+  `level+ready` -1.64 (+-0.84), so `ready` adds nothing (+0.12 +-0.93). `ready` does shorten the recording: its wait at title+0x43c433c 22.7 -> 15.5 ms, the
+  longest item starts at 0.31 of the span, not 0.36, but the frame does not follow. `level` was faster in all 6 passes (-0.9 to -2.4 ms), a third of it in
+  frames over 50 ms; the states' labels shuffled within each pass gave as much in 0.7 % of orders, so its error is +-1.5 ms, not the +-0.96 the fit prints. So
+  `level` is on by default and `ready` off.
+- **Not taken:** their storage workers below normal. Ours hold the scheduler's lock and buffers' while they unpack; on a full processor one would keep the
+  title's threads waiting. Their lighting split and raised lighting thread are not taken either.
+- **The crash recorder** (`LARP_D3D12_DRED`) is off unless asked for, and `0` means off: theirs never sets it, ours did in every script
+  ([workflow.md](workflow.md) "Debugging a removed device or a hang").
 
-**One maker at a time, behind no cut** (`onemaking.rs`, `heaps.rs`): an upload arena of `texevents.rs`
-or `pieces.rs`, and a heap of `heaps.rs`, is made by one thread while the others wait for it. Each
-thread that met a full one made its own before: 14 heaps at once beside a frame of 1537 ms after a jump
-(c3dropit3; the same at two world loads with every cut off). Who asked is read from the code: the
-streaming threads and the title's `resource::unmap`. The `copies` line says whether it holds:
-`heaps_asked` at most 4 where `heaps_waited` is 5 or more, and no `unmap`, `execute_x` or
-`heaps_top_ms` of 400 ms beside it. It does not touch the 200-360 ms hitches of other calls after a
-jump. It acts in every pass, so it shows only between runs.
+**One maker at a time, behind no cut** (`onemaking.rs`, `heaps.rs`): an upload arena of `texevents.rs` or `pieces.rs`, and a heap of `heaps.rs`, is made by
+one thread while the others wait for it. Each thread that met a full one made its own before: 14 heaps at once beside a frame of 1537 ms after a jump
+(c3dropit3; the same at two world loads with every cut off). Who asked is read from the code: the streaming threads and the title's `resource::unmap`. The
+`copies` line says whether it holds: `heaps_asked` at most 4 where `heaps_waited` is 5 or more, and no `unmap`, `execute_x` or `heaps_top_ms` of 400 ms beside
+it. It does not touch the 200-360 ms hitches of other calls after a jump. It acts in every pass, so it shows only between runs.
+
+### Passes over every slot (C3HUNT)
+
+- **What a pass looks at:** the slots the title wrote since the last look, those whose view a release ended (`descriptor::ended_in`) and those whose memory a
+  change of host copies meets (`stage::changes_in`). Of the last two it is told by logs (`descriptor/told.rs`). At a heap's first pass, and once a log no
+  longer holds all that came since, it looks at every slot. The submission waits for it all the while, and has to: a slot looked at a frame late reads a
+  released buffer's copy, or another's bytes.
+- **Fault:** the logs held 4,096 changes and 16,384 views. Of 300 runs' logs, 50 runs have 440 such passes past their first 90 s, 212 ms in the middle and 350
+  at most, some 110,000 slots nearly all as they were: at changes of upscaler and jumps (c3ehook4, c3hunt12). The
+  changes run over, as a texture made at an address or let go tells up to two, and a change of upscaler does both to 1,500. **Seen in c3hunt24:** a jump
+  with `heaplog=0` told 6,083 changes, `all_each=changes(6083of4096,...,30238slots,67.7ms)`; one with 1 told 4,120 and no slot was looked at for it.
+- **Now** 65,536 each, 1 MB and 256 KB, taken as they fill. A making that asks whether a change met it still looks through 4,096 at most (`met_since`). The
+  ranges the changes meet are found in one walk (`Watches::meeting`), not one a change. **Switch:** a trial's `heaplog=0`, the lengths and the walk as they
+  were.
+- **Line `pass`, dev builds:** `all=` passes over every slot, by the log that lost (`all_first=` `all_changes=` `all_ended=` `all_both=`, `all_each=` with
+  what was asked of each log), `all_spared=` the passes told more than the lengths before that looked at the named slots alone, `all_spared_caught=` the
+  catch-ups (after one the next pass is told little), `send_top_ms=` the longest at a submission, `all_slots=` (over a run the
+  sum of `heap_pass_all`), `told_changes_top=` and `told_ended_top=` against `log_changes=` and `log_ended=`, `told_points=` those of one address,
+  `names_top_ms=`, and `picks_wait_top_ms=`: standing behind another thread's look (256 to 333 ms in four runs, beside one over every slot).
+- **Who has that lock:** `picks_wait_by=<ms>:<who waited><<who had it>(<ms>,<slots>,<host slots made>,<host copies made>:<ms>,<of them committed>:<ms>)`,
+  the longest wait, and `picks_held_top=` the longest hold. `pass`, `catch-up`: the thread `larp-heap-pass`; `submission` a submission's look at the slots written
+  since, `submission_takes` its taking of what was found, `submission_makes` the pass it made itself, none begun in 20 ms; `pass_in_a_list` a list's thread.
+- **Waits so far:** 70 and 49 ms at a world's start, behind a pass inside a list; 16-46 at frame resets; 93 and 99 at two jumps, holder unnamed ([card-memory.md](card-memory.md)).
 
 ### What they gain
 
@@ -123,45 +133,36 @@ jump. It acts in every pass, so it shows only between runs.
 | c3dropit4, no frame generation | 3 : 3 | 49.9 -> 45.4 | 45.2 -> 42.1 | 59.6 -> 47.9 | 54.0 -> 46.0 | 109.7 -> 87.2 | 18.4 -> 5.0 |
 | c3dropit3, frame generation 2x | 4 : 3 | 46.2 -> 40.5 | 44.2 -> 37.0 | 55.2 -> 44.3 | 50.8 -> 41.8 | 107.2 -> 77.6 | 16.9 -> 2.6 |
 
-- **Size:** 5-8 ms with the phases alike, once the other load on the PC and the window's place are
-  held (a window behind another costs 3-10 ms; c3dropit4's was behind in most of passes 3-7). Equal passes
-  differ by up to 7 ms. On a quiet PC expect nearer 5.
-- **Where:** the recording's span (-4 to -8 ms), then the submit thread (-3 to -5); the title's render and
-  update threads do not change.
-- **No gain seen:** `waits`, `rtwaits` (c4waits1: -0.27 +- 0.95 ms with both, the card busy 21.7 ms either way), `sweep` (never acted).
-  `lean` and `objplace` can win 0.5 and 0.7 ms at most, less than a run can show.
+- **Size:** 5-8 ms with the phases alike, once the other load on the PC and the window's place are held (a window behind another costs 3-10 ms; c3dropit4's
+  was behind in most of passes 3-7). Equal passes differ by up to 7 ms. On a quiet PC expect nearer 5.
+- **Where:** the recording's span (-4 to -8 ms), then the submit thread (-3 to -5); the title's render and update threads do not change.
+- **No gain seen:** `waits`, `rtwaits` (c4waits1: -0.27 +- 0.95 ms with both, the card busy 21.7 ms either way), `sweep` (never acted). `lean` and `objplace`
+  can win 0.5 and 0.7 ms at most, less than a run can show.
 
 Rules that follow:
 
-- **`objplace` in any pass changes every pass of that run:** the buffer objects then lie in mapped card
-  memory throughout and bypass the slabs. Judge it in a run of its own. (`place` maps the fed heap for the
-  whole run too; the feed under its lock costs the same there, 0.12 us an announcement in c3bv2 and c3bv5.)
-- **`slabs`, `ahead` and `tex` act at first makings,** and what one pass makes stays for the next: judge
-  them by the cost a making in their lines, not by frame time at one spot.
-- **`waits` is judged by list, queue and frame card time,** not by the zones: a zone's stamp stands before
-  the barriers a chain holds, so a pass's wait is booked to the next zone.
-- **`pass` with `side`:** the pass's thread runs at normal, and a submission waits for a pass that has
-  begun. Compare `stood_ms` and `stood_max` with and without `side`.
-- **In `State::heap_pass` the parameter `frame` is a pass's number** with cut `pass`, not a frame's. The
-  pass and its catch-ups leave the persistent tables' entries out, and their writes wake no catch-up
-  ([card-memory.md](card-memory.md) "Views of released buffers in the persistent tables").
+- **`objplace` in any pass changes every pass of that run:** the buffer objects then lie in mapped card memory throughout and bypass the slabs. Judge it in a
+  run of its own. (`place` maps the fed heap for the whole run too; the feed under its lock costs the same there, 0.12 us an announcement in c3bv2 and c3bv5.)
+- **`slabs`, `ahead` and `tex` act at first makings,** and what one pass makes stays for the next: judge them by the cost a making in their lines, not by
+  frame time at one spot.
+- **`waits` is judged by list, queue and frame card time,** not by the zones: a zone's stamp stands before the barriers a chain holds, so a pass's wait is
+  booked to the next zone.
+- **`pass` with `side`:** the pass's thread runs at normal, and a submission waits for a pass that has begun. Compare `stood_ms` and `stood_max` with and
+  without `side`.
+- **In `State::heap_pass` the parameter `frame` is a pass's number** with cut `pass`, not a frame's. The pass and its catch-ups leave the persistent tables'
+  entries out, and their writes wake no catch-up ([card-memory.md](card-memory.md) "Views of released buffers in the persistent tables").
 - **Never send work through `quiet()`:** it would run before the title's barrier.
-- **The texture store's identity** is `larp-formats` `bcpack::IDENTITY`: change it with
-  the decoded bytes, or the store keeps the old ones (a test guards it).
+- **The texture store's identity** is `larp-formats` `bcpack::IDENTITY`: change it with the decoded bytes, or the store keeps the old ones (a test guards it).
 
 Left out, with the reason:
 
-- **`LARP_MESH_WARM`:** 320 first draws of mesh pipelines on the card took 1.51 ms at most, but with
-  no targets and only direct draws. `mesh_direct_over5` and `mesh_indirect_over5` in the `tex` line
-  must be 0 in a run; otherwise it comes back (af0f5c3 has it).
+- **`LARP_MESH_WARM`:** 320 first draws of mesh pipelines on the card took 1.51 ms at most, but with no targets and only direct draws. `mesh_direct_over5` and
+  `mesh_indirect_over5` in the `tex` line must be 0 in a run; otherwise it comes back (af0f5c3 has it).
 - **`LARP_SHORT_SPIN`:** `pace::sleep_until` yields already, and a 250 us tail would be late here.
 - **`LARP_OVERLAY_THREAD`:** 1.8 ms at most four times a second, only while a panel shows.
-- **`LARP_INDIRECT_CLAMP_FAST`:** our mesh records charge no budget, so there is nothing to speed up,
-  and its shader counts by other rules.
-- **Reverb and Opus workers, `LARP_DSTORAGE_ORDER`, `LARP_BARRIER_COALESCE`:** no gain for us, or a wait
-  on the title's audio thread.
-- **`LARP_DXIL_EXACT`, `LARP_DXIL_OPT`, `LARP_F16_NATIVE`:** they translate every shader again: the
-  user's decision.
+- **`LARP_INDIRECT_CLAMP_FAST`:** our mesh records charge no budget, so there is nothing to speed up, and its shader counts by other rules.
+- **Reverb and Opus workers, `LARP_DSTORAGE_ORDER`, `LARP_BARRIER_COALESCE`:** no gain for us, or a wait on the title's audio thread.
+- **`LARP_DXIL_EXACT`, `LARP_DXIL_OPT`, `LARP_F16_NATIVE`:** they translate every shader again: the user's decision.
 
 ## First: the ones to port
 

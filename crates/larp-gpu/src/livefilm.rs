@@ -3,7 +3,8 @@
 //! the present stands until a lane is free, so the game goes slower and no picture is missing. Dev builds alone.
 //!
 //! The file holds the pictures' bytes, RGB, 8 bits each, without anything between them; beside it an `.idx` file has a line
-//! for each: the present's number and its time in microseconds.
+//! for each: the present's number, its time in microseconds, its width and its height. C3HUNT: a picture of another size (a frame
+//! reset) goes in as what it is, and the film goes on.
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -36,6 +37,7 @@ struct Film {
     asked: Asked,
     /// Gone once the film is over.
     to: Option<(BufWriter<File>, BufWriter<File>)>,
+    /// Its first picture's.
     size: [u32; 2],
     frames: u64,
     missed: u64,
@@ -104,7 +106,7 @@ impl Film {
         let Some((pictures, index)) = &mut self.to else { return Ok(()) };
         let bytes: Vec<u8> = frame.pixels.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
         pictures.write_all(&bytes)?;
-        writeln!(index, "{} {}", frame.number, frame.at_us)?;
+        writeln!(index, "{} {} {} {}", frame.number, frame.at_us, frame.size[0], frame.size[1])?;
         self.frames += 1;
         Ok(())
     }
@@ -119,9 +121,6 @@ pub(super) fn at_present(host: &crate::host::Host, made: &Made, shown: &crate::r
         let size = out_size([part[2], part[3]], [film.asked.width, 0], MOST);
         if film.size == [0; 2] {
             film.size = size;
-        } else if film.size != size {
-            film.end(Some(format!("the picture became {} x {}", present.picture[0], present.picture[1])));
-            return;
         }
         (part, size, film.asked.interface)
     };
@@ -185,11 +184,13 @@ mod tests {
         };
         for number in 7..10 {
             AIR.fetch_add(1, Relaxed);
-            written(&frame(number));
+            // (C3HUNT: the one in the middle is of another size: a frame reset.)
+            let another = Frame { size: [1, 1], pixels: vec![88, 89, 90, 255], ..frame(number) };
+            written(&if number == 8 { another } else { frame(number) });
         }
         assert!(stop().starts_with("on 0 frames 3 missed 0"), "{}", stands());
-        assert_eq!(std::fs::read(&file).expect("the film"), [7, 2, 3, 4, 5, 6, 8, 2, 3, 4, 5, 6, 9, 2, 3, 4, 5, 6]);
-        assert_eq!(std::fs::read_to_string(file.with_extension("idx")).expect("its index"), "7 7000\n8 8000\n9 9000\n");
+        assert_eq!(std::fs::read(&file).expect("the film"), [7, 2, 3, 4, 5, 6, 88, 89, 90, 9, 2, 3, 4, 5, 6]);
+        assert_eq!(std::fs::read_to_string(file.with_extension("idx")).expect("its index"), "7 7000 2 1\n8 8000 1 1\n9 9000 2 1\n");
         // (Late ones after the end are nobody's.)
         AIR.fetch_add(1, Relaxed);
         written(&frame(11));

@@ -179,13 +179,26 @@ struct File {
 /// full; 34992f2b65a789a5's sums at 0x1000, phone65: 6a62009bc6a4146e's at 0x1040), shadow70: the distant
 /// sun-shadow files' at 0x1080..0x1140 (siblings75: the title's tile lists at 0x1100), lamps72: the lamps' at 0x1140.
 pub const COUNTS_BYTES: u32 = 0x1180;
+/// C3HUNT: and more of them behind the state, where the first bytes are full: copied back behind those in each slot
+/// ([`SLOT_BYTES`]). 84cab312955c0693's at its start; then, in a dev build, what the lamps' memory does
+/// (lamp_history.hlsli `LAMP_HISTORY_SUMS_AT`).
+pub(crate) const SUMS_AT: u32 = LOOK_AT + LOOK_BYTES;
+// C3HUNT: in dev, b48d's eight cascade sums (meter.hlsli), then two room arrival counts (roomcells.hlsli).
+// C3HUNT: the dev resolve probe follows those counts, 16 words of 8 bytes per band.
+const SUMS_BYTES: u32 = if cfg!(any(test, feature = "monitors")) { 0x250 } else { 0x100 };
+/// C3HUNT: what one copy of the sums takes: the first bytes of the buffer, then its last.
+const SLOT_BYTES: u32 = COUNTS_BYTES + SUMS_BYTES + if cfg!(feature = "monitors") { 48 } else { 0 };
+
+// C3HUNT: the dev copy alone includes the rooms' readiness, after the sums.
+#[cfg(feature = "monitors")]
+mod room_ready;
 /// C3NORT: the counters' buffer on the card: what is copied back ([`COUNTS_BYTES`]) and the
 /// rooms' cells' head and cells behind it (roomcells.hlsli `RC_HEAD_AT`, `RC_AT`, `RC_CELLS`, `RC_BYTES`),
 /// then the day rays' kept light by opening place and way out (`RC_DAY_AT`, 32 places of `RC_DAY_BINS`
-/// of `RC_DAY_BYTES`, ghost59), which are not; then the fixes' switch ([`NORT_FLAGS_AT`], 16 bytes); then the
+/// of `RC_DAY_BYTES`, ghost59), which are not; then the fixes' switch and first daylight blend ([`NORT_FLAGS_AT`], 16 bytes); then the
 /// irradiance cache's room rays per entry ([`IC_ROOM_AT`]); then the primary probes' rooms per entry ([`PRIMARY_ROOM_AT`]);
-/// then what was seen standing in the rooms' openings ([`LOOK_AT`]).
-pub(crate) const STATE_BYTES: u32 = LOOK_AT + LOOK_BYTES;
+/// then what was seen standing in the rooms' openings ([`LOOK_AT`]); then the sums the first bytes had no room for ([`SUMS_AT`]).
+pub(crate) const STATE_BYTES: u32 = SUMS_AT + SUMS_BYTES;
 /// C3NORT, switch bit 9 `roomb58e` (`shaders/replace-nort/icroom.hlsli` `ICR_AT`; `docs/topics/ray-tracing-off.md`
 /// "The irradiance cache's rooms"): per irradiance-cache entry (32768, the title's count buffers' words) a half word,
 /// the entry's rays b58eb3ca6ee46427 found meeting the camera's room since efc24eb5fd16cf7a last took them.
@@ -236,6 +249,18 @@ impl Counts {
     /// The bytes of the buffer its sums take.
     fn bytes(&self) -> std::ops::Range<u32> {
         self.byte..self.byte + 8 * self.names.len() as u32
+    }
+
+    /// C3HUNT: where a copy of the sums ([`SLOT_BYTES`]) has them; `None`: they are not all in it.
+    fn copied(&self) -> Option<usize> {
+        let r = self.bytes();
+        if r.end <= COUNTS_BYTES {
+            Some(r.start as usize)
+        } else if r.start >= SUMS_AT && r.end <= SUMS_AT + SUMS_BYTES {
+            Some((r.start - SUMS_AT + COUNTS_BYTES) as usize)
+        } else {
+            None
+        }
     }
 
     /// Its blocks: itself, then those of its `more` lines.
@@ -290,18 +315,21 @@ pub(crate) fn is_layer_slot(slot: u8) -> bool {
 }
 
 /// C3NORT: an input of a replacement (a line of its `.inputs` file,
-/// `t<240+k> from <source hash> <stage> table <n> byte <hex>`): the view at byte `byte` of the
-/// view table whose user-data dword is `n` in program `source`'s translation (the addressing of
-/// `shaders/replace/README.md` "Descriptors", `ud[n] + byte`), as that table held it at the
-/// source's last dispatch (any pipeline holding it), bound to `t<SLOT_INPUTS + k> space1` of the
+/// `t<240+k> from <source hash>[|<source hash>...] <stage> table <n> byte <hex>`): the view at byte
+/// `byte` of the view table whose user-data dword is `n` in program `source`'s translation (the
+/// addressing of `shaders/replace/README.md` "Descriptors", `ud[n] + byte`), as that table held it at
+/// the source's last dispatch (any pipeline holding it), bound to `t<SLOT_INPUTS + k> space1` of the
 /// replacement as a one-view table: a shader view of its texture (an unordered view's texture as a
 /// shader view in the unordered view's format). A null 2D view until the source has dispatched, and
 /// where its view has ended or is no texture's (`GetDimensions` answers 0).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Input {
     pub(crate) k: u8,
-    /// The source program's hash (its 16 hex digits as a number) and stage.
-    pub(crate) source: u64,
+    /// The source programs' hashes (their 16 hex digits as numbers), one or more, and their stage.
+    /// C3HUNT: several where the title runs one of several forms of a program, by the picture's size
+    /// or a setting, that hold the view at the same place; read is the one bound last
+    /// ([`Places::read`]).
+    pub(crate) sources: Vec<u64>,
     pub(crate) stage: &'static str,
     /// The user-data dword of the source's table, and the byte of the view in it (a multiple of 32).
     pub(crate) table: u32,
@@ -315,6 +343,18 @@ pub(crate) struct Input {
     /// in a frame. The one the source last read is then two frames old; the other, which it reads
     /// next, holds the last frame's ([`Kept`]). Where the place never changes its texture: that one.
     pub(crate) pair: bool,
+}
+
+impl Input {
+    /// The place read, for the log: `<source>[|<source>...].<stage>/table <n>/byte <hex>`; of all its
+    /// sources, or of `one`.
+    fn place(&self, one: Option<u64>) -> String {
+        let sources = match one {
+            Some(source) => format!("{source:016x}"),
+            None => self.sources.iter().map(|s| format!("{s:016x}")).collect::<Vec<_>>().join("|"),
+        };
+        format!("{sources}.{}/table {}/byte {:#x}", self.stage, self.table, self.byte)
+    }
 }
 
 /// The usable files of the folder, or why the folder was not read.
@@ -570,6 +610,8 @@ fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {
     let entries = std::fs::read_dir(dir)
         .map_err(|e| format!("the replacement shaders' folder {} cannot be read: {e}", dir.display()))?;
     let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+    #[cfg(feature = "monitors")]
+    with_dev(dir, &mut paths);
     paths.sort();
     let (declarations, paths): (Vec<PathBuf>, Vec<PathBuf>) =
         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "views"));
@@ -720,6 +762,18 @@ fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {
     Ok(files)
 }
 
+/// C3HUNT: what the build made for a dev build alone (`apps/larp/build.rs` `dev_flavour`: programs that count more, with their
+/// declarations), in `<folder>-dev` beside the folder, takes the place of its files of the same names.
+#[cfg(feature = "monitors")]
+fn with_dev(dir: &Path, paths: &mut Vec<PathBuf>) {
+    let Some(name) = dir.file_name().and_then(|n| n.to_str()) else { return };
+    let Ok(more) = std::fs::read_dir(dir.with_file_name(format!("{name}-dev"))) else { return };
+    for path in more.flatten().map(|e| e.path()).filter(|p| p.is_file()) {
+        paths.retain(|p| p.file_name() != path.file_name());
+        paths.push(path);
+    }
+}
+
 /// The (hash, stage name, stage) a file of the folder is for, by its name:
 /// `<16 lower-case hex digits>.<stage><suffix>`.
 fn key(name: &str, suffix: &str) -> Option<(String, &'static str, ShaderKind)> {
@@ -828,13 +882,15 @@ fn read_interface(path: &Path) -> Result<Interface, String> {
 }
 
 /// C3NORT: what an `.inputs` file declares ([`Input`]): one per line (`#` begins a comment),
-/// `t<240+k> from <16 lower-case hex digits> <vertex|pixel|compute|mesh> table <decimal user-data
-/// dword> byte <hex byte, 0x optional> [texture3d|pair]`; `k` 0 to 3 and 5 to 7, each at most once; the
-/// byte a multiple of 32 (a view descriptor's place); `texture3d` where the replacement declares a
+/// `t<240+k> from <16 lower-case hex digits>[|<16 more>...] <vertex|pixel|compute|mesh> table <decimal
+/// user-data dword> byte <hex byte, 0x optional> [texture3d|pair]`; `k` 0 to 3 and 5 to 7, each at most
+/// once; several sources, each once, for the forms of one program the title chooses from
+/// ([`Input::sources`]); the byte a multiple of 32 (a view descriptor's place); `texture3d` where the
+/// replacement declares a
 /// `Texture3D` ([`Input::texture3d`]); `pair` for the other of a place's two textures
 /// ([`Input::pair`]). And the counters ([`Counts`]): at most one line `counts byte <hex>
 /// u64 <name>...` (names of lower-case letters, digits and `_`, each once, at most 32; the byte a
-/// multiple of 8, the sums within [`COUNTS_BYTES`]) and any lines `check <names joined by +> <=
+/// multiple of 8, the sums within [`COUNTS_BYTES`] or behind [`SUMS_AT`]) and any lines `check <names joined by +> <=
 /// <names joined by +>` naming its counters. And `views as the translation`
 /// ([`Declared::as_translation`]) and `openings` ([`Declared::openings`]), each at most once. At
 /// least one of them all.
@@ -897,12 +953,14 @@ fn inputs(text: &str) -> Result<Declared, String> {
                     return Err(bad(&format!("counter {name} named twice")));
                 }
             }
-            let end = byte + 8 * names.len() as u32;
-            if end > COUNTS_BYTES {
-                return Err(bad(&format!("its sums end at byte {end:#x}, past the counters' buffer ({COUNTS_BYTES:#x} bytes)")));
-            }
             let names = names.iter().map(|s| (*s).to_owned()).collect();
             let block = Counts { byte, names, checks: Vec::new(), more: Vec::new() };
+            if block.copied().is_none() {
+                return Err(bad(&format!(
+                    "its sums end at byte {:#x}, past the counters' buffer ({COUNTS_BYTES:#x} bytes, and {SUMS_BYTES:#x} from {SUMS_AT:#x})",
+                    block.bytes().end
+                )));
+            }
             if counts.iter().chain(&more).any(|c| c.bytes().start < block.bytes().end && block.bytes().start < c.bytes().end) {
                 return Err(bad("its sums lie over another of the file's lines'"));
             }
@@ -919,7 +977,8 @@ fn inputs(text: &str) -> Result<Declared, String> {
         }
         let bad = |what: &str| {
             format!(
-                "line {}: {what} (a line is `t<240+k> from <source hash> <stage> table <user-data dword> byte <hex>`)",
+                "line {}: {what} (a line is `t<240+k> from <source hash>[|<source hash>...] <stage> table <user-data dword> \
+                 byte <hex>`)",
                 n + 1
             )
         };
@@ -945,10 +1004,17 @@ fn inputs(text: &str) -> Result<Declared, String> {
             )));
         }
         let k = (register - first) as u8;
-        if source.len() != 16 || !source.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-            return Err(bad(&format!("source {source} is not 16 lower-case hex digits")));
+        let mut sources: Vec<u64> = Vec::new();
+        for source in source.split('|') {
+            if source.len() != 16 || !source.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+                return Err(bad(&format!("source {source} is not 16 lower-case hex digits")));
+            }
+            let id = u64::from_str_radix(source, 16).map_err(|_| bad("source"))?;
+            if sources.contains(&id) {
+                return Err(bad(&format!("source {source} named twice")));
+            }
+            sources.push(id);
         }
-        let source = u64::from_str_radix(source, 16).map_err(|_| bad("source"))?;
         let stage = STAGES
             .iter()
             .find(|s| s.0 == stage)
@@ -962,7 +1028,7 @@ fn inputs(text: &str) -> Result<Declared, String> {
         if inputs.iter().any(|i| i.k == k) {
             return Err(bad(&format!("t{register} declared twice")));
         }
-        inputs.push(Input { k, source, stage, table, byte, texture3d, pair });
+        inputs.push(Input { k, sources, stage, table, byte, texture3d, pair });
     }
     for (n, words) in checks {
         let bad = |what: &str| {
@@ -1001,6 +1067,36 @@ fn inputs(text: &str) -> Result<Declared, String> {
     Ok(Declared { inputs, counts, as_translation, openings })
 }
 
+// C3HUNT. Never re-submit the retired room-light experiments, including copies
+// kept by the live compiler. See docs/topics/ray-tracing-off.md "The seen day".
+fn retired_room_program(size: usize, digest: &str) -> bool {
+    match size {
+        205_536 => digest.starts_with("7797e2546be5b794"), // c3hunt94
+        205_528 => digest.starts_with("d130959e6d95af8c"), // c3hunt103
+        25_464 => digest.starts_with("8172bf815249a6e8"),  // paired writer
+        _ => false,
+    }
+}
+
+pub(crate) fn check_room_program(hash: &str, bytes: &[u8]) -> Result<(), String> {
+    if matches!(hash, "b48d48f8304e5bd3" | "b957ea3d24638c72")
+        && retired_room_program(bytes.len(), blake3::hash(bytes).to_hex().as_str())
+    {
+        return Err(format!("retired room-light shader {hash} from a GPU hang (c3hunt94/103)"));
+    }
+    Ok(())
+}
+
+#[test]
+fn retired_room_programs_exclude_both_hangs_and_allow_the_original_pair() {
+    assert!(retired_room_program(205_536, "7797e2546be5b794"));
+    assert!(retired_room_program(205_528, "d130959e6d95af8c"));
+    assert!(retired_room_program(25_464, "8172bf815249a6e8"));
+    assert!(!retired_room_program(204_364, "a88120fbfdd8b775"));
+    assert!(!retired_room_program(25_392, "d34a3f566f3bd269"));
+    assert!(!retired_room_program(205_528, "a88120fbfdd8b775"));
+}
+
 /// A file of the folder: its key (hash, stage) and contents, or why it is
 /// refused.
 fn load(path: &Path) -> Result<((String, &'static str), File), String> {
@@ -1029,6 +1125,7 @@ fn load(path: &Path) -> Result<((String, &'static str), File), String> {
     if digest_set {
         bytes[4..20].copy_from_slice(&digest);
     }
+    check_room_program(&hash, &bytes)?;
     let file = File {
         path: path.to_owned(),
         bytes,
@@ -1131,7 +1228,7 @@ fn interface(host: &HostShader) -> String {
     )
 }
 
-/// C3NORT: the declared inputs, for the log: `t<240+k>=<source>.<stage>/table <n>/byte <hex>`.
+/// C3NORT: the declared inputs, for the log: `t<240+k>=` and its place ([`Input::place`]).
 fn inputs_text(inputs: &[Input]) -> String {
     if inputs.is_empty() {
         return "none declared".to_owned();
@@ -1140,7 +1237,7 @@ fn inputs_text(inputs: &[Input]) -> String {
         .iter()
         .map(|i| {
             let pair = if i.pair { "/pair" } else { "" };
-            format!("t{}={:016x}.{}/table {}/byte {:#x}{pair}", SLOT_INPUTS + i.k, i.source, i.stage, i.table, i.byte)
+            format!("t{}={}{pair}", SLOT_INPUTS + i.k, i.place(None))
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -1286,6 +1383,8 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
     };
     let with = match with_views(host_for_views, &file.views)
         .and_then(|mut with| crate::sunrays::declare(hash, &mut with).map(|()| with))
+        .and_then(|mut with| crate::lamphistory::declare(hash, &mut with).map(|()| with)) // C3HUNT
+        .and_then(|mut with| crate::lightlater::declare(hash, &mut with).map(|()| with)) // C3HUNT
     {
         Ok(mut with) => {
             with_inputs(&mut with, &file.inputs); // C3NORT
@@ -1557,10 +1656,12 @@ pub(crate) fn input_wants(hash: &str, stage: &str) -> Vec<(u32, u32, bool)> {
             // too: the first frame of an on window then reads the last frame's, not one of before.)
             let always = !switched(only, hash) || inputs_registers().is_some();
             for i in &f.inputs {
-                let at = wanted.entry((i.source, i.stage)).or_default();
-                match at.iter_mut().find(|p| (p.0, p.1) == (i.table, i.byte)) {
-                    Some(p) => p.2 |= always,
-                    None => at.push((i.table, i.byte, always)),
+                for &source in &i.sources {
+                    let at = wanted.entry((source, i.stage)).or_default();
+                    match at.iter_mut().find(|p| (p.0, p.1) == (i.table, i.byte)) {
+                        Some(p) => p.2 |= always,
+                        None => at.push((i.table, i.byte, always)),
+                    }
                 }
             }
         }
@@ -1580,7 +1681,13 @@ pub(crate) struct Seen {
     pub(crate) frame: u64,
     /// What the view is of: its resource, or the address of the memory it names.
     pub(crate) texture: Option<u64>,
+    /// C3HUNT: the number of this bind among those of all sources, so that of an input's several the
+    /// one bound last is known, within a frame too.
+    order: u64,
 }
+
+/// The frames within which a place's other texture, or one handed to a reader, is of the same use.
+const PLACE_FRAMES: u64 = 8;
 
 /// What a source's place held at its last dispatch and, where it changes its texture, what it held
 /// last of another one ([`Input::pair`]).
@@ -1599,6 +1706,10 @@ impl Kept {
     /// The source is bound with `seen` there: whether each texture handed out since is the one it
     /// reads now (`None`: none was, or no `pair` input reads the place).
     fn bound(&mut self, seen: Seen) -> [Option<bool>; 2] {
+        // (Not run for a while, another of the input's sources in its place: nothing to test against.)
+        if self.last.is_some_and(|last| seen.frame.saturating_sub(last.frame) > PLACE_FRAMES) {
+            self.given = [None; 2];
+        }
         if let Some(last) = self.last
             && last.texture != seen.texture
         {
@@ -1608,22 +1719,52 @@ impl Kept {
         let given = std::mem::take(&mut self.given);
         given.map(|g| g.filter(|_| self.paired).map(|g| Some(g) == seen.texture))
     }
-
-    /// What `pair` or plain input reads now. The other one only while it was in use a moment ago.
-    fn pick(&self, pair: bool) -> Option<Seen> {
-        const FRAMES: u64 = 8;
-        let last = self.last?;
-        Some(self.other.filter(|o| pair && last.frame.saturating_sub(o.frame) <= FRAMES).unwrap_or(last))
-    }
 }
 
 /// The textures readers were handed at places `pair` inputs read, against the one the source then
 /// read itself: the last one's the same, another; the pair's other the same, another.
 static HISTORY: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
-/// By (source, stage, table, byte).
-type SeenMap = HashMap<(u64, &'static str, u32, u32), Kept>;
-static SEEN: std::sync::Mutex<Option<SeenMap>> = std::sync::Mutex::new(None);
+/// The sources' places, by (source, stage, table, byte), and the binds of them all so far.
+#[derive(Debug, Default)]
+struct Places {
+    kept: HashMap<(u64, &'static str, u32, u32), Kept>,
+    binds: u64,
+}
+
+impl Places {
+    /// The source of `at` is bound in `frame` with `record`, a view of `texture`, there
+    /// ([`Kept::bound`]).
+    fn bound(
+        &mut self,
+        at: (u64, &'static str, u32, u32),
+        record: Option<(u32, u32)>,
+        texture: Option<u64>,
+        frame: u64,
+    ) -> [Option<bool>; 2] {
+        self.binds += 1;
+        self.kept.entry(at).or_default().bound(Seen { record, frame, texture, order: self.binds })
+    }
+
+    /// What `input` reads now, and the source it was read for: of its sources the one bound last
+    /// (C3HUNT: the title runs one form of the program at a time, by the picture's size or a setting,
+    /// so the last one bound is the one it runs now; one of before the change is older by its order).
+    /// For a `pair` input the place's other texture, whichever source held it, while it was in use a
+    /// moment ago.
+    fn read(&self, input: &Input) -> Option<(u64, Seen)> {
+        let held = || input.sources.iter().filter_map(|&s| Some((s, self.kept.get(&(s, input.stage, input.table, input.byte))?)));
+        let (source, last) = held().filter_map(|(s, k)| Some((s, k.last?))).max_by_key(|(_, seen)| seen.order)?;
+        let other = held()
+            .filter(|_| input.pair)
+            .flat_map(|(_, k)| [k.last, k.other])
+            .flatten()
+            .filter(|o| o.texture != last.texture && last.frame.saturating_sub(o.frame) <= PLACE_FRAMES)
+            .max_by_key(|o| o.order);
+        Some((source, other.unwrap_or(last)))
+    }
+}
+
+static SEEN: std::sync::Mutex<Option<Places>> = std::sync::Mutex::new(None);
 
 /// Program `hash` of `stage` is bound for a draw or dispatch, its table at user-data dword `table`
 /// holding `record` at byte `byte`: kept for the inputs that read it. The record, not the view: a
@@ -1639,14 +1780,11 @@ pub(crate) fn source_bound(hash: &str, stage: &str, table: u32, byte: u32, recor
         View::Placed(_, _, desc) => Some(u64::from(desc[10]) | u64::from(desc[11]) << 32),
         _ => None,
     });
-    let seen = Seen { record, frame: crate::frame::current(), texture };
     let same = SEEN
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .get_or_insert_with(HashMap::new)
-        .entry((id, stage, table, byte))
-        .or_default()
-        .bound(seen);
+        .get_or_insert_with(Places::default)
+        .bound((id, stage, table, byte), record, texture, crate::frame::current());
     for (k, same) in same.into_iter().enumerate() {
         if let Some(same) = same {
             HISTORY[2 * k + usize::from(!same)].fetch_add(1, Relaxed);
@@ -1654,22 +1792,51 @@ pub(crate) fn source_bound(hash: &str, stage: &str, table: u32, byte: u32, recor
     }
 }
 
-/// What `input` reads of its source's place: what that held at its last dispatch, or for a `pair`
-/// input the other of its two textures; none before the source has dispatched.
-pub(crate) fn source_seen(input: &Input) -> Option<Seen> {
-    SEEN.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .and_then(|s| s.get(&(input.source, input.stage, input.table, input.byte))?.pick(input.pair))
+/// What `input` reads of its source's place, and that source: what the place held at its last
+/// dispatch, or for a `pair` input the other of its two textures ([`Places::read`]); none before a
+/// source has dispatched.
+pub(crate) fn source_seen(input: &Input) -> Option<(u64, Seen)> {
+    SEEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|places| places.read(input))
 }
 
-/// `input` was found at `seen`: noted, for what its source reads itself at its next dispatch.
-pub(crate) fn input_given(input: &Input, seen: &Seen) {
-    let mut map = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(kept) = map.as_mut().and_then(|s| s.get_mut(&(input.source, input.stage, input.table, input.byte))) {
+/// `input` was found at `seen`, its source `source`: noted, for what that source reads itself at its
+/// next dispatch.
+pub(crate) fn input_given(input: &Input, source: u64, seen: &Seen) {
+    let mut places = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(kept) = places.as_mut().and_then(|p| p.kept.get_mut(&(source, input.stage, input.table, input.byte))) {
         kept.paired |= input.pair;
         kept.given[usize::from(input.pair)] = seen.texture;
     }
+}
+
+// C3HUNT: b48d reads the same cascade constants as 191e, even while the title does not
+// bind 191e (meter.hlsli nort_casc_copy). Its byte 60 is 191e's branch at 0x1380. A missing
+// or GPU-owned view gives no evidence that the atlas is idle.
+static CASCADES_OFF_AT: AtomicU64 = AtomicU64::new(u64::MAX);
+
+pub(crate) fn cascade_gate(view: Option<crate::descriptor::View>) {
+    let frame = crate::frame::current();
+    let mut word = [0u8; 4];
+    let off = matches!(view, Some(crate::descriptor::View::Constant(address, size))
+        if size >= 64 && address != 0 && address <= u64::MAX - 64
+        && !crate::regions::touches_taken(address as usize + 60, 4)
+        && crate::host::read_into((address + 60) as *const u8, &mut word)
+        && word == [0; 4]);
+    CASCADES_OFF_AT.store(if off { frame } else { u64::MAX }, Relaxed);
+}
+
+/// Only these three probes use the copied gate. A fresh producer takes precedence, including
+/// a producer whose table is wrong. The reader can run before b48d in the same frame.
+fn idle_atlas(input: &Input, consumer: &str, producer: Option<u64>, gate: u64, now: u64) -> bool {
+    matches!(consumer, "3592426e3e9142d8" | "b58eb3ca6ee46427" | "f607780aa8e502d0")
+        && input.k == 0 && input.sources == [0x191e_caed_66ee_a3b1] && input.stage == "compute"
+        && input.table == 4 && input.byte == 0x360 && !input.pair && !input.texture3d
+        && gate != u64::MAX && now.checked_sub(gate).is_some_and(|age| age <= 1)
+        && producer.is_none_or(|last| gate.saturating_sub(last) > 1)
+}
+
+pub(crate) fn cascades_off(consumer: &str, input: &Input, producer: Option<u64>) -> bool {
+    input.k == 0 && idle_atlas(input, consumer, producer, CASCADES_OFF_AT.load(Relaxed), crate::frame::current())
 }
 
 /// How a replacement's dispatch found an input ([`input_counted`]); each dispatch counts
@@ -1696,9 +1863,11 @@ pub(crate) enum InputGot {
     /// The inputs switched off (`LARP_REPLACE_INPUTS`, [`inputs_on_for`]): the null view, nothing
     /// looked up or noted as read.
     Off,
+    /// The title disabled cascades, so these probes have no atlas to read.
+    CascadesOff,
 }
 
-static INPUT_COUNTS: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
+static INPUT_COUNTS: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
 
 /// C3NORT round 3 (`docs/topics/ray-tracing-off.md` "Inputs from other programs", the
 /// switch): `LARP_REPLACE_INPUTS` unset or `1`: on; `0`: off for the whole run;
@@ -1862,6 +2031,10 @@ static INPUTS_ON: AtomicBool = AtomicBool::new(true);
 /// The current window (`u64::MAX`: none yet).
 static INPUTS_WINDOW: AtomicU64 = AtomicU64::new(u64::MAX);
 
+/// C3HUNT: the programs that make the bloom's first level (`shaders/replace/bloom_level.hlsli`). Their input is the scene's
+/// depth, for the rendered picture's size alone; without it they are the title's.
+pub(crate) const BLOOM: [&str; 2] = ["93cbd0fbe56c13e3", "84cab312955c0693"];
+
 /// Whether the switch has the inputs on now (for the consumers it applies to: [`inputs_on_for`]).
 pub(crate) fn inputs_on() -> bool {
     inputs_mode() != InputsMode::Off && INPUTS_ON.load(Relaxed)
@@ -1869,8 +2042,11 @@ pub(crate) fn inputs_on() -> bool {
 
 /// Whether a bind of consumer `hash` gives its replacement's input `k` now: the switch's state, or on
 /// all run for a consumer `LARP_REPLACE_INPUTS_ONLY` or a register `LARP_REPLACE_INPUTS_REGISTERS`
-/// does not list.
+/// does not list. C3HUNT: with a trial's `glow=0` [`BLOOM`] gets none.
 pub(crate) fn inputs_on_for(hash: &str, k: u8) -> bool {
+    if BLOOM.contains(&hash) && !crate::trial::on(crate::trial::Name::Glow, true) {
+        return false;
+    }
     inputs_on_under(inputs_on(), inputs_only(), hash) || inputs_registers().is_some_and(|r| !r.contains(&k))
 }
 
@@ -1924,21 +2100,99 @@ pub(crate) fn input_counted(got: InputGot) {
     INPUT_COUNTS[got as usize].fetch_add(1, Relaxed);
 }
 
+/// The lines [`input_said`] says of one input at most.
+const INPUT_SAYS: usize = 16;
+
 /// The first dispatch of `consumer` that read input `k` with a view of a texture: said once per
-/// (consumer, k), and the first with the null view once per (consumer, k, why).
-pub(crate) fn input_said(consumer: &str, k: u8, input: &Input, got: InputGot, what: impl FnOnce() -> String) {
-    static SAID: std::sync::Mutex<Vec<(String, u8, InputGot)>> = std::sync::Mutex::new(Vec::new());
+/// (consumer, k), and the first with the null view once per (consumer, k, why). C3HUNT: and each again
+/// with another of its sources (`source`, the one bound last) or another size of the texture (0 x 0
+/// for none), a change of the picture's size; [`INPUT_SAYS`] lines an input at most.
+pub(crate) fn input_said(
+    consumer: &str,
+    k: u8,
+    input: &Input,
+    source: Option<u64>,
+    got: InputGot,
+    size: (u64, u32),
+    what: impl FnOnce() -> String,
+) {
+    type Said = (InputGot, Option<u64>, (u64, u32));
+    static SAID: std::sync::Mutex<Vec<(String, u8, Vec<Said>)>> = std::sync::Mutex::new(Vec::new());
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-    if said.iter().any(|(c, kk, g)| c == consumer && *kk == k && *g == got) {
+    let at = match said.iter().position(|(c, kk, _)| c == consumer && *kk == k) {
+        Some(at) => at,
+        None => {
+            said.push((consumer.to_owned(), k, Vec::new()));
+            said.len() - 1
+        }
+    };
+    let lines = &mut said[at].2;
+    if lines.len() >= INPUT_SAYS || lines.contains(&(got, source, size)) {
         return;
     }
-    said.push((consumer.to_owned(), k, got));
+    lines.push((got, source, size));
     drop(said);
-    let source = format!("{:016x}.{}/table {}/byte {:#x}", input.source, input.stage, input.table, input.byte);
+    let source = input.place(source);
     if got == InputGot::Bound {
         tracing::info!("replacement input: {consumer} t{} from {source} ({})", SLOT_INPUTS + k, what());
     } else {
         tracing::info!("replacement input: {consumer} t{} from {source}: the null view ({got:?}: {})", SLOT_INPUTS + k, what());
+    }
+}
+
+/// C3HUNT: the dispatches of a consumer in a row without a view at one of its inputs that are a fault
+/// ([`input_fed`]): 10 s and more of a program that runs once or twice a frame, where the longest wait
+/// for a source at a run's start was 3.3 s (the logs of the 119 runs without ray tracing that say it).
+const UNFED_MOST: u32 = 600;
+
+/// How long an input of a consumer has gone without a view ([`input_fed`]).
+#[derive(Debug, Default)]
+struct Unfed {
+    /// The consumer's dispatches in a row that found none.
+    row: u32,
+    said: bool,
+}
+
+impl Unfed {
+    /// A dispatch found the input so: whether to say now that it goes without, once a run. Switched
+    /// off (`LARP_REPLACE_INPUTS`) neither counts nor ends a row.
+    fn found(&mut self, got: InputGot) -> bool {
+        match got {
+            InputGot::Off => return false,
+            InputGot::Bound | InputGot::CascadesOff => self.row = 0,
+            _ => self.row = self.row.saturating_add(1),
+        }
+        let say = !self.said && self.row >= UNFED_MOST;
+        self.said |= say;
+        say
+    }
+}
+
+/// C3HUNT: a dispatch of `consumer` found its input `k` so ([`InputGot::Bound`] or why not). An input
+/// that stays without a view is a fault of ours that nothing else shows: the replacement goes on
+/// without it (the marches of the set without ray tracing marched no ray at any picture size whose
+/// depth pyramid was not the 3x4 one, and no line said so). One warning a (consumer, register), naming
+/// every source.
+pub(crate) fn input_fed(consumer: &str, k: u8, input: &Input, got: InputGot) {
+    static UNFED: std::sync::Mutex<Vec<(String, u8, Unfed)>> = std::sync::Mutex::new(Vec::new());
+    let mut unfed = UNFED.lock().unwrap_or_else(|e| e.into_inner());
+    let at = match unfed.iter().position(|(c, kk, _)| c == consumer && *kk == k) {
+        Some(at) => at,
+        None => {
+            unfed.push((consumer.to_owned(), k, Unfed::default()));
+            unfed.len() - 1
+        }
+    };
+    let say = unfed[at].2.found(got);
+    drop(unfed);
+    if say {
+        tracing::warn!(
+            "replacement input: {consumer} t{} without a view for {UNFED_MOST} of its dispatches in a row ({got:?}), from {}: \
+             the replacement works without it; the title runs none of these programs here, or another form of them that its \
+             .inputs line does not name (C3HUNT)",
+            SLOT_INPUTS + k,
+            input.place(None)
+        );
     }
 }
 
@@ -1956,6 +2210,7 @@ pub(crate) fn inputs_line() {
         + n(InputGot::NotTexture)
         + n(InputGot::NotMade)
         + n(InputGot::Layout)
+        + n(InputGot::CascadesOff)
         + n(InputGot::Off);
     let bound = n(InputGot::Bound);
     if bound + nulls != total {
@@ -1983,6 +2238,7 @@ pub(crate) fn inputs_line() {
         null_not_made = n(InputGot::NotMade),
         null_layout = n(InputGot::Layout),
         null_switched_off = n(InputGot::Off),
+        null_cascades_off = n(InputGot::CascadesOff),
         mode = ?inputs_mode(),
         on_now = inputs_on(),
         switched = %only,
@@ -2057,7 +2313,9 @@ const FLAGS_CYCLE_MOST: usize = 8;
 /// `roomb58e`, 11 `nodayb48d`, 13 `roomprimary` and 14 `closedprimary` (docs/topics/ray-tracing-off.md "The fixes'
 /// switch": c3nort86room, c3nort87walk/88walk, c3nort88room); r95: and 3 `skyshare06bb` (c3nortroom91); r98: and 5, 7, 8 and 15
 /// (c3nortnight96, r97d, r97n, 98walkc, 98walke). `LARP_NORT_FLAGS=0x0` gives the old path, every fix off.
-pub(crate) const NORT_FLAGS_DEFAULT: u32 = 0xeba9;
+/// C3HUNT: use the existing placed-light gate and measured daylight together.
+/// See docs/topics/ray-tracing-off.md "The seen day". No shader substitution.
+pub(crate) const NORT_FLAGS_DEFAULT: u32 = 0xffa9;
 
 /// `LARP_NORT_FLAGS`: `<mask>` (hex `0x..` or decimal; unset or empty: [`NORT_FLAGS_DEFAULT`]; `0x0`: every fix off, the old picture):
 /// that word all run; `alternate:<seconds>:<mask>`: 0 before the world's first frame (as
@@ -2073,14 +2331,21 @@ pub(crate) enum FlagsMode {
     Cycle(u64, [u32; FLAGS_CYCLE_MOST], usize),
 }
 
-/// A mask's text: hex with `0x`, else decimal; only bits of [`FLAGS_TAKEN`] (16-31 refused).
+/// C3HUNT: dev builds allow the 34fb probe on bit 20, independently selecting
+/// diffuse and glossy on 21 and 22. Neither selector is valid without the meter.
+fn resolve_pin_mask(mask: u32) -> bool {
+    let pins = mask & !FLAGS_TAKEN;
+    pins == 0 || (cfg!(feature = "monitors") && pins & !0x700000 == 0 && pins & 0x100000 != 0)
+}
+
+/// A mask's text: hex with `0x`, else decimal.
 fn flags_mask_parse(text: &str) -> Option<u32> {
     let text = text.trim();
     let mask = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
         Some(hex) => u32::from_str_radix(hex, 16).ok()?,
         None => text.parse::<u32>().ok()?,
     };
-    ((mask & !FLAGS_TAKEN) == 0).then_some(mask)
+    resolve_pin_mask(mask).then_some(mask)
 }
 
 /// A window's length in milliseconds from its text in seconds (1 or more).
@@ -2095,7 +2360,7 @@ fn flags_mode_parse(text: Option<&str>) -> Result<FlagsMode, String> {
     let bad = || {
         format!(
             "LARP_NORT_FLAGS={text} is not <mask>, alternate:<seconds, 1 or more>:<mask> or cycle:<seconds, 1 or \
-             more>:<mask>,<mask>,.. (1 to {FLAGS_CYCLE_MOST} masks; a mask 0x0..0xffff)"
+             more>:<mask>,<mask>,.. (1 to {FLAGS_CYCLE_MOST} masks; a mask 0x0..0xffff, dev 34fb meter bit 20 with optional bits 21 and 22)"
         )
     };
     if let Some(rest) = text.strip_prefix("alternate:") {
@@ -2134,7 +2399,12 @@ fn flags_form(mode: FlagsMode) -> &'static str {
 fn flags_names(mask: u32) -> String {
     let names: Vec<String> = (0u32..32)
         .filter(|b| (mask >> b) & 1 == 1)
-        .map(|b| FLAG_NAMES.get(b as usize).map_or_else(|| format!("bit{b}"), |n| (*n).to_owned()))
+        .map(|b| match b {
+            20 => "meter34fb".to_owned(),
+            21 => "diffuse34fb".to_owned(),
+            22 => "glossy34fb".to_owned(),
+            _ => FLAG_NAMES.get(b as usize).map_or_else(|| format!("bit{b}"), |n| (*n).to_owned()),
+        })
         .collect();
     if names.is_empty() { "none".to_owned() } else { names.join("+") }
 }
@@ -2266,8 +2536,8 @@ pub(crate) fn counts_declared(hash: &str, stage: &str) -> bool {
 /// so zeroed when made), kept for the process's life. Shaders add to it with atomics and keep the
 /// state they share there (gi.hlsli's room mean, sky light and indoor share; the cascades' copy;
 /// the rooms' cells, past [`COUNTS_BYTES`]).
-/// The CPU does not map it: the line every 30 s reads a copy of its first [`COUNTS_BYTES`] in `back`, a
-/// readback buffer of two pairs of [`COUNTS_BYTES`] slots (a copy takes the pair the newest landed
+/// The CPU does not map it: the line every 30 s reads a copy of its first [`COUNTS_BYTES`] and its last (from [`SUMS_AT`]) in
+/// `back`, a readback buffer of two pairs of [`SLOT_BYTES`] slots (a copy takes the pair the newest landed
 /// does not hold, and fills both of its slots, one after the other: [`record_copy`]), mapped for
 /// the process's life.
 struct CountsBuffer {
@@ -2286,7 +2556,7 @@ struct CountsBuffer {
 /// The readback buffer's slots: two pairs, each an early and a late copy.
 const COUNTS_SLOTS: u64 = 4;
 /// C3NORT fx78: behind the slots, the flags word as each pair's copy found it (4 bytes a pair).
-const FLAGS_BACK_AT: u64 = COUNTS_SLOTS * COUNTS_BYTES as u64;
+const FLAGS_BACK_AT: u64 = COUNTS_SLOTS * SLOT_BYTES as u64;
 /// C3NORT fx78: the flags' upload slots, used in turn, one per write (a write only at a change of the
 /// word: a slot is used again 64 changes later, long after its copy has run).
 const FLAGS_UP_SLOTS: u64 = 64;
@@ -2327,7 +2597,7 @@ pub(crate) fn counts_address() -> Option<u64> {
             let gpu = unsafe { buffer.GetGPUVirtualAddress() };
             tracing::info!(
                 bytes = STATE_BYTES,
-                copied = COUNTS_BYTES,
+                copied = SLOT_BYTES,
                 "replacement counters: their buffer is made, in the card's memory (a copy of it read back every \
                  second, its sums written every 30 s)"
             );
@@ -2876,8 +3146,8 @@ fn record_flags(
     }
 }
 
-/// Records on `list` a copy of `buffer` (the counters' buffer, unordered access) into pair `pair`
-/// of `back` (a readback buffer of [`COUNTS_SLOTS`] slots, in the copy-destination state): a global
+/// Records on `list` a copy of `buffer`'s sums (the counters' buffer, unordered access; its first [`COUNTS_BYTES`], then those
+/// from [`SUMS_AT`]) into pair `pair` of `back` (a readback buffer of [`COUNTS_SLOTS`] slots, in the copy-destination state): a global
 /// barrier from every stage's unordered access to the copy's read (the layer's barriers are the
 /// enhanced kind, `crate::barriers`; a buffer has no layout), the early copy into slot `2 pair`, a
 /// global barrier from copies to copies, then the late copy into slot `2 pair + 1`. The late copy
@@ -2894,7 +3164,7 @@ fn record_copy(
 ) {
     use windows::Win32::Graphics::Direct3D12::*;
     use windows::core::Interface;
-    let bytes = u64::from(COUNTS_BYTES);
+    let bytes = u64::from(SLOT_BYTES);
     let early = 2 * u64::from(pair) * bytes;
     let barrier = |b: &D3D12_GLOBAL_BARRIER| D3D12_BARRIER_GROUP {
         Type: D3D12_BARRIER_TYPE_GLOBAL,
@@ -2918,18 +3188,27 @@ fn record_copy(
     // SAFETY: an open list and groups pointing at live barriers; both buffers live for the
     // process (or the caller's test); both slots lie inside `back` (pair 0 or 1 of COUNTS_SLOTS).
     unsafe {
+        let copy = |to: u64| {
+            list.CopyBufferRegion(back, to, buffer, 0, u64::from(COUNTS_BYTES));
+            list.CopyBufferRegion(back, to + u64::from(COUNTS_BYTES), buffer, u64::from(SUMS_AT), u64::from(SUMS_BYTES));
+            #[cfg(feature = "monitors")]
+            {
+                list.CopyBufferRegion(back, to + bytes - 48, buffer, u64::from(NORT_FLAGS_AT), 16);
+                list.CopyBufferRegion(back, to + bytes - 32, buffer, room_ready::START, 32);
+            }
+        };
         let list7 = list.cast::<ID3D12GraphicsCommandList7>().ok();
         let uav = || D3D12_RESOURCE_BARRIER { Type: D3D12_RESOURCE_BARRIER_TYPE_UAV, ..Default::default() };
         match &list7 {
             Some(l) => l.Barrier(&[barrier(&shaders)]),
             None => list.ResourceBarrier(&[uav()]),
         }
-        list.CopyBufferRegion(back, early, buffer, 0, bytes);
+        copy(early);
         match &list7 {
             Some(l) => l.Barrier(&[barrier(&copies)]),
             None => list.ResourceBarrier(&[uav()]),
         }
-        list.CopyBufferRegion(back, early + bytes, buffer, 0, bytes);
+        copy(early + bytes);
     }
 }
 
@@ -2957,11 +3236,31 @@ pub(crate) fn counts_landed(number: u64, pair: u8) {
                     (buffer.data as *const u8).add((FLAGS_BACK_AT + 4 * u64::from(pair)) as usize).cast::<u32>().read_volatile()
                 };
                 FLAGS_CARD.store(u64::from(card) | number << 32, Relaxed);
-                let bytes = COUNTS_BYTES as usize;
+                let bytes = SLOT_BYTES as usize;
                 let slot = (2 * usize::from(pair) + 1) * bytes;
-                // SAFETY: the mapping holds COUNTS_SLOTS slots of COUNTS_BYTES; the late slot of the
+                // SAFETY: the mapping holds COUNTS_SLOTS slots of SLOT_BYTES; the late slot of the
                 // pair just landed, which no copy writes while it is the newest landed (under the lock).
                 let copy = unsafe { std::slice::from_raw_parts((buffer.data as *const u8).add(slot), bytes) };
+                #[cfg(feature = "monitors")]
+                {
+                    // SAFETY: the same completed pair, its early slot immediately precedes the late one.
+                    let early = unsafe { std::slice::from_raw_parts((buffer.data as *const u8).add(slot - bytes), bytes) };
+                    room_ready::report(number, early, copy);
+                    // C3HUNT: the ordinary named checks span multiple flag windows. Keep
+                    // a stable pair's cumulative counts by the actual card word as well.
+                    if card & 0x100000 != 0 {
+                        let at = (COUNTS_BYTES + 0x150) as usize;
+                        let stable = early[at..at + 256] == copy[at..at + 256];
+                        let values: [u64; 32] = std::array::from_fn(|i| {
+                            let p = at + i * 8;
+                            u64::from_le_bytes(copy[p..p + 8].try_into().unwrap())
+                        });
+                        tracing::info!(
+                            "C3HUNT resolve pin: copy={number} flags={card:#x} stable={stable} mat={:?} wood={:?}",
+                            &values[..16], &values[16..],
+                        );
+                    }
+                }
                 let mut lights = room_lights();
                 if lights.len() < ROOM_LIGHTS_MOST {
                     lights.push(room_luma(copy));
@@ -3000,12 +3299,13 @@ pub(crate) fn counts_bound(hash: &str) {
     *COUNTED_BINDS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).entry(id).or_default() += 1;
 }
 
-/// The sums of `c` in the counters' buffer's bytes at `data` (a copy read back, [`counts_line`]).
+/// The sums of `c` in a copy of the counters' buffer's sums at `data` ([`record_copy`], [`counts_line`]).
 fn sums(data: *const u8, c: &Counts) -> Vec<u64> {
+    let at = c.copied().expect("declared within the copy (`inputs`)");
     (0..c.names.len())
-        // SAFETY: `data` holds COUNTS_BYTES and the sums lie within (`inputs`), each on 8 bytes.
+        // SAFETY: `data` holds SLOT_BYTES and the sums lie within, each on 8 bytes.
         // (The test's mapping of a buffer shaders added to before it was read.)
-        .map(|i| unsafe { data.add(c.byte as usize + 8 * i).cast::<u64>().read_volatile() })
+        .map(|i| unsafe { data.add(at + 8 * i).cast::<u64>().read_volatile() })
         .collect()
 }
 
@@ -3077,13 +3377,13 @@ pub(crate) fn counts_line() {
     });
     // The newest pair landed (`Copies`), taken out of its slots while no copy can be recorded
     // into them; none yet: said, and nothing more.
-    let bytes = COUNTS_BYTES as usize;
+    let bytes = SLOT_BYTES as usize;
     let now = copy_ms();
     let (copy, landed, age_ms, in_air, sent_ms, [asked_left, recorded, landings, lost, no_list]) = {
         let c = copies();
         let copy = (c.landed > 0).then(|| {
             let slot = 2 * usize::from(c.landed_pair) * bytes;
-            // SAFETY: the mapping holds COUNTS_SLOTS slots of COUNTS_BYTES; the pair of the newest
+            // SAFETY: the mapping holds COUNTS_SLOTS slots of SLOT_BYTES; the pair of the newest
             // copy landed, written by no copy in the air (one at a time, into the other pair).
             unsafe { std::slice::from_raw_parts((buffer.data as *const u8).add(slot), 2 * bytes) }.to_vec()
         });
@@ -3292,6 +3592,19 @@ mod rooms_tests;
 mod tests {
     use super::*;
 
+    /// CS_ScreenProbes_TemporalResolve's six forms (with and without the reflective caustics, of three
+    /// variants) and the probes' screen trace's two (with and without the sorting of its rays): what
+    /// the set's files name for a view of the one or the other (C3HUNT).
+    pub(super) const RESOLVES: [u64; 6] = [
+        0x34fb_51b8_a031_2e82,
+        0x2fc5_d11e_ce80_c884,
+        0x2bed_88a0_3a2f_5558,
+        0x5053_352a_c437_0ca1,
+        0x3b4f_6eb5_edb7_9848,
+        0xcf76_6305_7382_2d04,
+    ];
+    pub(super) const SCREEN_TRACES: [u64; 2] = [0xcb6a_dcc6_da26_13ff, 0xaff1_2364_7773_4c5c];
+
     fn host() -> HostShader {
         HostShader {
             stage: HwStage::Cs,
@@ -3342,19 +3655,28 @@ mod tests {
         assert!(!traced.user_data.iter().any(|u| matches!(u.root, RootType::Other(k) if k >= USER_RTAS && k < USER_RTAS + u32::from(RTAS_VIEWS))));
     }
 
+    /// Input `t<240 + k>` from the compute programs `sources`, a 2D texture of one.
+    fn input_from(k: u8, sources: &[u64], table: u32, byte: u32) -> Input {
+        Input { k, sources: sources.to_vec(), stage: "compute", table, byte, texture3d: false, pair: false }
+    }
+
     /// C3NORT: an `.inputs` file's lines, comments and blank lines.
     #[test]
     fn inputs_are_read_from_their_lines() {
         let text = "# the radiance cache and the depth\n t240 from e6d8226a6870f577 compute table 5 byte 0x40 # a UAV\n\n\
-                    t242 from 3102e95d21de2555 compute table 5 byte 20\n";
+                    t242 from 3102e95d21de2555|2dc602192abf6288 compute table 5 byte 20\n";
         let read = inputs(text).expect("two inputs");
         assert_eq!(read.counts, None);
         assert_eq!(
             read.inputs,
             vec![
-                Input { k: 0, source: 0xe6d8_226a_6870_f577, stage: "compute", table: 5, byte: 0x40, texture3d: false, pair: false },
-                Input { k: 2, source: 0x3102_e95d_21de_2555, stage: "compute", table: 5, byte: 0x20, texture3d: false, pair: false },
+                input_from(0, &[0xe6d8_226a_6870_f577], 5, 0x40),
+                input_from(2, &[0x3102_e95d_21de_2555, 0x2dc6_0219_2abf_6288], 5, 0x20),
             ]
+        );
+        assert_eq!(
+            inputs_text(&read.inputs),
+            "t240=e6d8226a6870f577.compute/table 5/byte 0x40 t242=3102e95d21de2555|2dc602192abf6288.compute/table 5/byte 0x20"
         );
         // The two past the openings, and the other of a pair.
         let read = inputs("t245 from cb6adcc6da2613ff compute table 5 byte 0xa0\nt246 from 34fb51b8a0312e82 compute table 5 byte 0x120 pair\n")
@@ -3369,28 +3691,165 @@ mod tests {
     /// in a frame, and the count of whether it was the one the source then reads.
     #[test]
     fn a_pair_s_other_texture_is_the_last_frame_s() {
-        let seen = |frame: u64, texture: u64| Seen { record: Some((texture as u32, 0)), frame, texture: Some(texture) };
-        let mut kept = Kept { paired: true, ..Kept::default() };
-        assert!(kept.pick(true).is_none());
+        // C3HUNT: the resolve's second form takes over in frame 15 and holds the same two there.
+        let (first, second) = (0x34fb_51b8_a031_2e82u64, 0x2fc5_d11e_ce80_c884u64);
+        let plain = input_from(3, &[first, second], 5, 0x120);
+        let pair = Input { k: 6, pair: true, ..plain.clone() };
+        let mut places = Places::default();
+        let bind = |places: &mut Places, source: u64, frame: u64, texture: u64| {
+            places.bound((source, "compute", 5, 0x120), Some((texture as u32, 0)), Some(texture), frame)
+        };
+        assert!(places.read(&pair).is_none());
         for frame in 10..20u64 {
+            let source = if frame < 15 { first } else { second };
             // The readers, before the source: it last read `frame - 1`'s, and reads `frame`'s now.
             if frame > 11 {
-                let (last, other) = (kept.pick(false).expect("seen"), kept.pick(true).expect("seen"));
+                let ((ran, last), (_, other)) = (places.read(&plain).expect("seen"), places.read(&pair).expect("seen"));
+                assert_eq!(ran, if frame < 16 { first } else { second }, "frame {frame}");
                 assert_eq!((last.texture, other.texture), (Some((frame - 1) % 2), Some(frame % 2)), "frame {frame}");
-                kept.given = [last.texture, other.texture];
-                assert_eq!(kept.bound(seen(frame, frame % 2)), [Some(false), Some(true)], "frame {frame}");
+                let kept = places.kept.get_mut(&(ran, "compute", 5, 0x120)).expect("kept");
+                (kept.paired, kept.given) = (true, [last.texture, other.texture]);
+                let same = if frame == 15 { [None, None] } else { [Some(false), Some(true)] };
+                assert_eq!(bind(&mut places, source, frame, frame % 2), same, "frame {frame}");
             } else {
-                assert_eq!(kept.bound(seen(frame, frame % 2)), [None, None]);
+                assert_eq!(bind(&mut places, source, frame, frame % 2), [None, None]);
             }
             // Bound twice in a frame (more than one dispatch): the same two.
-            assert_eq!(kept.bound(seen(frame, frame % 2)), [None, None]);
+            assert_eq!(bind(&mut places, source, frame, frame % 2), [None, None]);
         }
         // A place that keeps its texture: that one, for both; another of long ago is not taken.
         for frame in 20..40u64 {
-            kept.bound(seen(frame, 7));
+            bind(&mut places, second, frame, 7);
         }
-        assert_eq!(kept.pick(true).expect("seen").texture, Some(7));
-        assert_eq!(kept.pick(false).expect("seen").texture, Some(7));
+        assert_eq!(places.read(&pair).expect("seen").1.texture, Some(7));
+        assert_eq!(places.read(&plain).expect("seen").1.texture, Some(7));
+        // The first form again: what it was handed in frame 14 is not tested against what it reads now.
+        assert_eq!(bind(&mut places, first, 40, 8), [None, None]);
+        assert_eq!(places.read(&plain).map(|(ran, seen)| (ran, seen.texture)), Some((first, Some(8))));
+        assert_eq!(places.read(&pair).map(|(ran, seen)| (ran, seen.texture)), Some((first, Some(7))));
+    }
+
+    /// C3HUNT: an input of several sources is given the one that ran, whichever the title runs at the
+    /// picture's size, through changes of the size there and back; within one frame too. (The scene's
+    /// depth, from the nine depth pyramids: only the 3x4 and the 2x2 were named, and the title ran the
+    /// 3x3.)
+    #[test]
+    fn an_input_of_several_sources_is_given_the_one_that_ran() {
+        let set = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("shaders").join("replace-nort");
+        let text = std::fs::read_to_string(set.join("b48d48f8304e5bd3.compute.inputs")).expect("the file");
+        let depth = inputs(&text).expect("it reads").inputs.into_iter().find(|i| i.k == 1).expect("t241");
+        assert_eq!(depth.sources.len(), 9);
+        let (three_by_four, three_by_three, four_by_three) = (0x57e2_2fc8_9b75_3d80u64, 0x2dc6_0219_2abf_6288u64, 0x422b_8982_321f_5205u64);
+        let mut places = Places::default();
+        let bind = |places: &mut Places, source: u64, frame: u64, texture: u64| {
+            places.bound((source, "compute", 5, 0x20), Some((texture as u32, 1)), Some(texture), frame);
+        };
+        let given = |places: &Places| places.read(&depth).map(|(ran, seen)| (ran, seen.texture.expect("a texture"), seen.record));
+        assert_eq!(given(&places), None, "before any ran");
+        // Each size alone, twice a frame as the title runs it; the depth is remade with the size.
+        let mut frame = 100;
+        for (n, source) in [three_by_three, three_by_four, four_by_three, three_by_three, three_by_four].into_iter().enumerate() {
+            let texture = 50 + n as u64;
+            for _ in 0..3 {
+                for _ in 0..2 {
+                    bind(&mut places, source, frame, texture);
+                    assert_eq!(given(&places), Some((source, texture, Some((texture as u32, 1)))), "size {n}, frame {frame}");
+                }
+                frame += 1;
+            }
+        }
+        // A change within one frame: the later bind.
+        bind(&mut places, three_by_four, frame, 60);
+        bind(&mut places, four_by_three, frame, 61);
+        assert_eq!(given(&places).map(|g| (g.0, g.1)), Some((four_by_three, 61)));
+        // The one that ran last holds no view there: that is what is read, not an older one's.
+        places.bound((three_by_three, "compute", 5, 0x20), None, None, frame);
+        assert_eq!(places.read(&depth).map(|(ran, seen)| (ran, seen.record)), Some((three_by_three, None)));
+        // Another place of a source, and a program not named: nothing to this input.
+        places.bound((three_by_four, "compute", 5, 0x40), Some((9, 9)), Some(9), frame);
+        places.bound((0x142d_d782_c6be_d4ac, "compute", 5, 0x20), Some((8, 8)), Some(8), frame);
+        assert_eq!(places.read(&depth).map(|(ran, _)| ran), Some(three_by_three));
+    }
+
+    /// C3HUNT: every reader of the scene's depth names all nine depth pyramids at one register, and none
+    /// is left at t242; what each reads of the resolve and the screen trace names their other forms.
+    #[test]
+    fn the_scene_s_depth_is_found_at_every_picture_size() {
+        let set = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("shaders").join("replace-nort");
+        // CS_InitDepthPyramid2x2, 2x3, 2x4, 3x2, 3x3, 3x4, 4x2, 4x3, 4x4.
+        const PYRAMIDS: [u64; 9] = [
+            0x3102_e95d_21de_2555,
+            0xadce_5d70_0b5d_62ff,
+            0x0600_53cd_2600_4855,
+            0xcaf8_b94c_0aac_f773,
+            0x2dc6_0219_2abf_6288,
+            0x57e2_2fc8_9b75_3d80,
+            0x4933_8bee_b3dd_ee9f,
+            0x422b_8982_321f_5205,
+            0x731d_3da2_c35a_9194,
+        ];
+        let mut readers = Vec::new();
+        for file in std::fs::read_dir(&set).expect("the set").flatten() {
+            let name = file.file_name().to_string_lossy().into_owned();
+            let Some(hash) = name.strip_suffix(".compute.inputs") else { continue };
+            let d = inputs(&in_a_dev_build(&std::fs::read_to_string(file.path()).expect("the file"))).expect("it reads");
+            for i in &d.inputs {
+                if i.sources.iter().any(|s| PYRAMIDS.contains(s)) {
+                    assert_eq!((i.k, &i.sources[..], i.table, i.byte, i.pair), (1, &PYRAMIDS[..], 5, 0x20, false), "{hash}");
+                    readers.push(hash.to_owned());
+                }
+                for forms in [&RESOLVES[..], &SCREEN_TRACES[..]] {
+                    assert!(!i.sources.contains(&forms[0]) || i.sources == forms, "{hash} t{}", 240 + u32::from(i.k));
+                }
+            }
+            let code = std::fs::read_to_string(set.join(format!("{hash}.compute.hlsl"))).expect("the file");
+            assert!(!d.inputs.iter().any(|i| i.k == 2) && !code.contains("register(t242, space1)"), "{hash}: t242 is free");
+        }
+        readers.sort();
+        assert_eq!(readers, ["06bb6e728c7c99bf", "36f04a4ed0ad1d9b", "aab1b3c7248ee5de", "b48d48f8304e5bd3"]);
+        let include = std::fs::read_to_string(set.join("gi.hlsli")).expect("the include");
+        assert!(include.contains("Texture2D<float4> gi_depth : register(t241, space1);") && !include.contains("t242"));
+    }
+
+    /// C3HUNT: an input that stays without a view is said once, after [`UNFED_MOST`] dispatches in a
+    /// row: not one whose source comes late, nor one the switch turns off.
+    #[test]
+    fn an_input_without_a_source_is_said_once() {
+        let mut never = Unfed::default();
+        let said: Vec<u32> = (1..=5 * UNFED_MOST).filter(|_| never.found(InputGot::NoSource)).collect();
+        assert_eq!(said, [UNFED_MOST]);
+        // Late, then lost with its view ended (a size whose source is not named), then found again.
+        let mut late = Unfed::default();
+        assert!((1..UNFED_MOST).all(|_| !late.found(InputGot::NoSource)));
+        assert!(!late.found(InputGot::Bound));
+        assert!((1..UNFED_MOST).all(|_| !late.found(InputGot::Ended)));
+        assert!(late.found(InputGot::NoSource), "ended or none: one row");
+        assert!(!late.found(InputGot::Bound) && (0..2 * UNFED_MOST).all(|_| !late.found(InputGot::Ended)), "once a run");
+        // The switch by windows: a row goes on over an off window, which alone is none.
+        let mut switched = Unfed::default();
+        assert!((0..2 * UNFED_MOST).all(|_| !switched.found(InputGot::Off)));
+        assert!((1..UNFED_MOST).all(|_| !switched.found(InputGot::NoSource)));
+        assert!(!switched.found(InputGot::Off) && switched.found(InputGot::NoSource));
+    }
+
+    #[test]
+    fn cascade_gate_needs_a_fresh_zero_and_an_idle_producer() {
+        let input = input_from(0, &[0x191e_caed_66ee_a3b1], 4, 0x360);
+        let probe = "3592426e3e9142d8";
+        for hash in [probe, "b58eb3ca6ee46427", "f607780aa8e502d0"] {
+            assert!(idle_atlas(&input, hash, Some(10), 12, 12));
+            assert!(idle_atlas(&input, hash, None, 12, 13));
+        }
+        for (producer, gate) in [(12, 12), (11, 12), (9, 10), (9, u64::MAX), (9, 13)] {
+            assert!(!idle_atlas(&input, probe, Some(producer), gate, 12));
+        }
+        assert!(!idle_atlas(&input, "17829ac71aab4e8d", None, 12, 12));
+        assert!(!idle_atlas(&input_from(0, &[1], 4, 0x360), probe, None, 12, 12));
+        let mut row = Unfed::default();
+        assert!((1..UNFED_MOST).all(|_| !row.found(InputGot::Ended)));
+        assert!(!row.found(InputGot::CascadesOff));
+        assert!((1..UNFED_MOST).all(|_| !row.found(InputGot::Ended)));
+        assert!(row.found(InputGot::Ended));
     }
 
     /// C3NORT: the switch on single registers (`LARP_REPLACE_INPUTS_REGISTERS`).
@@ -3436,6 +3895,10 @@ mod tests {
             ("u240 from e6d8226a6870f577 compute table 5 byte 0x40", "is not t<number>"),
             ("t24x from e6d8226a6870f577 compute table 5 byte 0x40", "is not t<number>"),
             ("t244 from e6d8226a6870f577 compute table 5 byte 0x40", "the inputs are t240..t243"),
+            ("t241 from 57e22fc89b753d80| compute table 5 byte 0x20", "is not 16 lower-case hex digits"),
+            ("t241 from 57e22fc89b753d80|2dc6 compute table 5 byte 0x20", "source 2dc6 is not 16 lower-case hex digits"),
+            ("t241 from 57e22fc89b753d80|2dc602192abf6288|57e22fc89b753d80 compute table 5 byte 0x20", "57e22fc89b753d80 named twice"),
+            ("t241 from 57e22fc89b753d80 | 2dc602192abf6288 compute table 5 byte 0x20", "not of that form"),
             ("t239 from e6d8226a6870f577 compute table 5 byte 0x40", "the inputs are t240..t243"),
             ("t240 from e6d8226a6870f577 geometry table 5 byte 0x40", "stage geometry"),
             ("t240 from E6D8226A6870F577 compute table 5 byte 0x40", "16 lower-case hex digits"),
@@ -3504,20 +3967,23 @@ mod tests {
     #[test]
     fn the_miss_passes_count_their_sums_apart() {
         let set = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("shaders").join("replace-nort");
-        let history = 0x34fb_51b8_a031_2e82;
+        let (history, instances) = (&RESOLVES[..], [0xb48d_48f8_304e_5bd3]);
         let read = |hash: &str| {
             let text = std::fs::read_to_string(set.join(format!("{hash}.compute.inputs"))).expect("the file");
-            let d = inputs(&text).expect("it reads");
+            let d = inputs(&in_a_dev_build(&text)).expect("it reads");
             let bounce = d.inputs.iter().find(|i| i.k == 3).expect("t243");
-            let at = if hash == "06bb6e728c7c99bf" { (0xb48d_48f8_304e_5bd3, 4, 0xbe0) } else { (history, 5, 0x120) };
-            assert_eq!((bounce.source, bounce.table, bounce.byte), at, "{hash}");
+            let at = if hash == "06bb6e728c7c99bf" { (&instances[..], 4, 0xbe0) } else { (history, 5, 0x120) };
+            assert_eq!((&bounce.sources[..], bounce.table, bounce.byte), at, "{hash}");
             // The miss passes: the same history as it stood after the last frame, its length, and that frame's depth.
-            let last: Vec<_> = d.inputs.iter().filter(|i| i.k > 3).map(|i| (i.k, i.source, i.table, i.byte, i.pair)).collect();
-            let want = [(5, 0xcb6a_dcc6_da26_13ff, 5, 0xa0, false), (6, history, 5, 0x120, true), (7, history, 5, 0x80, true)];
+            let last: Vec<_> = d.inputs.iter().filter(|i| i.k > 3).map(|i| (i.k, &i.sources[..], i.table, i.byte, i.pair)).collect();
+            let want = [(5, &SCREEN_TRACES[..], 5, 0xa0, false), (6, history, 5, 0x120, true), (7, history, 5, 0x80, true)];
             assert_eq!(last, if hash == "36f04a4ed0ad1d9b" { &[][..] } else { &want[..] }, "{hash}");
             d.counts.expect("counts")
         };
         let (b48d, o6bb) = (read("b48d48f8304e5bd3"), read("06bb6e728c7c99bf"));
+        let gate = b48d.more.last().expect("cascade gate");
+        assert_eq!(gate.bytes(), SUMS_AT + 0x100..SUMS_AT + 0x140);
+        assert_eq!(gate.checks.len(), 4);
         // b48d counts no hit refused off the screen and no ray not marched: their places are its day rays' (ghost59).
         for (c, march) in [
             (&b48d, "hits + refused_facing <= marched"),
@@ -3781,15 +4247,16 @@ mod tests {
     /// `flags.hlsli` reads it (its `NORT_FLAGS_AT` and its bits' names and numbers are this file's).
     #[test]
     fn the_nort_flags_switch_by_window_parity() {
-        // r88: unset (or empty) is the default word, bits 0, 9, 11, 13, 14, r95: 3, r98: 5, 7, 8, 15; 0 the old path.
-        assert_eq!(NORT_FLAGS_DEFAULT, 0xeba9);
+        // C3HUNT: bits 10 and 12 use the original daylight pair.
+        assert_eq!(NORT_FLAGS_DEFAULT, 0xffa9);
         assert_eq!(
             flags_names(NORT_FLAGS_DEFAULT),
-            "room06bb+skyshare06bb+doorsees06bb+daycells+paneroom+roomb58e+nodayb48d+roomprimary+closedprimary+lampcap"
+            "room06bb+skyshare06bb+doorsees06bb+daycells+paneroom+roomb58e+placedgate+nodayb48d+seenday+roomprimary+closedprimary+lampcap"
         );
-        assert_eq!(flags_mode_parse(None), Ok(FlagsMode::Fixed(0xeba9)));
-        assert_eq!(flags_mode_parse(Some("")), Ok(FlagsMode::Fixed(0xeba9)));
-        assert_eq!(flags_mode_parse(Some("  ")), Ok(FlagsMode::Fixed(0xeba9)));
+        assert_eq!(flags_mode_parse(None), Ok(FlagsMode::Fixed(0xffa9)));
+        assert_eq!(flags_mode_parse(Some("")), Ok(FlagsMode::Fixed(0xffa9)));
+        assert_eq!(flags_mode_parse(Some("  ")), Ok(FlagsMode::Fixed(0xffa9)));
+        assert_eq!(flags_mode_parse(Some("0xeba9")), Ok(FlagsMode::Fixed(0xeba9)));
         assert_eq!(flags_mode_parse(Some("0")), Ok(FlagsMode::Fixed(0)));
         assert_eq!(flags_mode_parse(Some("0x0")), Ok(FlagsMode::Fixed(0)));
         assert_eq!(flags_mode_parse(Some("cycle:20:0x6a01,0x6e01,0x7a01,0x2a01,0x0")).map(|m| flags_window(m, Some(80_000)).0), Ok(0));
@@ -3810,7 +4277,7 @@ mod tests {
         for good in ["cycle:20:0x6a01,0x6e01,0x6e81", "cycle:16:0x6a01,0x6b01,0xeb01", "alternate:4:0x180", "cycle:20:0x6a09,0x6b09,0x6b19,0xeb09"] {
             assert!(flags_mode_parse(Some(good)).is_ok(), "{good}");
         }
-        // Bits 16-31 are refused in every form.
+        // Bit 16 remains refused in every form.
         for bad in [
             "x", "0x", "-1", "0x10000", "65536", "alternate:", "alternate:4", "alternate:4:", "alternate:0:1",
             "alternate:0.5:1", "alternate:x:1", "alternate:4:0xg", "alternate:4:0x10000", "0x1ffff",
@@ -3847,8 +4314,8 @@ mod tests {
         assert!(!FLAG_NAMES.iter().any(|n| ["ownopening", "stilldome", "oldprobe"].contains(n)), "r90's and r95's removals");
         // r96, r97: fx78's bits 4 and 5 and r94's 15 are out, their numbers taken.
         assert!(!FLAG_NAMES.iter().any(|n| ["edges559d", "casc0873", "panewall"].contains(n)), "r96's and r97's removals");
-        let waiting = [1, 2, 4, 6, 10, 12].iter().fold(0u32, |w, b| w | (1 << b));
-        assert_eq!(NORT_FLAGS_DEFAULT & waiting, 0, "not adopted: pins, no help shown, or (10, 12) the trail with 5, 7, 8, 15");
+        let waiting = [1, 2, 4, 6].iter().fold(0u32, |w, b| w | (1 << b));
+        assert_eq!(NORT_FLAGS_DEFAULT & waiting, 0, "unconfirmed trial flags");
         assert!(!FLAG_NAMES.iter().any(|n| ["young34fb", "fewefc2", "roomhitb58e"].contains(n)), "r85's bits 10-12 are removed");
         // r87: fill80's bits 7 and 8 retired, r86's bit 14 (young06bb) removed, bit 14 the primary probes' closed room.
         assert!(!FLAG_NAMES.iter().any(|n| ["nofillb48d", "nobeyondb48d", "young06bb"].contains(n)), "r87's removals");
@@ -3876,6 +4343,42 @@ mod tests {
         }
         assert!(!include.contains("NORT_FLAG_HIM_B48D"), "round 78's bit 3 is gone");
         assert!(["NOFILLB48D", "NOBEYONDB48D", "YOUNG06BB", "ROOMLIGHTB58E", "SHAREB48D", "OWNOPENING", "STILLDOME", "OLDPROBE", "EDGES559D", "CASC0873", "PANEWALL"].iter().all(|n| !include.contains(&format!("NORT_FLAG_{n}"))));
+    }
+
+    #[test]
+    fn resolve_pin_checks_masks_and_bands() {
+        let cycle = flags_mode_parse(Some("cycle:23:0x10ffa9,0x30ffa9,0x50ffa9,0x70ffa9"));
+        assert_eq!(cycle.is_ok(), cfg!(feature = "monitors"));
+        if let Ok(mode) = cycle {
+            for k in 0..4 {
+                assert_eq!(flags_window(mode, Some(k * 23_000)).0, 0x10ffa9 | ((k as u32) << 21));
+            }
+        }
+        for invalid in [0x20ffa9, 0x40ffa9, 0x60ffa9, 0x80ffa9, 0x11ffa9, 0x110ffa9] {
+            assert!(!resolve_pin_mask(invalid));
+        }
+        assert_eq!(flags_names(0x700000), "meter34fb+diffuse34fb+glossy34fb");
+        assert_eq!(SUMS_AT + 0x150, 0x9b920);
+        assert_eq!(STATE_BYTES, 0x9ba20);
+        let set = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace-nort");
+        let file = std::fs::read_to_string(set.join("34fb51b8a0312e82.compute.inputs")).unwrap();
+        let counts = inputs(&in_a_dev_build(&file)).unwrap().counts.unwrap();
+        for (i, band) in ["mat", "wood"].into_iter().enumerate() {
+            let block = &counts.more[i + 1];
+            assert_eq!(block.copied(), Some((COUNTS_BYTES + 0x150) as usize + 128 * i));
+            assert_eq!(block.names.len(), 16);
+            assert_eq!(block.checks.len(), 11);
+            assert_eq!(block.names[0], format!("{band}_total"));
+            assert_eq!(block.names[8], format!("{band}_d_valid"));
+            assert_eq!(block.names[12], format!("{band}_g_valid"));
+            let mut good = [0; 16];
+            good[0] = 4;
+            good[2] = 4;
+            good[5] = 4;
+            assert!(sums_text(block, &good, &good).2);
+            good[5] -= 1;
+            assert!(!sums_text(block, &good, &good).2);
+        }
     }
 
     /// r91: the sums by the switch's word ([`ByWord`]): a copy a second, words of 13 s in turn, each sum growing at a rate of
@@ -3920,7 +4423,8 @@ mod tests {
             assert!(BY_WORD[..k].iter().all(|(_, n, a)| n != name && a != at), "{name} twice");
         }
         for (hash, name, at) in BY_WORD {
-            let file = inputs(&std::fs::read_to_string(set.join(format!("{hash}.compute.inputs"))).expect("the file")).expect("it reads");
+            let text = std::fs::read_to_string(set.join(format!("{hash}.compute.inputs"))).expect("the file");
+            let file = inputs(&in_a_dev_build(&text)).expect("it reads");
             let c = file.counts.expect("counts");
             let (b, k) = c.blocks().find_map(|b| Some((b, b.names.iter().position(|n| n == name)?))).unwrap_or_else(|| panic!("{hash} {name}"));
             assert_eq!(b.byte as usize + 8 * k, at, "{hash} {name}");
@@ -4067,10 +4571,10 @@ mod tests {
             inputs(&text).expect("it reads")
         };
         let (c191e, f607) = (read("191ecaed66eea3b1"), read("f607780aa8e502d0"));
-        let awb = Input { k: 0, source: 0x052a_2316_a03b_9ba1, stage: "compute", table: 5, byte: 0x0, texture3d: false, pair: false };
-        let lut = Input { k: 1, byte: 0x20, texture3d: true, ..awb };
+        let awb = input_from(0, &[0x052a_2316_a03b_9ba1], 5, 0x0);
+        let lut = Input { k: 1, byte: 0x20, texture3d: true, ..awb.clone() };
         assert_eq!(c191e.inputs, [awb, lut]);
-        let atlas = Input { k: 0, source: 0x191e_caed_66ee_a3b1, stage: "compute", table: 4, byte: 0x360, texture3d: false, pair: false };
+        let atlas = input_from(0, &[0x191e_caed_66ee_a3b1], 4, 0x360);
         assert_eq!(f607.inputs, [atlas]);
         let (a, b) = (c191e.counts.expect("191e counts"), f607.counts.expect("f607 counts"));
         assert_eq!((a.bytes(), b.bytes()), (0x480..0x580, 0x400..0x478));
@@ -4113,7 +4617,7 @@ mod tests {
         let set = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("shaders").join("replace-nort");
         let text = std::fs::read_to_string(set.join("b58eb3ca6ee46427.compute.inputs")).expect("the file");
         let d = inputs(&text).expect("it reads");
-        let atlas = Input { k: 0, source: 0x191e_caed_66ee_a3b1, stage: "compute", table: 4, byte: 0x360, texture3d: false, pair: false };
+        let atlas = input_from(0, &[0x191e_caed_66ee_a3b1], 4, 0x360);
         assert_eq!(d.inputs, [atlas]);
         let c = d.counts.expect("counts");
         assert_eq!((c.bytes(), c.names.len(), c.checks.len()), (0x580..0x630, 22, 13));
@@ -4154,7 +4658,7 @@ mod tests {
             if path.extension().and_then(|x| x.to_str()) != Some("inputs") {
                 continue;
             }
-            let d = inputs(&std::fs::read_to_string(&path).expect("the file")).expect("it reads");
+            let d = inputs(&in_a_dev_build(&std::fs::read_to_string(&path).expect("the file"))).expect("it reads");
             if let Some(c) = d.counts {
                 let r = c.bytes();
                 // fx78: 0x1d0..0x1e0, between the room sums and the room's mean, is 559d's and 06bb's ray_shut (r97).
@@ -4214,15 +4718,15 @@ mod tests {
     #[test]
     fn the_distant_sun_shadows_count_apart() {
         let set = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("shaders").join("replace-nort");
-        let atlas = Input { k: 0, source: 0x191e_caed_66ee_a3b1, stage: "compute", table: 4, byte: 0x360, texture3d: false, pair: false };
+        let atlas = input_from(0, &[0x191e_caed_66ee_a3b1], 4, 0x360);
         // lamps72: afeea48bbb9913ad (no ray in c3nort70play) reads the atlas and counts nothing; its block is the lamps'.
         let afeea = inputs(&std::fs::read_to_string(set.join("afeea48bbb9913ad.compute.inputs")).expect("the file")).expect("it reads");
-        assert_eq!((afeea.inputs, afeea.counts), (vec![atlas], None));
+        assert_eq!((afeea.inputs, afeea.counts), (vec![atlas.clone()], None));
         // siblings75: e8c962358d862e3f (the full-resolution leak-plug trace) counts into a1b20's block, declared alike;
         // the three counting files declare the title's tile lists alike at 0x1100 (lightshadows.hlsli nort_distant_lists).
         for (hash, at) in [("a1b20bc47e3c9597", 0x1080u32), ("17829ac71aab4e8d", 0x10c0), ("e8c962358d862e3f", 0x1080)] {
             let d = inputs(&std::fs::read_to_string(set.join(format!("{hash}.compute.inputs"))).expect("the file")).expect("it reads");
-            assert_eq!(d.inputs, [atlas], "{hash}");
+            assert_eq!(d.inputs, std::slice::from_ref(&atlas), "{hash}");
             let c = d.counts.expect("counts");
             assert_eq!(
                 (c.bytes(), c.names.join(" "), c.checks.len()),
@@ -4274,7 +4778,7 @@ mod tests {
         let set = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("shaders").join("replace-nort");
         let text = std::fs::read_to_string(set.join("3592426e3e9142d8.compute.inputs")).expect("the file");
         let d = inputs(&text).expect("it reads");
-        let atlas = Input { k: 0, source: 0x191e_caed_66ee_a3b1, stage: "compute", table: 4, byte: 0x360, texture3d: false, pair: false };
+        let atlas = input_from(0, &[0x191e_caed_66ee_a3b1], 4, 0x360);
         assert_eq!(d.inputs, [atlas]);
         assert!(!d.as_translation, "three entries the translation does not name are read: the layout's staged slot, or null");
         let c = d.counts.expect("counts");
@@ -4487,10 +4991,9 @@ mod tests {
     #[test]
     fn the_rooms_files_count_where_their_code_adds() {
         let set = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("shaders").join("replace-nort");
-        let depth_a = Input { k: 1, source: 0x57e2_2fc8_9b75_3d80, stage: "compute", table: 5, byte: 0x20, texture3d: false, pair: false };
-        let depth_b = Input { k: 2, source: 0x3102_e95d_21de_2555, ..depth_a };
+        // (The scene's depth at t241: `the_scene_s_depth_is_found_at_every_picture_size`.)
         for (hash, bytes, names, checks, reads) in [
-            ("aab1b3c7248ee5de", 0x740..0x768, "visible probe_lit listed room_sent room_sky", 3, vec![depth_a, depth_b]),
+            ("aab1b3c7248ee5de", 0x740..0x768, "visible probe_lit listed room_sent room_sky", 3, vec![(1, 5, 0x20)]),
             (
                 "b0095eb50222e808",
                 0x768..0x800,
@@ -4503,7 +5006,8 @@ mod tests {
         ] {
             let text = std::fs::read_to_string(set.join(format!("{hash}.compute.inputs"))).expect("the file");
             let d = inputs(&text).expect("it reads");
-            assert!(d.as_translation && d.inputs == reads, "{hash}");
+            assert!(d.as_translation, "{hash}");
+            assert_eq!(d.inputs.iter().map(|i| (i.k, i.table, i.byte)).collect::<Vec<_>>(), reads, "{hash}");
             let c = d.counts.expect("counts");
             assert_eq!((c.bytes(), c.names.join(" ").as_str(), c.checks.len()), (bytes.clone(), names, checks), "{hash}");
             let code = std::fs::read_to_string(set.join(format!("{hash}.compute.hlsl"))).expect("the file");
@@ -4575,6 +5079,13 @@ mod tests {
         let places = crate::openings::MOST as u32;
         // fx78: then the fixes' switch's word (flags.hlsli NORT_FLAGS_AT), the state's last 16 bytes.
         assert_eq!(figure("RC_DAY_AT") + places * figure("RC_DAY_BINS") * figure("RC_DAY_BYTES"), NORT_FLAGS_AT);
+        assert_eq!(figure("RC_ARRIVAL_COUNT"), NORT_FLAGS_AT + 4);
+        // C3HUNT: the two 128-byte resolve bands follow the early counters.
+        assert_eq!(figure("RC_EARLY_COUNT") + 16, SUMS_AT + 0x150);
+        assert_eq!(figure("RC_EARLY_COUNT") + 16 + 2 * 128, STATE_BYTES);
+        assert_eq!((figure("RC_ARRIVAL_AT"), figure("RC_ARRIVAL_AT") + 8), (NORT_FLAGS_AT + 8, IC_ROOM_AT));
+        #[cfg(feature = "monitors")]
+        assert_eq!((figure("RC_SUMS_AT") + 8 * figure("RC_FRAMES")) as usize, room_ready::FRAMES);
         // icroom (switch bit 9): then the irradiance cache's room rays, a half word per entry, to the state's end; its
         // copy of the cells' layout and the camera's word as roomcells.hlsli and roommap.hlsli have them.
         // r85 (switch bit 13): then the primary probes' rooms, a half word per entry (iproom.hlsli, its own test).
@@ -4584,7 +5095,8 @@ mod tests {
         for text in [format!("#define NORT_LOOK_AT {LOOK_AT:#x}u "), format!("#define NORT_LOOK_BYTES {}u ", LOOK_BYTES / places), format!("#define NORT_OPENINGS {places}u\n")] {
             assert_eq!(openings.matches(&text).count(), 1, "{text}");
         }
-        assert_eq!((LOOK_AT % 16, STATE_BYTES), (0, LOOK_AT + places * 48));
+        // C3HUNT: and behind them the sums the first bytes had no room for, to the state's end.
+        assert_eq!((LOOK_AT % 16, SUMS_AT, STATE_BYTES), (0, LOOK_AT + places * 48, SUMS_AT + SUMS_BYTES));
         // The settled daylight's word (r97, switch bit 7) is the head's free one, between the day gate and the cells in use.
         assert_eq!((figure("NORT_DAYGATE_ACC_AT") + 4, figure("RC_SETTLE_AT") + 4), (figure("RC_SETTLE_AT"), figure("RC_USED_AT")));
         let ic = std::fs::read_to_string(set.join("icroom.hlsli")).expect("icroom.hlsli");
@@ -4677,7 +5189,7 @@ mod tests {
         for e in std::fs::read_dir(&set).expect("the set").flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             let Some(hash) = name.strip_suffix(".compute.inputs") else { continue };
-            if inputs(&std::fs::read_to_string(e.path()).expect("the file")).expect("it reads").openings {
+            if inputs(&in_a_dev_build(&std::fs::read_to_string(e.path()).expect("the file"))).expect("it reads").openings {
                 with.push(hash.to_owned());
             }
         }
@@ -4700,13 +5212,78 @@ mod tests {
         assert!(!first_copy_due(stuck, 0, false, 0), "an old buffer, nothing in the air");
     }
 
+    /// An `.inputs` file of the sources as a dev build has it (`apps/larp/build.rs` `given`).
+    pub(super) fn in_a_dev_build(text: &str) -> String {
+        text.lines().map(|l| l.strip_prefix("dev ").unwrap_or(l)).collect::<Vec<_>>().join("\n")
+    }
+
+    /// C3HUNT: what the folder's own programs add to lies apart, with ray tracing on or off, in a dev build too: two files name one
+    /// place only where they declare it alike, and none a place of the set without ray tracing. The bloom's two programs run in one
+    /// frame and count each for itself.
+    #[test]
+    fn the_two_sets_count_apart() {
+        let shaders = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("shaders");
+        let blocks = |set: &str| -> Vec<(String, std::ops::Range<u32>, Vec<String>)> {
+            let files = std::fs::read_dir(shaders.join(set)).expect("the set").flatten().map(|e| e.path());
+            files
+                .filter(|p| p.extension().is_some_and(|e| e == "inputs"))
+                .flat_map(|p| {
+                    let text = in_a_dev_build(&std::fs::read_to_string(&p).expect("the file"));
+                    let counts = inputs(&text).unwrap_or_else(|e| panic!("{}: {e}", p.display())).counts;
+                    let name = p.file_name().expect("a name").to_string_lossy().into_owned();
+                    counts.iter().flat_map(Counts::blocks).map(|c| (name.clone(), c.bytes(), c.names.clone())).collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        let (own, nort) = (blocks("replace"), blocks("replace-nort"));
+        let over = |a: &std::ops::Range<u32>, b: &std::ops::Range<u32>| a.start < b.end && b.start < a.end;
+        for (i, (file, at, names)) in own.iter().enumerate() {
+            for (other, place, theirs) in &own[i + 1..] {
+                assert!(!over(at, place) || (at == place && names == theirs), "{file} {at:?} against {other} {place:?}");
+            }
+            for (other, place, _) in &nort {
+                assert!(!over(at, place), "{file} {at:?} against {other}'s {place:?} without ray tracing");
+            }
+        }
+        let bloom = |hash: &str| own.iter().filter(|b| b.0.starts_with(hash)).map(|b| (b.1.clone(), b.2.join(" "))).collect::<Vec<_>>();
+        assert_eq!(bloom("93cbd0fbe56c13e3"), [(0x630..0x638, "bloom_held".to_owned())]);
+        assert_eq!(bloom("84cab312955c0693"), [(SUMS_AT..SUMS_AT + 8, "bloom_held_mask".to_owned())]);
+        assert_eq!(own.iter().filter(|b| b.1.start == SUMS_AT + 16).count(), 5, "the lamps' traces, one place: {own:?}");
+    }
+
+    /// C3HUNT: a dev build's own files stand in the place of the folder's of the same names.
+    #[cfg(feature = "monitors")]
+    #[test]
+    fn a_dev_build_runs_what_was_made_for_it() {
+        let exe = std::env::current_exe().expect("the test's path");
+        let dir = exe.parent().expect("its folder").join(format!("c3hunt-dev-set-test-{}", std::process::id()));
+        let (set, dev) = (dir.join("set"), dir.join("set-dev"));
+        let mut paths = vec![set.join("a.dxil"), set.join("b.dxil")];
+        with_dev(&set, &mut paths);
+        assert_eq!(paths.len(), 2, "no folder of its own");
+        std::fs::create_dir_all(&dev).expect("made");
+        for name in ["a.dxil", "a.inputs"] {
+            std::fs::write(dev.join(name), "").expect("written");
+        }
+        with_dev(&set, &mut paths);
+        paths.sort();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(paths, [set.join("b.dxil"), dev.join("a.dxil"), dev.join("a.inputs")]);
+    }
+
     /// C3NORT: what a `counts` or `check` line is refused for, each with why.
     #[test]
     fn counts_are_refused_with_why() {
         let long = format!("counts byte 0 u64 {}", (0..33).map(|i| format!("c{i}")).collect::<Vec<_>>().join(" "));
         // Two sums from the buffer's last 8 bytes: the second past its end, wherever the end lies.
         let past = format!("counts byte {:#x} u64 a b", COUNTS_BYTES - 8);
+        // C3HUNT: and so with those behind the state, which itself takes none.
+        let end = format!("counts byte {:#x} u64 a b", SUMS_AT + SUMS_BYTES - 8);
+        let state = format!("counts byte {:#x} u64 a b", SUMS_AT - 8);
+        assert_eq!(inputs(&format!("counts byte {SUMS_AT:#x} u64 a")).expect("it reads").counts.expect("counts").copied(), Some(COUNTS_BYTES as usize));
         for (text, says) in [
+            (end.as_str(), "past the counters' buffer"),
+            (state.as_str(), "past the counters' buffer"),
             ("counts byte 0x4 u64 a", "not a multiple of 8"),
             ("counts byte zz u64 a", "is not hex"),
             ("counts byte 0 u64", "0 counters named"),
@@ -4743,7 +5320,7 @@ mod tests {
         use crate::ported::testcard::Card;
         use windows::Win32::Graphics::Direct3D12::*;
         let c = inputs(
-            "counts byte 0x40 u64 threads even high\ncheck even <= threads\ncheck threads <= even\n",
+            "counts byte 0x40 u64 threads even high\nmore byte 0x9b7d8 u64 behind\ncheck even <= threads\ncheck threads <= even\n",
         )
         .expect("counts")
         .counts
@@ -4756,6 +5333,7 @@ mod tests {
                v[2] = WaveActiveSum(uint64_t(1) << 32);\n\
                if (WaveIsFirstLane()) {\n\
                  [unroll] for (uint k = 0u; k < 3u; k++) { uint64_t o; counts.InterlockedAdd64(64u + 8u * k, v[k], o); }\n\
+                 uint64_t o; counts.InterlockedAdd64(0x9b7d8u, v[0], o);\n\
                }\n\
              }\n";
         let code = dxc_compute(source);
@@ -4799,15 +5377,14 @@ mod tests {
             .expect("a buffer");
             made.expect("a buffer")
         };
-        let bytes = u64::from(COUNTS_BYTES);
         let buffer = made(
             D3D12_HEAP_TYPE_DEFAULT,
-            bytes,
+            u64::from(STATE_BYTES),
             D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             D3D12_RESOURCE_STATE_COMMON,
         );
         let back =
-            made(D3D12_HEAP_TYPE_READBACK, COUNTS_SLOTS * bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+            made(D3D12_HEAP_TYPE_READBACK, FLAGS_BACK_AT, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
         // SAFETY: a live buffer.
         let gpu = unsafe { buffer.GetGPUVirtualAddress() };
         const GROUPS: u64 = 256;
@@ -4836,7 +5413,7 @@ mod tests {
         unsafe { back.Map(0, None, Some(&mut mapped)) }.expect("mapped");
         let data = mapped.cast::<u8>().cast_const();
         // SAFETY: the four slots lie inside the mapping.
-        let slot = |s: usize| unsafe { data.add(s * COUNTS_BYTES as usize) };
+        let slot = |s: usize| unsafe { data.add(s * SLOT_BYTES as usize) };
         let threads = 2 * GROUPS * 64;
         let third = 3 * GROUPS * 64;
         let (early, late) = (sums(slot(2), &c), sums(slot(3), &c));
@@ -4855,6 +5432,8 @@ mod tests {
         for s in 0..4 {
             assert_eq!(sums(slot(s), &before), [0; 8], "the bytes before the block, slot {s}: {seen}");
         }
+        // C3HUNT: and what lies behind the state, in the same copies.
+        assert_eq!([0, 1, 2, 3].map(|s| sums(slot(s), &c.more[0])[0]), [third, third, threads, threads]);
         let (text, checks, passed) = sums_text(&c, &early, &late);
         assert_eq!(text, format!("threads={threads} even={} high={}", threads / 2, threads << 32));
         assert!(!passed);
@@ -4935,7 +5514,7 @@ mod tests {
         let mut h = host();
         let typed = |r: u32| Binding { kind: 3, space: ROOT_CBV_SPACE, lower: r, upper: r, structure: false };
         assert!(!declared(&h, &typed(240), 240), "not declared without the input");
-        with_inputs(&mut h, &[Input { k: 0, source: 1, stage: "compute", table: 5, byte: 0x40, texture3d: false, pair: false }]);
+        with_inputs(&mut h, &[input_from(0, &[1], 5, 0x40)]);
         assert!(declared(&h, &typed(240), 240));
         assert!(!declared(&h, &typed(241), 241), "another input is not declared");
         assert!(!declared(&h, &Binding { kind: 4, ..typed(240) }, 240), "a raw view does not bind there");
@@ -5134,6 +5713,18 @@ mod icroom_tests;
 #[cfg(test)]
 mod iproom_tests;
 
+// C3HUNT: the bloom's first level by the rendered pixel's size (`shaders/replace/bloom_level.hlsli`).
+#[cfg(test)]
+mod bloom_tests;
+
 // C3LIGHT: the final gather without a draw of its own for each pixel (`shaders/replace/final_gather.hlsli`).
 #[cfg(test)]
 mod gather_tests;
+
+// C3HUNT: what a pixel of the lamps' shadows had in the last frame (`shaders/replace/lamp_history.hlsli`).
+#[cfg(test)]
+mod lamp_tests;
+
+// C3HUNT: the resolve of the bounced light, whole: a memory still growing (`shaders/replace/34fb51b8a0312e82.compute.hlsl`).
+#[cfg(test)]
+mod resolve_tests;

@@ -109,6 +109,10 @@ pub(crate) fn host_shader_quad_masked(container: &[u8]) -> Result<HostShader, St
 /// C3RAW: a program of the title's reflections as raw ones want it
 /// (`larp_shader::emit::translate_rr_raw`), an entry of its own as well.
 pub(crate) fn host_shader_rr_raw(container: &[u8]) -> Result<HostShader, String> {
+    #[cfg(feature = "monitors")]
+    if blake3::hash(container).to_hex().starts_with("f0c91b4d2578f5bf") {
+        return translation(container, "shader-rr-terms.dxil", |c| larp_shader::emit::translate_rr_terms(c).map_err(|e| e.to_string()));
+    }
     let translate = |c: &[u8]| larp_shader::emit::translate_rr_raw(c).map_err(|e| e.to_string());
     translation(container, "shader-rr-raw.dxil", translate)
 }

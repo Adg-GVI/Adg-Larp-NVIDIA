@@ -11,8 +11,10 @@ use crate::object::{self, DESCRIPTOR_HEAP, E_INVALIDARG, HRESULT, Iid, Object, T
 use crate::resource::{Memory, PAGEABLE_IIDS};
 
 mod binder; // C3BV
+pub(crate) mod depthslots; // C3HUNT
 pub(crate) mod host;
 pub(crate) mod stage;
+mod told; // C3HUNT
 
 /// Offline translation as on a host whose view heap ends in the null slot
 /// `null_slot`: the translator gets the two clamps the game sets from its
@@ -178,6 +180,69 @@ fn shader_slot<'a>(handle: u64) -> Option<(&'a Heap, u32)> {
     // writes no descriptor into a heap it is releasing ([`SHADER_HEAPS_READ`]).
     let heap = unsafe { &*(at as *const Heap) };
     Some((heap, heap.index(handle)?))
+}
+
+/// C3HUNT: what the slots of the shader-visible heaps hold, for `crate::poolheld`: a title slot by what
+/// its record names now (`objects`: the title's resource objects alive).
+#[cfg(feature = "monitors")]
+pub(crate) fn pool_holds(finder: &mut crate::poolheld::Finder, objects: &std::collections::HashSet<usize>) {
+    use crate::poolheld::By;
+    let Some(heaps) = finder.read("the shader-visible heaps", &SHADER_HEAPS) else { return };
+    for &(start, end, at) in heaps.iter() {
+        // SAFETY: registered heaps are live (removed when dropped, under the lock held here).
+        let heap = unsafe { &*(at as *const Heap) };
+        let Some(Some(host)) = heap.host.get() else { continue };
+        let step = increment(heap.desc.kind).map_or(0, u64::from);
+        host.pool_holds(finder, |index| {
+            let handle = start + step * u64::from(index);
+            if handle >= end {
+                return (By::DynamicSlot, format!("slot {index}"));
+            }
+            match view(handle) {
+                Some(View::Shader(r, _) | View::Unordered(r, ..)) if objects.contains(&r) => {
+                    (By::SlotAlive, format!("slot {index}, object {r:#x}"))
+                }
+                Some(View::Shader(r, _) | View::Unordered(r, ..)) => (By::SlotGone, format!("slot {index}, object {r:#x}")),
+                Some(View::Placed(_, _, desc)) => {
+                    let at = u64::from(desc[10]) | u64::from(desc[11]) << 32;
+                    (By::SlotMemory, format!("slot {index}, memory {at:#x}"))
+                }
+                Some(View::Constant(at, _)) => (By::SlotMemory, format!("slot {index}, constants {at:#x}")),
+                _ => (By::SlotEmpty, format!("slot {index}")),
+            }
+        });
+    }
+}
+
+/// C3HUNT (`crate::staleslots`): the slots in `[from, to)` of one shader-visible view heap that hold a host
+/// resource their record has no use for any more ([`host::HostHeap::stale`]), each with that resource's address.
+pub(crate) fn stale_slots(from: u64, to: u64) -> Vec<(u64, host::Stale)> {
+    let Some((heap, first)) = shader_slot(from) else { return Vec::new() };
+    let Some(Some(host)) = heap.host.get().filter(|_| !heap.samplers()) else { return Vec::new() };
+    let live = crate::poolheap::live_heaps();
+    let step = increment(VIEWS_KIND).map_or(32, u64::from);
+    (from..to.min(heap.end()))
+        .step_by(step as usize)
+        .zip(first..)
+        .filter_map(|(handle, index)| host.stale(index, handle, &live, None).map(|kept| (handle, kept)))
+        .collect()
+}
+
+/// C3HUNT: the slots `found` by [`stale_slots`] let go of what they hold, where nothing changed since
+/// ([`host::HostHeap::let_go`]): how many whose record names no view, how many whose record names memory
+/// of a pool given back, displaced cast mirrors, and slots that changed.
+pub(crate) fn let_go_stale(found: &[(u64, host::Stale)]) -> [u64; 4] {
+    let live = crate::poolheap::live_heaps();
+    let mut n = [0; 4];
+    for (handle, kept) in found {
+        let handle = *handle;
+        let gone = shader_slot(handle).and_then(|(heap, index)| match heap.host.get() {
+            Some(Some(host)) => host.let_go(index, handle, kept, &live),
+            _ => None,
+        });
+        n[gone.unwrap_or(3)] += 1;
+    }
+    n
 }
 
 /// C3OPEN: the number of the slot at `handle` in the shader-visible
@@ -530,6 +595,7 @@ struct Views {
     index: std::collections::BTreeMap<View, u32>,
     /// Entries naming each resource.
     by_resource: std::collections::BTreeMap<usize, Vec<u32>>,
+    depth: depthslots::Writes,
     free: Vec<u32>,
     /// How many shapes of views of placed memory there are
     /// ([`SHAPE_PAGES`]; the number of each: [`SHAPE_INDEX`]).
@@ -540,6 +606,7 @@ static VIEWS: std::sync::Mutex<Views> = std::sync::Mutex::new(Views {
     list: Vec::new(),
     index: std::collections::BTreeMap::new(),
     by_resource: std::collections::BTreeMap::new(),
+    depth: depthslots::Writes::new(),
     free: Vec::new(),
     shapes: 0,
 });
@@ -1244,16 +1311,26 @@ pub(crate) fn make_waiting() {
     // The copies a drain left to this submission ([`stated_late`]), first:
     // each making notes its texture made, for the slots below.
     let stated = std::mem::take(&mut *STATED_LATE.lock().unwrap_or_else(|e| e.into_inner()));
+    #[cfg(feature = "monitors")]
+    let measuring = crate::host::resetbegin::active();
+    #[cfg(feature = "monitors")]
+    let (statements, mut built, mut views, mut mirrors) = (stated.len(), 0, 0, 0);
     for resource in stated {
-        crate::resource::host_copy_stated(resource as This);
+        let _made = crate::resource::host_copy_stated(resource as This);
+        #[cfg(feature = "monitors")]
+        if measuring { built += usize::from(_made); }
     }
     let made = std::mem::take(&mut *MADE_LATE.lock().unwrap_or_else(|e| e.into_inner()));
+    #[cfg(feature = "monitors")]
+    let resources = made.len();
     for resource in made {
         let handles = WAITING
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&resource);
         for handle in handles.into_iter().flatten() {
+            #[cfg(feature = "monitors")]
+            if measuring { views += 1; }
             // Only if the slot still holds a view of that texture: the
             // title may have written it since (and a view of another
             // texture without a host copy must go on waiting).
@@ -1268,9 +1345,13 @@ pub(crate) fn make_waiting() {
             };
             if same && let Some(Some(host)) = heap.host.get() {
                 host.mirror(index, handle, true);
+                #[cfg(feature = "monitors")]
+                if measuring { mirrors += 1; }
             }
         }
     }
+    #[cfg(feature = "monitors")]
+    if measuring { crate::host::resetbegin::waiting(statements, built, resources, views, mirrors); }
 }
 
 fn record(handle: u64, view: View) {
@@ -1288,7 +1369,16 @@ fn write_record(handle: u64, view: View) -> bool {
     // A sampler's slot is 16 bytes; a view's 32, whose words past the
     // record carry nothing.
     let carried = (!matches!(view, View::Sampler(_) | View::ConsoleSampler(_))).then_some([0; 5]);
-    let [i, generation] = words_for(view);
+    // C3HUNT: remember only original device writes. A copy of these words into
+    // another slot (copy_simple, table fill or the title's own stores) is not one.
+    let [i, generation] = if depthslots::tracks(&view) {
+        let mut views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
+        let words = views.entry(view);
+        views.depth.wrote(words[0], handle);
+        words
+    } else {
+        words_for(view)
+    };
     write_words(handle, i, generation, carried);
     true
 }
@@ -1514,17 +1604,19 @@ pub(crate) fn records_line(frames: f64) {
 }
 
 /// Table entries whose view a release ended ([`forget`]): the last
-/// [`ENDED_LOG`] of them as (count after it, entry), and in [`ENDED_COUNT`]
-/// how many there were. For what keeps, from one frame to the next, what a
+/// [`ENDED_LOG`] of them, and in [`ENDED_COUNT`] how many there were. For what keeps, from one frame to the next, what a
 /// slot's view reads without a draw naming the slot (`crate::draw`'s pass
 /// over the buffer views shaders pick by index): it hears of a release
 /// here. A table's entry hears of it at once (`stage::forgot`).
-static ENDED: std::sync::Mutex<std::collections::VecDeque<(u64, u32)>> =
-    std::sync::Mutex::new(std::collections::VecDeque::new());
+static ENDED: std::sync::Mutex<told::Told<u32>> = std::sync::Mutex::new(told::Told::new(ENDED_LOG));
 static ENDED_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Entries [`ENDED`] keeps: after more releases than this between two asks,
-/// the asker is told that it does not have them all.
-const ENDED_LOG: usize = 1 << 14;
+/// the asker is told that it does not have them all. (C3HUNT: 256 KB. The
+/// view table itself has had 12,091 entries at most, so a change of upscaler,
+/// which lets go of most of them once, does not come near it.)
+pub(crate) const ENDED_LOG: usize = 1 << 16;
+/// C3HUNT: what it was before, for the switch `heaplog=0`.
+pub(crate) const ENDED_LOG_WAS: usize = 1 << 14;
 
 /// How many table entries releases have ended so far. A record read after
 /// this count names a view a later release ends only with a later count.
@@ -1533,16 +1625,13 @@ pub(crate) fn ended_count() -> u64 {
 }
 
 /// The table entries whose views releases ended with counts in
-/// `(after, upto]`; `None` if the log no longer has them all.
-pub(crate) fn ended_in(after: u64, upto: u64) -> Option<Vec<u32>> {
+/// `(after, upto]`; `None` if those are more than `most`, or if the log no
+/// longer has them all.
+pub(crate) fn ended_in(after: u64, upto: u64, most: usize) -> Option<Vec<u32>> {
     if upto <= after {
         return Some(Vec::new());
     }
-    let log = ENDED.lock().unwrap_or_else(|e| e.into_inner());
-    if log.front().is_none_or(|e| e.0 > after + 1) {
-        return None;
-    }
-    Some(log.iter().rev().skip_while(|e| e.0 > upto).take_while(|e| e.0 > after).map(|e| e.1).collect())
+    ENDED.lock().unwrap_or_else(|e| e.into_inner()).since(after, upto, most)
 }
 
 /// The table entry the record at `handle` names, if it names one: a view of
@@ -1579,14 +1668,12 @@ pub(crate) fn forget(resource: usize) {
         views.index.remove(&view);
         // (Below the bits that say a record is no table entry.)
         views.list[i as usize].1 = ((generation + 1) & GENERATIONS).max(1);
+        views.depth.ended(i, generation);
         // The view's other resource (a counter) keeps a stale entry, which
         // `forget` of that resource skips.
         views.free.push(i);
-        if ended.len() == ENDED_LOG {
-            ended.pop_front();
-        }
-        // (The count is given under the log's lock: the log's are in order.)
-        ended.push_back((ENDED_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1, i));
+        // (The count is the log's, stored under its lock.)
+        ENDED_COUNT.store(ended.tell(i), std::sync::atomic::Ordering::SeqCst);
         // Under the lock: a staged view made of the entry after this asks
         // for its generation and finds the new one.
         stage::forgot(i, generation);

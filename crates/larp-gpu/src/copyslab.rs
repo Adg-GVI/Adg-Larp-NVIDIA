@@ -45,9 +45,17 @@
 //! (`crate::cardmem::may_grow`). They are counted whole with the host copies
 //! (`crate::hostmem::Pool::Copies`), so the pieces are not counted again.
 //! Past the bounds, and where the stock is out, a copy is committed as
-//! without the cut. The pieces in use take what the committed copies would
-//! (64 KiB is a committed buffer's step too): what the heaps add is the
-//! stock, kept at a few heaps of a class at most ([`low_water`]).
+//! without the cut. (C3HUNT: the card's bound was half the reference's, and
+//! play at the doubled object distance reaches it: up to 566 copies in five
+//! seconds were committed past it, 1 ms each on average and 19 at most. That
+//! some of those made the heap pass hold the picks' lock for the 93 and 99 ms
+//! a submission waited for it at two jumps of c3hunt24 is inferred until a
+//! run's `picks_wait_by=` names the holder: beside its 566 and its 395 no wait
+//! passed 21 ms. `slabroom=0` in a trial has the bound as it was: [`roomy`],
+//! docs/topics/card-memory.md "Copies past the heaps' bound".) The pieces in
+//! use take what the committed copies would (64 KiB is a committed buffer's
+//! step too): what the heaps add is the stock, kept at a few heaps of a class
+//! at most ([`low_water`]).
 //!
 //! The cut may change at any time: it decides only where the next copy comes
 //! from; a piece handed out comes back the same way under either state. The
@@ -70,15 +78,24 @@ const STEP: u64 = 64 << 10;
 /// Classes of pieces: 64 KiB to 960 KiB (from 1 MiB a copy is committed).
 const CLASSES: usize = 15;
 /// The heaps' bytes at most, pieces in use and in stock together. On the
-/// card half the reference's: 8,192 copies of 64 KiB.
+/// card as the reference has it: 16,384 copies of 64 KiB.
 const PC_MOST: u64 = 256 << 20;
-const CARD_MOST: u64 = 512 << 20;
+const CARD_MOST: u64 = 1 << 30;
+/// What it was on the card until C3HUNT, and is by `slabroom=0` in a trial.
+const CARD_MOST_WAS: u64 = 512 << 20;
 /// Pieces placed before they go to the stock together.
 const BATCH: usize = 32;
 /// Heaps of a class the worker makes in one turn at most.
 const HEAPS_A_TURN: usize = 4;
 /// The window the bursts of asks are counted in.
 const WINDOW: Duration = Duration::from_millis(250);
+
+/// Whether the card's heaps may pass [`CARD_MOST_WAS`]. Where not, no heap is
+/// made past it, and a piece of one made before is not handed out: the two
+/// states compare by turns in one run, whichever came first.
+fn roomy() -> bool {
+    crate::trial::on(crate::trial::Name::SlabRoom, true)
+}
 
 /// Where a piece lies.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -129,7 +146,10 @@ struct Piece {
     data: *mut u8,
     /// Never handed out: zero as its heap was made.
     fresh: bool,
+    /// Of a heap past [`CARD_MOST_WAS`] ([`roomy`]).
+    past: bool,
 }
+
 // SAFETY: D3D12 resources are free-threaded; `data` maps `buffer` and lives
 // as long as it.
 unsafe impl Send for Piece {}
@@ -139,6 +159,9 @@ unsafe impl Send for Piece {}
 #[derive(Default)]
 struct Class {
     free: Vec<Piece>,
+    /// Free, of heaps past [`CARD_MOST_WAS`]: handed out only where no other
+    /// is free, which is where the old bound left a copy to be committed.
+    free_past: Vec<Piece>,
     /// In the PC's memory: free, not zeroed yet.
     dirty: Vec<Piece>,
     /// Let go by their copy; something may still name them.
@@ -149,6 +172,23 @@ struct Class {
     asked: u64,
     served: u64,
     missed: u64,
+}
+
+impl Class {
+    fn give(&mut self, piece: Piece) {
+        if piece.past { self.free_past.push(piece) } else { self.free.push(piece) }
+    }
+
+    /// The newest free piece, and where `roomy` one past the old bound once
+    /// there is no other.
+    fn free_piece(&mut self, roomy: bool) -> Option<Piece> {
+        self.free.pop().or_else(|| if roomy { self.free_past.pop() } else { None })
+    }
+
+    /// How many [`Class::free_piece`] has.
+    fn ready(&self, roomy: bool) -> u64 {
+        (self.free.len() + if roomy { self.free_past.len() } else { 0 }) as u64
+    }
 }
 
 pub(crate) struct Slabs {
@@ -169,6 +209,13 @@ pub(crate) struct Slabs {
     /// Misses at the bound, and pieces zeroed by the asking thread.
     over_bound: AtomicU64,
     zeroed_here: AtomicU64,
+    /// Pieces handed out of heaps past [`CARD_MOST_WAS`], where no other was
+    /// free: each would have been committed.
+    past: AtomicU64,
+    /// Heaps made and the nanoseconds that took, their pieces' placing with
+    /// it; the longest since the line before.
+    makings: [AtomicU64; 2],
+    making_top: AtomicU64,
     /// Asks that found their class's lock held.
     contended: AtomicU64,
     /// Zeros, as long as the longest piece, in upload memory ([`Slab::fill`]).
@@ -203,6 +250,8 @@ pub(crate) struct Books {
     pub(crate) busy: u64,
     over_bound: u64,
     zeroed_here: u64,
+    past: u64,
+    makings: [u64; 2],
     contended: u64,
 }
 
@@ -212,6 +261,9 @@ pub(crate) struct Totals {
     pub(crate) missed: u64,
     pub(crate) over_bound: u64,
     pub(crate) zeroed_here: u64,
+    pub(crate) past: u64,
+    pub(crate) heaps: u64,
+    pub(crate) heap_ns: u64,
     pub(crate) contended: u64,
 }
 
@@ -221,6 +273,9 @@ impl Books {
             missed: self.kinds.iter().map(|k| k.missed).sum(),
             over_bound: self.over_bound,
             zeroed_here: self.zeroed_here,
+            past: self.past,
+            heaps: self.makings[0],
+            heap_ns: self.makings[1],
             contended: self.contended,
         }
     }
@@ -240,6 +295,9 @@ impl Slabs {
             busy: AtomicU64::new(0),
             over_bound: AtomicU64::new(0),
             zeroed_here: AtomicU64::new(0),
+            past: AtomicU64::new(0),
+            makings: [const { AtomicU64::new(0) }; 2],
+            making_top: AtomicU64::new(0),
             contended: AtomicU64::new(0),
             zeros: OnceLock::new(),
         }
@@ -259,8 +317,12 @@ impl Slabs {
     }
 
     /// Whether another heap of class `i` stays in the bound.
-    fn room(&self, place: Place, i: usize) -> bool {
-        let most = if place == Place::Pc { PC_MOST } else { CARD_MOST };
+    fn room(&self, place: Place, i: usize, roomy: bool) -> bool {
+        let most = match place {
+            Place::Pc => PC_MOST,
+            Place::Card if roomy => CARD_MOST,
+            Place::Card => CARD_MOST_WAS,
+        };
         self.bytes[place as usize].load(Relaxed) + class_bytes(i) * per_heap(place, i) <= most
     }
 
@@ -272,6 +334,11 @@ impl Slabs {
     /// A piece for a copy of `size` bytes; `None` where the stock has none
     /// (counted) or the size has no class.
     fn take(&'static self, place: Place, size: u64) -> Option<Slab> {
+        self.take_of(place, size, roomy())
+    }
+
+    /// [`Slabs::take`], out of heaps past [`CARD_MOST_WAS`] too where `roomy`.
+    fn take_of(&'static self, place: Place, size: u64, roomy: bool) -> Option<Slab> {
         let i = class_of(size)?;
         self.wanted[place as usize][i].store(true, Relaxed);
         self.asks[place as usize][i].fetch_add(1, Relaxed);
@@ -283,7 +350,7 @@ impl Slabs {
             };
             c.asked += 1;
             let got = loop {
-                let next = match c.free.pop() {
+                let next = match c.free_piece(roomy) {
                     Some(piece) => Some((piece, false)),
                     None => c.dirty.pop().map(|piece| (piece, true)),
                 };
@@ -302,17 +369,18 @@ impl Slabs {
             } else {
                 c.missed += 1;
             }
-            (got, c.free.len() as u64)
+            (got, c.ready(roomy))
         };
         if stock <= low {
             self.nudge();
         }
         let Some((piece, zero)) = got else {
-            if !self.room(place, i) {
+            if !self.room(place, i, roomy) {
                 self.over_bound.fetch_add(1, Relaxed);
             }
             return None;
         };
+        self.past.fetch_add(u64::from(piece.past), Relaxed);
         if zero {
             zeroed(&piece, class_bytes(i));
             self.zeroed_here.fetch_add(1, Relaxed);
@@ -348,11 +416,11 @@ impl Slabs {
                 for _ in 0..HEAPS_A_TURN {
                     let stock = {
                         let c = self.class(place, i);
-                        (c.free.len() + c.dirty.len()) as u64
+                        c.ready(true) + c.dirty.len() as u64
                     };
                     let bytes = class_bytes(i) * per_heap(place, i);
                     if stock >= self.low(place, i)
-                        || !self.room(place, i)
+                        || !self.room(place, i, roomy())
                         || (place == Place::Card && !may(bytes))
                         || !self.heap(device, place, i)
                     {
@@ -394,6 +462,7 @@ impl Slabs {
 
     /// Makes a heap of class `i` and its pieces. Whether any came of it.
     fn heap(&self, device: &ID3D12Device, place: Place, i: usize) -> bool {
+        let began = Instant::now();
         let (piece, n) = (class_bytes(i), per_heap(place, i));
         let desc = D3D12_HEAP_DESC {
             SizeInBytes: piece * n,
@@ -426,18 +495,23 @@ impl Slabs {
         };
         crate::host::name(&heap, || format!("host copies of {} KiB", piece >> 10));
         crate::hostmem::heap(Pool::Copies, &heap);
-        self.bytes[place as usize].fetch_add(piece * n, Relaxed);
+        let bytes = self.bytes[place as usize].fetch_add(piece * n, Relaxed) + piece * n;
+        let past = place == Place::Card && bytes > CARD_MOST_WAS;
         let mut placed = 0u64;
         let mut batch = Vec::with_capacity(BATCH);
         for k in 0..n {
             let Some(p) = place_piece(device, &heap, k * piece, piece, place) else { break };
             placed += 1;
-            batch.push(p);
+            batch.push(Piece { past, ..p });
             if batch.len() == BATCH {
                 self.stock(place, i, &mut batch);
             }
         }
         self.stock(place, i, &mut batch);
+        let ns = began.elapsed().as_nanos() as u64;
+        self.makings[0].fetch_add(1, Relaxed);
+        self.makings[1].fetch_add(ns, Relaxed);
+        self.making_top.fetch_max(ns, Relaxed);
         self.heaps.lock().unwrap_or_else(|e| e.into_inner()).push(heap);
         placed > 0
     }
@@ -446,7 +520,9 @@ impl Slabs {
     fn stock(&self, place: Place, i: usize, batch: &mut Vec<Piece>) {
         let mut c = self.class(place, i);
         c.made += batch.len() as u64;
-        c.free.append(batch);
+        for piece in batch.drain(..) {
+            c.give(piece);
+        }
     }
 
     fn books(&self) -> Books {
@@ -454,6 +530,8 @@ impl Slabs {
             busy: self.busy.load(Relaxed),
             over_bound: self.over_bound.load(Relaxed),
             zeroed_here: self.zeroed_here.load(Relaxed),
+            past: self.past.load(Relaxed),
+            makings: self.makings.each_ref().map(|m| m.load(Relaxed)),
             contended: self.contended.load(Relaxed),
             ..Default::default()
         };
@@ -463,7 +541,7 @@ impl Slabs {
             for i in 0..CLASSES {
                 let c = self.class(place, i);
                 k.made += c.made;
-                k.free += c.free.len() as u64;
+                k.free += c.ready(true);
                 k.dirty += c.dirty.len() as u64;
                 k.parked += c.parked.len() as u64;
                 k.coming += c.coming;
@@ -504,7 +582,7 @@ fn place_piece(device: &ID3D12Device, heap: &ID3D12Heap, at: u64, bytes: u64, pl
         // SAFETY: a live buffer in memory the CPU maps, mapped whole.
         unsafe { buffer.Map(0, None, Some(&mut data)) }.ok()?;
     }
-    Some(Piece { buffer, data: data.cast(), fresh: true })
+    Some(Piece { buffer, data: data.cast(), fresh: true, past: false })
 }
 
 /// The zeros a piece of the card's memory is filled with: upload memory of
@@ -571,7 +649,7 @@ impl Drop for Back {
         } else if self.place == Place::Pc {
             c.dirty.push(piece);
         } else {
-            c.free.push(piece);
+            c.give(piece);
         }
     }
 }
@@ -656,6 +734,11 @@ fn worker(slabs: &'static Slabs) {
 /// The stock's figures, where there is one.
 pub(crate) fn books() -> Option<Books> {
     slabs().map(Slabs::books)
+}
+
+/// The longest making of a heap since it was last asked, in nanoseconds.
+pub(crate) fn heap_top() -> u64 {
+    slabs().map_or(0, |s| s.making_top.swap(0, Relaxed))
 }
 
 /// A piece for a copy of `size` bytes, with the cut on.

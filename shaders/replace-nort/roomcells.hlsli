@@ -117,6 +117,11 @@
 #define RC_SETTLE_AT 0x11a0u    // r97: bits 0-1 the state (0 not known, 1 outside, 2 inside, the day gate shut, 3 open) | the frame
                                 //   from which the rooms' daylight has settled << 2
 #define RC_SETTLE 480u          //   frames after a change (the hot first light of a load took about 11 s from the gate's opening, c3nortpf1)
+// C3HUNT: behind the flags word, before ICR_AT. Dev frames blended, then the cold room and its exact settle tick.
+#define RC_ARRIVAL_COUNT 0x4b1c4u
+#define RC_ARRIVAL_AT 0x4b1c8u
+#define RC_BLEND 120u
+#define RC_EARLY_COUNT 0x9b910u // dev only, after the cascade counts: provisional fills and handovers from them
 #define RC_WINDOW 0.04f         // r97: an opening's light into a cell, per unit of the outside's light and of rc_window's sum (fitted)
 #define RC_CAP 4.0f             // r96, switch bit 15: by night a cell gives a ray this many times its room's mean luma at most (a guess)
 #define RC_DAY_SEEN 300.0f      // noon 1400-12000, 08:00 1000-1700 (c3nort76play, 78play), 19:00 0.1; not rc_day_share (a
@@ -407,6 +412,8 @@ struct RcFrame
     float sky;          // the outside's light, 0 until it is known
     bool daycells;      // switch bit 7 (r94): a cell not yet lit by day does not answer by day. b48d sets it
     bool settled;       //   and (r97, rc_settle) whether the rooms' daylight has settled since the camera came in or the day gate opened
+    uint ready;         // C3HUNT: first tick eligible for daylight, and the room fading from the view's mean (0 for none)
+    uint arrival;
     uint mark;          //   the mark a cell answers by: RC_LIT_INSIDE with the camera inside, RC_LIT_BY_DAY outside
     bool flatfill;      // switch bit 4 (r96): by night a cell answers with its room's light. b48d sets it
     bool lampcap;       // switch bit 15 (r96): by night a cell answers with RC_CAP times its room's light at most. b48d sets it
@@ -470,6 +477,8 @@ RcFrame rc_frame()
     f.cut = (a.z != 0u) || !(f.sky > 0.0f);
     f.daycells = false;
     f.settled = true;
+    f.ready = 0u;
+    f.arrival = 0u;
     f.mark = RC_LIT_BY_DAY;
     f.flatfill = false;
     f.lampcap = false;
@@ -547,6 +556,7 @@ void rc_seenday(inout RcFrame f, bool on, bool inside, uint cam, bool gate, bool
     f.own = (act && (gate || (none && placed && (f.sky > RC_DAY_SEEN)))) ? cam : 0u;
 }
 
+
 // r97, switch bit 7: RC_SETTLE_AT's word, stepped by b48d's first lane (`first`) once a frame, behind the latch (nort_daygate_latch),
 // and what it says. A doorway (no one room) and a room the gate does not know yet leave it as it is; from the open gate to
 // a shut one (into the bathroom, dusk) nothing waits. While not settled no cell takes the inside's mark.
@@ -572,6 +582,34 @@ void rc_settle(inout RcFrame f, bool first, bool known, bool inside, uint cam)
     w = WaveReadLaneFirst(w);
     f.settled = !inside || (((w & 3u) >= 2u) && (f.n >= (w >> 2u)));
     f.mark = inside ? RC_LIT_INSIDE : RC_LIT_BY_DAY;
+    // C3HUNT: the first marked cells can replace the whole view's fill at once. Only a room seen cold by rc_take
+    // before this deadline may fade in. A warm room, another room or a missed observation keeps its usual light.
+    f.ready = w >> 2u;
+    if (inside && known && f.valid && (cam != 0u) && (f.sky >= RC_DAY_ASKED) && (f.ready >= RC_SETTLE))
+    {
+        // C3HUNT: the camera's own room may use a surface still being seen before the inside mark.
+        // A warm room keeps its own mean. rc_take's samples and marking rules stay the same.
+        if (!f.settled && !f.hold && !f.cut && ((w & 3u) >= 2u) && (f.ready - f.n < RC_SETTLE - RC_QUIET))
+            f.arrival = cam;
+        if (f.settled && (f.n - f.ready < RC_BLEND))
+        {
+            uint2 cold = 0u;
+            if (WaveIsFirstLane())
+                cold = gi_counts.Load2(RC_ARRIVAL_AT);
+            cold = WaveReadLaneFirst(cold);
+            if (all(cold == uint2(cam, f.ready)))
+            {
+                f.arrival = cam;
+#ifdef LARP_DEV_COUNTS
+                if (first)
+                {
+                    uint old;
+                    gi_counts.InterlockedAdd(RC_ARRIVAL_COUNT, 1u, old);
+                }
+#endif
+            }
+        }
+    }
 }
 
 // r97, switch bit 7: the light of the openings of `room` on a surface at o (camera-relative) facing n, per unit of the outside's
@@ -739,10 +777,11 @@ uint rc_put(RcFrame f, uint room, float3 w, float3 n, float3 stored)
 // The first cell of `room` on the way from w along the unit d, up to `most` metres, with a surface that faces the ray: its
 // light now (before the store scale). From cell to cell, not by steps: steps of 1 m walked past one wall cell in four.
 // known: 1, less for a cell without the frame's mark (f.mark: never lit by day), by day, with switch bit 7 (rc_unlearnt_share).
-bool rc_along(RcFrame f, uint room, float3 w, float3 d, float most, out float3 light, out float known)
+bool rc_along(RcFrame f, uint room, float3 w, float3 d, float most, out float3 light, out float known, out float recent)
 {
     light = float3(0.0f, 0.0f, 0.0f);
     known = 1.0f;
+    recent = 0.0f;
     float unlearnt = f.daycells ? rc_unlearnt_share(f.sky) : 0.0f;
     float3 o = w + d * RC_FROM;
     float3 c = floor(o);
@@ -764,9 +803,25 @@ bool rc_along(RcFrame f, uint room, float3 w, float3 d, float most, out float3 l
                 float3 lamp;
                 rc_parts(p.xyz, day, lamp);
                 light = day * f.sky + lamp;
-                if ((unlearnt > 0.0f) && ((gi_counts.Load(at + 20u) & f.mark) == 0u))
+                if (unlearnt > 0.0f)
                 {
-                    known = 1.0f - unlearnt;
+                    uint data = gi_counts.Load(at + 20u);
+                    if ((data & f.mark) == 0u)
+                        known = 1.0f - unlearnt;
+                    // C3HUNT: only the facing surface being refreshed. A cell back after RC_AWAY can retain
+                    // a load's hot light, so wait for its return check. The first inside mark resets steps to 1.
+                    [branch] if ((room != 0u) && (room == f.arrival) && (f.settled || (known < 1.0f)))
+                    {
+                        uint age = (f.n - (p.w >> 10u)) & 0x3fffffu;
+                        if (((data & RC_LIT_BY_DAY) != 0u) && (((data >> 16u) & 255u) == 0u)
+                            && (f.settled || ((p.w & 15u) == 15u)))
+                        {
+                            // A load's first light can exceed a room's share of the sky even while in view.
+                            float limit = RC_DAY * f.sky;
+                            recent = (1.0f - smoothstep(1.0f, 8.0f, float(age)))
+                                * (1.0f - smoothstep(0.5f * limit, limit, gi_luma(light)));
+                        }
+                    }
                 }
                 return true;
             }
@@ -790,7 +845,8 @@ float3 rc_fill_light(RcFrame f, uint room, float3 w, float3 d, float most, float
 {
     float3 light;
     float known;
-    cell = rc_along(f, room, w, d, most, light, known);
+    float recent;
+    cell = rc_along(f, room, w, d, most, light, known, recent);
     typical = false;
     unlearnt = cell && (known < 0.5f);
     if (!cell || (known < 1.0f))
@@ -798,6 +854,22 @@ float3 rc_fill_light(RcFrame f, uint room, float3 w, float3 d, float most, float
         float3 mean;
         bool has = rc_mean(room, mean);
         float3 other = has ? mean : view_mean;
+        // Only replace the view fallback. The provisional light has no weight in the room's slots or in the cache.
+        [branch] if (!f.settled && !has && (recent > 0.0f) && any(view_mean > 0.0f))
+        {
+            float elapsed = float(RC_SETTLE - (f.ready - f.n));
+            float share = recent * smoothstep(float(RC_QUIET), float(RC_QUIET + RC_BLEND), elapsed);
+#ifdef LARP_DEV_COUNTS
+            uint count = WaveActiveCountBits(share > known);
+            if (WaveIsFirstLane() && (count != 0u))
+            {
+                uint64_t old;
+                gi_counts.InterlockedAdd64(RC_EARLY_COUNT, uint64_t(count), old);
+            }
+#endif
+            known = max(known, share);
+            unlearnt = known < 0.5f;
+        }
         typical = !cell && has;
         light = !cell ? other : (any(other > 0.0f) ? lerp(other, light, known) : light);
     }
@@ -811,6 +883,21 @@ float3 rc_fill_light(RcFrame f, uint room, float3 w, float3 d, float most, float
         rc_capped = (l > top) && (by_day < 0.5f);
         float3 held = f.flatfill ? own_room : ((l > top) ? (light * (top / l)) : light);
         light = lerp(held, light, by_day);
+    }
+    // Keep learning at full strength. Fade only the answer, from the same fallback an unmarked cell used.
+    [branch] if (f.settled && (f.arrival != 0u) && (room == f.arrival) && any(view_mean > 0.0f))
+    {
+        float progress = smoothstep(0.0f, float(RC_BLEND), float(f.n - f.ready));
+        // Carry the provisional share across the first mark. A current surface never fades back to the view.
+        light = lerp(view_mean, light, lerp(recent, 1.0f, progress));
+#ifdef LARP_DEV_COUNTS
+        uint count = WaveActiveCountBits(recent > 0.0f);
+        if (WaveIsFirstLane() && (count != 0u))
+        {
+            uint64_t old;
+            gi_counts.InterlockedAdd64(RC_EARLY_COUNT + 8u, uint64_t(count), old);
+        }
+#endif
     }
     return light;
 }
@@ -1231,6 +1318,16 @@ void rc_take(RcFrame f, GiCtx view, uint group, uint lane, float scale, bool ins
             bool changed = !(was > 0.0f) || !(f.sky > 0.0f) || (abs(log(f.sky / was)) > 0.02f);
             mean = (had && !changed) ? lerp(mean, m, RC_STEP) : m;
         }
+        // The openings' clock is 24 bits. Group zero has its last dispatched tick, even across skipped binds.
+        if ((group == 0u) && (slot.w > f.n))
+            gi_counts.Store2(RC_ARRIVAL_AT, uint2(0u, 0u));
+        // C3HUNT: this slot's own wave knows both counts. Remember the last observation in the eight ticks before
+        // the first mark, so a skipped bind at the deadline cannot lose it. Never write during the fade.
+        if (inside && (camera != 0u) && (group == (camera & 31u)) && (f.ready > f.n) && (f.ready - f.n <= 8u))
+        {
+            bool cold = (room == camera) && (t.w != 0u) && (cells == 0u) && !f.hold && (f.sky >= RC_DAY_ASKED);
+            gi_counts.Store2(RC_ARRIVAL_AT, uint2(cold ? camera : 0u, f.ready));
+        }
         gi_counts.Store4(RC_ROOM_AT + 16u * group, uint4(room | (min(cells, 2047u) << 13u) | (min(t.w, 255u) << 24u),
             f32tof16(mean.x) | (f32tof16(mean.y) << 16u), f32tof16(mean.z) | (f32tof16(f.sky) << 16u), f.n));
         uint64_t o;
@@ -1306,6 +1403,8 @@ RcFrame rc_frame()
     f.sky = 0.0f;
     f.daycells = false;
     f.settled = true;
+    f.ready = 0u;
+    f.arrival = 0u;
     f.mark = RC_LIT_BY_DAY;
     f.flatfill = false;
     f.lampcap = false;
@@ -1324,7 +1423,7 @@ static bool rc_capped = false;
 float3 rc_day_seen(GiCtx c, float3 p) { return (-1.0f).xxx; }
 float3 rc_own(GiCtx c, float2 uv, out uint test) { test = 0u; return float3(-1.0f, -1.0f, -1.0f); }
 uint rc_put(RcFrame f, uint room, float3 w, float3 n, float3 stored) { return 0u; }
-bool rc_along(RcFrame f, uint room, float3 w, float3 d, float most, out float3 light, out float known) { light = float3(0.0f, 0.0f, 0.0f); known = 1.0f; return false; }
+bool rc_along(RcFrame f, uint room, float3 w, float3 d, float most, out float3 light, out float known, out float recent) { light = float3(0.0f, 0.0f, 0.0f); known = 1.0f; recent = 0.0f; return false; }
 float3 rc_fill_light(RcFrame f, uint room, float3 w, float3 d, float most, float3 view_mean, out bool cell, out bool typical, out bool unlearnt) { cell = false; typical = false; unlearnt = false; return view_mean; }
 void rc_take(RcFrame f, GiCtx view, uint group, uint lane, float scale, bool inside, uint camera) {}
 void rc_count(uint4 s, uint4 r, uint unlearnt, uint64_t known, uint64_t guessed) {}

@@ -55,6 +55,16 @@ The upscaler looks a pixel up in the last picture by its motion vector, the diff
 - **Shown** (c3light34, by turns, the world held; of 255): speckle 10.34, 10.33 to 3.23, 3.30; light 57 to 48; a pixel's flicker 1.93, 1.99 to 1.14, 1.15; the whole
   net beats by 0.14 and 0.28 to 0.33. With the camera gliding 6.4 to 4.9 over the strip, under `dlss` 5.7 to 3.5 (c3light33). The rest of that view and of the
   port: flicker up in 0.01 % of the tiles, down in 0.07 %.
+- **Only while the camera stands** (C3GLIDE, 2026-12-30). The 422 programs draw more than nets. A lit advert screen on a tower 800 m off, 14 pixels high in the render,
+  is cut by the same lot (`ea0f729747a28d27`): smaller than a wave, it was all there or all gone. Held still nothing shows; with the camera rising at 40 m/s and more it
+  blinked every third frame. Its jumps from picture to picture, of 255, by the camera's speed: 0.4, 0.8, 2.4, 32.5, 31.9 at 0.5, 6, 20, 40, 80 m/s with waves, 0.3, 0.5,
+  0.8, 2.0, 5.3 with the title's lot (blink4). So the waves stay while the picture moves by up to half a pixel a frame, reckoned from the camera for points 100 m off
+  (`farcut.rs` `moved`), and are back after 8 still frames; the line says in how many frames the camera moved. A trial's `farcutmoves=<pixels>`.
+  - Shown on the same climb by turns (blink5): 27.0, 27.1 as before, 4.1, 2.1 with it. The net held still: speckle 4.46 as before (4.47, 4.44; the title's 13.9, 12.2), and
+    its strip's light has no step as the camera stops.
+  - The cost: a net keeps the title's dots while one moves, speckle 6.9 to 7.3 for 6.2 at 1 m/s.
+  - Turning the camera did not make it blink, at up to 4 degrees a second; why DLSS shows it only on the way is not known.
+  - Left on that climb: white lamps on roofs, a few pixels wide, that come and go as they rise from behind a nearer roof, with waves or without.
 - **The width:** waves of 24 pixels leave 4.0 to 5.6, of 96 give 2.1 to 3.1 but the net beats by 0.9 to 1.3; one number for all pixels beats by 4.8.
 - **Plants keep the lot**, but for less of their fade (below): with waves the palms at the shore flickered by 6.4 for 2.3 (c3light33). So do people, cables, hair, glass, particles, mirrors and shadow maps,
   which were not tried one by one. FSR was not tried and has the title's lot.
@@ -134,3 +144,14 @@ Dots that stand still in the reflections of water and glass with `upscaler=off`,
 - **The change:** `apps/larp/src/own_size.rs` puts the title's size on a grid of 16, as with DLSS and FSR. `LARP_OWN_SIZE=0` leaves it.
 - **It acts** (c3light15, c3light18, the line `c3light own size:`): 2288x960 for 2293x960, 2 pixels to a ray for 3.
 - **No clear gain:** the dots 1.94, 1.83 with the title's size and 1.78, 1.85 with ours (c3light18).
+
+## Coloured rain drops, violet blotches (C3HUNT, fixed)
+
+- **The fault:** in heavy rain by day the rims of the drops on a car's dark paint saturated green and blue at native settings, 5,700 to 10,700 such
+  pixels a still; with Ray Reconstruction and raw reflections violet and blue blotches on dark metal, from the 3rd picture after a cut on.
+- **Cause:** our own resolve of the bounced light, [bounced-light.md](bounced-light.md) "The light's memory" (the translucent light at a neighbour).
+- **Why it came and went:** what was read by mistake is what the memory held before. With memory of its own that is an older frame's light and shows
+  nothing; where the alias pool ([card-memory.md](card-memory.md)) lays the ray hits over it, their numbers are read as colours. How the pool is packed
+  changes at a frame reset (a changed setting), so a fresh start showed 5 to 47 such pixels and the same scene after one reset 7,345 to 10,646 (c3hunt32).
+- **Fixed** (c3hunt36, by turns in one run, a reset before each count, the pool shared throughout): the drops 7,368, 7,958, 5,740, 8,681 with the old
+  resolve, 0, 0, 0 with the new one; the violet 1,261 and 1,292 against 38 and 38.

@@ -149,6 +149,20 @@ unsafe impl Send for Memory {}
 
 static MEMORY: Mutex<Option<Memory>> = Mutex::new(None);
 
+/// C3HUNT: the numbered copies, for `crate::poolheld`.
+#[cfg(feature = "monitors")]
+pub(crate) fn pool_holds(finder: &mut crate::poolheld::Finder) {
+    let Some(memory) = finder.lock("the memory directory", &MEMORY) else { return };
+    let Some(m) = memory.as_ref() else { return };
+    for (n, c) in m.copies.iter().enumerate() {
+        if let Some(c) = c {
+            finder.buffer(crate::poolheld::By::Directory, &c.shadow, || {
+                format!("number {}, last named {} frames ago", n + 1, m.now.saturating_sub(c.used.get()))
+            });
+        }
+    }
+}
+
 /// What a draw binds.
 pub(crate) struct Ready {
     pub(crate) directory: u64,

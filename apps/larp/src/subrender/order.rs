@@ -228,7 +228,9 @@ unsafe fn take_locked(base: usize, threads: usize) {
         // SAFETY: as above.
         unsafe { left_of_batch(base, &mut places) };
     }
-    itemorder::takes(&places[..n], threads);
+    // SAFETY: a number of the title's that its threads change whole.
+    let spare = unsafe { ((base + SPARE) as *const u32).read_volatile() } as usize;
+    itemorder::takes(&places[..n], threads, spare);
 }
 
 /// The items on the ring up to the null that ends a thread's batch, in its
@@ -338,9 +340,7 @@ pub(super) fn install(s: &Subrender, base: usize, threads: usize) {
         return;
     }
     itemorder::earliest_placed();
-    if cut_asked(CUT_READY) {
-        itemorder::pop_placed();
-    }
+    itemorder::pop_placed();
     tracing::info!("recording items in order: the lock its {threads} threads take an item under, at title+{TAKE_AT:#x}, is ours");
     // (The weights are kept for either cut.)
     itemorder::placed();

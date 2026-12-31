@@ -63,7 +63,7 @@ program carries no personal path.
   `git -c credential.helper= -c "credential.helper=!gh auth git-credential" push github <commit>:refs/heads/main`.
   Pushed since: cb60476, 48f4e78 (2026-12-10), 2cb941a (2026-12-15), 1686d55 (main 2f2279f), 26f3cf8 (main 1a568ce),
   33394b7 (main 97b6c62), 730cc46, f54e685 (main 500f514), d1f13aa (Spotify's setup: four files, no release),
-  cbc4bdb (main 6886b5b).
+  cbc4bdb (main 6886b5b), 7dfb18b (main 6177318).
 - **The second release, v2026.12.17 on 1686d55:** the zip unpacked, played with no arguments (run
   c3release2), then published; SHA-256 63dfd0d6...86f5. A new larp.exe knows none of the stored
   pipelines (`known=0`), so its first start checks them all: 3 min 8 s at the menu, none compiled.
@@ -86,7 +86,11 @@ program carries no personal path.
   the build is not added to launchers: a request, as the GPL allows no such condition. Three readers checked the tree for private data, the
   facts and both readmes, a fourth the notes (nine sentences corrected). Open: unpacking over v2026.12.25, whose first start is estimated at
   20 to 25 minutes; its frame rate against v2026.12.25; a long play of the zip.
-- **Only the newest release stays on GitHub** (the user, 2026-12-29): the four before v2026.12.29 were deleted there. Their zips and notes are in
+- **The seventh release, v2026.12.30 on 7dfb18b:** C3THIRDS alone. 92 MB, SHA-256 f3a20b66...74f0 (GitHub's own the same). The zip played from a new folder with no
+  arguments to the end of a benchmark flight (c3release7), no warning, no error; all 172 compiled replacements are in its exe. The fix itself was seen in the dev build
+  (c3rec2), not with the zip. Its F3 panel says 2026-12-29: the exe's link time in UTC. Open: unpacking over an older release, a long play of the zip.
+- **Releases are not deleted on GitHub** (the user, 2026-12-30: "Dont delete old release"): v2026.12.29 stays beside v2026.12.30. On 2026-12-29 the four before it
+  were deleted there at the user's word. Their zips and notes are in
   `Work\release\` and `Work\release\old-notes\`; their tags still stand. Release notes give no frame rates and do not compare speed (the user, the same day).
 
 ## Tests

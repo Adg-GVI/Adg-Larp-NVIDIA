@@ -5,7 +5,8 @@
 //!
 //! What is counted whichever way the cuts stand, so that passes compare:
 //! every small host copy made (by kind, from a standing heap or committed),
-//! the time its making took by the asking thread's role, the heaps of
+//! the time its making took by the asking thread's role, the standing heaps
+//! their worker made (`slab_heaps`, each with its pieces), the heaps of
 //! `crate::heaps` made on an asking thread, and the sweep's settles. A clock
 //! is read only where one of those is made, never at a draw.
 //!
@@ -81,10 +82,28 @@ pub(crate) fn copy(at: Option<Instant>, kind: Made, served: bool) {
     let ns = at.elapsed().as_nanos() as u64;
     COPIES[kind as usize][usize::from(served)].fetch_add(1, Relaxed);
     COPY_NS[role()].fetch_add(ns, Relaxed);
+    #[cfg(feature = "monitors")]
+    HERE.with(|h| {
+        let [all, all_ns, own, own_ns] = h.get();
+        let committed = u64::from(!served);
+        h.set([all + 1, all_ns + ns, own + committed, own_ns + committed * ns]);
+    });
     COPY_LONGEST.fetch_max(ns, Relaxed);
     if served {
         SERVED.fetch_add(1, Relaxed);
     }
+}
+
+#[cfg(feature = "monitors")]
+thread_local! {
+    static HERE: std::cell::Cell<[u64; 4]> = const { std::cell::Cell::new([0; 4]) };
+}
+
+/// C3HUNT: the copies this thread made so far and their nanoseconds, and of
+/// them those that are buffers of their own (`crate::draw`'s `passwhy`).
+#[cfg(feature = "monitors")]
+pub(crate) fn here() -> [u64; 4] {
+    HERE.get()
 }
 
 /// A heap of `crate::heaps` was made in the time since `at`.
@@ -208,7 +227,7 @@ pub(crate) fn second() {
     let take = |a: &AtomicU64| a.swap(0, Relaxed);
     let copies: [[u64; 2]; KINDS] = std::array::from_fn(|k| std::array::from_fn(|s| take(&COPIES[k][s])));
     let ns: [u64; 3] = std::array::from_fn(|r| take(&COPY_NS[r]));
-    let longest = take(&COPY_LONGEST);
+    let (longest, slab_top) = (take(&COPY_LONGEST), crate::copyslab::heap_top());
     let heaps: [[u64; 2]; 2] = std::array::from_fn(|a| std::array::from_fn(|n| take(&HEAPS[a][n])));
     let (waited, heap_top) = (HEAPS_WAITED.each_ref().map(take), take(&HEAPS_TOP));
     let by_kind = HEAP_KINDS.each_ref().map(take);
@@ -229,7 +248,8 @@ pub(crate) fn second() {
         target: "larp_gpu::dropit",
         "c3dropit copies: window_s={window:.1} cuts={} pc_served={} pc_committed={} object_served={} object_committed={} \
          owned_served={} owned_committed={} made_ms_title={:.1} made_ms_rec={:.1} made_ms_other={:.1} made_longest_ms={:.2} \
-         stock_missed={} over_bound={} stock_busy={} zeroed_here={} pc_mb={:.0} card_mb={:.0} free={} parked={} out={} \
+         stock_missed={} over_bound={} past_was={} slab_heaps={} slab_heaps_ms={:.1} slab_heaps_top_ms={:.2} \
+         stock_busy={} zeroed_here={} pc_mb={:.0} card_mb={:.0} free={} parked={} out={} \
          waits={} wait_ms={:.1} gave_up={} \
          ahead_noted={} ahead_made={} ahead_mb={:.1} ahead_ms={:.1} ahead_used={} ahead_unused={} ahead_skipped={} ahead_busy={} ahead_waiting={} \
          heaps_ahead={} heaps_ahead_ms={:.1} heaps_spare={spare} heaps_asked={} heaps_asked_ms={:.1} \
@@ -249,6 +269,10 @@ pub(crate) fn second() {
         ms(longest),
         totals.missed - totals_was.missed,
         totals.over_bound - totals_was.over_bound,
+        totals.past - totals_was.past,
+        totals.heaps - totals_was.heaps,
+        ms(totals.heap_ns - totals_was.heap_ns),
+        ms(slab_top),
         totals.contended - totals_was.contended,
         totals.zeroed_here - totals_was.zeroed_here,
         mb(books.as_ref().map_or(0, |b| b.kinds[0].bytes)),

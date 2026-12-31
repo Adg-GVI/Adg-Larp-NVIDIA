@@ -18,7 +18,9 @@
 //!
 //! A BCPack request from a file is served from the decoded-result store
 //! when it holds the same request's bytes, and its decoded bytes are kept
-//! there when not ([`store`]); every other request is decoded.
+//! there when not ([`store`]); every other request is decoded. Of a prebuilt
+//! ray-tracing structure no more than its header, with the cut `bvhhead`
+//! ([`bvhhead`]).
 //! Diagnostics builds count the requests and their time ([`stats`]).
 #![allow(non_snake_case)]
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
@@ -34,6 +36,7 @@ use larp_formats::bcpack::{self, Tables};
 use larp_gpu::mips::Destination;
 
 mod again; // C3LMB
+mod bvhhead; // C3EHOOK
 mod inflate;
 mod readers;
 mod scratch; // C3BV
@@ -42,6 +45,7 @@ mod store;
 mod tally;
 
 pub(crate) use again::report as kept; // C3LMB
+pub(crate) use bvhhead::report as prebuilt_line; // C3EHOOK
 use scratch::{Scratch, Source, Stage};
 use stats::{Phase, Served, Stamp};
 
@@ -173,6 +177,7 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
         file,
         id,
         readers: readers::Readers::new(),
+        prebuilt: bvhhead::named(&name),
     });
     put(out, file)
 }
@@ -292,6 +297,8 @@ struct File {
     id: Option<store::FileId>,
     /// C3DROPIT (`cpu`): more handles on it, a read each.
     readers: readers::Readers,
+    /// C3EHOOK: an archive of prebuilt ray-tracing structures ([`bvhhead`]).
+    prebuilt: bool,
 }
 
 static FILE_VTABLE: Methods<8> = Methods([
@@ -989,6 +996,11 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
     }
     let bc = ((options & BCPACK) >> 1) as u8;
     let size = request.destination_size as usize;
+    // C3EHOOK (cut `bvhhead`): a prebuilt structure's header alone, ahead of the kept blocks: what they hold is whole.
+    let mut structure = bvhhead::asked(request);
+    if structure.as_mut().is_some_and(|s| s.by_its_header(request, into)) {
+        return Ok(Served::Decoded);
+    }
     if options & (ZLIB | BCPACK) == 0 {
         if request.source_size > request.destination_size {
             return Err(fail(E_INVALIDARG, "source larger than destination"));
@@ -1085,6 +1097,9 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
     timed(Phase::Write, || {
         into_destination(request, into, size, |out| {
             let n = unpack(request, bc, tables, &source, out)?;
+            if let Some(structure) = &mut structure {
+                structure.inflated(n);
+            }
             if let Some(wanted) = &wanted {
                 kept = timed(Phase::Store, || wanted.keep(&out[..n]));
             }
@@ -1117,6 +1132,12 @@ fn file_id(request: &Request) -> Option<&store::FileId> {
         .state
         .id
         .as_ref()
+}
+
+/// C3EHOOK: whether the request reads an archive of prebuilt structures.
+fn prebuilt(request: &Request) -> bool {
+    // SAFETY: as in [`file_id`].
+    request.options & MEMORY_SOURCE == 0 && unsafe { &*request.source.cast::<Instance<File>>() }.state.prebuilt
 }
 
 /// A compressed request's source as the last stage takes it: read, and

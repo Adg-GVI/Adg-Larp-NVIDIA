@@ -166,6 +166,7 @@ This project builds on the work of others:
 | bandaid | dasidk and contributors | Frame time | GPL-3.0-or-later |
 | vodka | skuza-oss and contributors | Frame time | GPL-3.0-or-later |
 | DropItLikeItsHot | RicerBoy | Frame time, Ray Reconstruction | GPL-3.0-or-later |
+| EngineHook | its contributors | Frame time, sharper fast turns, guards against the game's own crashes, script fixes, saves | GPL-3.0-or-later |
 | larp-more-better | its contributors | Picture, streaming, Ray Reconstruction | GPL-3.0-or-later |
 | LMB-Smoove | its author | Ray-traced sun shadows, hair in them, steadier bounced light, Ray Reconstruction | GPL-3.0-or-later |
 | Fidelity | 808squigg | Steady near objects, black bars, sharpening, ray-traced shadows | GPL-3.0-or-later |

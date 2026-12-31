@@ -69,6 +69,13 @@ fields! {
     Menu "menu" Int,
     Peds "peds" Int,
     Cars "cars" Int,
+    // C3HUNT: the rain where the player is and the ground's wetness (0 to 1); the lightning's kind (0 none), how many struck.
+    Rain "rain" Float,
+    RainHeavy "rain_heavy" Float,
+    Wet "wet" Float,
+    Soaked "soaked" Float,
+    Lightning "lightning" Int,
+    Strikes "strikes" Int,
 }
 
 pub const WORDS: usize = FIELDS.len();

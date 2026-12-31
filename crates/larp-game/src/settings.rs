@@ -275,9 +275,10 @@ impl Setting {
 }
 
 /// C3LIGHT: the options the title reads only in the callbacks of its frame reset, but does not list among those whose change
-/// asks for one: the layer asks (`larp_gpu::dlss::ask_reset`). The callback `FUN_143292f80` hands both to
-/// `FUN_145d42ad0`, which makes the targets of the sun's shadows and takes their mode, traced or drawn.
-pub const READ_AT_RESET: [&str; 2] = ["rt_directional_shadows", "rt_lod_light_shadows"];
+/// asks for one: the layer asks (`larp_gpu::dlss::ask_reset`). The callback `FUN_143292f80` hands the shadow options
+/// to `FUN_145d42ad0`. C3HUNT: `FUN_145b1a6e0` resizes the structure pool on reset (docs/topics/visual-debugging.md
+/// "Returning the old structure pool").
+pub const READ_AT_RESET: [&str; 3] = ["rt_directional_shadows", "rt_lod_light_shadows", "bvh_quality"];
 
 /// C3MENU3: the headings the menu groups the options under ([`Setting::section`]), in the order it shows them.
 pub const SECTIONS: [&str; 16] = [
@@ -817,7 +818,7 @@ pub const SETTINGS: &[Setting] = &[
         when: When::Now,
         env: Some("LARP_PATH_TRACING"),
     },
-    quality("bvh_quality", "Ray-tracing structure quality", "Quality of the ray-tracing structures.", 0x4f8, Kind::I32, QUALITY, When::Now),
+    quality("bvh_quality", "Ray-tracing structure quality", "Quality of the ray-tracing structures.", 0x4f8, Kind::I32, QUALITY, When::Reset),
     quality("damage_models_enabled", "Damage models", "Damage models of vehicles and objects.", 0x4fc, Kind::Bool, SWITCH, When::Now),
     quality("decal_quality", "Decal quality", "Quality of decals.", 0x500, Kind::I32, QUALITY, When::Now),
     quality("decoration_resolution_shift", "Decoration texture shift", "Resolution of decoration textures, as a power-of-two shift down.", 0x504, Kind::I32, &[c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0)], When::Reset),

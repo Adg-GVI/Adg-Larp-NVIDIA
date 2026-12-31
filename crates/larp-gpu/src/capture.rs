@@ -517,6 +517,13 @@ pub(crate) fn save_read_back(
 static TARGETS: std::sync::Mutex<Vec<(usize, std::sync::Arc<crate::resource::HostTexture>)>> =
     std::sync::Mutex::new(Vec::new());
 
+/// C3HUNT: the targets noted, for `crate::poolheld`.
+#[cfg(feature = "monitors")]
+pub(crate) fn pool_holds(finder: &mut crate::poolheld::Finder) {
+    let Some(targets) = finder.lock("the captured targets", &TARGETS) else { return };
+    targets.iter().for_each(|t| finder.texture(crate::poolheld::By::Other, &t.1, || "a captured target".to_owned()));
+}
+
 /// Whether the targets, cells and bytes of what is recorded now (`window`:
 /// the frame the next present shows) are dumped: a capture asked for on
 /// demand ([`key`], the file `now`), or with `LARP_DUMP_TARGETS` set
@@ -1032,9 +1039,39 @@ fn dump_bytes(frame: u64) {
 }
 
 /// The grid [`probe_cells`] reads: cells across and down. Cell `i` is the
-/// pixel at ((2 (i mod 8) + 1) width / 16, (2 (i / 8) + 1) height / 12).
+/// pixel at ((2 (i mod 8) + 1) width / 16, (2 (i / 8) + 1) height / 12) of
+/// the part [`cell_part`] names.
 #[cfg(feature = "capture")]
 const CELLS: (u32, u32) = (8, 6);
+
+/// `LARP_DUMP_CELLS=<left>,<top>,<right>,<bottom>` (0 to 1): the part of the
+/// target the grid lies over, to ask which draws put something in one place.
+/// Unset, or not four numbers in order: the whole target.
+#[cfg(feature = "capture")]
+fn cell_part() -> [f64; 4] {
+    static PART: std::sync::OnceLock<[f64; 4]> = std::sync::OnceLock::new();
+    *PART.get_or_init(|| part_of(&std::env::var("LARP_DUMP_CELLS").unwrap_or_default()))
+}
+
+#[cfg(feature = "capture")]
+fn part_of(text: &str) -> [f64; 4] {
+    let v: Vec<f64> = text.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+    match v[..] {
+        [l, t, r, b] if 0.0 <= l && l < r && r <= 1.0 && 0.0 <= t && t < b && b <= 1.0 => [l, t, r, b],
+        _ => [0.0, 0.0, 1.0, 1.0],
+    }
+}
+
+/// Where cell `i` lies on a target of `width` by `height`, its grid over `part`.
+#[cfg(feature = "capture")]
+fn cell_at(i: u32, part: [f64; 4], width: u32, height: u32) -> (u32, u32) {
+    let [l, t, r, b] = part;
+    let along = |k: u32, n: u32, from: f64, to: f64, size: u32| {
+        let at = from + (to - from) * f64::from(2 * k + 1) / f64::from(2 * n);
+        ((at * f64::from(size)) as u32).min(size.saturating_sub(1))
+    };
+    (along(i % CELLS.0, CELLS.0, l, r, width), along(i / CELLS.0, CELLS.1, t, b, height))
+}
 /// Pixels the readback buffer of [`probe_cells`] holds (512 bytes each).
 #[cfg(feature = "capture")]
 const CELL_SLOTS: u64 = 1 << 20;
@@ -1125,10 +1162,7 @@ pub(crate) fn probe_cells(list: &ID3D12GraphicsCommandList, texture: &ID3D12Reso
     unsafe {
         crate::barriers::record_textures(list, &[read]);
         for i in 0..CELLS.0 * CELLS.1 {
-            let (x, y) = (
-                (2 * (i % CELLS.0) + 1) * d.Width as u32 / (2 * CELLS.0),
-                (2 * (i / CELLS.0) + 1) * d.Height / (2 * CELLS.1),
-            );
+            let (x, y) = cell_at(i, cell_part(), d.Width as u32, d.Height);
             let to = D3D12_TEXTURE_COPY_LOCATION {
                 pResource: std::mem::transmute_copy(&buffer),
                 Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
@@ -1722,4 +1756,28 @@ static LEVELS: std::sync::Mutex<std::collections::VecDeque<u8>> =
 pub(crate) fn recent_levels() -> Vec<u8> {
     let levels = LEVELS.lock().unwrap_or_else(|e| e.into_inner());
     levels.iter().copied().collect()
+}
+
+#[cfg(all(test, feature = "capture"))]
+mod cell_tests {
+    use super::*;
+
+    /// Over the whole target the grid is where it always was; over a part each cell lies in it.
+    #[test]
+    fn the_grid_lies_over_the_part_named() {
+        let whole = part_of("");
+        for i in 0..CELLS.0 * CELLS.1 {
+            let (x, y) = cell_at(i, whole, 2288, 960);
+            assert_eq!(x, (2 * (i % CELLS.0) + 1) * 2288 / (2 * CELLS.0));
+            assert_eq!(y, (2 * (i / CELLS.0) + 1) * 960 / (2 * CELLS.1));
+        }
+        let part = part_of("0.478, 0.481,0.498,0.497");
+        assert_eq!(part, [0.478, 0.481, 0.498, 0.497]);
+        let cells: Vec<_> = (0..CELLS.0 * CELLS.1).map(|i| cell_at(i, part, 2288, 960)).collect();
+        assert!(cells.iter().all(|&(x, y)| (1093..1140).contains(&x) && (461..478).contains(&y)));
+        assert_eq!(cells.iter().collect::<std::collections::BTreeSet<_>>().len(), 48);
+        for bad in ["0.5,0.5", "0.5,0,0.4,1", "0,0,2,1", "a,b,c,d"] {
+            assert_eq!(part_of(bad), [0.0, 0.0, 1.0, 1.0], "{bad}");
+        }
+    }
 }

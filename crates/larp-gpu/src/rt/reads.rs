@@ -133,7 +133,7 @@ fn hashed(shape: &[u64]) -> u64 {
     shape.iter().fold(shape.len() as u64, |h, &w| mixed(h, w))
 }
 
-fn mixed(h: u64, w: u64) -> u64 {
+pub(super) fn mixed(h: u64, w: u64) -> u64 {
     let h = (h ^ w ^ (w >> 32)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     h ^ (h >> 29)
 }
@@ -388,7 +388,7 @@ fn line() {
         target: "larp_gpu::dropit",
         "c3bv rtread: cut={on} calls={:.1} structures={:.1} geometries={:.1} whole={:.0} fields={:.0} sizes_kept={:.1} \
          sizes_asked={:.1} places_kept={:.1} places_asked={:.1} ms={:.2} (a frame) | us a call: all={:.1} {} \
-         longest={:.0} | sizes: shapes={} checked={} differed={} | {} | {} | {} | {} | check={}",
+         longest={:.0} | sizes: shapes={} checked={} differed={} | {} | {} | {} | {} | {} | check={}",
         a_frame(N::Calls),
         a_frame(N::Structures),
         a_frame(N::Geometries),
@@ -409,6 +409,7 @@ fn line() {
         super::join::said(frames), // C4RTJOIN (and the next)
         super::join::asks_said(frames),
         super::upkeep_said(), // C3LIGHT
+        super::kept::said(frames), // C3EHOOK
         // (a thread moved between two processors may read a counter a few cycles behind)
         if sum.abs_diff(all) <= all / 1000 { "ok" } else { "bad" },
     );
@@ -716,7 +717,7 @@ mod tests {
         let mut rng = Rng(0x5EED_2A3B);
         let inputs = [1u32, 5, 0, 0, 0, 0];
         for _ in 0..500 {
-            let mut job = job(0x1000, inputs.as_ptr() as u64, None, false).expect("an empty bottom level");
+            let mut job = job(0x1000, inputs.as_ptr() as u64, None, false, false).expect("an empty bottom level");
             job.geometries = geometries(&mut rng, 6);
             for g in 0..6 {
                 // (as `geometry` leaves what is set later: null)
@@ -771,6 +772,9 @@ mod tests {
             compactable: false,
             compacted: None,
             updated: None,
+            kept: None,
+            last: super::super::kept::Last::None,
+            moved: 0,
         };
         assert!(s.place(0x5000, 4096).is_some_and(|(r, span)| r == resource && span.is_some()));
         for (at, need) in [(0x5000, 4095), (0x5000, 4097), (0x5000, 0), (0x5100, 4096), (0, 4096)] {

@@ -79,6 +79,16 @@ launch or by F10), with no user input reaching the game. Plan: `all` or spots by
   plan whatever is in the way: a glide's line is only tried against the map (`Hits::MAP`) and
   counted. Stopping at the map made the runs differ (Key Lento's route bumped 2, 1 and 1 times in
   runs benchab1, 2 and 4, as the collision around it had loaded or not).
+- **Two cameras in turn, and no cut in flight (C3GLIDE).** A glide starts from the camera that leads now and goes to the
+  other. The title marks a cut where the camera with the most weight changes and the new one does not blend from it
+  (0x140F603F0, once a frame from 0x140C6CAFB; the marks are 0xC at the final frame + 0xA4). With a start camera of its own
+  a glide's first moment was such a change: 12 cuts in the route downtown and 5 in the climb, each a fresh start of Ray
+  Reconstruction, DLSS and frame generation, and at night the lights far off smeared for 0.2 s (run glide1: 0 and 0 since).
+  Real jumps, at a segment's start, ask for the cut.
+- **A glide turns as the title turns it** (`math::blend`): round one axis, a slerp of quaternions (0x140C74080), rotation order 2
+  being roll, then pitch, then yaw (0x141B3AEA0); both were run on test angles outside the game, and the test holds their answers.
+  Until 2026-12-30 the plan took pitch and yaw each evenly, so the climb's joints jumped by up to 2 degrees and tilted by up to
+  3.6. The view now tilts by up to 5.3 degrees on the way down in the climb, evenly; the route and the circle stay level.
 - **The world follows the camera.** At every step the title's streaming focus is put where the glide has the camera now,
   with its speed (`camera::follow`, `FOCUS_SET_POS` 0x14275FF60; the point lies at title + 0xAB56F20, the final camera matrix at 0x14A02CF70), as the title does for a player who moves: it loads
   ahead by that speed. Until run c3lmb30 the focus stayed at the parked player for the first 150 m, then hopped 40 m and

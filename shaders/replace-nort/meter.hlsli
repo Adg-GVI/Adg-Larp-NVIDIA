@@ -95,6 +95,27 @@ void nort_casc_copy(uint table5, uint lane)
     bool top = (e >> 31u) != 0u;
     uint slot = min(top ? GI_HEAP_VIEW : e, GI_NULL_SLOT);
     uint base = top ? (e << 4u) : 0u;
+#ifdef LARP_DEV_COUNTS
+    // C3HUNT: read b48d's own gate even when 191e supplied the copy. A null or short view
+    // would read back zero as well. Split out the dispatches that must copy for themselves.
+    if (WaveIsFirstLane())
+    {
+        const uint sums = 0x9b8d0u;
+        uint bytes;
+        heap_ByteAddressBuffer(slot).GetDimensions(bytes);
+        bool readable = slot != GI_NULL_SLOT && base <= 2147483584u - 60u && bytes >= base + 64u;
+        uint kind = 3u;
+        if (readable) kind = heap_ByteAddressBuffer(slot).Load(base + 60u) != 0u ? 1u : 2u;
+        uint64_t old;
+        gi_counts.InterlockedAdd64(sums, 1ull, old);
+        gi_counts.InterlockedAdd64(sums + 8u * kind, 1ull, old);
+        if (w.x == w.y)
+        {
+            gi_counts.InterlockedAdd64(sums + 32u, 1ull, old);
+            gi_counts.InterlockedAdd64(sums + 32u + 8u * kind, 1ull, old);
+        }
+    }
+#endif
     if (w.x == w.y)
     {
         [unroll]

@@ -111,6 +111,7 @@ use crate::host::{HostList, host, transition};
 use crate::sparse::{Class, Span, Sparse};
 
 pub(crate) mod join; // C4RTJOIN
+mod kept; // C3EHOOK
 mod reads; // C3BV
 mod spares; // C3BV
 use reads::N;
@@ -402,6 +403,12 @@ impl Runs {
         let len = self.at.remove(&at)?;
         self.sizes[len.max(1).ilog2() as usize].remove(&at);
         Some(len)
+    }
+
+    /// Whether [`Runs::take`] has a run of `len` bytes.
+    fn fits(&self, len: u64) -> bool {
+        let own = len.max(1).ilog2() as usize;
+        self.sizes[own + 1..].iter().any(|m| !m.is_empty()) || self.sizes[own].values().any(|&l| l >= len)
     }
 
     /// The first free run of `len` bytes.
@@ -902,6 +909,13 @@ struct Structure {
     compacted: Option<(Arc<PostBuild>, u32)>,
     /// An updated structure: where the card writes its newest update's compacted size.
     updated: Option<(Arc<PostBuild>, u32)>,
+    /// C3EHOOK (cut `rtkeep`): one that takes updates: the decoded indices of its packed geometries.
+    kept: Option<Arc<kept::Kept>>,
+    /// C3EHOOK (cut `rtsame`): one that takes updates: what its next update is held against.
+    last: kept::Last,
+    /// C3EHOOK (cut `rtsuncopy`): the call of top levels its newest update came before ([`kept::moved`]); 0 as it is
+    /// built or copied.
+    moved: u64,
 }
 
 impl Structure {
@@ -1394,8 +1408,9 @@ pub(crate) fn structure(list: &HostList, title: Option<u64>, hash: &str, view: u
     if let (Some(t), Some(k)) = (title, u64::from_str_radix(hash, 16).ok().and_then(larp_shader::emit::sites::program)) {
         with(&BOUND_TOPS, |m| m.insert((k, view), t));
     }
-    #[cfg(not(feature = "diagnostics"))]
-    let _ = view;
+    if let Some(title) = title {
+        kept::bound(title, hash, view); // C3EHOOK
+    }
     let ready = made();
     let Some(ready) = ready else {
         count(hash, P_DROPPED);
@@ -1579,7 +1594,8 @@ fn slab_counts() -> (u64, u64, usize, u64, usize) {
 // [`MAP`]'s ([`range_at`] lets it go first; [`freed`] takes them one after the other); the
 // slabs' lock ([`SLABS`]) is held while a structure buffer is made, which takes no other lock
 // of this module. A structure dropped under [`MAP`]'s lock gives its range back ([`SLABS`], the
-// positions' pool): those are taken after [`MAP`]'s there and never before it. The reserved
+// positions' pool, the kept indices' chunks, [`kept`]): those are taken after [`MAP`]'s there
+// and never before it (the chunks' is held while one is made, as the slabs'). The reserved
 // buffers' lock (`crate::sparse`) comes after every lock of this module: a span is taken or
 // dropped under any of them or none (a record, a range, what a top level holds or a heap slot
 // shows dropped under its lock; [`placed`] takes one with [`BLOCKS`] let go), and that module
@@ -2212,19 +2228,21 @@ static UNBUILT: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
 
 /// Reads a `T` of title memory.
 fn read<T: Copy + Default>(at: u64) -> Option<T> {
-    if at == 0 {
-        return None;
-    }
     let mut v = T::default();
     // SAFETY: `v` is plain data of that many bytes.
     let bytes = unsafe { std::slice::from_raw_parts_mut((&raw mut v).cast::<u8>(), size_of::<T>()) };
-    if crate::safecopy::named(at, bytes) {
-        return Some(v); // C3LMB
+    read_to(at, bytes).then_some(v)
+}
+
+/// Reads the bytes of title memory at `at` that fill `to`; whether they are there.
+fn read_to(at: u64, to: &mut [u8]) -> bool {
+    if at == 0 {
+        return false;
     }
-    if !crate::host::read_into(at as *const u8, bytes) {
-        settled(at, size_of::<T>(), || crate::host::read_into(at as *const u8, bytes).then_some(()))?; // C3LIGHT
+    if crate::safecopy::named(at, to) || crate::host::read_into(at as *const u8, to) {
+        return true; // C3LMB
     }
-    Some(v)
+    settled(at, to.len(), || crate::host::read_into(at as *const u8, to).then_some(())).is_some() // C3LIGHT
 }
 
 /// One structure of a call, as the host builds it.
@@ -2237,6 +2255,10 @@ struct Job {
     geometries: Vec<D3D12_RAYTRACING_GEOMETRY_DESC>,
     /// Bottom level: packed index buffers to decode (geometry, source, triangles, corner swap).
     decodes: Vec<(usize, (u64, u64), u32, bool)>,
+    /// Bottom level: what it asks of the indices that stay with its structure (C3EHOOK `rtkeep`).
+    kept: kept::Asked,
+    /// Bottom level: an update's, what it has in common with the structure's last (C3EHOOK `rtsame`).
+    same: kept::Same,
     /// Bottom level: quantised positions (vertex format 16) to decode (geometry, source of the
     /// header and vertices, vertices, stride).
     positions: Vec<(usize, (u64, u64), u32, u32)>,
@@ -2249,6 +2271,8 @@ struct Job {
     transforms: Vec<(usize, u64, [u32; 12])>,
     /// Top level: the title's instance array (host address, its bias from 16 bytes).
     instances: Option<(u64, u32)>,
+    /// Top level: the title's address of that array (C3EHOOK `rtsuncopy`).
+    instances_at: u64,
     /// Top level: its instance array's range ([`instance_array`]).
     array: Option<Arc<Range>>,
     /// The host's sizes of the structure, built in full ([`size_job`]).
@@ -2331,22 +2355,32 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
         };
         let Some(dest) = dest.filter(|&a| a != 0) else { continue };
         let posts = post_asks(d, w.as_ref());
-        let job = job(dest, d + 8, w.map(|w| [w[2], w[3], w[4], w[5], w[6], w[7]]), once);
+        let job = job(dest, d + 8, w.map(|w| [w[2], w[3], w[4], w[5], w[6], w[7]]), once, false);
         reads::mark(N::Read);
         if let Some(mut job) = job {
             job.posts = posts;
             reads::add(N::Structures, 1);
             reads::add(N::Geometries, job.geometries.len() as u64);
-            size_job(ready, &mut job, once);
+            // (C3EHOOK `rtsame`: the last update's, where this one is that again)
+            match job.same.sizes() {
+                Some(info) => job.info = info,
+                None => {
+                    size_job(ready, &mut job, once);
+                    job.same.sized(job.flags, job.info);
+                }
+            }
             reads::mark(N::Sizes);
             // An update writes where its source stands and needs the source's bytes (D3D12: "the
             // memory requirement for the output acceleration structure is the same as in the
             // input"), not a full build's: the title updates a compacted structure in the range
             // it allocated at the compacted size. An update with no structure to update is made
             // a full build ([`record_jobs`]) and needs a full build's.
-            // (C3BV: with the cut the record says where a structure of its size goes too)
+            // (C3BV: with the cut the record says where a structure of its size goes too; C3EHOOK `rtsame`: it has been
+            // asked)
             let updates = job.flags & 0x20 != 0;
-            let (standing, kept) = if updates || once {
+            let (standing, kept) = if let Some((block, span, size)) = job.same.place() {
+                (Some(size), Some((block, span)))
+            } else if updates || once {
                 let m = map();
                 let s = m.as_ref().and_then(|m| m.get(&dest));
                 let standing = s.filter(|s| updates && s.top == job.top && s.updatable).map(|s| s.size);
@@ -2373,6 +2407,7 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
             jobs.push(job);
         }
     }
+    kept::tops(&jobs); // C3EHOOK
     record(list, jobs, false);
 }
 
@@ -2490,7 +2525,7 @@ pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const 
     for (i, d, dest) in dests {
         #[cfg(not(feature = "diagnostics"))]
         let _ = i;
-        if let Some(mut job) = job(dest, d + 8, reads::whole(once, d + 8), once) {
+        if let Some(mut job) = job(dest, d + 8, reads::whole(once, d + 8), once, true) {
             job.flags &= !0x20;
             size_job(ready, &mut job, once);
             #[cfg(feature = "diagnostics")]
@@ -2576,6 +2611,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         }
         let (from_resource, from_span) = (from.resource.clone(), from.span.clone());
         let from_range = from.range.clone();
+        let kept = from.kept.clone(); // C3EHOOK: its updates name the same indices
         // (C3DROPIT: as cast once at the list's making.)
         let l4: &ID3D12GraphicsCommandList4 = l.list.seven();
         let (resource, gpu) = (block, dest);
@@ -2642,6 +2678,9 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
                 compactable,
                 compacted,
                 updated,
+                kept,
+                last: kept::Last::None,
+                moved: 0,
             },
         );
         C[C_COPIES].fetch_add(1, Ordering::Relaxed);
@@ -2667,8 +2706,8 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
 /// The host form of the D3D12 inputs at `inputs` (type, flags, count, layout, pointer) for a
 /// structure at `dest`; `None` (the structure loses any host structure it had) when refused.
 /// `given`: the inputs' 24 bytes where they were read whole; `once`: the geometries are to be
-/// ([`reads`], C3BV).
-fn job(dest: u64, inputs: u64, given: Option<[u32; 6]>, once: bool) -> Option<Job> {
+/// ([`reads`], C3BV); `rehydrate`: of a structure rehydrated, which is built in full (C3EHOOK).
+fn job(dest: u64, inputs: u64, given: Option<[u32; 6]>, once: bool, rehydrate: bool) -> Option<Job> {
     let refuse = |r: Refusal, update: bool| -> Option<Job> {
         r.count();
         if let Some(m) = map().as_mut() {
@@ -2681,6 +2720,7 @@ fn job(dest: u64, inputs: u64, given: Option<[u32; 6]>, once: bool) -> Option<Jo
         Err(r) => return refuse(r, false),
     };
     let refuse = |r: Refusal| refuse(r, !top && flags & 0x20 != 0);
+    let (kept, same) = kept::asked(dest, top, flags, once, rehydrate); // C3EHOOK
     let mut job = Job {
         dest,
         top,
@@ -2688,9 +2728,12 @@ fn job(dest: u64, inputs: u64, given: Option<[u32; 6]>, once: bool) -> Option<Jo
         count,
         geometries: Vec::new(),
         decodes: Vec::new(),
+        kept,
+        same,
         positions: Vec::new(),
         transforms: Vec::new(),
         instances: None,
+        instances_at: 0,
         array: None,
         info: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default(),
         block: None,
@@ -2716,6 +2759,7 @@ fn job(dest: u64, inputs: u64, given: Option<[u32; 6]>, once: bool) -> Option<Jo
             return refuse(Refusal::Alignment);
         }
         job.instances = Some((gpu, (gpu & 15) as u32));
+        job.instances_at = at;
         #[cfg(feature = "diagnostics")]
         {
             let mut d = vec![[0u32; 16]; count.min(1 << 16) as usize];
@@ -2732,8 +2776,16 @@ fn job(dest: u64, inputs: u64, given: Option<[u32; 6]>, once: bool) -> Option<Jo
         return Some(job);
     }
     let mut copies = Vec::new();
+    // C3EHOOK `rtsame`: the descriptions of an update that is held against the last one, read in one; else none, and
+    // each is read here.
+    let words = job.same.words(flags, at, count);
     for i in 0..u64::from(count.min(MOST_GEOMETRIES)) {
-        match geometry(at + i * 56, &mut copies, once) {
+        let (g, n) = (at + i * 56, i as usize);
+        let from = match words.get(n) {
+            Some(w) => described(g, 0, Some(w)),
+            None => describe(g, 0, once),
+        };
+        match from.and_then(|from| geometry(from, &mut copies, n, &mut job.kept)) {
             Ok((g, decode, positions, transform, seen)) => {
                 if let Some((source, triangles, swap)) = decode {
                     job.decodes.push((job.geometries.len(), source, triangles, swap));
@@ -2756,6 +2808,8 @@ fn job(dest: u64, inputs: u64, given: Option<[u32; 6]>, once: bool) -> Option<Jo
         }
     }
     COPIES.with(|c| c.borrow_mut().extend(copies));
+    // C3EHOOK
+    kept::words_read(words);
     Some(job)
 }
 
@@ -2900,12 +2954,16 @@ struct Described {
 /// are vertices) is `stand_in` here, the others 0. `once`: the 56 bytes read whole where they
 /// can be ([`reads`], C3BV), and the fields taken from them in the same order.
 fn describe(g: u64, stand_in: u64, once: bool) -> Result<Described, Refusal> {
-    let w = reads::whole::<[u32; 14]>(once, g);
-    let r = |at: u64| match &w {
+    described(g, stand_in, reads::whole::<[u32; 14]>(once, g).as_ref())
+}
+
+/// [`describe`]; `w`: the 56 bytes at `g` where they were read whole, else each field is read.
+fn described(g: u64, stand_in: u64, w: Option<&[u32; 14]>) -> Result<Described, Refusal> {
+    let r = |at: u64| match w {
         Some(w) => Ok(w[(at - g) as usize / 4]),
         None => read::<u32>(at).ok_or(Refusal::Unreadable),
     };
-    let r64 = |at: u64| match &w {
+    let r64 = |at: u64| match w {
         Some(w) => Ok(reads::qword(w, (at - g) as usize / 4)),
         None => read::<u64>(at).ok_or(Refusal::Unreadable),
     };
@@ -3045,16 +3103,19 @@ pub(crate) fn prebuild(inputs: u64, stream: u64) -> Option<[u64; 3]> {
     }
 }
 
-/// A geometry description (56 bytes) at `g` in host form ([`describe`], with the build's
+/// A geometry description in host form (`from`: as [`describe`] gives it, here with the build's
 /// addresses), the packed index buffer to decode for it: (host address and bias, triangles,
 /// corner swap), the quantised positions to decode for it: (host address and bias of the
 /// header, stride), its transform (title address, the 48 bytes there now; the description's
-/// `Transform3x4` is set by [`place_transforms`]), and its title side.
+/// `Transform3x4` is set by [`place_transforms`]), and its title side. It is the structure's
+/// `n`th; `kept`: the indices that stay with the structure (C3EHOOK): a packed index buffer found
+/// there is not decoded, nor its host copy looked up.
 #[allow(clippy::type_complexity)]
 fn geometry(
-    g: u64,
+    from: Described,
     copies: &mut Vec<(Arc<crate::shadow::Shadow>, u64, u64)>,
-    once: bool,
+    n: usize,
+    kept: &mut kept::Asked,
 ) -> Result<
     (
         D3D12_RAYTRACING_GEOMETRY_DESC,
@@ -3065,8 +3126,7 @@ fn geometry(
     ),
     Refusal,
 > {
-    let Described { mut desc, index_format, vertex_format, transform, indices, vertices, ib, vb, stride, swap } =
-        describe(g, 0, once)?;
+    let Described { mut desc, index_format, vertex_format, transform, indices, vertices, ib, vb, stride, swap } = from;
     let comp = component(vertex_format).ok_or(Refusal::VertexFormat)?;
     let mut copy_of = |at: u64, len: u64| -> Result<u64, Refusal> {
         let c = crate::shadow::find(at, len).ok_or(Refusal::NoCopy)?;
@@ -3127,7 +3187,12 @@ fn geometry(
             (gpu, None)
         }
         // 53 ([`describe`] takes no other)
-        _ => {
+        _ => 'packed: {
+            // C3EHOOK
+            let key = kept.key(ib, indices / 3, swap);
+            if let Some(gpu) = kept.find(n, key.as_ref()) {
+                break 'packed (gpu, None);
+            }
             let mut len = crate::bvh::packed_indices(ib);
             if len == 0 {
                 // C3LIGHT: over the header and the most block records that are read.
@@ -3139,6 +3204,7 @@ fn geometry(
             if gpu % 4 != 0 {
                 return Err(Refusal::Alignment);
             }
+            kept.decoding(key);
             // (the decoded buffer's address is set when it is made)
             (0, Some(((gpu & !15, gpu & 15), indices / 3, swap)))
         }
@@ -3303,6 +3369,15 @@ fn record_call(
     if jobs.is_empty() {
         return false;
     }
+    // C3EHOOK `rtkeep` ([`kept`]): the indices that stay with their structures; what is left is the call's.
+    kept::count(&jobs);
+    let mut kept_written = false;
+    if scoped && !rehydrate {
+        for job in &mut jobs {
+            kept_written |= kept::decode(&ready.decode, l, job);
+        }
+    }
+    kept::hold(l, &jobs);
     // Decoded indices ([`decoded_indices`]) and positions (12 bytes a vertex): one buffer for
     // the call.
     let decoded: u64 = jobs
@@ -3312,7 +3387,7 @@ fn record_call(
             indices.chain(j.positions.iter().map(|p| (u64::from(p.2) * 12).next_multiple_of(256)))
         })
         .sum();
-    let mut passes = false;
+    let mut passes = kept_written;
     let mut written: Vec<ID3D12Resource> = Vec::new();
     if decoded > 0
         && let Some(out) = spares::buffer(l, decoded, "ray tracing decoded inputs")
@@ -3324,18 +3399,10 @@ fn record_call(
             ready.decode.bind(l);
         }
         for job in &mut jobs {
-            for &(g, (source, bias), triangles, swap) in &job.decodes {
-                // SAFETY: an open list, live buffers (the copy is held by the list).
-                unsafe {
-                    let constants = [triangles, u32::from(swap), bias as u32, 0];
-                    l.list.SetComputeRoot32BitConstants(0, 4, constants.as_ptr().cast(), 0);
-                    l.list.SetComputeRootShaderResourceView(1, source);
-                    l.list.SetComputeRootUnorderedAccessView(2, base + at);
-                    l.list.Dispatch(triangles.div_ceil(2).div_ceil(64).max(1), 1, 1);
-                    job.geometries[g].Anonymous.Triangles.IndexBuffer = base + at;
-                }
+            for &(g, source, triangles, swap) in &job.decodes {
+                decode_list(l, source, triangles, swap, base + at);
+                job.geometries[g].Anonymous.Triangles.IndexBuffer = base + at;
                 at += decoded_indices(triangles);
-                C[C_DECODED].fetch_add(1, Ordering::Relaxed);
             }
         }
         if jobs.iter().any(|j| !j.positions.is_empty()) {
@@ -3374,7 +3441,16 @@ fn record_call(
     reads::mark(N::Inputs);
     // Top levels: the instances with host addresses, and each instance's copy in the top
     // level's instance array.
-    let mut tables: Vec<(usize, ID3D12Resource, Arc<Holds>)> = Vec::new();
+    let mut tables: Vec<(usize, u64, Arc<Holds>)> = Vec::new();
+    // C3EHOOK `rttops`: the instance descriptions of the call's top levels lie in one buffer, each at a place of its
+    // own: the buffer, and the bytes given out. `None`: each has a buffer of its own.
+    let mut together: Option<(ID3D12Resource, u64)> = None;
+    if crate::sixty::cut(crate::sixty::CUT_RTTOPS) {
+        let all: u64 = jobs.iter().filter(|j| j.instances.is_some()).map(|j| instances_len(j.count)).sum();
+        if all > 0 {
+            together = spares::buffer(l, all, "ray tracing instances").map(|out| (out, 0));
+        }
+    }
     // C3DROPIT `rtwaits`: the call's top levels read one upload of the bottom levels' table
     // (the same [`Live`] while no bottom level changes), behind one barrier: each pass writes
     // an instance buffer and an array of its own and adds to the counts by atomics, so another
@@ -3392,9 +3468,20 @@ fn record_call(
             // No room for its instance array: the top level gets no host structure.
             continue;
         };
-        let Some(out) = spares::buffer(l, u64::from(job.count) * 64, "ray tracing instances")
-        else {
-            continue;
+        // (its own buffer, where it has one, and where its descriptions go)
+        let (out, to) = match &mut together {
+            Some((all, at)) => {
+                // SAFETY: a live buffer.
+                let to = unsafe { all.GetGPUVirtualAddress() } + *at;
+                *at += instances_len(job.count);
+                (None, to)
+            }
+            None => {
+                let Some(out) = spares::buffer(l, u64::from(job.count) * 64, "ray tracing instances") else { continue };
+                // SAFETY: a live buffer.
+                let to = unsafe { out.GetGPUVirtualAddress() };
+                (Some(out), to)
+            }
         };
         let live = live();
         let (table, offsets, holds) = (&live.table, &live.offsets, live.holds.clone());
@@ -3430,7 +3517,7 @@ fn record_call(
             l.list.SetComputeRootShaderResourceView(1, source - u64::from(bias));
             l.list.SetComputeRootShaderResourceView(2, table_gpu);
             l.list.SetComputeRootShaderResourceView(3, offsets_gpu);
-            l.list.SetComputeRootUnorderedAccessView(4, out.GetGPUVirtualAddress());
+            l.list.SetComputeRootUnorderedAccessView(4, to);
             l.list.SetComputeRootUnorderedAccessView(
                 5,
                 ready.counts.GetGPUVirtualAddress() + u64::from(larp_shader::emit::sites::RT_COUNTS) * 4,
@@ -3450,10 +3537,17 @@ fn record_call(
         l.keep(&ready.counts);
         POS[X_ARRAYS].fetch_add(1, Ordering::Relaxed);
         passes = true;
-        tables.push((k, out.clone(), holds));
-        written.push(out);
+        tables.push((k, to, holds));
+        written.extend(out);
     }
-    if !written.is_empty() {
+    if let Some((all, at)) = together
+        && at > 0
+    {
+        spares::together(tables.len());
+        written.push(all);
+    }
+    if !written.is_empty() || kept_written {
+        // (`kept_written` with `scoped` alone)
         if scoped {
             // (With no state of their own to leave: the buffers were promoted from the common
             // state, and are used by this call alone.)
@@ -3506,6 +3600,56 @@ fn record_call(
                 map().as_mut().and_then(|m| gone(m, job.dest, Refusal::NoCopy.name()));
                 continue;
             }
+            // C3EHOOK `rtsame` ([`kept`]): of an update that is the last one again the record changes in what moves,
+            // under one lock, and stays as it is in the rest. One that is checked goes the long way, to what this one
+            // would leave.
+            let mut left = None;
+            if job.same.again() {
+                let mut m = map();
+                let stands = m.as_mut().and_then(|m| m.get_mut(&job.dest));
+                match stands.and_then(|s| again(s, job).map(|with| (s, with))) {
+                    Some((s, _)) if job.same.checked() => left = Some(looks(s)),
+                    Some((s, (scratch, need, range))) => {
+                        scratch_at.push(Ok(scratch));
+                        needs.push(need);
+                        join::asked(false, job.flags);
+                        l.keep(&s.resource);
+                        keep_span(l, &s.span);
+                        if let Some(range) = range {
+                            POS[X_IN_PLACE].fetch_add(1, Ordering::Relaxed);
+                            writes.push((k, range));
+                        }
+                        let slot = post.as_ref().filter(|_| s.compactable).map(|p| {
+                            slots += 1;
+                            (p.clone(), slots - 1)
+                        });
+                        let at = slot.as_ref().map(|s| s.1);
+                        if s.resized() {
+                            C[C_UPDATE_RESIZED].fetch_add(1, Ordering::Relaxed);
+                        }
+                        s.updated = slot;
+                        s.kept = job.kept.stands();
+                        s.moved = kept::moved();
+                        descs.push((
+                            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC {
+                                DestAccelerationStructureData: s.gpu,
+                                Inputs: host_inputs(false, job.flags, job.count, &job.geometries, 0),
+                                SourceAccelerationStructureData: s.gpu,
+                                ScratchAccelerationStructureData: 0,
+                            },
+                            k,
+                            at,
+                        ));
+                        C[C_UPDATES].fetch_add(1, Ordering::Relaxed);
+                        #[cfg(feature = "diagnostics")]
+                        note_made(job, "updated");
+                        kept::recorded(true);
+                        continue;
+                    }
+                    None if !job.same.checked() => kept::recorded(false),
+                    None => {}
+                }
+            }
             // The structure mapped there now (its level, whether it takes updates, its size,
             // buffer and address, its range of a slab): the map is not locked over the host's
             // calls below.
@@ -3519,8 +3663,7 @@ fn record_call(
                 C[C_UPDATE_WITHOUT].fetch_add(1, Ordering::Relaxed);
                 flags &= !0x20;
             }
-            // SAFETY: a live buffer.
-            let instance_descs = instances.map_or(0, |t| unsafe { t.1.GetGPUVirtualAddress() });
+            let instance_descs = instances.map_or(0, |t| t.1);
             let inputs = host_inputs(job.top, flags, job.count, &job.geometries, instance_descs);
             let info = job.info;
             let updating = flags & 0x20 != 0;
@@ -3639,6 +3782,7 @@ fn record_call(
             }
             let (compacted, updated) =
                 if updating { (m.get(&job.dest).and_then(|s| s.compacted.clone()), slot) } else { (slot, None) };
+            let (last, moved) = if updating { (job.same.stands(), kept::moved()) } else { (kept::Last::None, 0) }; // C3EHOOK
             put(
                 m,
                 job.dest,
@@ -3655,8 +3799,18 @@ fn record_call(
                     compactable,
                     compacted,
                     updated,
+                    kept: job.kept.stands(),
+                    last,
+                    moved,
                 },
             );
+            if let Some(left) = left
+                && let Some(s) = m.get_mut(&job.dest)
+                && looks(s) != left
+            {
+                job.same.differs("its record");
+                s.last = kept::Last::None;
+            }
             descs.push((
                 D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC {
                     DestAccelerationStructureData: gpu,
@@ -3689,28 +3843,7 @@ fn record_call(
                     (_, false, true) => "built (an update without a structure)",
                     _ => "built",
                 };
-                let geometries = job
-                    .geometries
-                    .iter()
-                    .enumerate()
-                    .map(|(g, d)| {
-                        // SAFETY: triangle descriptions (`geometry` makes only those).
-                        let t = unsafe { d.Anonymous.Triangles };
-                        Geometry {
-                            vertex_format: t.VertexFormat.0 as u32,
-                            stride: t.VertexBuffer.StrideInBytes,
-                            vertices: t.VertexCount,
-                            index_format: t.IndexFormat.0 as u32,
-                            indices: t.IndexCount,
-                            transform: t.Transform3x4 != 0,
-                            packed: job.decodes.iter().any(|x| x.0 == g),
-                            quantised: job.positions.iter().any(|x| x.0 == g),
-                            opaque: d.Flags.0 & 1 != 0,
-                            source: job.sources[g],
-                        }
-                    })
-                    .collect();
-                with(&MADE, |m| m.insert(job.dest, Made { how: how.to_owned(), geometries }));
+                note_made(job, how);
             }
         }
     }
@@ -3804,6 +3937,64 @@ fn record_call(
     }
     drop(jobs);
     passes
+}
+
+/// C3EHOOK `rtsame`: what the update `job`, its structure's last one again, takes where the record `s` stands as that
+/// one left it: its scratch, the bytes it uses of it, and the range its copy is written to (none without triangles).
+/// `None`: it is recorded as any other.
+fn again(s: &Structure, job: &Job) -> Option<(u64, u64, Option<Arc<Range>>)> {
+    let need = job.info.UpdateScratchDataSizeInBytes;
+    let (scratch, room) = job.scratch?;
+    let spanned = job.span.as_ref()?.1;
+    if !job.same.is_of(&s.last) || s.size > spanned || need > room {
+        return None;
+    }
+    let (len, triangles) = copy_len(&job.geometries);
+    match &s.range {
+        None if triangles == 0 => Some((scratch, need, None)),
+        Some(own) if triangles > 0 && own.len >= len => Some((scratch, need, Some(own.clone()))),
+        _ => None,
+    }
+}
+
+/// C3EHOOK `rtsame`: what of a bottom level's record such an update leaves as it is, for the check: its buffer, span,
+/// range and compacted size (the objects), its address and size, what it is.
+fn looks(s: &Structure) -> ([usize; 4], [u64; 2], [bool; 5], Option<u32>) {
+    let objects = [
+        s.resource.as_raw() as usize,
+        s.span.as_ref().map_or(0, |p| Arc::as_ptr(p) as usize),
+        s.range.as_ref().map_or(0, |r| Arc::as_ptr(r) as usize),
+        s.compacted.as_ref().map_or(0, |c| Arc::as_ptr(&c.0) as usize),
+    ];
+    let is = [s.top, s.updatable, s.compactable, s.lease.is_some(), s.holds.is_some()];
+    (objects, [s.gpu, s.size], is, s.compacted.as_ref().map(|c| c.1))
+}
+
+/// How the bottom level of `job` is made, and its geometries, for the report.
+#[cfg(feature = "diagnostics")]
+fn note_made(job: &Job, how: &str) {
+    let geometries = job
+        .geometries
+        .iter()
+        .enumerate()
+        .map(|(g, d)| {
+            // SAFETY: triangle descriptions (`geometry` makes only those).
+            let t = unsafe { d.Anonymous.Triangles };
+            Geometry {
+                vertex_format: t.VertexFormat.0 as u32,
+                stride: t.VertexBuffer.StrideInBytes,
+                vertices: t.VertexCount,
+                index_format: t.IndexFormat.0 as u32,
+                indices: t.IndexCount,
+                transform: t.Transform3x4 != 0,
+                packed: job.sources[g].index_format == 53,
+                quantised: job.positions.iter().any(|x| x.0 == g),
+                opaque: d.Flags.0 & 1 != 0,
+                source: job.sources[g],
+            }
+        })
+        .collect();
+    with(&MADE, |m| m.insert(job.dest, Made { how: how.to_owned(), geometries }));
 }
 
 /// The ask for a build's compacted size, into qword `slot` of the post-build buffer at `post`.
@@ -4222,6 +4413,24 @@ fn pass(device: &ID3D12Device, what: &str, source: &str, shape: &RootShape) -> O
 /// The bytes [`DECODE`] writes for `triangles` triangles, on 256 bytes: 12 a pair.
 fn decoded_indices(triangles: u32) -> u64 {
     (u64::from(triangles.div_ceil(2)) * 12).next_multiple_of(256)
+}
+
+/// Records [`DECODE`], bound already, of the packed list at the host address and bias given, into `to`.
+fn decode_list(l: &HostList, (source, bias): (u64, u64), triangles: u32, swap: bool, to: u64) {
+    // SAFETY: an open list, live buffers (the list holds the copy, and what `to` lies in).
+    unsafe {
+        let constants = [triangles, u32::from(swap), bias as u32, 0];
+        l.list.SetComputeRoot32BitConstants(0, 4, constants.as_ptr().cast(), 0);
+        l.list.SetComputeRootShaderResourceView(1, source);
+        l.list.SetComputeRootUnorderedAccessView(2, to);
+        l.list.Dispatch(triangles.div_ceil(2).div_ceil(64).max(1), 1, 1);
+    }
+    C[C_DECODED].fetch_add(1, Ordering::Relaxed);
+}
+
+/// C3EHOOK `rttops`: the bytes a top level's `count` instance descriptions take in the buffer of their call, on 256.
+fn instances_len(count: u32) -> u64 {
+    (u64::from(count) * 64).next_multiple_of(256)
 }
 
 /// The console's packed index buffer (DXGI format 53) as 16-bit
@@ -5577,6 +5786,9 @@ mod tests {
             compactable: false,
             compacted: None,
             updated: None,
+            kept: None,
+            last: kept::Last::None,
+            moved: 0,
         };
         for (top, updatable, update, stays) in
             [(false, true, true, true), (false, true, false, false), (false, false, true, false), (true, true, true, false)]
@@ -5594,7 +5806,7 @@ mod tests {
         put(map().get_or_insert_with(BTreeMap::new), at, stands(false, true));
         for (flags, stays) in [(0x21u32, true), (0x1, false)] {
             let inputs = [1u32, flags, 1, 0, descs as u32, (descs >> 32) as u32];
-            assert!(job(at, inputs.as_ptr() as u64, None, false).is_none());
+            assert!(job(at, inputs.as_ptr() as u64, None, false, false).is_none());
             assert_eq!(map().as_ref().is_some_and(|m| m.contains_key(&at)), stays, "flags {flags:#x}");
         }
         assert!(why_lost(at).starts_with(Refusal::Unreadable.name()));

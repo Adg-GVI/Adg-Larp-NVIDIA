@@ -103,6 +103,19 @@ stays so until that reason is taken back.
 | `PANIC_CLERK` | The event of the panicking clerk keeps the clerk from serving and never ends that | its end does | `panic_clerk`: ends of the event |
 | `QUIT_CLERK` | The same with the clerk who quits | the same | `quit_clerk`: ends of the event |
 
+**Four that EngineHook 3.2 found** (C3EHOOK; GPL-3.0-or-later; each read again in the title's scripts; no note names the last three):
+
+| Switch `LARP_FIX_` | The fault | Now | Counter |
+|---|---|---|---|
+| `STUNT_JUMPS` | `robbergetawaydriver` keeps stunt jumps from starting while the player sits in the mission's car, at each step; a phase that ends there leaves them off | its end lets them start | `stunt_jumps`: ends that found them off |
+| `TRAINS` | The end of `moneypartyhard` turns the trains off, where all others turn them on | on | `trains`: ends that found them off |
+| `PARTNER` | A partner called by phone waits for two assets of their ride; after 40 tries one of two callers waits for good | both go on without them, as the title's other caller does | `partner`: rides that did not load |
+| `TWIN_STICK` | The arcade's survivor game reads one axis of the stick for both directions: no straight up or down | the other axis for the second | `twin_stick`: 1 once the game was played |
+
+- EngineHook has the partner's function answer "loaded" after the 40 tries. That also sends the caller that knows of the time-out to the
+  search for the ride's place, which it leaves out by itself; ours sets the state both want.
+- Whether loading a save ends the first two was not looked at. None of the four has been met in a play yet.
+
 - How sure: every change was read a second time by another reader to refute it, and the bytes that the Rust test writes were run beside the
   title's. Of `HUB_CLOCK` only the question for its flags ran there; its condition was read. Leads, where the code allows the fault but no
   way of playing into it is shown: `HUB_FADE` and `STORE_FADE` (a tag lost at that moment, a session that ends within the second of the
@@ -116,15 +129,29 @@ stays so until that reason is taken back.
   sends the clerk off and closes the store with no time (`highcashier` `F3A1`); the event of the panicking clerk does the same
   (`e2da123d34acc3ba` `18654`), and so do `oldfriendclothes` with a bar and `criminalfail` with two jewelry stores, under a flag.
 - **Looked for and not found in the scripts**: Fully Catered twice or crashing, the swap in Missing Tourists, the blip of It's a Date, being
-  stuck inside Joey's Mod Shop, the photo gallery, first person after the phone, autosave. The notes on vehicles, clipping, stunt jumps and interest are
-  native code or data; without the newer files there is nothing to compare.
+  stuck inside Joey's Mod Shop, the photo gallery, first person after the phone, autosave. The notes on vehicles, clipping and interest are
+  native code or data; without the newer files there is nothing to compare. (The note on stunt jumps may be `STUNT_JUMPS`: the scripts have
+  that one way into it.)
 - Open: a bar in `introprison` (one reason for all its claims, taken back in many places; not every end was followed); a tattoo shop in
   `discoverables`, given back as its scene ends (`3FDD1`) but not if the whole script stops in another state (`5552A`), which was not seen to
   be possible; a person who stays beside the whiteboard in Power Play takes its prompt away for as long as they stay.
 
+## Guards
+
+Sixteen places where the title itself ends the game or stops for good (C3EHOOK, `larp-hle` `titleguards.rs`: its table has each fault, its
+place and what happens instead). EngineHook 3.2 names them (GPL-3.0-or-later; it credits Darner, Kestrel Next, Polka, Shiraz, Suspect, Visix and
+the Hustler project); each was read again in the title's code, and its bytes are compared before the change.
+
+- Sound: `mixer` (left with its lock held), `listeners`. Memory: `buffers` (freed twice by two threads), `pool`, `frames`, `start`. Files: `types`.
+  World: `halves`, `parts`, `tests`, `points`. Pictures: `passes`, `shadow`. Scripts: `events` (a mask of 32 bits for 40), `requests`, `scripts`.
+- `c3ehook guards:` counts what each answered, where something new came: a warning, since without the guard it was a crash or a freeze.
+  `pool`, `tests` and the lock of `buffers` have no count.
+- `LARP_GUARDS=0`: none; `LARP_GUARDS=-mixer,-points`: all but those.
+- That the title has the faults is read from its code. None was seen in a run of ours: which of the crashes met in play they are is not known.
+
 ## Checks
 
-- `cargo test -p larp-hle --lib titleupdate scriptfix`: every site fits, none overlap, the answers of our functions.
+- `cargo test -p larp-hle --lib titleupdate scriptfix titleguards`: every site fits, none overlap, the answers of our functions.
 - The sites against the title's programs: `LARP_SCRIPTS=<folder with <hash>.code>`, `-- --ignored the_titles_programs`: writes `<hash>.new` and
   `ours.txt` (which function of ours stands where) for a disassembler. The programs come from `script_story000_master.rpf`; they stay out of the tree.
 - To read, patch or emulate the scripts: `Work\title-scripts` ([workflow.md](workflow.md) "The title's scripts").

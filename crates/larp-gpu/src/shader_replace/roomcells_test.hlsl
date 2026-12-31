@@ -76,7 +76,6 @@ bool gi_room_px(uint2 px) { return gi_bounce.Load(int3(px, 0)).x > 0.0f; }
         c.r1 = float3(0.0f, 0.0f, 1.0f);
         c.r2 = float3(0.0f, 1.0f, 0.0f);
         c.c8 = 1.0f;
-        c.depth = 1u;
         c.dims = float2(16.0f, 16.0f);
         c.dtex = uint2(16u, 16u);
         rc_take(f, c, g.x, lane, scale, inside, camera);
@@ -109,7 +108,6 @@ bool gi_room_px(uint2 px) { return gi_bounce.Load(int3(px, 0)).x > 0.0f; }
         c.r1 = float3(0.0f, 0.0f, 1.0f);
         c.r2 = west ? float3(-1.0f, 0.0f, 0.0f) : float3(0.0f, 1.0f, 0.0f);
         c.c8 = 1.0f;
-        c.depth = 1u;
         c.dims = float2(64.0f, 64.0f);
         c.dtex = uint2(64u, 64u);
         c.rtex = uint2(32u, 32u);
@@ -120,7 +118,8 @@ bool gi_room_px(uint2 px) { return gi_bounce.Load(int3(px, 0)).x > 0.0f; }
         RcHit m = rc_hit(h.hit, c, o, d, h.t);
         float3 a;
         float known;
-        bool cell = rc_along(f, room, w, d, 12.0f, a, known);
+        float recent;
+        bool cell = rc_along(f, room, w, d, 12.0f, a, known, recent);
         bool hit = h.hit && !m.behind;
         float3 l = hit ? h.light : (cell ? a : float3(-1.0f, -1.0f, -1.0f));
         out_words.Store4(0, uint4(h.hit ? 1u : 2u, m.behind ? 1u : 2u, m.room ? 1u : 2u, asuint(l.x)));
@@ -176,7 +175,6 @@ bool gi_room_px(uint2 px) { return gi_bounce.Load(int3(px, 0)).x > 0.0f; }
         c.m1 = west ? float3(1.0f, 0.0f, 0.0f) : float3(-1.0f, 0.0f, 0.0f);
         c.m2 = float3(0.0f, 1.0f, 0.0f);
         c.c8 = 1.0f;
-        c.depth = 1u;
         c.dims = float2(16.0f, 16.0f);
         c.dtex = uint2(16u, 16u);
         c.rtex = uint2(8u, 8u);

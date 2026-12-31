@@ -15,8 +15,8 @@ use super::*;
 use crate::host::transition;
 use crate::ported::testcard::Card;
 
-const W: usize = 960;
-const H: usize = 540;
+pub(crate) const W: usize = 960;
+pub(crate) const H: usize = 540;
 /// The scene moves this many pixels to the left each frame.
 const PAN: usize = 12;
 
@@ -29,7 +29,7 @@ fn libraries() {
 }
 
 /// One XeSS-FG swap chain at a time (developer guide).
-static ONE: Mutex<()> = Mutex::new(());
+pub(crate) static ONE: Mutex<()> = Mutex::new(());
 
 unsafe extern "system" fn procedure(window: HWND, message: u32, a: WPARAM, b: LPARAM) -> LRESULT {
     // SAFETY: the default handling.
@@ -37,7 +37,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, a: WPARAM, b: LP
 }
 
 /// A window over the others that takes no focus, in the screen's own pixels.
-fn window() -> HWND {
+pub(crate) fn window() -> HWND {
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
     // SAFETY: user32's call by its name (per-monitor awareness, version 2);
     // plain window making.
@@ -66,7 +66,7 @@ fn window() -> HWND {
     }
 }
 
-fn pump() {
+pub(crate) fn pump() {
     let mut message = MSG::default();
     // SAFETY: this thread's messages.
     unsafe {

@@ -59,10 +59,9 @@ fn file(hash: &str, counts: bool) -> (Vec<u8>, String) {
 /// Views the rig's heap has room for, and the one a replacement's t241 reads.
 const VIEWS: u32 = 64;
 const DEPTH: u32 = 40;
-/// Those its other inputs read, t240, t243, t245 to t247 and t242 (the depth's other view), from this one on.
+/// Those its other inputs read, t240, t243 and t245 to t247, from this one on.
 const INPUTS_AT: u32 = 41;
-const INPUTS_OF: [u8; 6] = [240, 243, 245, 246, 247, 242];
-const DEPTH_B: u32 = INPUTS_AT + 5;
+const INPUTS_OF: [u8; 5] = [240, 243, 245, 246, 247];
 
 /// What the set's programs are bound with, as `pipeline::host` lays it out for them: the user
 /// data's eight dwords at b0, the tables' lists and the views' shifts (t252, t253 space1), the
@@ -488,7 +487,7 @@ fn no_wave_operation_of_a_counting_file_is_of_a_constant() {
         let name = e.file_name().to_string_lossy().into_owned();
         let Some(hash) = name.strip_suffix(".compute.inputs") else { continue };
         let text = std::fs::read_to_string(e.path()).expect("the file");
-        if inputs(&text).expect("it reads").counts.is_none() {
+        if inputs(&super::tests::in_a_dev_build(&text)).expect("it reads").counts.is_none() {
             continue;
         }
         let (_, listing) = file(hash, true);
@@ -995,7 +994,6 @@ fn a_room_s_openings_let_its_rays_out() {
              c.m1 = c.r1 = float3(0.0f, 1.0f, 0.0f);\n\
              c.m2 = c.r2 = float3(0.0f, 0.0f, 1.0f);\n\
              c.c8 = 1.0f;\n\
-             c.depth = 1u;\n\
              c.dims = float2(16.0f, 16.0f);\n\
              c.dtex = uint2(16u, 16u);\n\
              out_words.Store(0, 4u | nort_opening_seen(c, o, d));\n\
@@ -1428,14 +1426,17 @@ fn the_resolve_blends_in_linear_light_with_its_flag() {
     assert!(resolve.contains("nort_flag.GetDimensions(nort_w, nort_h);") && resolve.contains("nort_linear = nort_w != 0u;"));
     assert_eq!(resolve.matches("nort_room = camera_in_room(nort_known);").count(), 1);
     let text = std::fs::read_to_string(set().join("34fb51b8a0312e82.compute.inputs")).expect("the file");
-    let d = inputs(&text).expect("it reads");
+    // C3HUNT: this test pins the release flavor. resolve_pin_checks_masks_and_bands
+    // checks the extra counters of the dev flavor.
+    let release = text.lines().filter(|l| !l.starts_with("dev ")).collect::<Vec<_>>().join("\n");
+    let d = inputs(&release).expect("it reads");
     assert!(d.as_translation);
     // The counters' bytes as the code adds them (the blocks test checks only each file's first block).
     let c = d.counts.as_ref().expect("counts");
     assert_eq!((c.bytes(), c.more.iter().map(|m| m.bytes()).collect::<Vec<_>>()), (0x478..0x480, vec![0x638..0x640]));
     assert!(resolve.contains("InterlockedAdd64(0x478u,") && resolve.contains("InterlockedAdd64(0x638u,"));
-    let flag: Vec<_> = d.inputs.iter().map(|i| (i.k, i.source, i.table, i.byte, i.pair)).collect();
-    assert_eq!(flag, [(5, 0xcb6a_dcc6_da26_13ff, 5, 0xa0, false)]);
+    let flag: Vec<_> = d.inputs.iter().map(|i| (i.k, &i.sources[..], i.table, i.byte, i.pair)).collect();
+    assert_eq!(flag, [(5, &super::tests::SCREEN_TRACES[..], 5, 0xa0, false)]);
     let (from, to) = ("float nort_title_blend(", "float nort_sane(");
     let own = &resolve[resolve.find(from).expect("the blend")..resolve.find(to).expect("after it")];
     let source = format!(
@@ -1783,7 +1784,6 @@ fn the_last_frame_s_light_is_taken_of_the_same_surface_only() {
            c.m1 = c.r1 = float3(0.0f, 1.0f, 0.0f);\n\
            c.m2 = c.r2 = float3(0.0f, 0.0f, 1.0f);\n\
            c.c8 = 1.0f;\n\
-           c.depth = 1u;\n\
            uint side = op == 3u ? 128u : 16u;\n\
            c.dims = float2(side, side);\n\
            c.dtex = uint2(side, side);\n\
@@ -1915,7 +1915,6 @@ fn a_surface_over_the_depth_takes_the_title_s_miss() {
            c.m1 = c.r1 = float3(0.0f, 1.0f, 0.0f);\n\
            c.m2 = c.r2 = float3(0.0f, 0.0f, 1.0f);\n\
            c.c8 = 1.0f;\n\
-           c.depth = 1u;\n\
            c.dims = float2(16.0f, 16.0f);\n\
            c.dtex = uint2(16u, 16u);\n\
            if (op == 0u) {{ out_words.Store(0, gi_over_depth(c, float3(ox, oy, oz)) ? 1u : 2u); }}\n\
@@ -2025,7 +2024,6 @@ fn a_room_s_glass_seen_from_outside_is_judged_from_inside() {
            c.m1 = c.r1 = float3(0.0f, 1.0f, 0.0f);\n\
            c.m2 = c.r2 = float3(0.0f, 0.0f, 1.0f);\n\
            c.c8 = 1.0f;\n\
-           c.depth = 1u;\n\
            c.dims = float2(16.0f, 16.0f);\n\
            c.dtex = uint2(16u, 16u);\n\
            float3 o = float3(ox, oy, oz);\n\
@@ -2149,7 +2147,6 @@ fn water_seen_from_a_room_keeps_the_title_s_miss() {
            c.m1 = c.r1 = float3(0.0f, 1.0f, 0.0f);\n\
            c.m2 = c.r2 = float3(0.0f, 0.0f, 1.0f);\n\
            c.c8 = 1.0f;\n\
-           c.depth = 1u;\n\
            c.dims = float2(16.0f, 16.0f);\n\
            c.dtex = uint2(16u, 16u);\n\
            float3 o = float3(ox, oy, oz);\n\
@@ -2276,7 +2273,6 @@ fn a_pixel_s_room_is_its_instance_s() {
            c.m1 = c.r1 = float3(0.0f, 1.0f, 0.0f);\n\
            c.m2 = c.r2 = float3(0.0f, 0.0f, 1.0f);\n\
            c.c8 = 1.0f;\n\
-           c.depth = 1u;\n\
            c.dims = float2(128.0f, 64.0f);\n\
            c.dtex = uint2(128u, 64u);\n\
            bool known;\n\
@@ -2376,7 +2372,6 @@ fn a_far_hit_is_refined_by_halving() {
                c.m1 = c.r1 = float3(0.0f, 1.0f, 0.0f);\n\
                c.m2 = c.r2 = float3(0.0f, 0.0f, 1.0f);\n\
                c.c8 = 1.0f;\n\
-               c.depth = 1u;\n\
                c.dims = float2(64.0f, 64.0f);\n\
                c.dtex = uint2(64u, 64u);\n\
                c.rtex = uint2(32u, 32u);\n\
@@ -2523,13 +2518,12 @@ struct Schedule {
 
 const GRID: [u32; 3] = [16, 16, 8];
 
-/// The scene's device depth our schedule reads (t241, else t242), a texel per column and row of
-/// cells: 0 where the sky lies behind.
+/// The scene's device depth our schedule reads (t241), a texel per column and row of cells: 0
+/// where the sky lies behind.
 #[derive(Clone, Copy)]
 enum Depth {
     None,
-    A(fn(u32, u32) -> f32),
-    B(fn(u32, u32) -> f32),
+    Of(fn(u32, u32) -> f32),
 }
 
 /// A dispatch of `code` over [`GRID`] cells: a camera looking along z, depths of 100 and 2 by
@@ -2559,9 +2553,8 @@ fn schedule_facing(code: &[u8], camera: u32, map: &[u32; 256], depth: Depth, eve
     }
     let texels = |rig: &mut Rig, slot: u32, d: fn(u32, u32) -> f32| rig.texture_in(slot, [GRID[0], GRID[1]], false, |x, y| [d(x, y), 0.0, 0.0, 0.0]);
     match depth {
-        Depth::None => (rig.texture_none(DEPTH), rig.texture_none(DEPTH_B)),
-        Depth::A(d) => (texels(&mut rig, DEPTH, d), rig.texture_none(DEPTH_B)),
-        Depth::B(d) => (rig.texture_none(DEPTH), texels(&mut rig, DEPTH_B, d)),
+        Depth::None => rig.texture_none(DEPTH),
+        Depth::Of(d) => texels(&mut rig, DEPTH, d),
     };
     let (a, b) = (0u32, 0x1000u32);
     let cells = GRID[0] * GRID[1] * GRID[2];
@@ -2640,7 +2633,7 @@ fn schedule_facing(code: &[u8], camera: u32, map: &[u32; 256], depth: Depth, eve
 /// word; with the camera in a room, the cells the title gives the primary probes (-2) are on the
 /// list instead where the map says a room's surface lies behind, or where the cell's slice middle
 /// lies within NORT_NEAR_ROOM (1 m) of the camera whatever the map says (roommap.hlsli: what Jason
-/// holds; slices 0 and 1 here), unless the scene's depth (t241, else t242) is the sky's 0 at the
+/// holds; slices 0 and 1 here), unless the scene's depth (t241) is the sky's 0 at the
 /// cell's middle (blocks58: those keep -2), and nothing else differs. The counters say the same.
 /// room73: with the camera outside, a room's tile's cells beyond the facade go on the list the same way.
 /// (On the card: the program needs waves of 32.)
@@ -2679,7 +2672,7 @@ fn a_room_s_see_through_cells_go_on_the_list() {
         (|x, _| if x < 2 { 0.0 } else { 0.5 }, |_, _| 0.0, |_, _| 0.5);
     let sky_behind = |depth: Depth, i: usize| match depth {
         Depth::None => false,
-        Depth::A(d) | Depth::B(d) => d((i % 16) as u32, (i / 16 % 16) as u32) == 0.0,
+        Depth::Of(d) => d((i % 16) as u32, (i / 16 % 16) as u32) == 0.0,
     };
     for (what, camera, map, depth, everywhere) in [
         ("the map clear", room, &clear, Depth::None, false),
@@ -2687,14 +2680,13 @@ fn a_room_s_see_through_cells_go_on_the_list() {
         ("no word of the camera, no share", 0, &all, Depth::None, false),
         ("the left eighth's tiles", room, &eighth, Depth::None, false),
         ("every tile", room, &all, Depth::None, false),
-        ("every tile, a wall behind all", room, &all, Depth::A(wall), false),
-        ("every tile, the sky behind the left eighth", room, &all, Depth::A(left_sky), false),
-        ("every tile, the sky behind the left eighth in t242", room, &all, Depth::B(left_sky), false),
-        ("the left eighth's tiles, the sky behind all", room, &eighth, Depth::A(sky), false),
-        ("the camera outside, the sky behind all", outside, &all, Depth::A(sky), false),
+        ("every tile, a wall behind all", room, &all, Depth::Of(wall), false),
+        ("every tile, the sky behind the left eighth", room, &all, Depth::Of(left_sky), false),
+        ("the left eighth's tiles, the sky behind all", room, &eighth, Depth::Of(sky), false),
+        ("the camera outside, the sky behind all", outside, &all, Depth::Of(sky), false),
         ("near the camera, the map clear", room, &clear, Depth::None, true),
-        ("near the camera, a wall behind all", room, &clear, Depth::A(wall), true),
-        ("near the camera, the sky behind all", room, &clear, Depth::A(sky), true),
+        ("near the camera, a wall behind all", room, &clear, Depth::Of(wall), true),
+        ("near the camera, the sky behind all", room, &clear, Depth::Of(sky), true),
         ("near the camera, the camera outside", outside, &clear, Depth::None, true),
         ("near the camera, every tile", room, &all, Depth::None, true),
     ] {
@@ -2757,7 +2749,7 @@ fn a_room_s_see_through_cells_go_on_the_list() {
     for (what, map, depth, facade) in [
         ("from outside, every tile", &all, Depth::None, 1.0),
         ("from outside, the left eighth's tiles", &eighth, Depth::None, 1.0),
-        ("from outside, every tile, the sky behind the left eighth", &all, Depth::A(left_sky), 1.0),
+        ("from outside, every tile, the sky behind the left eighth", &all, Depth::Of(left_sky), 1.0),
         ("from outside, the map clear", &clear, Depth::None, 1.0),
         ("from outside, every tile, the facade far", &all, Depth::None, 50.0),
     ] {
@@ -4225,6 +4217,75 @@ fn a_lamp_s_cell_gives_its_room_s_light_times_four_at_most_by_night() {
     }
 }
 
+/// C3HUNT: before the first inside mark a surface still being seen can answer, without contributing to its room.
+#[test]
+fn room_ready_provisional_fill_requires_a_current_surface() {
+    let noon = Step::new(A, 12.0, 12.0, NOON, 250.0);
+    let view = Step::new(A, 33.0, 33.0, NOON, 250.0);
+    let mut c = Cells::with(DAYCELLS | SETTLES);
+    c.rig.set_counts(0x1198, &[noon.room | 1600 << 13, 0, 3 | 480 << 2]);
+    c.frames(noon, 40);
+    assert!(near(c.fill(&view, 5.0).0, 33.0, 0.02), "within RC_QUIET");
+    c.frames(noon, 64);
+    let midway = c.fill(&view, 5.0).0; // the ray sees tick 105, halfway from 45 to 165
+    assert!(near(midway, 22.5, 0.03), "provisional halfway: {midway}");
+    c.frames(noon, 64);
+    assert!(near(c.fill(&view, 5.0).0, 12.0, 0.03), "current light");
+    assert_eq!(c.room(noon.room).0, 0, "still ineligible");
+    c.frames(Step { cells: 0, ..noon }, 12);
+    assert!(near(c.fill(&view, 5.0).0, 33.0, 0.02), "no longer current");
+}
+
+/// C3HUNT: the camera's first daylight answer blends from its view, with the cell and its room learning normally.
+#[test]
+fn room_ready_blends_only_a_cold_rooms_first_daylight() {
+    const ARRIVAL: u32 = super::NORT_FLAGS_AT + 8;
+    let noon = Step::new(A, 12.0, 12.0, NOON, 250.0);
+    let view = Step::new(A, 33.0, 33.0, NOON, 250.0);
+    let mut c = Cells::with(DAYCELLS | SETTLES);
+    // Start near the end of the wait. The door is open but no surface has its inside mark.
+    c.rig.set_counts(0x1198, &[noon.room | 1600 << 13, 0, 3 | 480 << 2]);
+    c.n = 450;
+    c.frames(noon, 28);
+    assert_eq!(c.room(noon.room).0, 0);
+    assert_eq!((c.state(ARRIVAL), c.state(ARRIVAL + 4)), (noon.room, 480));
+    c.n += 1; // No dispatch at tick 479.
+    c.frames(noon, 2);
+    assert_eq!(c.room(noon.room).0, 10, "learning does not wait for the blend");
+    let (a, unlearnt) = c.fill(&view, 5.0);
+    assert!(!unlearnt && near(a, 12.0, 0.03), "first mark keeps the provisional light: {a}");
+    let black = Step::new(A, 0.0, 0.0, NOON, 250.0);
+    assert!(near(c.fill(&black, 5.0).0, 12.0, 0.03), "no view to blend from");
+    c.frames(noon, 48);
+    c.frames(Step { cells: 0, ..noon }, 10); // no current sample: the ordinary first-mark blend
+    let mid = c.fill(&view, 5.0).0; // the ray sees tick 540
+    assert!(near(mid, 22.5, 0.03), "halfway: {mid}");
+    // At night the same still-current room and tick cannot bring the view's daylight back.
+    let sky = c.state(0x1188); // RC_HEAD_AT + 8, the next ray's even sky bank
+    c.rig.set_counts(0x1188, &[EVENING.to_bits()]);
+    let night = c.fill(&view, 5.0).0;
+    c.rig.set_counts(ARRIVAL, &[0, 0]);
+    assert_eq!(night, c.fill(&view, 5.0).0);
+    c.rig.set_counts(0x1188, &[sky]);
+    for pair in [[noon.room + 32, 480], [noon.room, 479], [0, 0]] {
+        c.rig.set_counts(ARRIVAL, &pair);
+        assert!(near(c.fill(&view, 5.0).0, 12.0, 0.03), "another room, stale or absent: {pair:?}");
+    }
+    c.rig.set_counts(ARRIVAL, &[noon.room, 480]);
+    c.frames(noon, 60);
+    assert!(near(c.fill(&view, 5.0).0, 12.0, 0.03), "done at tick 600");
+
+    // Another gate opening does not take a room back to the view after it has learned the day.
+    c.rig.set_counts(0x11a0, &[3 | 610 << 2]);
+    c.frames(noon, 12);
+    assert_eq!(c.state(ARRIVAL), 0);
+    assert!(near(c.fill(&view, 5.0).0, 12.0, 0.03));
+    c.rig.set_counts(ARRIVAL, &[noon.room, 480]);
+    c.n = 0xff_ffff;
+    c.frames(noon, 1);
+    assert_eq!(c.state(ARRIVAL), 0, "a receipt cannot survive the 24-bit tick wrap");
+}
+
 /// r97, switch bit 7 (roomcells.hlsli `rc_settle`, RC_LIT_INSIDE; docs/topics/ray-tracing-off.md "Indoors"): with the
 /// camera in a room a cell answers by day only once it got light 480 frames or more after the camera came in or the day gate
 /// opened, and then holds that light alone: not a day load's hot first seconds'. From the open gate to a shut one nothing
@@ -4343,7 +4404,6 @@ fn a_reflected_ray_meets_what_stands_in_the_opening() {
            c.m1 = float3(-1.0f, 0.0f, 0.0f);\n\
            c.m2 = float3(0.0f, 1.0f, 0.0f);\n\
            c.c8 = 1.0f;\n\
-           c.depth = 1u;\n\
            c.dims = float2(64.0f, 64.0f);\n\
            c.dtex = uint2(64u, 64u);\n\
            c.rtex = uint2(32u, 32u);\n\
@@ -5271,7 +5331,6 @@ fn a_bright_thing_the_ray_passes_behind_lights_nothing() {
            c.m1 = c.r1 = float3(0.0f, 1.0f, 0.0f);\n\
            c.m2 = c.r2 = float3(0.0f, 0.0f, 1.0f);\n\
            c.c8 = 1.0f;\n\
-           c.depth = 1u;\n\
            c.dims = float2(64.0f, 64.0f);\n\
            c.dtex = uint2(64u, 64u);\n\
            c.rtex = uint2(32u, 32u);\n\

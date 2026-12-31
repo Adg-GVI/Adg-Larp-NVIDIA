@@ -6,13 +6,41 @@ views as the translation
 # their last depth read here); the null view = the title's blend in square roots, nothing seeded. Switched alone by
 # LARP_REPLACE_INPUTS=alternate:<s> with LARP_REPLACE_INPUTS_ONLY=34fb51b8a0312e82. The pixels seeded and their shares
 # are counted in 06bb's `more` line at 0xdd0.
-t245 from cb6adcc6da2613ff compute table 5 byte 0xa0
+t245 from cb6adcc6da2613ff|aff1236477734c5c compute table 5 byte 0xa0
 # settle73: the room pixels (camera in a room, a room's tile, any hour) of no history (the strip a turn shows: its place
 # off the last screen, or none kept) or a young one (0xde0's resolve_young), for which this frame's mean of its surface
 # was asked (`nort_now`): resolve_unsettled; those it answered from NORT_NOW_LEAST places or more: resolve_now (at most
 # unsettled: runlog's check). No history = unsettled - young. They replace turn71's far seeds refused and their share.
 counts byte 0x478 u64 resolve_unsettled
 more byte 0x638 u64 resolve_now
+# C3HUNT dev 34fb probe. The meter alone counts, preserving the original math.
+# See resolve_pin.hlsli for bands and normalized steps x65536. Diffuse uses
+# incoming + old luma, glossy uses title-resolved + old after inverse mapping.
+# g_valid and both g step sums now include only the wide lobe (rough4 code >= 12).
+dev more byte 0x9b920 u64 mat_total mat_none mat_screen mat_room mat_reset mat_capped mat_young mat_held mat_d_valid mat_d_changed mat_d_before mat_d_after mat_g_valid mat_g_changed mat_g_before mat_g_after
+dev check mat_total <= mat_none + mat_screen
+dev check mat_none + mat_screen <= mat_total
+dev check mat_screen <= mat_reset + mat_capped + mat_young + mat_held
+dev check mat_reset + mat_capped + mat_young + mat_held <= mat_screen
+dev check mat_d_valid <= mat_room
+dev check mat_d_valid <= mat_capped + mat_young + mat_held
+dev check mat_g_valid <= mat_d_valid
+dev check mat_d_changed <= mat_d_valid
+dev check mat_g_changed <= mat_g_valid
+dev check mat_d_after <= mat_d_before
+dev check mat_g_after <= mat_g_before
+dev more byte 0x9b9a0 u64 wood_total wood_none wood_screen wood_room wood_reset wood_capped wood_young wood_held wood_d_valid wood_d_changed wood_d_before wood_d_after wood_g_valid wood_g_changed wood_g_before wood_g_after
+dev check wood_total <= wood_none + wood_screen
+dev check wood_none + wood_screen <= wood_total
+dev check wood_screen <= wood_reset + wood_capped + wood_young + wood_held
+dev check wood_reset + wood_capped + wood_young + wood_held <= wood_screen
+dev check wood_d_valid <= wood_room
+dev check wood_d_valid <= wood_capped + wood_young + wood_held
+dev check wood_g_valid <= wood_d_valid
+dev check wood_d_changed <= wood_d_valid
+dev check wood_g_changed <= wood_g_valid
+dev check wood_d_after <= wood_d_before
+dev check wood_g_after <= wood_g_before
 # fx78 (flags.hlsli, docs/topics/ray-tracing-off.md "The fixes' switch"): flag bit 2 (seed34fb) is a pin switch for the seed:
 # on, every pixel nort_now would be asked for (no history, or young) keeps the title's own new light and 1/N, neither
 # nort_now nor nort_seed. seed_skipped, those pixels (each once; 0 with the bit clear), is named in 06bb6e728c7c99bf's

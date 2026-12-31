@@ -97,6 +97,38 @@ pub struct Rotation {
     pub yaw: f32,
 }
 
+/// As a quaternion (w, x, y, z): rolled about the way ahead (y), then pitched about the right (x), then
+/// turned about up (z), the game's rotation order 2.
+fn quaternion(r: Rotation) -> [f32; 4] {
+    let ((sp, cp), (sr, cr), (sy, cy)) = ((r.pitch * 0.5).sin_cos(), (r.roll * 0.5).sin_cos(), (r.yaw * 0.5).sin_cos());
+    let (w, x, y, z) = (cy * cp, cy * sp, sy * sp, sy * cp);
+    [w * cr - y * sr, x * cr - z * sr, y * cr + w * sr, z * cr + x * sr]
+}
+
+/// From `a` (`u` 0) to `b` (`u` 1) as the game turns a camera that blends into another (C3GLIDE): round
+/// the one axis between the two, the short way, evenly. Where both the heading and the pitch change, the
+/// view tilts on the way, and lies elsewhere than half of each angle would put it.
+pub fn blend(a: Rotation, b: Rotation, u: f32) -> Rotation {
+    let (p, mut q) = (quaternion(a), quaternion(b));
+    let mut d: f32 = p.iter().zip(&q).map(|(p, q)| p * q).sum();
+    if d < 0.0 {
+        q = q.map(|v| -v);
+        d = -d;
+    }
+    let angle = d.min(1.0).acos();
+    // (Hardly a turn: evenly along the line, the same to the last digits.)
+    let (k, l) = if angle < 1e-3 { (1.0 - u, u) } else { (((1.0 - u) * angle).sin() / angle.sin(), (u * angle).sin() / angle.sin()) };
+    let m: [f32; 4] = std::array::from_fn(|i| p[i] * k + q[i] * l);
+    let n = m.iter().map(|v| v * v).sum::<f32>().sqrt();
+    let [w, x, y, z] = m.map(|v| v / n);
+    let ahead = Vec3::new(2.0 * (x * y - w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + w * x));
+    Rotation {
+        pitch: ahead.z.clamp(-1.0, 1.0).asin(),
+        roll: (2.0 * (w * y - x * z)).atan2(1.0 - 2.0 * (x * x + y * y)),
+        yaw: heading_of(ahead),
+    }
+}
+
 /// The rotation (no roll) that looks from `from` towards `to`.
 pub fn look_rotation(from: Vec3, to: Vec3) -> Rotation {
     let d = to - from;
@@ -131,5 +163,23 @@ mod tests {
         assert!(close(r.yaw, 0.0) && close(r.pitch, FRAC_PI_4) && r.roll == 0.0);
         let r = look_rotation(Vec3::new(0.0, 0.0, 10.0), Vec3::ZERO);
         assert!(close(r.pitch, -FRAC_PI_2));
+    }
+
+    #[test]
+    fn a_blend_turns_as_the_game_turns_it() {
+        // (from, to, how far, what the title's own blend gives: its function run on these angles, 2026-12-30.)
+        let r = |pitch, roll, yaw| Rotation { pitch, roll, yaw };
+        for (a, b, u, title) in [
+            (r(-0.1, 0.0, -0.3), r(-0.6, 0.0, 1.1), 0.25, r(-0.2162, -0.0695, 0.0317)),
+            (r(0.0, 0.0, -0.35), r(-0.78, 0.0, 1.9), 0.6, r(-0.4735, -0.2664, 0.8862)),
+            (r(-0.4, 0.05, 2.9), r(-0.75, 0.0, -2.6), 0.25, r(-0.4826, 0.0093, 3.0833)),
+            (r(-0.4, 0.05, 2.9), r(-0.75, 0.0, -2.6), 0.6, r(-0.6065, -0.0194, -2.9336)),
+            (r(-0.1, 0.0, -0.3), r(-0.6, 0.0, 1.1), 1.0, r(-0.6, 0.0, 1.1)),
+            (r(-0.1, 0.0, 0.3), r(-0.1, 0.0, 0.3), 0.5, r(-0.1, 0.0, 0.3)),
+        ] {
+            let k = blend(a, b, u);
+            let off = (k.pitch - title.pitch).abs().max((k.roll - title.roll).abs()).max(wrap_angle(k.yaw - title.yaw).abs());
+            assert!(off < 1e-4, "{a:?} to {b:?} at {u}: {k:?}, the title {title:?}");
+        }
     }
 }

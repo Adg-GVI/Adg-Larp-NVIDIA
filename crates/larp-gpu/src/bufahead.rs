@@ -129,6 +129,13 @@ static READY: Mutex<Ready> = Mutex::new(Ready {
     counts: Counts { noted: 0, skipped: 0, busy: 0, made: 0, bytes: 0, ns: 0, used: 0, unused: 0, waiting: 0, named: 0 },
 });
 
+/// C3HUNT: the copies made ahead, for `crate::poolheld`.
+#[cfg(feature = "monitors")]
+pub(crate) fn pool_holds(finder: &mut crate::poolheld::Finder) {
+    let Some(ready) = finder.lock("the copies made ahead", &READY) else { return };
+    ready.copies.values().for_each(|w| finder.buffer(crate::poolheld::By::Other, &w.copy, || "made ahead".to_owned()));
+}
+
 fn table() -> MutexGuard<'static, Ready> {
     READY.lock().unwrap_or_else(|e| e.into_inner())
 }

@@ -53,6 +53,17 @@ pub(super) struct Quick {
 }
 
 impl Quick {
+    /// C3HUNT: the copies it holds, for `crate::poolheld`.
+    #[cfg(feature = "monitors")]
+    pub(super) fn pool_holds(&self, finder: &mut crate::poolheld::Finder) {
+        use crate::poolheld::By::HeapPass;
+        self.others.values().for_each(|c| finder.buffer(HeapPass, &c.0, || "a copy read".to_owned()));
+        self.fresh.iter().for_each(|c| finder.buffer(HeapPass, c, || "a copy not in a layer yet".to_owned()));
+        if let Some(set) = &self.set {
+            set.pool_holds(finder);
+        }
+    }
+
     /// The views' span of `shadow` (`only_held` of it) was `before` and is `now` (none: no view
     /// read it, or reads it).
     pub(super) fn span(&mut self, shadow: &Arc<Shadow>, only_held: bool, before: Option<(u64, u64)>, now: Option<(u64, u64)>) {
